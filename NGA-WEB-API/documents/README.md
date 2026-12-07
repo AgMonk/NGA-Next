@@ -70,9 +70,8 @@ Cookie 来源：仓库根目录下的 `cookies.txt`（从本文件看为 `../../
 
 ## 6. 当前未验证项
 
-- 13 份接口分篇、差异清单与 OpenAPI 以**静态源码证据**为主；已完成线上实测：`TopicListApi`/`TopicReadApi`/`ForumApi` 只读接口 + `PostApi` 发帖/编辑链路（2026-12-07，两轮共 47 个请求），其余 9 个分篇仍为纯静态推导。
-- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）。
+- 13 份接口分篇、差异清单与 OpenAPI 以**静态源码证据**为主；已完成线上实测：`TopicListApi`/`TopicReadApi`/`ForumApi` 只读接口 + `PostApi` 发帖/编辑链路 + `getModifyInfo` 版主形态（2026-12-07，四轮共 49 个请求），其余 9 个分篇仍为纯静态推导。
+- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）、9.3 节（版主账号 getModifyInfo）。
 - 写操作实测范围（用户授权内）：`sendPost` reply/modify（在授权主题中执行成功）。未实测的写操作：`report`/`agree`/`disagree`/`vote`/`voteSettle`/`recommend`/`attachUpload`/`attachDel`、全部收藏/屏蔽/任务/道具类写操作。
-- 受权限限制未取得成功响应的只读接口：`getModifyInfo`（确需版面管理权限，作者身份不豁免）。
 - ~~环境无 YAML 解析器，`openapi.yaml` 未实测 `yaml.safe_load`~~。**已实测**：Node `yaml` v2.9.1 解析通过；修复了 22 处 flow mapping 内 `description` 值含未加引号 `[...]` 导致的解析错误（原静态检查遗漏）。16 个 operation、126 个 `x-variants` 无重复、全部 `$ref` 可解析。
 - 各接口字段类型/枚举/错误码在对应接口文档中注明来源与验证状态；经实测确认的项已升级为 `[实测]`。

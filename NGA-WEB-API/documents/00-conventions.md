@@ -256,6 +256,17 @@ curl -sS \
 | sendPost（modify） | 编辑成功；`__MESSAGE[6]` 为 `pid=<PID>&to=1` 形态（与 reply 场景不同）；读回验证内容已更新 |
 | 结论 | `post.php` 两种输出模式（3/8）与无参形态均返回 script 包裹 JSON；`encode` 顶层字段值 `post.php` 为小写 `"gbk"`、`read.php` 为 `"GBK"`；发帖/编辑无需验证码（普通账号、正常频率） |
 
+### 9.3 第四轮：版主账号补测 getModifyInfo（2026-12-07）
+
+使用仓库根目录 `cookes-【已抹除】.txt`（fid=-【已抹除】 的版主账号；Cookie 仅本地内存使用、未出仓）。2 个请求。
+
+| 项 | 记录 |
+| --- | --- |
+| 版主查自己管理的版面 | `get_modify_info` 成功：`data[0]` 仅 `{fid, owner_id}`，`owner_id` 为版主账号 uid |
+| 版主查非管理版面 | **不报错**：`data[0] = {fid, owner_id: 0}`——按 `owner_id=0` 表示无归属 |
+| 语义修正 | 该接口返回「谁在管理该版面」而非版面配置全集；普通账号"权限不够"、版主账号任意版面可用；`owner_id` 之外的字段未出现 |
+| 安全纪律 | 版主 Cookie 与普通 Cookie 同等对待：仅本地请求使用，不写入文档、示例、提交或日志 |
+
 ## 10. 来源索引
 
 - `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`

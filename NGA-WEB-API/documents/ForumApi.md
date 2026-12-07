@@ -267,8 +267,13 @@ curl -sS -X POST \
   --data-urlencode 'fid=<FID>' \
   --data-urlencode '__output=3'
 ```
-**响应结构示意（`[实测]` 2026-12-07：权限拦截，作者身份不豁免）**：普通账号对自己发布主题所在版面（`fid=-【已抹除】`）与回复所在版面（`fid=-195362`）均返回 script 包裹错误 `{"error":{"0":"权限不够"},"time":<ts>}`（HTTP 200）——**该接口确需版面管理权限，与是否为版面内作者无关**。成功响应的字段结构（`owner_id` 等）仍待版主账号复测。
-**错误**：`doRequestIfErr` 返回错误时 `alert`（`forum.js:1156-1158`）；实测确认普通账号错误形态为 `error[0]="权限不够"`。
+**响应结构示意（`[实测]` 2026-12-07，三形态对照）**：
+- **普通账号**（两个不同版面）：script 包裹 `{"error":{"0":"权限不够"},"time":<ts>}`（HTTP 200）——普通用户不可用。
+- **版主账号，自己管理的版面**：`{ "data": { "0": { "fid": <FID>, "owner_id": <版主uid> } }, "time": <ts> }`——`data[0]` 实测仅 `fid`、`owner_id` 两个字段，`owner_id` 为管理该版面的版主 uid。
+- **版主账号，非自己管理的版面**：`{ "data": { "0": { "fid": <FID>, "owner_id": 0 } }, "time": <ts> }`——**不报错**，`owner_id=0` 表示无归属。
+
+**语义修正**：该接口实际返回「谁在管理该版面」（`owner_id` 归属判定），而非版面配置全集；对版主账号查询任意版面均可用，按 `owner_id` 是否为 0 区分归属；静态推导所列 `owner_id` 之外的其他配置字段未出现（可能仅特定版面类型返回，或需要其他 `__act`）。
+**错误**：普通账号 `error[0]="权限不够"`；版主账号无错误分支。
 
 ---
 
@@ -282,5 +287,5 @@ curl -sS -X POST \
 - `blockSubForumAdd` / `blockSubForumDel`：`add`/`del` 的值在 JS 中来自版面上下文（`tid`），Kotlin 记为 `mirrorId`；语义等价性待确认。（写操作未实测）
 - `favorAdd` / `favorDel`：合集参数在官方 JS 中同时出现 `fid=t<stid>`（`forum.js:939`）与 `stid=<stid>`（`common.js:8237`）两种写法；Kotlin 的独立 `stid` 参数未被 JS 确认。（写操作未实测）
 - `favorSync`：响应字段未在官方 JS 中完整读取，结构待确认。（写操作未实测）
-- `getModifyInfo`：`[实测]` 普通账号返回"权限不够"，成功响应字段（`owner_id` 等）待版主账号复测。
+- ~~`getModifyInfo`：响应字段未在官方 JS 中完整读取，结构待确认。~~ `[实测]`（9.1/9.3 两轮）普通账号"权限不够"；版主账号任意版面可用，`data[0]` 仅 `{fid, owner_id}`（自管版面 `owner_id`=版主 uid，非管版面 `owner_id=0`）——接口语义为「版面管理归属查询」；`owner_id` 之外的字段未出现。
 - 所有写操作（`blockSubForumAdd`、`blockSubForumDel`、`favorAdd`、`favorDel`、`favorSync`）**未执行实测**；`forum.php` 与上述 `nuke.php` 模块的输出模式集合未验证。
