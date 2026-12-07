@@ -7,7 +7,7 @@ info:
 
     - 证据标记：[权威] 官方 JS；[次要] Kotlin 参考实现；[实测] 本地只读请求；[待确认] 证据不足。
     - 验证状态分三档：`x-verification: read-verified` 已实测只读；`write-verified` 已实测写操作闭环；`static` 仅静态源码推导。
-    - 只读端点已于 2026-12-07 十一轮实测（00-conventions.md 9.1-9.11）覆盖全部 13 分篇；写操作 P0 批次（关注/收藏夹/提醒/签到/黑名单/道具 use/buy 禁令）闭环完成；bot 账号 uid 63137267 实测 userImage upload+list 闭环；buy_and_use 对在售商品报"暂停销售"；delete 分支仍静态推导。每个 operation 的 x-variants 条目已标注验证状态，未标记者均为 static。
+    - 只读端点已于 2026-12-07 十一轮实测（00-conventions.md 9.1-9.11）覆盖全部 13 分篇；写操作 P0 批次（关注/收藏夹/提醒/签到/黑名单/道具 use/buy 禁令）闭环完成；bot 账号 uid 63137267 实测 userImage 全分支闭环（头像 upload + uupload/uget + delete）、setAvatar 持久化闭环（set_avatar __act=set）；delete 根因：del 参数必须 .u/短格式；buy_and_use 对在售商品报"暂停销售"。每个 operation 的 x-variants 条目已标注验证状态，未标记者均为 static。
     - Kotlin 默认补 __output=11、不跟随 302、HTML_MODE 伪参数均为客户端行为，不作为服务端契约；仅在描述中注明。User-Agent: NGA_WP_JW 经实测（2026-12-07）为必要行为：浏览器 UA 下 ucp get 的 username 匿名化且响应缺字段，无 UA/curl 返回 503（D5 修正）。
     - Cookie 仅写占位符，不得填入真实值。
     - raw=1/3 与 __output 的等价关系未确认，本契约不建立映射，也不编造默认值、枚举或错误码。
@@ -408,7 +408,7 @@ paths:
         - 'TopicReadApi.md#16 settle: body __lib=vote&__act=settle&tid=&winid=逗号串&raw=3；写操作未实测'
         - 'UserApi.md#5 oldName: __lib=ucp&__act=oldname&__output=3&uid=；[权威] POST 表单，Kotlin GET [次要]/[待确认]'
         - 'UserApi.md#7 getAvatar: body __lib=set_avatar&__act=get&uid=&raw=3；[权威]，读取用途'
-        - 'UserApi.md#8 setAvatar: body __lib=set_avatar&__act=set&uid=&avatar=&disable=&raw=3；写操作未实测'
+        - 'UserApi.md#8 setAvatar: body __lib=set_avatar&__act=set&uid=&avatar=&disable=&raw=3；**已实测**，配合 uploadbase func=upload 两步闭环'
         - 'UserApi.md#9 userReputationGet: body __lib=user_reputation&__act=get&uid=&user=&raw=3；[权威]，读取用途'
         - 'UserApi.md#11 remarkAdd: body __lib=user_remark&__act=add&uid=&remark=&pub=；写操作未实测'
         - 'UserApi.md#12 remarkDel: body __lib=user_remark&__act=del&uid=&rid=；写操作未实测'
@@ -1007,12 +1007,13 @@ paths:
         - ResourceApi
       summary: 用户图片上传/列表/删除（动态 uploadbase）
       description: |-
-        <uploadbase> 为动态地址，来自 setAvatarGet/setSignGetEdit 的 data[2]，JS 会先移除其中的 checksum=...& 段再自行补 checksum；本 path 以模板占位，实际 host/路径可能不是 bbs.nga.cn，未实测。
+        <uploadbase> 为动态地址，来自 setAvatarGet/setSignGetEdit 的 data[2]，JS 会先移除其中的 checksum=...& 段再自行补 checksum；host 为 img8.nga.cn。
         以 func 区分 upload（头像上传）、uupload（签名/用户图片上传）、uget（列表）与删除分支（uupload 配合 opt=16 与 del）。
-        [权威] uupload/uget/删除分支 __output=1；upload 分支未传 __output，[待确认]。
-        上传与删除为写操作，未执行实测；d.data.thumbs/base 与 d.msg/error 均为静态推导，不为成功凭据。
+        **头像 upload 必须 x-www-form-urlencoded（--data-urlencode），multipart 报 ec=6 "文件类型错误"；需足够大的图片（200×200, 83KB），小图报 ec=11 "生成缩略图错误"**。返回 JS 裸对象（无 script 包裹），需自定义 JS→JSON 解析。
+        **delete 必须 multipart（-F），del 参数必须 .u/短名格式（commonui.userfile2Short 处理后的文件名，无前缀路径），完整路径/无前缀名均报 ec=6**。
+        **两步闭环**：uploadbase func=upload（头像）→ set_avatar __act=set（/nuke.php POST）持久化，avatar 值为 uploadbase 返回的 data.url（如 |.a/63137267_0.jpg?n），成功返回后需等 2-3 秒缓存刷新。
       operationId: userImagePost
-      x-verification: read-verified
+      x-verification: write-verified
       x-response-components:
         - UserImageResponse
         - ScriptWrappedResponse
@@ -1022,9 +1023,9 @@ paths:
       x-doc-ref:
         - ResourceApi.md#12-用户图片上传列表删除-userimage
       x-variants:
-        - 'ResourceApi.md#12 upload: func=upload&uid=&checksum=&avatar=1&lite=js&n<uid>_<title>=KEEP|data-url；__output 未传 [待确认]'
-        - 'ResourceApi.md#12 uupload/uget: func=uupload|uget&uid=&checksum=&opt=&upload_file_base64_1=&__output=1；写操作未实测'
-        - 'ResourceApi.md#12 delete: func=uupload&opt=16&del=<文件名>&uid=&checksum=&__output=1；写操作未实测'
+        - 'ResourceApi.md#12 upload: func=upload&uid=&checksum=&avatar=1&lite=js&n<uid>_<title>=KEEP|data-url；**已实测 x-www-form-urlencoded**，multipart 报 ec=6；需足够大图片；__output 未传即可'
+        - 'ResourceApi.md#12 uupload/uget: func=uupload|uget&uid=&checksum=&opt=&upload_file_base64_1=&__output=1；multipart 可用，已实测'
+        - 'ResourceApi.md#12 delete: func=uupload&opt=16&del=.u/短名&uid=&checksum=&__output=1；**multipart + del=.u/短名**，完整路径/无前缀名均报 ec=6；已实测成功 ec=100'
       parameters:
         - $ref: '#/components/parameters/UploadPath'
         - $ref: '#/components/parameters/Output'
