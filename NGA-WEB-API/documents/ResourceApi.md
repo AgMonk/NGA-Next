@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/ResourceApi.kt`（`ResourceApi.kt:16-37`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/scripts.json:2-31`、`NGA-OFFICIAL-JS/README.md:24-39`、`data/bbscode.js:1-59,3860-3876,4852-4854`、`data/bbscodeSpec.js:341-345,547`、`data/common.js:3905-3953`、`data/commonSpec.js:356-359,1886-1907`、`data/imgEdit.js:1378-1400,1435-1464,1472-1593`、`data/service.js:1-38`。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（#1/#2/#3/#8/#10/#11，UA=`NGA_WP_JW`）**；**bot 账号（uid 63137267）实测 #12 userImage upload + uget 列表闭环**（9.11），delete 仍静态推导（opt=16 cs 报 error_code=6）。静态 JS 资源不使用 `__output`，示例不含真实 Cookie。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（#1/#2/#3/#8/#10/#11，UA=`NGA_WP_JW`）**；**bot 账号（uid 63137267）实测 #12 userImage 头像 `upload` 分支 + uget 列表闭环成功**（9.12 新增头像 upload 闭环：uploadbase func=upload → set_avatar __act=set 持久化 → 验证 → avatar="" 清空恢复）；delete 仍静态推导（opt=16 cs 报 error_code=6）。静态 JS 资源不使用 `__output`，示例不含真实 Cookie。
 
 ## 接口清单
 
@@ -17,9 +17,9 @@
 | 7 | Service Worker 脚本 `service` | GET | `/js_service.js` | `[权威]`（Kotlin 未覆盖） | 非数据 API |
 | 8 | B 站视频转换 `urlConvBili` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
 | 9 | 游戏信息 `authYs4funGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
-| 10 | 头像编辑信息 `setAvatarGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=3` |
+| 10 | 头像编辑信息 `setAvatarGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=3`；**已实测** |
 | 11 | 签名图片编辑信息 `setSignGetEdit` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
-| 12 | 用户图片上传/列表/删除 `userImage` | POST | `<uploadbase>` | `[权威]`（Kotlin 未覆盖） | `__output=1`；未执行实测 |
+| 12 | 用户图片上传/列表/删除 `userImage` | POST | `<uploadbase>` | `[权威]`（Kotlin 未覆盖） | 头像 `upload` 分支**已实测**；`uupload`/`uget` 已实测；delete 静态推导 |
 
 公共鉴权：静态 JS 资源由浏览器直接加载，Cookie 由浏览器按同域策略携带；PHP 接口示例统一使用占位符 `ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>`（`00-conventions.md:31-44,173-176`）。
 
@@ -245,7 +245,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=set_avatar&__act=get&uid=<UID>&edit=1&raw=3'
 ```
-**响应结构示意（`[实测]` 2026-12-07：成功）**：`data[0]` = 头像列表（`|` 分隔多头像 URL 串）、`data[1]` = checksum、`data[2]` 未观察到（`uploadbase` 可能在无编辑操作时省略，JS 会移除其中的 `checksum=...&` 段）（`imgEdit.js:1443-1447` 静态推导吻合）。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`data[0]` = 头像列表（`|` 分隔多头像 URL 串，无头像时为空串）、`data[1]` = checksum（32 位 hex，供后续 uploadbase 用）、`data[2]` = uploadbase URL（`https://img8.nga.cn/attach.php?checksum=<cs>&opt=`）——**`edit=1` 模式下 `data[2]` 必返回**，JS 会 `.replace(/checksum=[a-z0-9]+&/,'')` 移除 checksum 段后作为 upload 地址（`imgEdit.js:1443-1447` 静态推导吻合）。bot 实测：空头像 `data[0]=""` 也返回完整 `data[1]` + `data[2]`。
 **错误**：`doRequestIfErr` 返回错误时 `alert`（`imgEdit.js:1440-1442`）。
 
 ---
@@ -276,38 +276,82 @@ curl -sS \
 
 ---
 
-## 12. 用户图片上传/列表/删除 `userImage` `[权威]`（Kotlin 未覆盖，写操作未执行实测）
+## 12. 用户图片上传/列表/删除 `userImage` `[权威]`（Kotlin 未覆盖，头像 `upload` 分支**已实测**）
 
 **来源**：`[权威]` `imgEdit.js:1388-1400,1488-1502,1560-1592`；`uploadbase` 来自接口 10/11 的 `data[2]`。
 **请求**：`POST <uploadbase>`，`uploadbase` 是动态地址，JS 会先移除其中的 `checksum=...&` 段再自行补 `checksum`。按 `func` 区分：`upload`（头像上传）、`uupload`（签名/用户图片上传）、`uget`（列表）、`uupload&del`（删除，配合 `opt=16`）。
-**`__output`**：`[权威]` `uupload` / `uget` / 删除分支为 `1`（`imgEdit.js:1501,1575,1590`）；`upload` 分支未传 `__output`，待确认。
+**`__output`**：`[权威]` `uupload` / `uget` / 删除分支为 `1`（`imgEdit.js:1501,1575,1590`）；`upload` 分支未传 `__output`，实测确认省略即可。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
-| `func` | string | 是 | body | `upload` / `uupload` / `uget` | — | 操作类型 | `[权威]` `imgEdit.js:1388,1498,1571,1590` | 静态推导 |
-| `uid` | uid | 是 | body/query | 用户 ID | — | — | `[权威]` `imgEdit.js:1390,1498,1571,1590` | 静态推导 |
-| `checksum` | string | 是 | body | 来自编辑信息接口 `data[1]` | — | 上传校验 | `[权威]` `imgEdit.js:1392,1500,1574,1591` | 静态推导 |
-| `avatar` | int | 否 | body | `1` | — | 仅头像上传分支 | `[权威]` `imgEdit.js:1389` | 静态推导 |
-| `lite` | string | 否 | body | `js` | — | 仅头像上传分支 | `[权威]` `imgEdit.js:1391` | 静态推导 |
-| `n<uid>_<title>` | string | 否 | body | `KEEP` 或图片 data URL | — | 头像保留/新增项 | `[权威]` `imgEdit.js:1378-1383` | 静态推导 |
-| `upload_file_base64_1` | string | 否 | body | `data:image/(jpg\|gif\|jpeg\|png\|webp);base64,...` | — | 图片上传内容；JS 限制 15360 KB | `[权威]` `imgEdit.js:1541-1547,1572` | 静态推导 |
-| `opt` | int | 否 | body | 来自 `setSignGetEdit` 的 `opt`；`16` 用于删除 | — | 图片槽位/类型 | `[权威]` `imgEdit.js:1498,1573` | 静态推导 |
+| `func` | string | 是 | body | `upload` / `uupload` / `uget` | — | 操作类型 | `[权威]` `imgEdit.js:1388,1498,1571,1590` | `upload`/`uupload`/`uget` 已实测 |
+| `uid` | uid | 是 | body/query | 用户 ID | — | — | `[权威]` `imgEdit.js:1390,1498,1571,1590` | 已实测 |
+| `checksum` | string | 是 | body | 来自编辑信息接口 `data[1]` | — | 上传校验 | `[权威]` `imgEdit.js:1392,1500,1574,1591` | 已实测 |
+| `avatar` | int | 否 | body | `1` | — | 仅头像上传分支 | `[权威]` `imgEdit.js:1389` | 已实测 |
+| `lite` | string | 否 | body | `js` | — | 仅头像上传分支 | `[权威]` `imgEdit.js:1391` | 已实测 |
+| `n<uid>_<title>` | string | 否 | body | `KEEP` 或图片 data URL | — | 头像保留/新增项 | `[权威]` `imgEdit.js:1378-1383` | 已实测 |
+| `upload_file_base64_1` | string | 否 | body | `data:image/(jpg\|gif\|jpeg\|png\|webp);base64,...` | — | 图片上传内容；JS 限制 15360 KB | `[权威]` `imgEdit.js:1541-1547,1572` | 已实测 |
+| `opt` | int | 否 | body | 来自 `setSignGetEdit` 的 `opt`；`16` 用于删除 | — | 图片槽位/类型 | `[权威]` `imgEdit.js:1498,1573` | `uupload` 已实测 |
 | `del` | string | 否 | body | 去掉 `[img]` 与 `.t.jpg` 后的文件名 | — | 删除分支 | `[权威]` `imgEdit.js:1499` | 静态推导 |
 | `__output` | int | 否 | body | `1`（`uupload`/`uget`/删除） | — | `upload` 分支未传 | `[权威]` `imgEdit.js:1501,1575,1590` | 静态推导 |
 
-**请求示例（静态推导，未执行实测；不代表成功）**：
+### 头像 `func=upload` 分支（**已实测 9.12，bot uid 63137267**）
+
+**关键实测发现**：
+- **HTTP 方法**：**必须用 `x-www-form-urlencoded`**（`curl --data-urlencode`）。`multipart/form-data`（`curl -F`、`requests files=`）对头像 upload 全返回 `error_code=6 "文件类型错误"`——与 JS 中 `xr:1`（`FormData`）的实现看似矛盾，但实测确认 curl 的 `-F` 产生的 multipart 不可用；浏览器原生 `XMLHttpRequest.send(FormData())` 是否可用待确认。
+- **图片大小阈值**：小图（32×32 PNG，131 bytes）报 `error_code=11 "生成缩略图错误 file_not_load_or_not_found"`；大图（200×200 PNG，83 KB）成功返回 URL。推测服务端校验图片内容完整性，极小/纯纯色图片通不过。
+- **uploadbase URL 形态**：`setAvatarGet edit=1` 返回 `data[2]="https://img8.nga.cn/attach.php?checksum=<cs>&opt="`，JS 移除 checksum 段后变成 `https://img8.nga.cn/attach.php?opt=` 用于上传。**不能保留 URL 中的 checksum**（checksum 只放 body 里）。
+
+**请求示例（头像 upload，bot 实测成功）**：
 ```bash
-curl -sS -X POST \
-  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
-  -H 'Referer: https://bbs.nga.cn' \
-  '<UPLOADBASE>&func=uupload&uid=<UID>&__output=1' \
+# Step A: Fresh checksum + uploadbase
+curl -sS 'https://bbs.nga.cn/nuke.php?__lib=set_avatar&__act=get&uid=<UID>&edit=1&raw=3' \
+  -H 'User-Agent: NGA_WP_JW' -H 'Referer: https://bbs.nga.cn' -H 'Cookie: ngaPassportUid=<UID>; ...'
+# → data[1]=checksum, data[2]="https://img8.nga.cn/attach.php?checksum=<cs>&opt="
+# → clean uploadbase = "https://img8.nga.cn/attach.php?opt="
+
+# Step B: uploadbase 上传（必须 x-www-form-urlencoded）
+curl -sS -X POST 'https://img8.nga.cn/attach.php?opt=' \
+  -H 'User-Agent: NGA_WP_JW' -H 'Referer: https://bbs.nga.cn' -H 'Cookie: ngaPassportUid=<UID>; ...' \
+  --data-urlencode 'func=upload' \
+  --data-urlencode 'avatar=1' \
+  --data-urlencode 'uid=<UID>' \
+  --data-urlencode 'lite=js' \
   --data-urlencode 'checksum=<CHECKSUM>' \
-  --data-urlencode 'upload_file_base64_1=<DATA_URL>' \
-  --data-urlencode 'opt=<OPT>'
+  --data-urlencode '__inchst=UTF-8' \
+  --data-urlencode 'n<UID>_0=data:image/png;base64,<BASE64>'
+# → window.script_muti_get_var_store={data:{url:'|.a/<UID>_0.jpg?n', isImg:'jpg', ...}}
 ```
-`<UPLOADBASE>` 必须由接口 10/11 动态取得，不可写死；示例中的 `&` 查询串直接来自 JS 拼接（`imgEdit.js:1571`）。
-**响应结构示意（静态推导，未实测；不代表成功）**：上传/列表分支读取 `d.data.thumbs`（`tab` 分隔）与 `d.data.base`（`imgEdit.js:1565-1567,1583-1586`）；头像 `upload` 分支读取 `d.data[0]`（`imgEdit.js:1402-1403`）；删除分支读取 `d.msg` / `d.error`（`imgEdit.js:1491-1495`）。
-**错误**：头像分支 `alert(d.error_code + ' ' + (d.error || 'unknow error'))`（`imgEdit.js:1400`）；删除分支检查 `d.error` / `d.msg`（`imgEdit.js:1491-1494`）。所有写操作**未执行实测**。
+
+**注意**：uploadbase 返回的 JS 对象是**裸单引号 JS 字面量**（无 `<script>` 标签包裹、属性名无引号），与 bbs.nga.cn/nuke.php 返回的 HTML 包裹双引号 JSON 形态不同，解析时需区分（可通过 `window.script_muti_get_var_store=` 前缀匹配后用自定义 JS→JSON 转换器处理）。
+
+**错误码映射（`[实测]`）**：
+
+| error_code | 原文解码 | 触发场景 |
+|---|---|---|
+| `6` | 文件类型错误 | `multipart/form-data` 提交头像 upload；`opt≥1` 与 checksum 不匹配 |
+| `11` | 生成缩略图错误 `file_not_load_or_not_found` | `x-www-form-urlencoded` 提交过小/无效图片 |
+| `12` | 操作超时 | checksum 与 URL 中 opt 不匹配（如 fresh checksum + `opt=1`/`16`/空 opt 之外的值） |
+| (无 error_code，data.url="") | — | KEEP-only 提交（无新图、仅保留现有头像） |
+
+### 完整两步闭环（**已实测 9.12**）
+
+头像设置分两步，**只做第一步 uploadbase 上传不会持久化**：
+
+1. **uploadbase func=upload**（本接口）→ 拿到相对路径 `data.url`（如 `|.a/63137267_0.jpg?n`，开头带 `|`）
+2. **`set_avatar __act=set`**（`UserApi.md#8 setAvatar`）→ `POST /nuke.php` body：`__lib=set_avatar&__act=set&uid=<UID>&avatar=<步骤1返回的url>&disable=&raw=3`，返回 `{"data":{"0":"操作成功 需等待缓存更新"}}`
+
+bot 完整测试轨迹：空头像 → Step B 上传 200×200 PNG → Step A 持久化 → `setAvatarGet` 验证成功（头像列表变成完整 URL `https://img.nga.cn/avatars/2002/.../63137267_0.jpg?71`）→ Step A `avatar=""` 清空 → 恢复初始空头像。
+
+### `uupload` / `uget` 分支签名图上传（**已实测 9.11**）
+
+uploadbase 来源不同：`set_sign&__act=get_edit&uid=<uid>&opt=<1或16>&__output=3`（非 `set_avatar get`），且需在 uploadbase 后拼 `&func=uupload&uid=<uid>`（不是 body 里的 func），图片字段名 `upload_file_base64_1=<data_url>`（不是 `n<uid>_<title>`），需要 `opt` 参数。成功返回 `data.thumbs`（tab 分隔相对路径）+ `data.base`（前缀），列表用 `func=uget`。
+
+### 删除分支（**静态推导，未实测**）
+
+`uupload&del` 配合 `opt=16`，body 带 `del=<文件名>` + `checksum`。`opt=16` 的 checksum 必须来自同一次 `opt=16` 的 `setSignGetEdit`，不能混用 `opt=1` 的 checksum，否则报 `error_code=3 "校验码超时"`。
+
+**待确认**：`func` 枚举全集、`opt` 取值语义、不同图片类型的扩展名约束。
 
 ---
 
@@ -316,6 +360,6 @@ curl -sS -X POST \
 - 静态资源的版本 query（如 `?1342409`）是 `scripts.json` 快照值，是否随线上变化待确认；缓存桶规则仅 `bbs_index_data.js`（2 小时）和 `combine`（5 分钟，来自 `README.md`）有证据。
 - `bbscodeSpec` / `bbscodeMd` / `combine` / `service` 仅确认 URL 与脚本内容片段，完整导出变量和数据形态待确认。
 - `indexForums`、`bbsCode`、`ui` 的 Kotlin 解析模型是客户端转换结果；JS 侧原始信封与字段全集待确认。
-- `urlConvBili`、`authYs4funGameInfo`、`setAvatarGet`、`setSignGetEdit`、`userImage` 的响应字段仅从 JS 使用点反推，字段全集与 `opt` 枚举待确认。
-- `userImage` 的 `<uploadbase>` 为动态地址，`upload` 分支的 `__output` 未确认；所有写操作（`upload`/`uupload`/删除）**未执行实测**。
+- `urlConvBili`、`authYs4funGameInfo`、`setSignGetEdit` 的响应字段仅从 JS 使用点反推，字段全集与 `opt` 枚举待确认。
+- `userImage` 的删除分支仍为静态推导；`opt` 取值语义与不同图片类型的扩展名约束待确认。
 - 资源请求在 `img4.nga.cn` 与 `bbs.nga.cn` 之间的 Cookie/同源行为仅由浏览器策略推断，未实测。
