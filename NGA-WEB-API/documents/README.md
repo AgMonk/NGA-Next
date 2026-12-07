@@ -1,7 +1,7 @@
 # NGA-WEB-API 接口文档
 
-> 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约）
-> 文档版本：v1.0
+> 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约）；**P0 三模块（TopicList/TopicRead/Forum）只读接口 + PostApi 发帖/编辑链路已完成线上实测**（2026-12-07，见 `00-conventions.md` 9.1/9.2 节）
+> 文档版本：v1.2
 > 快照日期：2026-12-07
 > 代码基线：`NGA-Next` main @ `add70ad`
 
@@ -41,7 +41,7 @@
 | `TopicReadApi.md` | 主题阅读/回复列表接口 | 已创建 |
 | `UserApi.md` | 用户信息相关接口 | 已创建 |
 | `implementation-differences.md` | 官方 JS 与 Kotlin 实现的差异清单 | 已创建 |
-| `openapi.yaml` | 聚合可机读契约 | 已创建（未实测 YAML 解析器） |
+| `openapi.yaml` | 聚合可机读契约 | 已创建；**已实测 YAML 解析器（修复 22 处 flow 内未加引号方括号语法错误后通过）** |
 
 文件分组沿用 Kotlin 实现的 13 个 `*Api.kt`，便于逐文件追溯。Kotlin 侧共观察到 80 个 `@GET/@POST` 方法；结合官方 JS 独有接口后，13 份分篇共记录 130 个接口变体。OpenAPI 按 `(method, path)` 合并为 16 个 operation，变体清单保留在 `x-variants`。
 
@@ -70,8 +70,9 @@ Cookie 来源：仓库根目录下的 `cookies.txt`（从本文件看为 `../../
 
 ## 6. 当前未验证项
 
-- 13 份接口分篇、差异清单与 OpenAPI 均为**静态源码证据**，未针对每个接口执行线上请求。
-- 已执行的只读抽样验证仅限 `00-conventions.md` 第 9 节记录的端点与 `__output` 1–14 穷举。
-- 写操作全部标注"未执行实测"；响应示例均为结构示意，不冒充真实响应。
-- 环境无 YAML 解析器，`openapi.yaml` 未实测 `yaml.safe_load`；已做缩进、重复键、引用目标等静态结构检查。
-- 所有字段类型/枚举/错误码在对应接口文档中注明来源与验证状态。
+- 13 份接口分篇、差异清单与 OpenAPI 以**静态源码证据**为主；已完成线上实测：`TopicListApi`/`TopicReadApi`/`ForumApi` 只读接口 + `PostApi` 发帖/编辑链路（2026-12-07，两轮共 47 个请求），其余 9 个分篇仍为纯静态推导。
+- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）。
+- 写操作实测范围（用户授权内）：`sendPost` reply/modify（在授权主题中执行成功）。未实测的写操作：`report`/`agree`/`disagree`/`vote`/`voteSettle`/`recommend`/`attachUpload`/`attachDel`、全部收藏/屏蔽/任务/道具类写操作。
+- 受权限限制未取得成功响应的只读接口：`getModifyInfo`（确需版面管理权限，作者身份不豁免）。
+- ~~环境无 YAML 解析器，`openapi.yaml` 未实测 `yaml.safe_load`~~。**已实测**：Node `yaml` v2.9.1 解析通过；修复了 22 处 flow mapping 内 `description` 值含未加引号 `[...]` 导致的解析错误（原静态检查遗漏）。16 个 operation、126 个 `x-variants` 无重复、全部 `$ref` 可解析。
+- 各接口字段类型/枚举/错误码在对应接口文档中注明来源与验证状态；经实测确认的项已升级为 `[实测]`。

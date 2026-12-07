@@ -1214,7 +1214,7 @@ components:
         __lib: {type: string, description: 模块名，取值见 x-variants}
         __act: {type: string, description: 动作名，取值见 x-variants}
         __output: {type: string, description: 仅部分变体显式传；不设默认值}
-        raw: {type: integer, description: JS 旧式输出参数，观察值 1/3；与 __output 关系 [待确认]}
+        raw: {type: integer, description: 'JS 旧式输出参数，观察值 1/3；与 __output 关系 [待确认]'}
         func: {type: string, description: 旧式功能分发，已知 item/delattach/ucp}
         act: {type: string, description: func=item 的动作名，如 info/store/list/buy/use/code/new}
         action: {type: string, description: 子动作，取值见 x-variants}
@@ -1226,19 +1226,19 @@ components:
         mid: {type: integer, description: 私信会话 ID}
         page: {type: integer, description: 页码；不声明默认值}
         id: {type: string, description: 道具/目标/视频等 ID，语义依变体}
-        type: {type: integer, description: 类型或位掩码，语义依变体，[待确认]}
+        type: {type: integer, description: '类型或位掩码，语义依变体，[待确认]'}
         sub_type: {type: integer, description: 子类型 ID}
-        types: {type: string, description: 道具类型对串，官方 JS 以逗号连接；Kotlin @Join 分隔符 [待确认]}
+        types: {type: string, description: '道具类型对串，官方 JS 以逗号连接；Kotlin @Join 分隔符 [待确认]'}
         count: {type: integer, description: 数量；JS 侧钳制/补值属客户端行为}
         price: {type: integer, description: 价格；单位未确认}
-        arg: {type: string, description: 道具使用参数或兑换参数；格式 [待确认]}
+        arg: {type: string, description: '道具使用参数或兑换参数；格式 [待确认]'}
         code: {type: string, description: 兑换码}
         use: {type: integer, description: 兑换码使用标记，观察值 1}
-        multi: {type: integer, description: 兑换码批量标记，语义 [待确认]}
-        use_repu: {type: string, description: 挂售声望标记，真值传 1 否则空串，语义 [待确认]}
-        a: {type: integer, description: list_type 固定传 1，语义 [待确认]}
+        multi: {type: integer, description: '兑换码批量标记，语义 [待确认]'}
+        use_repu: {type: string, description: '挂售声望标记，真值传 1 否则空串，语义 [待确认]'}
+        a: {type: integer, description: 'list_type 固定传 1，语义 [待确认]'}
         name: {type: string, description: 收藏夹名称；未修改时 JS 传空串}
-        opt: {type: integer, description: 选项位掩码或槽位；JS 1|2 与 Kotlin 0/1 差异 [待确认]}
+        opt: {type: integer, description: '选项位掩码或槽位；JS 1|2 与 Kotlin 0/1 差异 [待确认]'}
         add: {type: integer, description: 添加子版面屏蔽的镜像帖 ID}
         del: {type: string, description: 删除标识；语义依变体}
         info: {type: string, description: 举报理由或屏蔽项标识，语义依变体}
@@ -1247,24 +1247,24 @@ components:
         to: {type: string, description: 逗号分隔 UID 或用户名}
         luid: {type: integer, description: 被移除用户 ID}
         buids: {type: string, description: 黑名单用户 ID 或逗号列表}
-        folder: {type: string, description: 收藏夹 ID；JS 未匹配时可传空串，Kotlin 必填 Long，空值语义 [待确认]}
+        folder: {type: string, description: '收藏夹 ID；JS 未匹配时可传空串，Kotlin 必填 Long，空值语义 [待确认]'}
         tidarray: {type: string, description: 主题 tid 或 tid_pid 的逗号串}
         bgid: {type: string, description: 个人版面背景 ID；空串表示不使用背景图}
-        data: {type: string, description: 屏蔽配置三行文本，第一行固定 1 的含义 [待确认]}
+        data: {type: string, description: '屏蔽配置三行文本，第一行固定 1 的含义 [待确认]'}
         sign: {type: string, description: 签名正文}
-        disable: {type: string, description: 语义 [待确认]}
-        no_complete: {type: integer, description: 任务完成控制，观察值 1；默认行为 [待确认]}
+        disable: {type: string, description: '语义 [待确认]'}
+        no_complete: {type: integer, description: '任务完成控制，观察值 1；默认行为 [待确认]'}
         no_hint: {type: integer, description: 回复提醒开关，官方 JS 用 0 开启、1 关闭}
-        start: {type: integer, description: 旧版关注推送游标，单位/递增规则 [待确认]}
+        start: {type: integer, description: '旧版关注推送游标，单位/递增规则 [待确认]'}
         value: {type: integer, description: 赞踩值，官方 JS 用 1/-1}
         voteid: {type: string, description: 投票选项 ID 逗号串}
         winid: {type: string, description: 投票结算胜出选项 ID 逗号串}
         aid: {type: string, description: 附件标识}
         text: {type: string, description: 待 rawurlencode 的文本}
-        key: {type: string, description: 游戏标识或用户输入的 key，取值 [待确认]}
-        game_id: {type: integer, description: 游戏 ID，快照值 128；其他取值 [待确认]}
-        event: {type: integer, description: 任务事件，Kotlin 注释值 [待确认]}
-        user: {type: string, description: 声望查询输入，与 uid 关系 [待确认]}
+        key: {type: string, description: '游戏标识或用户输入的 key，取值 [待确认]'}
+        game_id: {type: integer, description: '游戏 ID，快照值 128；其他取值 [待确认]'}
+        event: {type: integer, description: '任务事件，Kotlin 注释值 [待确认]'}
+        user: {type: string, description: '声望查询输入，与 uid 关系 [待确认]'}
         remark: {type: string, description: 用户备注文本}
         pub: {type: string, description: 备注公开标记，真值传 1 否则空串}
         rid: {type: integer, description: 备注 ID；官方 JS 参数名为 id}
@@ -1308,7 +1308,7 @@ components:
         reply_anony: {type: integer, description: 回复匿名标记，真值归一为 1}
         topic_vote: {type: string, description: 评分值}
         tpic_misc_bit1: {type: string, description: 主题 bit；注意 JS 字段名为 tpic_ 而非 topic_}
-        per_check_code: {type: string, description: 验证码或 1；获取流程代码已被注释，[待确认]}
+        per_check_code: {type: string, description: '验证码或 1；获取流程代码已被注释，[待确认]'}
         post_opt: {type: integer, description: 选项 bit 或；Kotlin 用 PostOption 列表按位或}
         __inchst: {type: string, description: 输入字符集；JS UTF-8，Kotlin UTF8}
       additionalProperties: true
@@ -1323,14 +1323,14 @@ components:
         fid: {type: integer, description: 版面 ID}
         __output: {type: integer, description: 官方 JS 固定 1}
         attachment_file1: {type: string, format: binary, description: JS 老式/XHR 上传文件字段}
-        attachment_file0: {type: string, format: binary, description: Kotlin 上传文件字段；与 attachment_file1 是否等价 [待确认]}
+        attachment_file0: {type: string, format: binary, description: 'Kotlin 上传文件字段；与 attachment_file1 是否等价 [待确认]'}
         attachment_file1_url_utf8_name: {type: string, description: rawUrlEncode 后的文件名}
         attachment_base64_file1: {type: string, description: data URL 上传分支}
         attachment_file1_dscp: {type: string, description: 文件说明}
         attachment_file1_dscp_phprawurlencode: {type: string, description: 非 UTF-8 页面 rawurlencode 后改名的文件说明}
         attachment_file1_img: {type: integer, description: 图片处理标记}
         attachment_file1_auto_size: {type: integer, description: 观察值 0/1/5/8}
-        attachment_file1_watermark: {type: integer, description: 水印位置；完整取值 [待确认]}
+        attachment_file1_watermark: {type: integer, description: '水印位置；完整取值 [待确认]'}
         debug: {type: integer, description: 仅 window.__DEBUG 时传 1}
       additionalProperties: true
     UserImageFormBody:
@@ -1339,13 +1339,13 @@ components:
       properties:
         func: {type: string, description: upload/uupload/uget}
         uid: {type: integer, description: 用户 ID}
-        checksum: {type: string, description: 来自编辑信息接口 data[1]}
+        checksum: {type: string, description: '来自编辑信息接口 data[1]'}
         avatar: {type: integer, description: 头像上传分支，观察值 1}
         lite: {type: string, description: 头像上传分支，观察值 js}
         n_uid_title: {type: string, description: 占位名，实际为 n<uid>_<title>；值 KEEP 或图片 data URL}
         upload_file_base64_1: {type: string, description: data URL 图片内容；JS 限制 15360 KB}
         opt: {type: integer, description: 图片槽位/类型；删除分支为 16}
-        del: {type: string, description: 去掉 [img] 与 .t.jpg 后的文件名}
+        del: {type: string, description: '去掉 [img] 与 .t.jpg 后的文件名'}
         __output: {type: integer, description: uupload/uget/删除分支为 1；upload 分支未传}
       additionalProperties: true
 

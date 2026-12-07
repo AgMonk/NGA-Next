@@ -2,7 +2,7 @@
 
 > **对应 Kotlin 文件**：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/TopicListApi.kt`
 > **主要官方 JS 来源**：`NGA-OFFICIAL-JS/data/forum.js`、`common.js`、`commonSpec.js`、`loaderRead.js`、`bbscode.js`、`dsList.js`、`iframeRead2.js`、`read.js`、`scripts.json`
-> 来源标记沿用 `00-conventions.md`：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行网络请求，所有响应示例均为**静态推导**。
+> 来源标记沿用 `00-conventions.md`：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已完成只读实测**（见 `00-conventions.md` 9.1 节），下文标注 `[实测]` 的均为线上确认结果；写操作无（本文全部只读）。
 > Cookie 示例只使用占位符：`<UID>`、`<URLENCODED_NAME>`、`<CID>`。
 
 ## 0. 公共说明
@@ -55,7 +55,7 @@
 | `fid` | integer / long | 是 | query | 版面 ID | — | 官方链接常见形式 | `[权威]` `bbscode.js:3176` | 静态推导 |
 | `page` | integer | 否 | query | 页码 | 页 | 官方分页链接 | `[权威]` `common.js:4758` | 已确认 |
 | `order_by` | string | 否 | query | `postdatedesc`、`lastpostdesc` | — | 按发布时间/最后回复降序 | `[权威]` `forum.js:169-185`；`[次要]` `OrderByParam.kt:13-18` | 已确认 |
-| `__output` | string | 否 | query | Kotlin 自动补 `11` | — | 官方链接未显式传 | `[次要]` `QueryParameterInterceptor.kt:20-23` | 待确认 |
+| `__output` | string | 否 | query | Kotlin 自动补 `11` | — | 官方链接未显式传；**`[实测]` 传 `11` 有效**，返回 JSON；不传则返回完整 HTML 页面 | `[次要]` `QueryParameterInterceptor.kt:20-23`；`[实测]` | **已实测**（两种形态均 200） |
 
 请求示例（静态推导）：
 
@@ -66,20 +66,27 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?fid=<FID>&page=<PAGE>&order_by=<ORDER_BY>&__output=11&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**；`TopicListBody.kt:14-50`、`TopicInfoSimple.kt:14-61`、`TopicInfo.kt:26-100`）：
+响应示例（**`[实测]` 2026-12-07，`__output=11` 形态**；Content-Type `text/json;charset=UTF-8`）：
 
 ```text
 {
   "data": {
-    "__CU": { ... },
-    "__F": { ... },
-    "__ROWS": <TOTAL>,
-    "__T__ROWS_PAGE": <PAGE_SIZE>,
-    "__T": [ { "tid": <TID>, "fid": <FID>, "subject": "<...>", "authorid": "<UID>", "replies": <N> } ]
+    "__CU": { "uid": <UID>, "group_bit": <BITS>, "admincheck": "", "rvrc": <N> },
+    "__GLOBAL": { "_ATTACH_BASE_VIEW": "img.nga.cn/attachments" },
+    "__ROWS": <总主题数>,
+    "__T": [ { "tid", "fid", "quote_from", "topic_misc", "author", "authorid", "subject",
+               "type", "postdate", "lastpost", "lastposter", "replies", "lastmodify",
+               "recommend", "jdata", "tpcurl" } ],
+    "__T__ROWS": <本页条数>,
+    "__T__ROWS_PAGE": 35,
+    "__R__ROWS_PAGE": 20,
+    "__F": { "...": "版面信息，含 name 等" }
   },
   "time": <unix_seconds>
 }
 ```
+
+`[实测]` 说明：`__T` 为数组；每页声明 35 条但可见条数可能少于 35（版面屏蔽）；`order_by=lastpostdesc&page=2` 官方形态返回 HTML 页面（200）。与静态推导的差异：data 实际含 `__GLOBAL`、`__T__ROWS`、`__R__ROWS_PAGE`，静态推导未列出。
 
 错误：按 0.1 节；本接口官方加载器错误形态见 `loaderRead.js:705-732`。
 
@@ -107,7 +114,7 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?recommend=1&order_by=postdatedesc&admin=1&fid=<FID>&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**）：同 #1 的 `TopicListBody` 结构；`__T` 为精华主题数组。
+响应示例（**`[实测]` 2026-12-07**）：同 #1 的 JSON 结构（`__CU/__GLOBAL/__ROWS/__T/__T__ROWS/__T__ROWS_PAGE/__R__ROWS_PAGE/__F`），`__T` 为精华主题数组。Kotlin 形态（`recommend=1&fid=<FID>&__output=11`，不带 `admin`/`order_by`）同样返回 200 正常列表，`admin=1` 可省略；官方完整形态（含 `admin=1`）返回 HTML 页面（200）。
 
 ---
 
@@ -133,7 +140,7 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?key=<URLENCODED_KEYWORD>&fid=<FID_1>,<FID_2>&page=<PAGE>&content=<CONTENT_BITS>&recommend=1&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**）：同 #1；`__T` 中可能出现 `__P` 简单回复信息（当搜索命中回复时）；`TopicInfo.kt:96-100`。
+响应示例（**`[实测]` 2026-12-07**，`key=NGA&fid=<FID>&__output=11`）：同 #1 结构，`__ROWS=188`。`__T` 项在搜索场景比 #1 多出 `content`、`content_length` 字段（正文命中摘要）；未观察到静态推导所述的 `__P` 形态——`__P` 仅在 `searchpost=1`（见 #9）出现。
 
 ---
 
@@ -157,7 +164,7 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?stid=<STID>&page=<PAGE>&order_by=<ORDER_BY>&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**）：同 #1；`TopicInfo.kt:59-63` 中 `parent` 字段可能带合集信息。
+响应示例（**`[实测]` 2026-12-07**）：`stid=<STID>&page=1` 与追加 `order_by=postdatedesc` 均返回 200 正常合集页面（官方 HTML 形态）；`content=36` 组合（见 #5/#11）同样 200 被接受。`order_by` 在合集下的实际排序效果未做逐条比对。
 
 ---
 
@@ -183,7 +190,7 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?key=&content=36&stid=<STID>&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**）：同 #1；`__T` 为该合集内命中的主题。
+响应示例（**`[实测]` 2026-12-07**）：同 #4——`content=36` + `stid` 组合返回 200 正常页面（见 #11 实测记录）；`__T` 为该合集内命中的主题。
 
 ---
 
@@ -235,14 +242,9 @@ curl -sS \
   'https://bbs.nga.cn/nuke.php?__lib=view_privilege&__act=view&fid=<FID>&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**；`TopicListApi.kt:126` 注释称含 HTML 标签）：
-
-```text
-{
-  "data": [ "<含 HTML 标签的权限说明>" ],
-  "time": <unix_seconds>
-}
-```
+响应示例（**`[实测]` 2026-12-07，双形态**）：
+- 不带 `__output`：返回完整 HTML 权限页（200，约 3.5KB，页面标题「版面权限 <版面名>」），Kotlin 注释"含 HTML 标签"指的即此页面。
+- 带 `__output=11`：Content-Type `application/json;charset=UTF-8`，`data` 为**数组**包裹 HTML 文本：`{ "data": [ "<含 HTML 标签的权限说明>" ], "time": <unix_seconds> }`。静态推导的结构基本正确。
 
 错误：按 0.1 节及 `lib.js:367-391`；未发现接口专用错误码。
 
@@ -268,7 +270,7 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?__inchst=UTF8&author=<URLENCODED_NAME_OR_UID>&__output=11'
 ```
 
-响应示例（**静态推导，非实测**）：同 #1。
+响应示例（**`[实测]` 2026-12-07**，`author=<数字UID>&__output=11`）：同 #1 结构，33 条、`__ROWS=257`，`__T` 项多出 `parent` 字段。
 
 ---
 
@@ -292,17 +294,7 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?searchpost=1&authorid=<UID>&fid=<FID>&page=<PAGE>&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**；`TopicInfo.kt:96-100` 注释称 `__P` 出现在搜索用户回复接口）：
-
-```text
-{
-  "data": {
-    "__ROWS": <TOTAL>,
-    "__T": [ { "tid": <TID>, "subject": "<...>", "__P": { "pid": <PID>, "authorid": "<UID>", "content": "<...>" } } ]
-  },
-  "time": <unix_seconds>
-}
-```
+响应示例（**`[实测]` 2026-12-07**，`searchpost=1&authorid=<UID>&fid=<FID>&__output=11`）：`__T` 项实测字段含 `__P` 与 `modstat`（静态推导的 `__P` 得到确认）；另注意 `__ROWS` 实测为 `null`（回复搜索不提供总数）。请求中省略 `fid` 未单独复测。
 
 ---
 
@@ -324,7 +316,7 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?authorid=<UID>&page=<PAGE>&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**）：同 #1。
+响应示例（**`[实测]` 2026-12-07**，`authorid=<数字UID>&__output=11`）：与 #8 `author=<同UID>` 返回完全一致（33 条、`__ROWS=257`、字段含 `parent`）。
 
 ---
 
@@ -348,18 +340,20 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?key=&content=36&stid=<STID>&page=<PAGE>&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**）：同 #1；`__T` 为合集精华主题。
+响应示例（**`[实测]` 2026-12-07**）：`key=&content=36&stid=<STID>` 返回 200 正常合集页面（官方 HTML 形态）；`content=36` 被服务端接受，未返回错误。
 
 ---
 
 ## 待确认项
 
-1. 官方列表链接/表单未显式传 `__output`；Kotlin 默认补 `11` 是否与服务端缺省输出一致未验证。
-2. 官方搜索表单部分分支设置 `fo.method='post'`，但参数位于 `fo.action` 查询串；Kotlin 一律 GET，服务端是否两种位置都接受未验证。
-3. `content` 的完整 bit 定义。官方 `sop` 可见 `1/2/4/8/32/16384/32768` 及合集 `36` 写法；Kotlin 仅定义 `1`/`8`。
-4. `order_by` 在 `stid` 合集列表/搜索场景下是否生效；官方仅在同页面通用排序逻辑中观察到。
-5. `forumRecommend` 官方额外携带 `admin=1`，其权限含义和是否必需未确认。
-6. `author=` 与 `authorid=` 两个用户过滤参数能否互换；官方分别用于“搜索用户主题”和“我的主题/我的回复”，未确认服务端别名关系。
-7. `searchpost=1` 是否需要 `fid`，以及返回 `data.__T[].__P` 的稳定字段集合。
+> 2026-12-07 只读实测后更新：原 9 条中第 1、9 条已解决；其余维持，另新增实测观察项。
+
+1. ~~官方列表链接/表单未显式传 `__output`；Kotlin 默认补 `11` 是否与服务端缺省输出一致未验证。~~ **已实测**：`__output=11` 有效（JSON），缺省返回完整 HTML 页面，两种形态均可正常获取数据；"一致"应理解为"两种输出模式"，而非语义等价。
+2. 官方搜索表单部分分支设置 `fo.method='post'`，但参数位于 `fo.action` 查询串；Kotlin 一律 GET，服务端是否两种位置都接受未验证。（`[实测]` GET query 形式可用）
+3. `content` 的完整 bit 定义。官方 `sop` 可见 `1/2/4/8/32/16384/32768` 及合集 `36` 写法；Kotlin 仅定义 `1`/`8`。`[实测]` `36` 在合集场景被服务端接受。
+4. `order_by` 在 `stid` 合集列表/搜索场景下是否生效；`[实测]` 请求被接受（200），但排序效果未逐条比对。
+5. `forumRecommend` 官方额外携带 `admin=1`，其权限含义和是否必需未确认。`[实测]` 省略 `admin=1` 与 `order_by` 均可正常返回（Kotlin 形态有效）；`admin=1` 含义仍未确认。
+6. `author=` 与 `authorid=` 两个用户过滤参数能否互换；`[实测]` 数字 UID 下两者返回完全一致；用户名场景（含数字用户名 `\` 前缀）仍未复测。
+7. `searchpost=1` 是否需要 `fid`，以及返回 `data.__T[].__P` 的稳定字段集合。`[实测]` `__P` 与 `modstat` 确认存在；`fid` 必需性与 `__P` 完整字段集未确认；另观察到 `__ROWS=null`。
 8. `fid` 多值上限：官方勾选版面分支截取前 5 个，但服务端硬上限未确认。
-9. 本文未做网络请求；所有“已确认”均指本地源码证据，不代表线上实测。
+9. ~~本文未做网络请求~~。**`[实测]` 2026-12-07 已覆盖 #1/#2/#3/#4/#5/#7/#8/#9/#10/#11 的只读请求（含 `__output=11` 与官方形态对照）；#6 通用聚合方法未单独实测（无新增服务端契约）**。

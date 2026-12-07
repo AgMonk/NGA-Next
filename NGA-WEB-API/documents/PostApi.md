@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/PostApi.kt`（`PostApi.kt:30-198`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:157-160,336-349,415-460,462-465,526-528`、`post.js:63-69,819-1000,2261-2263,2794-2870,2980-3041,3134-3190,3224-3309,3366-3441,3527-3542,3631-3766`、`bbscode.js:4852-4854`；`scripts.json:8` 给出 `post` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**，不提供成功响应凭据。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测 `prepare`（reply/modify 双动作、`__output=3/8` 双形态）与 `sendPost`（reply 发帖、modify 编辑，均成功）**，在用户授权的主题 `tid=【已抹除】` 中执行；附件相关接口（#3/#4）未实测。
 
 ## 接口清单
 
@@ -52,7 +52,35 @@ curl -sS -X POST \
   --data-urlencode 'tid=<TID>' \
   --data-urlencode 'pid=0'
 ```
-**响应结构示意（静态推导，未实测）**：`data` 含 `subject`、`content`、`attachs`、`auth`、`attach_url`、`warning`、`__F`（版面）、`__ST`（合集）、`__T` / `__P` 的 `post_misc_var` 等（`[权威]` `post.js:2807-2840`；`[次要]` `PrepareBody.kt:25-181`）。`__output=3` 需先解包 `window.script_muti_get_var_store`（`00-conventions.md:143-147`）。
+**响应结构示意（`[实测]` 2026-12-07，reply 与 modify 双动作实测；`__output=3` 与 `__output=8` 均有效，响应结构相同，均为 script 包裹 JSON）**：
+
+```text
+{
+  "data": {
+    "action": "reply" | "modify",
+    "__T": { "topic_misc_var": "", "authorid": "" },
+    "pid": "" | <目标回复ID>,
+    "fid": <FID>,
+    "auth": "<上传校验码>",
+    "if_moderator": 0,
+    "cost_info": "匿名主题50银币 匿名回复1银币 贴条回复1银币 投票10银币 版主免费 付费会员免费(每月限量)",
+    "tid": <TID>,
+    "__CU": { "uid", "group_bit", "admincheck", "rvrc" },
+    "__GLOBAL": { "_ATTACH_BASE_VIEW": "..." },
+    "__F": { "bit_data": "", "fid": <FID>, "name": "<版面名>" },
+    "attach_url": "https://img8.nga.cn/attach.php",
+    // modify 动作额外返回：
+    "content": "<原文（含尾部空格）>",
+    "subject": "",
+    "attachs": "",
+    "type": 0, "post_type": 0, "address": ""
+  },
+  "encode": "gbk",
+  "time": <unix_seconds>
+}
+```
+
+`[实测]` 要点：①P1 冲突解决——**`__output=3`（JS）与 `__output=8`（Kotlin）都被服务端支持且响应结构一致**；②`auth` 与 `attach_url` 用于附件上传（#3），实测 `attach_url=https://img8.nga.cn/attach.php`（静态推导示例写 img4，以准备响应为准）；③`content` 保留原文尾部空格；④顶层 `encode` 为小写 `"gbk"`（`read.php` 为 `"GBK"` 大写）。
 **错误**：`error` 按公共规则；`data.__MESSAGE` 出现时 JS 直接弹 `data.__MESSAGE[1]`（`post.js:2800-2804`）。
 
 ---
@@ -104,7 +132,24 @@ curl -sS -X POST \
   --data-urlencode 'post_subject=<SUBJECT>' \
   --data-urlencode 'post_content=<CONTENT>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：成功时 JS 读取 `data.__MESSAGE`：`__MESSAGE[0]` 为空，`__MESSAGE[1]` 为提示文案，`__MESSAGE[5]` / `__MESSAGE[6]` 参与倒计时与跳转链接（`post.js:3692-3725`）。Kotlin 将返回声明为 `NgaResponse<Nothing>`（`[次要]` `PostApi.kt:158`）。
+**响应结构示意（`[实测]` 2026-12-07：reply 发帖与 modify 编辑均成功）**：响应为 script 包裹 JSON，**成功提示出现在 `error[0]`**（值为 `:发贴完毕 ...`），同时 `data.__MESSAGE` 结构如下：
+
+```text
+{
+  "error": { "0": ":发贴完毕 ...", "1": "", "2": 0 },
+  "data": {
+    "__MESSAGE": {
+      "0": "", "1": "发贴完毕 ...", "2": "", "3": 200, "4": "", "5": 0,
+      "6": "/read.php?tid=<TID>&_ff=<FID>&page=e#pid<新PID>Anchor"   // reply 场景
+           "/read.php?tid=<TID>&_ff=<FID>&pid=<PID>&to=1"           // modify 场景
+    }
+  },
+  "encode": "gbk",
+  "time": <unix_seconds>
+}
+```
+
+`[实测]` 要点：①`__MESSAGE[1]` 提示文案与静态推导吻合；`__MESSAGE[3]`=200 为倒计时秒数；`__MESSAGE[6]` 为跳转链接，**从中可直接解析新回复 `pid`**（`#pid<PID>Anchor`）；②reply 与 modify 的跳转链接形态不同（`page=e#pid...Anchor` vs `pid=...&to=1`）；③成功时 `error` 与 `__MESSAGE` 同时存在——`error[0]` 并非总是错误，解析时须结合内容判断；④官方 JS 形态（全部参数在 body、不传 `__output`）实测可用。
 **错误**：`error` 按公共规则；网络失败时 JS 构造 `{data:{__MESSAGE:['POST ERROR 网络错误 可尝试再次提交']}}`（`post.js:3692-3693`）；`data.__MESSAGE[0]` 非空时进入其他分支（`post.js:3694`）。
 
 ---
@@ -310,10 +355,13 @@ curl -sS -X POST \
 
 ## 待确认项
 
-- `prepare`：JS `__output=3` 与 Kotlin `8` 冲突；`8` 是否服务端支持未确认。
-- `sendPost`：JS 未传 `__output`；Kotlin `8` 是否影响响应未确认；`per_check_code` 的获取流程代码已被注释。
-- `attachUpload`：`<attach_url>` 的 host/路径来自页面常量或准备响应，未在本文档固定；`attachment_file0`（Kotlin）与 `attachment_file1`（JS）是否等价待确认。
+> 2026-12-07 实测后更新：`prepare` 输出冲突（P1）已解决；`sendPost` 的 reply/modify 已实测成功。
+
+- ~~`prepare`：JS `__output=3` 与 Kotlin `8` 冲突；`8` 是否服务端支持未确认。~~ **已实测解决**：`3` 与 `8` 均有效且响应结构一致（P1 可结项）。
+- ~~`sendPost`：JS 未传 `__output`；Kotlin `8` 是否影响响应未确认~~。**已实测（部分解决）**：官方形态（不传 `__output`）发帖/编辑均成功；Kotlin `8` 形态未单独实测。
+- `attachUpload`：`<attach_url>` 的 host/路径来自页面常量或准备响应，未在本文档固定；`attachment_file0`（Kotlin）与 `attachment_file1`（JS）是否等价待确认。`[实测]` 准备响应返回 `attach_url=https://img8.nga.cn/attach.php`；上传本身未实测。
 - `attachDel`：JS `__lib=del_attach&__act=del_attach` 与 Kotlin `func=delattach` 冲突；两种写法的服务端行为待确认。
 - `topicKey`：`raw=1` 与 `__output=8` 的响应形态差异待确认；缓存脚本路径是否可直接消费待确认。
 - `getRecentAttach`、`phpRawurlencode`、`getPostHint`、`perCheck`：响应字段仅从 JS 使用方式反推，字段全集待确认；`perCheck` 当前为注释代码，不作为已确认官方接口。
-- 所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）**未执行实测**；`post.php` 的输出模式集合未验证。
+- ~~所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）未执行实测~~。`[实测]` **`sendPost` 的 reply 与 modify 已在授权主题中实测成功**；`attachUpload`/`attachDel`/`perCheck` 仍未实测。
+- `[实测]` 新增观察：普通回复编辑后（45 秒内）`edit_history` 返回空备份（`data.0` 为空对象）；主楼编辑存在备份记录——回复编辑备份的产生条件（延迟/阈值/版面开关）待确认。

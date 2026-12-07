@@ -229,6 +229,33 @@ curl -sS \
 | 未验证 | 所有写操作、登录态失效分支、302 分支、分页边界；`post.php` 的输出模式集合 |
 | 结论 | `1/3` 为脚本变量形态，`5` 为完整 HTML，`8/11/12/14` 为 JSON 但信封不同，`9/10` 为 XML；空 body 与 403 按端点/取值出现，不视为全局无效；`read.php` 在 `1/3/8` 需制表符转义 |
 
+### 9.1 第二轮：P0 三模块只读实测（2026-12-07）
+
+覆盖 `TopicListApi.md`、`TopicReadApi.md`、`ForumApi.md` 全部只读接口，共 33 个请求，全部本地执行、Cookie 未出本机。
+
+| 项 | 记录 |
+| --- | --- |
+| 验证范围 | `thread.php`（11 个变体）、`read.php`（9 个变体）、`forum.php`（2 个变体）、`nuke.php`（view_privilege/edit_history/get_report_predef/modify_forum/forum_favor/user_option 共 9 个变体）；`toReply` 302 分支已覆盖 |
+| 已实测 | `__output=8`（`read.php`，JSON + 顶层 `encode:"GBK"`）、`__output=11`（三端点均有效）、`page=e`（最新一页）、`authorid` 过滤、`searchpost=1`（含 `__P`/`modstat`）、`author=`与`authorid=`数字 UID 等价、`HTML_MODE=`（服务端忽略，响应字节一致）、`lite=js`（script 包裹）、`toReply` 302+Location、`get_report_predef` 成功返回制表符分隔理由、`forum_favor action=get` 双输出形态（POST+`3` script 包裹 / GET+`11` JSON `data[0]` 分组）、`view_privilege` 双形态（HTML 页面 / `data:["<HTML>"]`） |
+| 错误形态新增 | ①`nuke.php` 未识别的 `__lib`/`__act` 组合返回 **HTTP 500 + 空 body**（`user_option&info=add_to_block_tids&__act=get`，与是否带 `__output` 无关）；②`nuke.php` 已识别但无输出的 GET 返回**站点首页 HTML**（`forum_favor&action=get` 不带 `__output`）；③`edit_history`/`modify_forum` 对普通账号返回 `error[0]="权限不够"` |
+| 结构修正 | `read.php` 的 `__R` 为**数字键对象**（非数组）；`thread.php` data 含 `__GLOBAL`/`__T__ROWS`/`__R__ROWS_PAGE`；`__output=11` 实际 Content-Type 为 `text/json;charset=UTF-8`（`view_privilege`/`forum_favor` 为 `application/json`）；`read.php` 响应顶层含 `encode:"GBK"` |
+| 仍未验证 | 所有写操作、登录态失效分支、分页边界值、`post.php` 输出模式集合、`edit_history`/`get_modify_info` 的成功响应（当前账号权限不足）、`blockSubForumList` 的有效参数形态（实测 500） |
+
+### 9.2 第三轮：编辑链路补测与写操作实测（2026-12-07）
+
+用户授权两项：①用当前账号（uid 39841854）自己的主题/回复补测权限受限接口；②在指定主题 `tid=【已抹除】`（【已抹除】，fid=-【已抹除】）实测发布/编辑回复。共 14 个请求。
+
+| 项 | 记录 |
+| --- | --- |
+| editHistory 成功形态 | 查自己主楼（`tid=【已抹除】&pid=0`）返回备份列表，`data["0"]` 数字键 `{0:backupId, 1:时间戳, 2:版本URL}` 与 Kotlin `EditHistory` 推导完全吻合；**GET（`__output=8`）与 POST（`__output=3`）返回数据完全相同，可互换** |
+| editHistory 其他形态 | 查他人主题 `error[0]="权限不够"`（编辑历史仅作者/版主可查）；查无备份回复 `data.0` 为空对象；**普通回复编辑后 45 秒内无备份记录，主楼编辑有备份**（备份产生条件待确认） |
+| readHistory | 用真实 `backupId` 实测通过：`read.php?tid=&pid=0&view_edit_bakup=<ID>&__output=8` 返回 JSON（结构同 readTopic）；官方无参形态返回 HTML |
+| getModifyInfo | 对自己主题/回复所在两个版面均返回"权限不够"——**确需版面管理权限，作者身份不豁免** |
+| prepare（reply/modify） | `__output=3` 与 `__output=8` 均有效且结构相同（P1 冲突解决）；响应含 `auth`（上传校验码）、`attach_url`（实测 `img8.nga.cn/attach.php`）、`cost_info`；modify 动作额外返回 `content`（原文含尾部空格） |
+| sendPost（reply） | 官方形态（参数全在 body、无 `__output`）**发帖成功**；成功提示在 `error[0]=":发贴完毕 ..."` **且** `data.__MESSAGE` 同时存在——`error` 并非总是错误；`__MESSAGE[6]` 跳转链接含新 `pid`（`page=e#pid<...>Anchor`） |
+| sendPost（modify） | 编辑成功；`__MESSAGE[6]` 为 `pid=<PID>&to=1` 形态（与 reply 场景不同）；读回验证内容已更新 |
+| 结论 | `post.php` 两种输出模式（3/8）与无参形态均返回 script 包裹 JSON；`encode` 顶层字段值 `post.php` 为小写 `"gbk"`、`read.php` 为 `"GBK"`；发帖/编辑无需验证码（普通账号、正常频率） |
+
 ## 10. 来源索引
 
 - `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`

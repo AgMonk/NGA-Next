@@ -9,7 +9,7 @@
 |---|---|---|---|---|---|
 | D1 | `__output` 默认值 | 大量请求显式使用 `3`；`1`、`2` 也有使用 | 未指定输出模式时自动补 `11` | 不设全局默认值；每个接口分篇记录自身支持值 | `[权威]` `common.js:357,1210`；`[次要]` `QueryParameterInterceptor.kt:20-23`；`[实测]` |
 | D2 | `__output=1/3` 解析 | `window.script_muti_get_var_store` 变量包裹；`3` 多一层 HTML | `JsResponseInterceptor` 仅用于资源 JS，不用于 PHP API | 文档要求解包后再解析；制表符需转义 | `[权威]` `lib.js:1106,1123-1124`；`[次要]` `JsResponseInterceptor.kt:20-29` |
-| D3 | `__output=1/3/8` 制表符 | `read.php` 响应含未转义制表符 | Kotlin 侧已有 `\t` → `\\t` 处理 | 记录为解析注意项，不改变参考项目代码 | `[实测]`；`[次要]` `ResponseInterceptor.kt:40`、`ReadResponseInterceptor.kt:25` |
+| D3 | `__output=1/3/8` 制表符 | `read.php` 响应含未转义制表符 | Kotlin 侧已有 `\t` → `\\t` 处理 | 记录为解析注意项，不改变参考项目代码 | `[实测]`（2026-12-07：`read.php` `__output=8` 的 `alterinfo` 字段实测含未转义 TAB）；`[次要]` `ResponseInterceptor.kt:40`、`ReadResponseInterceptor.kt:25` |
 | D4 | `__inchst` 取值 | 自动补 `UTF-8` | 固定 `UTF8` | 两种写法均未观察到解析失败；示例用 `UTF8`，是否完全等价 `[待确认]` | `[权威]` `lib.js:1195-1200`；`[次要]` `QueryParameterInterceptor.kt:18` |
 | D5 | `User-Agent` | 浏览器默认 UA | 固定 `NGA_WP_JW` | 视为 Kotlin 客户端行为，不上升为官方契约 | `[次要]` `HeaderInterceptor.kt:21` |
 | D6 | 重定向 | 官方 JS 行为 `[待确认]` | `followRedirects(false)`，保留 302 | 文档中单独标注，不推断服务端意图 | `[次要]` `NgaApi.kt:47` |
@@ -35,7 +35,7 @@
 
 | 编号 | 文档 | 差异 | 处理结论 |
 |---|---|---|---|
-| P1 | `PostApi.md` | `prepare` 官方 JS 用 `__output=3`，Kotlin 用 `8` | 并列记录，标记差异，不统一 |
+| P1 | `PostApi.md` | `prepare` 官方 JS 用 `__output=3`，Kotlin 用 `8` | **`[实测]`（2026-12-07）`3` 与 `8` 均被服务端支持且响应结构一致，冲突解除；分篇按两种形态并列记录** |
 | P2 | `PostApi.md` | `sendPost` 官方 JS 未传 `__output` | 按 `[权威]` 记录，不补默认值 |
 | P3 | `PostApi.md` | `attachDel` 官方 JS 用 `__lib=del_attach&__act=del_attach`，Kotlin 用 `func=delattach` | 两种形态并列，Kotlin 形态标 `[次要]`/`[待确认]` |
 | P4 | `ForumApi.md` | 合集参数官方 JS 同时出现 `fid=t<stid>` 与 `stid=<stid>`，Kotlin 独立 `stid` 未被 JS 确认 | 在 `favorAdd`/`favorDel` 中并列记录 |

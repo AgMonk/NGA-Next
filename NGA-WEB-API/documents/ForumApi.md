@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/ForumApi.kt`（`ForumApi.kt:34-149`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:8235-8238,8352`、`commonSpec.js:1251-1255`、`forum.js:888-894,936-949,1151-1164`；`scripts.json:4` 给出 `forum` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**，不提供成功响应凭据。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已完成只读实测**（见 `00-conventions.md` 9.1 节）：#1/#2/#5/#9 已实测，#3/#4/#6/#7/#8 写操作保持未实测。
 
 ## 接口清单
 
@@ -43,8 +43,8 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/forum.php?key=<KEYWORD>'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 以 `List<ForumInfo>` 解析；`ForumInfo` 继承 `ForumParent` → `TinyForum`，另有 `index`、`parent`、`relevance`、`stid`、`url`、`descrip` 等别名（`[次要]` `ForumInfo.kt:10-33`、`ForumParent.kt:9-15`）。JS 侧的解析逻辑未在本次阅读的 `forum.js` 中找到，字段语义待确认。
-**错误**：按公共 `error` / 空 `data` 规则处理；未实测。
+**响应结构示意（`[实测]` 2026-12-07，`key=NGA&__output=11`）**：Content-Type `text/json;charset=UTF-8`，`data` 为**数组**（100 项），每项实测字段：`fid, stid, name, topic_misc_var, index, relevance, descrip, url, parent`（`parent` 为嵌套版面对象）——与 Kotlin `ForumInfo` 别名（`fid/id/info/name/stid/url/descrip/relevance/index/parent`）高度吻合；实测未见 `id` 别名键（数据用 `fid`）。不带 `__output` 时返回完整 HTML 页面（49KB，200）。`page` 参数未复测。
+**错误**：按公共 `error` / 空 `data` 规则处理；未实测错误分支。
 
 ---
 
@@ -69,8 +69,8 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=user_option&info=add_to_block_tids&__act=get&fid=<FID>'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<List<BlockedSubForum>>`，`block_tid` 经 `LongMapToListDeserializer` 转为 `List<Long>`（`[次要]` `BlockedSubForum.kt:12-15`）。是否为服务端原始契约待确认。
-**错误**：按公共规则；未实测。
+**响应结构示意（`[实测]` 2026-12-07：**HTTP 500 + 空响应体**）**：`__lib=user_option&info=add_to_block_tids&__act=get&fid=<FID>` 返回 **HTTP 500、Content-Type 空、body 0 字节**；追加 `__output=11` 后同样 500——**该 Kotlin 读取形态不是有效服务端契约**（与输出模式无关）。官方 JS 只确认 `set` 写入分支；`__act=get` 的读取方式（参数名/位置可能不同）需进一步确认。**Kotlin `blockSubForumList` 按当前参数在真实服务端不可用**。
+**错误**：HTTP 500 空体是本组合的特征错误形态（`00-conventions.md` 9.1 新增记录①）。
 
 ---
 
@@ -156,8 +156,13 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=forum_favor2&__act=forum_favor&action=get'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<List<List<FavorForum>>>`；`FavorForum` 别名 `fid`、`id`、`info`、`name`、`stid`（`FavorForum.kt:12-41`）。是否为服务端原始契约待确认。
-**错误**：按公共规则；未实测。
+**响应结构示意（`[实测]` 2026-12-07，三种形态对照）**：
+- GET `action=get` **不带** `__output`：返回站点首页 HTML（1.9KB，200）——服务端未输出数据（`00-conventions.md` 9.1 记录②）。
+- GET `action=get&__output=11`：返回 `application/json`，`data` 为 `[[{...}]]`（分组数组的数组）——与 Kotlin `NgaResponse<List<List<FavorForum>>>` 声明**完全吻合**。
+- POST + body `__output=3`：返回 script 包裹 JSON，`data` 为 `{"0": {"0": {...}, "1": {...}}}`（数字键分组对象）。
+- 每个收藏项实测字段：`id, fid, name, info`（收藏普通版面时 `info` 为空/null；`stid` 未出现，仅合集收藏时预期存在）。
+**结论修正**：`action=get` 是有效服务端契约，Kotlin 形态可用；此前"仅 Kotlin、待确认"升级为**已实测确认**，但**必须带 `__output`**。
+**错误**：按公共规则；未实测错误分支。
 
 ---
 
@@ -262,16 +267,20 @@ curl -sS -X POST \
   --data-urlencode 'fid=<FID>' \
   --data-urlencode '__output=3'
 ```
-**响应结构示意（静态推导，未实测）**：JS 缓存 `d.data[0]`，并读取 `owner_id` 等版面配置字段（`forum.js:1159,1173`）；字段全集待确认。
-**错误**：`doRequestIfErr` 返回错误时 `alert`（`forum.js:1156-1158`）。
+**响应结构示意（`[实测]` 2026-12-07：权限拦截，作者身份不豁免）**：普通账号对自己发布主题所在版面（`fid=-【已抹除】`）与回复所在版面（`fid=-195362`）均返回 script 包裹错误 `{"error":{"0":"权限不够"},"time":<ts>}`（HTTP 200）——**该接口确需版面管理权限，与是否为版面内作者无关**。成功响应的字段结构（`owner_id` 等）仍待版主账号复测。
+**错误**：`doRequestIfErr` 返回错误时 `alert`（`forum.js:1156-1158`）；实测确认普通账号错误形态为 `error[0]="权限不够"`。
 
 ---
 
 ## 待确认项
 
-- `search`：`page` 仅 Kotlin 声明，官方 JS 搜索表单未确认；`/forum.php` 的 `__output` 与响应字段未确认。
-- `blockSubForumList`、`favorList`：仅 Kotlin 有，官方 JS 未发现对应读取调用；`__act=get` / `action=get` 是否为官方契约待确认。
-- `blockSubForumAdd` / `blockSubForumDel`：`add`/`del` 的值在 JS 中来自版面上下文（`tid`），Kotlin 记为 `mirrorId`；语义等价性待确认。
-- `favorAdd` / `favorDel`：合集参数在官方 JS 中同时出现 `fid=t<stid>`（`forum.js:939`）与 `stid=<stid>`（`common.js:8237`）两种写法；Kotlin 的独立 `stid` 参数未被 JS 确认。
-- `favorSync`、`getModifyInfo`：响应字段未在官方 JS 中完整读取，结构待确认。
+> 2026-12-07 只读实测后更新：`search` 响应结构、`favorList` 契约已实测确认；`blockSubForumList` 实测为无效契约（重大修正）；写操作项维持未实测。
+
+- ~~`search`：`page` 仅 Kotlin 声明，官方 JS 搜索表单未确认；`/forum.php` 的 `__output` 与响应字段未确认。~~ `[实测]` `__output=11` 有效、`data` 为数组（字段见 #1）；`page` 未复测。
+- ~~`blockSubForumList`：仅 Kotlin 有，官方 JS 未发现对应读取调用；`__act=get` 是否为官方契约待确认。~~ `[实测]` **`__act=get` 形态返回 HTTP 500 空体，不是有效契约**（与 `__output` 无关）；正确的读取方式待官方 JS 复查或抓包确认。
+- ~~`favorList`：仅 Kotlin 有，`action=get` 待确认。~~ `[实测]` **`action=get` 是有效契约**，但必须带 `__output`（GET+`11` 与 POST+`3` 双形态均返回收藏分组数据）；缺 `__output` 时服务端回退首页 HTML。
+- `blockSubForumAdd` / `blockSubForumDel`：`add`/`del` 的值在 JS 中来自版面上下文（`tid`），Kotlin 记为 `mirrorId`；语义等价性待确认。（写操作未实测）
+- `favorAdd` / `favorDel`：合集参数在官方 JS 中同时出现 `fid=t<stid>`（`forum.js:939`）与 `stid=<stid>`（`common.js:8237`）两种写法；Kotlin 的独立 `stid` 参数未被 JS 确认。（写操作未实测）
+- `favorSync`：响应字段未在官方 JS 中完整读取，结构待确认。（写操作未实测）
+- `getModifyInfo`：`[实测]` 普通账号返回"权限不够"，成功响应字段（`owner_id` 等）待版主账号复测。
 - 所有写操作（`blockSubForumAdd`、`blockSubForumDel`、`favorAdd`、`favorDel`、`favorSync`）**未执行实测**；`forum.php` 与上述 `nuke.php` 模块的输出模式集合未验证。

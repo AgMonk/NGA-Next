@@ -2,7 +2,7 @@
 
 > **对应 Kotlin 文件**：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/TopicReadApi.kt`
 > **主要官方 JS 来源**：`NGA-OFFICIAL-JS/data/read.js`、`common.js`、`lib.js`、`bbscode.js`、`loaderRead.js`、`iframeRead2.js`、`dsList.js`、`quoteTo.js`、`scripts.json`
-> 来源标记沿用 `00-conventions.md`：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行网络请求，所有响应示例均为**静态推导**。
+> 来源标记沿用 `00-conventions.md`：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已完成只读实测**（见 `00-conventions.md` 9.1/9.2 节）；#8/#9/#10/#11/#15/#16 为写操作，保持未实测；`editHistory`/`readHistory` 已用当前账号自己的内容补测成功。
 > Cookie 示例只使用占位符：`<UID>`、`<URLENCODED_NAME>`、`<CID>`。
 
 ## 0. 公共说明
@@ -58,8 +58,7 @@
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
 | `pid` | integer / long | 是 | query | 回复 ID | — | 仅按回复 ID 定位 | `[权威]` `read.js:1581` | 静态推导 |
-| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方未确认该值 | `[次要]` `TopicReadApi.kt:40` | 待确认 |
-| `__inchst` | string | 否 | query | `UTF8` / `UTF-8` | — | 客户端编码声明，示例统一写 `UTF8` | `[次要]` + `[权威]` 公共说明 | 已确认客户端行为 |
+| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方未确认该值 | `[次要]` `TopicReadApi.kt:40`；`[实测]` | **已实测**：`__output=8` 有效 |
 
 请求示例（静态推导）：
 
@@ -70,17 +69,27 @@ curl -sS \
   'https://bbs.nga.cn/read.php?pid=<PID>&__output=8&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**；结构来自 `ReplyListBody.kt:18-69`、`ReplyInfoSimple.kt:29-61`）：
+响应示例（**`[实测]` 2026-12-07，`__output=8` 形态**；Content-Type `text/javascript; charset=GBK`，响应体为 JSON 而非 JS 代码；与 #5 相同的信封）：
 
 ```text
 {
   "data": {
-    "__R": [ { "pid": <PID>, "tid": <TID>, "content": "<...>", "authorid": "<UID>" } ],
-    "__U": { "<UID>": { ... } }
+    "__CU": { "uid": <UID>, "group_bit": <BITS>, "admincheck": "", "rvrc": <N> },
+    "__GLOBAL": { "_ATTACH_BASE_VIEW": "img.nga.cn/attachments" },
+    "__U": { "<UID>": { "uid", "username", "credit", "medal", "reputation", "groupid", "memberid", "avatar", "yz", "site", "honor", "regdate", "mute_t", ... } },
+    "__R": { "0": { "pid", "fid", "tid", "authorid", "type", "score", "score_2", "recommend",
+                    "postdate", "subject", "alterinfo", "content", "lou", "content_length",
+                    "from_client", "reply_to", "postdatetimestamp" } },
+    "__T": { "tid": <TID>, "subject": "<...>", ... },
+    "__F": { ... },
+    "__R__ROWS": 1, "__R__ROWS_PAGE": 20, "__ROWS": <总回复数>, "__PAGE": 1
   },
+  "encode": "GBK",
   "time": <unix_seconds>
 }
 ```
+
+`[实测]` 要点：①`__R` 是**数字键对象**（键 `"0"`），不是数组——静态推导示例需按此修正，Kotlin `ReplyListBody` 的数字键别名与实测吻合；②`alterinfo` 等字段值可能含**未转义制表符**（D3），JSON.parse 前必须转义；③响应顶层含 `encode:"GBK"` 字段（静态推导未记录）；④`postdate` 为格式化字符串、`postdatetimestamp` 为 unix 时间戳。
 
 错误：按 0.1 节处理；本接口官方侧仅见页面链接，未见专用错误码。
 
@@ -106,14 +115,7 @@ curl -sS \
   'https://bbs.nga.cn/read.php?pid=<PID>&HTML_MODE=&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**；Kotlin 把 HTML 解析为 `data`，`ReadResponseInterceptor.kt:36-44`）：
-
-```text
-{
-  "data": { "__R": [ { "pid": <PID>, ... } ], "__U": { ... } },
-  "time": <unix_seconds>
-}
-```
+响应示例（**`[实测]` 2026-12-07**）：`pid=<PID>&HTML_MODE=` 与不带 `HTML_MODE` 的普通页面响应**字节数完全一致**（均返回完整 HTML 页面，200）——服务端忽略该参数。**`HTML_MODE` 确认为 Kotlin 客户端标记，不是服务端契约参数**（待确认项 2 解决）。Kotlin 将 HTML 解析为 `data` 是纯客户端行为（`ReadResponseInterceptor.kt:36-44`）。
 
 ---
 
@@ -138,14 +140,22 @@ curl -sS \
   'https://bbs.nga.cn/read.php?tid=<TID>&pid=<PID>&view_edit_bakup=<BACKUP_ID>&__output=8&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**）：
+响应示例（**`[实测]` 2026-12-07：成功**）：
+
+> 2026-12-07 补测：以当前账号自己的主题（`tid=【已抹除】&pid=0`）+ `editHistory` 返回的最新 `backupId=37167551` 实测通过。
+
+- 官方链接形态（无 `__output`）：200 完整 HTML 页面。
+- Kotlin 形态（`__output=8`）：200 JSON（`text/javascript; charset=GBK`），`data` 含 `__CU/__GLOBAL/__U/__R/...`，结构与 #5 `readTopic` 相同，`__R` 中为该备份版本的历史正文。
+
+`tid`+`pid=0`（主楼）+ `view_edit_bakup` 组合实测有效；「主楼必填 `tid`」的 Kotlin 注释与实测一致。
 
 ```text
 {
   "data": {
-    "__R": [ { "pid": <PID>, "tid": <TID>, "content": "<历史版本正文>", ... } ],
+    "__R": { "0": { "pid": 0, "content": "<历史版本正文>", ... } },
     "__U": { ... }
   },
+  "encode": "GBK",
   "time": <unix_seconds>
 }
 ```
@@ -186,9 +196,9 @@ curl -sS \
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
 | `tid` | integer / long | 是 | query | 主题 ID | — | 主题主 ID | `[权威]` `read.js:1579`、`common.js:4751` | 静态推导 |
-| `page` | integer / string | 否 | query | 数字；Kotlin 注释称可为 `e` | 页 | `e` 表示最新一页仅 Kotlin 注释 | `[权威]` `common.js:4753`；`[次要]` `TopicReadApi.kt:85,93` | 数字形式已确认；`e` 待确认 |
-| `authorid` | integer / long | 否 | query | 用户 ID | — | “只看 TA” / 只看作者 | `[权威]` `read.js:3094`；`[次要]` `TopicReadApi.kt:94` | 静态推导 |
-| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方页面链接未显式带该值 | `[次要]` `TopicReadApi.kt:90` | 待确认 |
+| `page` | integer / string | 否 | query | 数字；Kotlin 注释称可为 `e` | 页 | `e` 表示最新一页仅 Kotlin 注释 | `[权威]` `common.js:4753`；`[次要]` `TopicReadApi.kt:85,93`；`[实测]` | 数字形式已确认；**`e` 已实测有效** |
+| `authorid` | integer / long | 否 | query | 用户 ID | — | “只看 TA” / 只看作者 | `[权威]` `read.js:3094`；`[次要]` `TopicReadApi.kt:94`；`[实测]` | **已实测**：过滤生效 |
+| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方页面链接未显式带该值 | `[次要]` `TopicReadApi.kt:90`；`[实测]` | **已实测**：`__output=8` 有效 |
 
 请求示例（静态推导）：
 
@@ -198,20 +208,32 @@ curl -sS \
   'https://bbs.nga.cn/read.php?tid=<TID>&page=<PAGE>&authorid=<AUTHOR_UID>&__output=8&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**；`ReplyListBody.kt:18-69`）：
+响应示例（**`[实测]` 2026-12-07，`__output=8` 形态**；Content-Type `text/javascript; charset=GBK`）：
 
 ```text
 {
   "data": {
-    "__T": { "tid": <TID>, "subject": "<...>" },
-    "__R": [ { "pid": <PID>, "lou": <FLOOR>, "content": "<...>", "authorid": "<UID>" } ],
+    "__CU": { "uid", "group_bit", "admincheck", "rvrc" },
+    "__GLOBAL": { "_ATTACH_BASE_VIEW": "..." },
+    "__T": { "tid": <TID>, "subject": "<...>", ... },
+    "__R": { "0": { "pid", "fid", "tid", "authorid", "type", "score", "score_2", "recommend",
+                    "postdate", "subject", "alterinfo", "content", "lou", "content_length",
+                    "from_client", "reply_to", "postdatetimestamp" }, ... },
     "__U": { "<UID>": { ... } },
-    "__PAGE": <PAGE>,
-    "__R__ROWS_PAGE": <SIZE>
+    "__F": { ... },
+    "__R__ROWS": 20, "__R__ROWS_PAGE": 20, "__ROWS": <总回复数>, "__PAGE": <页码>
   },
+  "encode": "GBK",
   "time": <unix_seconds>
 }
 ```
+
+`[实测]` 要点：
+- `__R` 为**数字键对象**（非数组，见 #1 要点）；`alterinfo` 含未转义制表符（D3 实测确认）。
+- `page=e` 返回最后一页（实测 `__PAGE=11292`，该页仅 4 条而 `__R__ROWS_PAGE=20`）——**`page='e'` 有效**（待确认项 6 解决）。
+- `authorid=<UID>` 过滤生效（实测该作者 `__ROWS=667`，本页 `__R__ROWS=16`）。
+- 主楼 `pid=0` 出现在 `__R` 中（待确认项 9 部分解决）。
+- 不带 `__output` 时返回完整 HTML 页面（68.9KB，200）。
 
 错误：官方读取页面加载器在 HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时解析 `<!--msginfostart-->...<!--msginfoend-->` 展示；`msgcodestart=15` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:705-732`。
 
@@ -238,7 +260,7 @@ curl -sS \
   'https://bbs.nga.cn/read.php?tid=<TID>&page=<PAGE>&HTML_MODE=&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，非实测**）：同 #5；Kotlin 用 `ReplyListBodyParser.parse` 生成 `data`，`ReadResponseInterceptor.kt:34-44`。
+响应示例（**`[实测]` 2026-12-07**）：`tid&page=1&HTML_MODE=` 与 #5 官方形态响应**字节数完全一致**（68,934 字节，200）——与 #2 结论相同，`HTML_MODE` 为服务端忽略的 Kotlin 客户端标记；Kotlin 的 HTML 解析是客户端行为（`ReadResponseInterceptor.kt:34-44`）。
 
 ---
 
@@ -262,7 +284,7 @@ curl -sS -D - -o /dev/null \
   'https://bbs.nga.cn/read.php?tid=<TID>&pid=<PID>&to=1&__inchst=UTF8'
 ```
 
-响应示例（**静态推导的结构示意**）：该接口返回跳转响应，Kotlin 声明为 `NgaLocation`（`TopicReadApi.kt:121`）；官方 JS 以链接形式使用（`common.js:3714`），响应头/状态码细节 `[待确认]`。
+响应示例（**`[实测]` 2026-12-07**）：`read.php?tid=<TID>&pid=<PID>&to=1` 返回 **HTTP 302**（不跟随时的观察），`Location: /read.php?tid=<TID>&page=<目标页>#pid<PID>Anchor`——服务端根据 `pid` 计算目标页码并以锚点定位。`NgaLocation` 的 Kotlin 声明与实测吻合（待确认项 8 解决：`tid`+`pid`+`to=1` 组合有效，302 分支已覆盖）。`pid` 单独 + `to`（无 `tid`）的写法未复测。
 
 ---
 
@@ -446,22 +468,27 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php'
 ```
 
-响应示例（**静态推导，非实测**；`read.js:3141-3146` 读取 `x.data[0]`，`EditHistory.kt:12-31` 定义数字键别名）：
+响应示例（**`[实测]` 2026-12-07：成功（查自己主题）与权限拦截（查他人主题）两种形态**）：
+- **成功形态**（当前账号查自己主楼 `tid=<自己的主题>&pid=0`，GET 与 POST 均返回相同数据）：
 
 ```text
 {
-  "data": [
-    {
-      "0": <BACKUP_ID>,
-      "1": <unix_seconds>,
-      "2": "<版本 URL>"
+  "data": {
+    "0": {                                  // Kotlin SingleData 包装键
+      "0": { "0": <BACKUP_ID>, "1": <unix_seconds>, "2": "./read.php?tid=<TID>&pid=0&view_edit_bakup=<BACKUP_ID>" },
+      "1": { "0": ..., "1": ..., "2": ... },
+      ...
     }
-  ],
+  },
+  "encode": "gbk" | 无,
   "time": <unix_seconds>
 }
 ```
 
-Kotlin 侧把 `data` 再包一层 `SingleData`，键 `"0"` 对应历史记录数组；`SingleData.kt:9-12`。错误：`doRequestIfErr`，`read.js:3138`。
+  - `data["0"]` 下的数字键对象与静态推导（`EditHistory.kt:12-31` 数字键别名 `0=BACKUP_ID、1=时间戳、2=版本 URL`）**完全吻合**；`__output=3`（POST）与 `__output=8`（GET）数据相同，仅信封不同（script 包裹 vs 裸 JSON）。
+- **权限拦截形态**（查无权限主题，如 `tid=37938704`）：`{"error":{"0":"权限不够"},"time":...}`——**编辑历史仅作者本人/版主可查**（自己主题、自己回复均可查）。
+- **无备份形态**（查无编辑历史的回复）：`{"data":{"0":{}}}`——`data["0"]` 为空对象。
+- **`[实测]` 观察**：普通回复编辑后（45 秒内复查两次）不产生备份记录；主楼编辑存在备份。回复编辑备份的产生条件待确认。
 
 ---
 
@@ -486,18 +513,7 @@ curl -sS \
   'https://bbs.nga.cn/read.php?lite=js&tid=<TID>&pid=<PID>&opt=<OPT>&__inchst=UTF8'
 ```
 
-响应示例（**静态推导，来自官方 JS 字段读取，非实测**；`bbscode.js:3217-3244`）：
-
-```text
-{
-  "data": {
-    "__R__ROWS": <COUNT>,
-    "__R": [ { "tid": <TID>, "pid": <PID>, "authorid": "<UID>", "content": "<...>", "type": <BIT> } ],
-    "__U": { "<UID>": { "username": "<...>" } }
-  },
-  "time": <unix_seconds>
-}
-```
+响应示例（**`[实测]` 2026-12-07**）：`lite=js&tid=<TID>&pid=0` 返回 200（Content-Type `text/javascript; charset=GBK`），响应体为 `window.script_muti_get_var_store={...}` 包裹的 JSON（D2 形态），`data` 结构与 `__output=8` 完全一致（含 `__R`/`__U`/`__T`/`__R__ROWS=20` 等）——`lite=js` 与 `__output=8` 输出结构等价、信封不同（script 包裹）。`opt` 参数未复测。
 
 错误：`doRequestIfErr`，`bbscode.js:3215`。
 
@@ -525,14 +541,16 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?__lib=log_post&__act=get_report_predef&fid=<FID>&stid=<STID>'
 ```
 
-响应示例（**静态推导，来自官方 JS 字段读取，非实测**；`common.js:7109-7112`）：
+响应示例（**`[实测]` 2026-12-07：成功**）：`fid=<FID>&stid=0` + body `__output=3` 返回 script 包裹 JSON，`data` 为对象（键 `"0"`）：
 
 ```text
 {
-  "data": [ { "<分类名>": "<以制表符分隔的理由>" } ],
+  "data": { "0": { "common": "不友善的发言\t政治敏感内容\t违规广告\t无关/无意义的内容\t敏感/不合适的内容\t误导性的标题/内容\t未证实的内容" } },
   "time": <unix_seconds>
 }
 ```
+
+静态推导的「`data[0]` 键=分类名、值为制表符分隔理由」得到确认（默认分类名 `common`）；分类全集与 `stid` 非 0 时的行为未复测。注意理由串中的制表符是**字面分隔符**，属于业务数据而非 D3 的转义问题。
 
 ---
 
@@ -614,14 +632,16 @@ curl -sS -X POST \
 
 ## 待确认项
 
-1. `raw=3` 与 `__output=3` / Kotlin 默认 `__output=11` 是否等价；官方 JS 与 Kotlin 在不同接口上分别使用，未建立映射。
-2. `HTML_MODE` 是否是服务端参数，还是仅 Kotlin 客户端标记；官方 JS 未出现该参数。
-3. `read.php` 上 `__output=8` 是否为官方契约；当前仅 Kotlin 显式设置（`TopicReadApi.kt:40,60,90`）。
-4. Kotlin 对 `report`/`agree`/`disagree`/`vote`/`editHistory` 使用 `@Query`，而官方 JS 把多数业务字段放进 POST body；服务端是否同时接受两种位置未验证。
-5. `editHistory` 官方为 POST、Kotlin 为 GET；两者是否可互换未验证。
-6. `page='e'`（最新一页）仅见 Kotlin 注释 `TopicReadApi.kt:85,101`，官方 JS 未确认。
-7. `readHistory` 查询主楼时 `tid`/`pid` 的确切必填组合；官方链接总是同时带二者。
-8. `toReply` 是否必须同时传 `tid`；官方存在 `read.php?pid=&to` 与 `read.php?tid=&pid=&to=1` 两种写法。
-9. `readReply` / `readTopic` 的 `pid=0`、主楼语义及 `opt` bit 取值含义。
-10. 官方-only 接口 #13–#16 的完整响应字段、权限分支与错误形态；仅按官方 JS 读取到的字段做了静态推导。
-11. 本文未做网络请求，所有“已确认”均指本地源码证据，不代表线上实测。
+> 2026-12-07 只读实测后更新：原 11 条中第 2、6、8 条已解决，第 1/4/5/9/10 条有部分实测证据，第 11 条已覆盖（只读部分）。
+
+1. `raw=3` 与 `__output=3` / Kotlin 默认 `__output=11` 是否等价。`[实测]` 间接证据：`get_report_predef` 用 `__output=3` 成功返回 script 包裹形态；`lite=js` 与 `__output=8` 结构等价、信封不同。`raw=3` 本身未单独实测。
+2. ~~`HTML_MODE` 是否是服务端参数~~。**已实测解决**：服务端忽略该参数（带与不带的响应字节数一致），确认为 Kotlin 客户端标记。
+3. `read.php` 上 `__output=8` 是否为官方契约。`[实测]` `__output=8` 有效（返回 JSON 形态，Content-Type 标为 `text/javascript`）；"官方契约"仍指官方 JS 未显式使用，Kotlin 形态可用。
+4. Kotlin 对 `report`/`agree`/`disagree`/`vote`/`editHistory` 使用 `@Query`，而官方 JS 把多数业务字段放进 POST body；服务端是否同时接受两种位置未验证。**`[实测]` `editHistory` 已实测：GET query 与 POST body 返回完全相同数据**；其余为写操作未测。
+5. `editHistory` 官方为 POST、Kotlin 为 GET；两者是否可互换未验证。**已实测解决**：GET 与 POST 返回数据完全相同，可互换。
+6. ~~`page='e'`（最新一页）仅见 Kotlin 注释~~。**已实测解决**：`page=e` 返回最后一页（`__PAGE` 为实际末页页码）。
+7. `readHistory` 查询主楼时 `tid`/`pid` 的确切必填组合；官方链接总是同时带二者。**已实测（部分解决）**：`tid`+`pid=0`（主楼）+ `view_edit_bakup` 组合有效；仅 `tid` 或仅 `pid` 的组合未测。
+8. ~~`toReply` 是否必须同时传 `tid`~~。**已实测（部分解决）**：`tid`+`pid`+`to=1` 返回 302 + `Location`（`page=<目标页>#pid<PID>Anchor`）；仅 `pid`+`to` 的写法未复测。
+9. `readReply`/`readTopic` 的 `pid=0`、主楼语义及 `opt` bit 取值含义。`[实测]` 主楼 `pid=0` 出现在 `__R` 中确认；`opt` 未复测。
+10. 官方-only 接口 #13–#16 的完整响应字段、权限分支与错误形态。`[实测]` #13 `lite=js`、#14 `get_report_predef` 已实测（结构见各节）；#15/#16 为写操作未测。
+11. ~~本文未做网络请求~~。**`[实测]` 2026-12-07 已覆盖 #1/#2/#3/#5/#6/#7/#12/#13/#14（其中 #3/#12 在 9.2 轮用自己内容补测成功）；#8/#9/#10/#11/#15/#16 写操作保持未实测**。
