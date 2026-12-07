@@ -1,7 +1,7 @@
 # NGA-WEB-API 接口文档
 
-> 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约 + 写操作补测计划）；**只读接口全覆盖，写操作 P0 批次（关注/收藏夹/提醒/签到/黑名单/道具使用）闭环实测完成**（2026-12-07，见 `00-conventions.md` 9.1-9.9 节；9.9 为复核修正轮，含收藏夹语义修正与一起误删事故记录）
-> 文档版本：v1.3
+> 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约 + 写操作补测计划）；**只读接口全覆盖，写操作 P0 批次闭环实测完成，P1 补测完成 4/5（ItemApi stack+split、AccountApi setSign、ResourceApi userImage upload+list、buy_and_use 售罄确认）**（2026-12-07，见 `00-conventions.md` 9.1-9.11 节；9.11 bot uid 63137267 实测 userImage 上传闭环，delete 报 error_code=6）
+> 文档版本：v1.6
 > 快照日期：2026-12-07
 > 代码基线：`NGA-Next` main @ `add70ad`
 
