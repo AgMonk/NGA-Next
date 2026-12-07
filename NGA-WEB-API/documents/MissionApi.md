@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/MissionApi.kt`（`MissionApi.kt:25-63`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/commonSpec.js:1799-1802`；`NGA-OFFICIAL-JS/scripts.json:5`。已检查 `ucp.js`、`userItem.js`、`common.js`、`admin.js`、`aipi.js`、`bbscodeSpec.js`、`notification.js`、`armory.js`，未发现用户侧 `mission` 模块的请求；官方 JS 仅出现任务管理入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#4，UA=`NGA_WP_JW`）**；写操作（#2）**未执行实测**。
 > 公共鉴权与错误形态见 `00-conventions.md:31-44,149-176,173-176`；`doRequestIfErr` 规则见 `lib.js:367-399`。
 
 ## 接口清单
@@ -38,7 +38,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=mission&__act=get&available=1&event=1&type=1'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<List<List<MissionInfo>>>`（`MissionApi.kt:43`）。`MissionInfo.kt:17-54` 的别名为 `id/name/info/detail/stat/raw_detail/raw_stat`；`MissionDetail.kt:17-70` 使用数字键 `1/4/5/6/9/10/11/12/13/14/15/20/21/22` 映射任务字段；`MissionStatus.kt:16-50` 使用 `1/2/3/4/5/7` 映射计数与完成时间。这些均为 `[次要]` 解析约定，官方 JS 未验证。
+**响应结构示意（`[实测]` 2026-12-07：请求可达但组合为空）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后请求可达，但 `available=1&event=1&type=1` 组合返回 `{ "data": { "0": {} }, "time": <ts> }`（空对象）——该参数组合当前无任务数据；有效 event/type 组合待进一步确认。Kotlin 侧声明 `NgaResponse<List<List<MissionInfo>>>`（`MissionApi.kt:43`），`MissionInfo.kt:17-54` 的别名为 `id/name/info/detail/stat/raw_detail/raw_stat`；`MissionDetail.kt:17-70` 使用数字键 `1/4/5/6/9/10/11/12/13/14/15/20/21/22` 映射任务字段；`MissionStatus.kt:16-50` 使用 `1/2/3/4/5/7` 映射计数与完成时间。这些均为 `[次要]` 解析约定，官方 JS 未验证。
 **错误**：按 `lib.js:367-399`；任务特有业务错误未确认。
 
 ---
@@ -113,7 +113,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=mission_manage2&__act=ui_js&__output=2'
 ```
-**响应结构示意（静态推导，未实测）**：脚本资源形态；`commonSpec.js:1802` 加载后调用 `missionManage.list()`，未在本文件中定义其后续请求。具体 JS 内容待确认。
+**响应结构示意（`[实测]` 2026-12-07：普通账号无权限）**：GET `__lib=mission_manage2&__act=ui_js&__output=2` 返回 **12 字节纯文本 `权限不够`**（非 JSON/script 包裹——本接口错误形态特殊，为裸文本）。任务管理脚本需版面/全局管理权限；`commonSpec.js:1802` 加载后调用 `missionManage.list()`。
 **错误**：脚本加载失败由页面加载器处理；官方 JS 未展示 `error` 分支。
 
 ---

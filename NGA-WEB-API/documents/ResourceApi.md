@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/ResourceApi.kt`（`ResourceApi.kt:16-37`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/scripts.json:2-31`、`NGA-OFFICIAL-JS/README.md:24-39`、`data/bbscode.js:1-59,3860-3876,4852-4854`、`data/bbscodeSpec.js:341-345,547`、`data/common.js:3905-3953`、`data/commonSpec.js:356-359,1886-1907`、`data/imgEdit.js:1378-1400,1435-1464,1472-1593`、`data/service.js:1-38`。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**，不提供成功响应凭据。静态 JS 资源不使用 `__output`，示例不含真实 Cookie。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（#1/#2/#3/#8/#10/#11，UA=`NGA_WP_JW`）**；#12 userImage 与其余写操作**未执行实测**。静态 JS 资源不使用 `__output`，示例不含真实 Cookie。
 
 ## 接口清单
 
@@ -42,7 +42,7 @@
 ```bash
 curl -sS 'https://img4.nga.cn/proxy/cache_attach/bbs_index_data.js?7<TIME_BUCKET>'
 ```
-**响应结构示意（静态推导，未实测）**：JS 取 `d.data[0]` 作为版面入口数据（`commonSpec.js:1903`）。Kotlin 以 `NgaResponse<SingleData<IndexForumsBody>>` 解析，`IndexForumsBody` 别名 `all`、`__IMG_BASE`、`__COMMONRES_PATH` 等（`[次要]` `IndexForumsBody.kt:12-42`）。
+**响应结构示意（`[实测]` 2026-12-07：成功，约 47KB）**：`data["0"].all` 下按分类分组（`wow/...`），每组含 `id/name/content`，版面项实测字段 `fid/name/info/nameS/bit`——`commonSpec.js:1903` 取 `d.data[0]` 的静态推导吻合。Kotlin 以 `NgaResponse<SingleData<IndexForumsBody>>` 解析，`IndexForumsBody` 别名 `all`、`__IMG_BASE`、`__COMMONRES_PATH` 等（`[次要]` `IndexForumsBody.kt:12-42`）。
 **错误**：`doRequestIfErr` 检查 `error` / 空 `data`，超时分支使用 `tt` 重试一次（`commonSpec.js:1896-1902`）。
 
 ---
@@ -189,7 +189,7 @@ curl -sS -X POST \
   --data-urlencode 'id=<VIDEO_ID>' \
   --data-urlencode '__output=3'
 ```
-**响应结构示意（静态推导，未实测）**：JS 取 `d.data[0]`：`404` 显示“未找到视频”，`504` 显示“服务器忙”，否则作为 BV 号拼播放器地址（`bbscode.js:3865-3871`）。
+**响应结构示意（`[实测]` 2026-12-07）**：`id=BV1GJ411x7h7` 返回 `{ "data": { "0": 404, "1": <ts>, "2": 404 }, "time": <ts> }`——`data[0]=404` 触发"未找到视频"分支（`bbscode.js:3865-3871` 静态推导吻合）；有效 BV 号的成功形态（拼播放器地址）未验证。
 **错误**：`doRequestIfErr` 返回错误时 `alert`（`bbscode.js:3862-3864`）。
 
 ---
@@ -245,7 +245,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=set_avatar&__act=get&uid=<UID>&edit=1&raw=3'
 ```
-**响应结构示意（静态推导，未实测）**：`d.data[0]` 为头像列表（字符串或对象数组），`d.data[1]` 为 `checksum`，`d.data[2]` 为 `uploadbase`（JS 会移除其中的 `checksum=...&` 段）（`imgEdit.js:1443-1447`）。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`data[0]` = 头像列表（`|` 分隔多头像 URL 串）、`data[1]` = checksum、`data[2]` 未观察到（`uploadbase` 可能在无编辑操作时省略，JS 会移除其中的 `checksum=...&` 段）（`imgEdit.js:1443-1447` 静态推导吻合）。
 **错误**：`doRequestIfErr` 返回错误时 `alert`（`imgEdit.js:1440-1442`）。
 
 ---
@@ -271,7 +271,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=set_sign&__act=get_edit&uid=<UID>&opt=<OPT>&__output=3'
 ```
-**响应结构示意（静态推导，未实测）**：`d.data[1]` 为 `checksum`，`d.data[2]` 为 `uploadbase`（`imgEdit.js:1515-1518`）；随后用该 `uploadbase` 请求 `func=uupload` / `uget`。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`opt=1` 返回 `{ "data": { "0": "", "1": "<checksum>", "2": "https://img8.nga.cn/attach.php?checksum=<...>&opt=" }, "time": <ts> }`——`data[1]` checksum、`data[2]` 动态上传地址（`imgEdit.js:1515-1518` 静态推导吻合），`data[0]` 为签名图（当前为空）。**动态 `<uploadbase>` 需从此响应取得**（静态推导验证）。该 `uploadbase` 请求 `func=uupload` / `uget`。
 **错误**：`doRequestIfErr` 返回错误时 `alert`（`imgEdit.js:1512-1514`）。
 
 ---

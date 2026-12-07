@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/MessageApi.kt`（`MessageApi.kt:29-195`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:186-190,209-259`、`message.js:234-375,593-704,707-740,798-862`；`scripts.json` 给出 `message` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**，不提供成功响应凭据。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#7，UA=`NGA_WP_JW`）**；写操作（#3/4/5/6/8/9/10）**未执行实测**。
 
 ## 接口清单
 
@@ -48,7 +48,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=message&__act=message&act=list&__output=3&page=1'
 ```
-**响应结构示意（静态推导，未实测）**：`data` 为会话对象集合，键为会话标识；`time` 为秒级时间戳。Kotlin 以 `PriMessageList` 解析会话对象、`currentPage`、`rowsPerPage`（`[次要]` `PriMessageList.kt:13-29`、`PriMessageListDeserializer.kt:20-33`）。`__output=3` 需先解包 `window.script_muti_get_var_store`（`00-conventions.md:143-147`）。
+**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功（约 11KB），`data["0"]` 为**数字键会话对象**（非数组），每项实测字段 `mid/last_modify/bit/subject/from/time/posts/sbit/from_username/last_from_username` 等（含系统消息如「你完成了任务 每日签到得N币」）——Kotlin `PriMessageList` 解析约定与实测吻合（`[次要]` `PriMessageList.kt:13-29`、`PriMessageListDeserializer.kt:20-33`）。`__output=3` 形态需先解包 `window.script_muti_get_var_store`（`00-conventions.md:143-147`）。
 **错误**：`error` 出现时按公共规则处理；`data` 为空时 JS 显示“无数据”（`message.js:612-614`）。
 
 ---
@@ -229,7 +229,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=message&__act=message&act=list_block&raw=1'
 ```
-**响应结构示意（静态推导，未实测）**：`data` 为用户信息集合；Kotlin 以 `List<List<SimpleUserInfo>>` 解析（`MessageApi.kt:158`）。JS 对字符串/对象分别渲染（`message.js:335-339`）。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`raw=1` 返回裸 JSON（无 script 包裹），无黑名单时 `{ "data": { "0": {} }, "time": <ts> }`——`data["0"]` 为空对象；Kotlin 以 `List<List<SimpleUserInfo>>` 解析（`MessageApi.kt:158`），JS 对字符串/对象分别渲染（`message.js:335-339`）。
 **错误**：`r.error` / 无 `data` 分别显示 `r.error` / “无数据”（`message.js:331-337`）。
 
 ---

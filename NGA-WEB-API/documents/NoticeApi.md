@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/NoticeApi.kt`（`NoticeApi.kt:26-92`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:275-276`、`notification.js:134-141,154-189,293-310`；`scripts.json` 中 `notification` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#2，UA=`NGA_WP_JW`）**；写操作（#3/4）**未执行实测**。
 
 ## 接口清单
 
@@ -40,7 +40,7 @@ curl -sS \
   'https://bbs.nga.cn/nuke.php?__lib=noti&raw=3' \
   --get --data-urlencode '__act=get_all' --data-urlencode 'time_limit=1'
 ```
-**响应结构示意（静态推导，未实测）**：JS 读取 `r.data[0]`，删除 `unread` 后按分组键遍历（`notification.js:165-187`）。Kotlin 以 `NoticeData` 解析数字键 `0`–`4` 与 `lasttime`（`[次要]` `NoticeData.kt:16-35`）。
+**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后请求可达，当前账号无提醒时返回 `{ "data": { "0": "" }, "time": <ts> }`（空数据）——有提醒时的完整结构待积累数据后复测。数字键 `0`–`4` 与 `lasttime`（`[次要]` `NoticeData.kt:16-35`）。
 **错误**：`error` 或无 `data` 时 `doRequestIfErr` 返回提示；JS 在主动打开且无数据时 `alert('收件箱中没有信息')`（`notification.js:166-169`）。
 
 ---
@@ -64,7 +64,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=noti&__act=if&__output=8'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin `NoticeStatus` 将数字键 `0`–`4` 解析为未读总数、上次检查时间、未读回复/私信/系统提醒（`[次要]` `NoticeStatus.kt:7-38`）。字段是否仍由服务端返回待确认。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`__output=8` 返回 `{ "data": { "0": { "0": 0, "1": 0, "2": 0, "3": 0, "4": 0 } }, "time": <ts> }`——数字键 `0`–`4` 五个计数器（当前全 0 = 无未读），与 Kotlin `NoticeStatus.kt:7-38` 的数字键解析吻合，服务端确认仍返回该结构。
 **错误**：Kotlin 使用通用 `NgaResponse`；官方 JS 无对应处理分支，错误形态待确认。
 
 ---

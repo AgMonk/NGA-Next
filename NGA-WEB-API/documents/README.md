@@ -70,8 +70,8 @@ Cookie 来源：仓库根目录下的 `cookies.txt`（从本文件看为 `../../
 
 ## 6. 当前未验证项
 
-- 13 份接口分篇、差异清单与 OpenAPI 以**静态源码证据**为主；已完成线上实测：`TopicListApi`/`TopicReadApi`/`ForumApi`/`FavorApi` 只读接口 + `PostApi` 发帖/编辑/附件完整链路（上传→登记→删除）+ 可逆写操作（收藏/屏蔽/赞踩 toggle）+ `getModifyInfo` 版主形态 + `UserApi.info` UA 对照（2026-12-07，九轮共 105 个请求），其余 7 个分篇仍为纯静态推导。
-- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）、9.3 节（版主账号 getModifyInfo）、9.4 节（可逆写操作闭环）、9.5 节（赞踩 toggle + 附件上传）、9.6 节（附件登记删除闭环 + 截断穷举 + 字段语义修正）。
+- 13 份接口分篇、差异清单与 OpenAPI 以**静态源码证据**为主；**全部 13 个分篇均已实测覆盖**：`TopicListApi`/`TopicReadApi`/`ForumApi`/`FavorApi`/`PostApi`/`UserApi` + `AccountApi`/`FollowApi`/`ItemApi`/`MessageApi`/`MissionApi`/`NoticeApi`/`ResourceApi` 只读接口（2026-12-07，十轮共 132 个请求，第七轮起统一 UA=`NGA_WP_JW`）；写操作按授权范围实测（详见下）。
+- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）、9.3 节（版主账号 getModifyInfo）、9.4 节（可逆写操作闭环）、9.5 节（赞踩 toggle + 附件上传）、9.6 节（附件登记删除闭环 + 截断穷举 + 字段语义修正）、9.7 节（剩余 7 分篇只读接口，UA=`NGA_WP_JW`）。
 - 写操作实测范围（用户授权内）：`sendPost` reply/modify、`forum_favor2` add/del、`topic_favor_v2` add/del、`blockSubForum` add/del、`agree`/`disagree` toggle 闭环、`attachUpload`（含 attachDel 两种错误形态；全部可逆或已恢复原状态）。未实测的写操作：`report`/`vote`/`voteSettle`/`recommend`、`favorSync`/`folderModify`/`del_folder`、任务/道具类写操作。
 - ~~环境无 YAML 解析器，`openapi.yaml` 未实测 `yaml.safe_load`~~。**已实测**：Node `yaml` v2.9.1 解析通过；修复了 22 处 flow mapping 内 `description` 值含未加引号 `[...]` 导致的解析错误（原静态检查遗漏）。16 个 operation、126 个 `x-variants` 无重复、全部 `$ref` 可解析。
 - 各接口字段类型/枚举/错误码在对应接口文档中注明来源与验证状态；经实测确认的项已升级为 `[实测]`。

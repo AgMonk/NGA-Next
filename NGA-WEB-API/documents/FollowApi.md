@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/FollowApi.kt`（`FollowApi.kt:25-101`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:3675-3694`、`ucp.js:956-1096`、`commonSpec.js:2069-2114`；`scripts.json` 中 `ucp`、`commonSpec` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#5/#6，UA=`NGA_WP_JW`）**；写操作（#2/3/4）**未执行实测**。
 
 ## 接口清单
 
@@ -41,7 +41,7 @@ curl -sS -X POST \
   --data-urlencode '__output=3' \
   'https://bbs.nga.cn/nuke.php?__lib=follow_v2&__act=get_push_list&page=1'
 ```
-**响应结构示意（静态推导，未实测）**：JS 读取 `d.data[0..4]`：动态数组、用户表、总页数、当前页、主题表（`ucp.js:1023-1042`）。Kotlin `FollowStatusData` 以别名 `0`–`4` 对应这些字段（`[次要]` `FollowStatusData.kt:13-47`）。
+**响应结构示意（`[实测]` 2026-12-07：成功，约 60KB）**：官方 JS 形态（query `__lib=follow_v2&__act=get_push_list&page=1` + body `__output=3`）有效；`data["0"]` 为数字键动态对象（实测含 `summary` 字段，如「你关注的 [uid=...]xxx[/uid] 发布了主题 [tid=...]xxx[/tid]」），静态推导的 `d.data[0..4]` 结构大体吻合。别名 `0`–`4` 对应这些字段（`[次要]` `FollowStatusData.kt:13-47`）。
 **错误**：`error` / 空 `data` 时 `alert(e)`；无更多页时 JS 提示“没有更多页了”（`ucp.js:1017-1019,1072-1074`）。
 
 ---
@@ -149,7 +149,7 @@ curl -sS -X POST \
   --data-urlencode '__output=3' \
   'https://bbs.nga.cn/nuke.php?__lib=follow_v2&__act=get_follow&page=1'
 ```
-**响应结构示意（静态推导，未实测）**：JS 读取 `d.data[0]` 为已关注用户数组，每项含 `uid`、`username`（`ucp.js:971-975`）。Kotlin 声明 `List<List<FollowedUser>>`（`FollowApi.kt:100`）。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：官方 JS 形态（query `__lib=follow_v2&__act=get_follow&page=1` + body `__output=3`）有效；`data["0"]` 为**数字键对象**（非数组），每项实测字段 `uid/username/groupid/bit_data/avatar`——静态推导的 `uid`/`username` 得到确认，另实测多出 `groupid/bit_data/avatar`。
 **错误**：`error` / 空数据 `alert(e)`；无更多页时提示“没有更多页了”（`ucp.js:965-967,984-986`）。
 
 ---
@@ -176,7 +176,7 @@ curl -sS -X POST \
   --data-urlencode 'start=0' \
   'https://bbs.nga.cn/nuke.php?__lib=follow&__act=get_push&raw=3'
 ```
-**响应结构示意（静态推导，未实测）**：JS 读取 `x.data[0][1]` 等嵌套数组（`commonSpec.js:2113-2114`），完整字段未在可读片段中确认。
+**响应结构示意（`[实测]` 2026-12-07：接口存在但停用）**：GET `__lib=follow&__act=get_push&raw=3` 返回 `{ "error": { "0": "UPDATING ..." }, "time": <ts> }`——**服务端确认该旧版接口处于维护/停用状态**（静态推导"UI 路径疑似停用"得到服务端证实）。
 **错误**：`__NUKE.doRequestIfErr` 处理 `error` / 无 `data`（`commonSpec.js:2104-2111`）。
 
 ---

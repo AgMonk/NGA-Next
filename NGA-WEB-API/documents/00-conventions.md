@@ -311,6 +311,25 @@ curl -sS \
 | 新错误形态 | modify 连续提交触发发言频率限制：`error[0]="39:你在9秒后方可发言"`、`__MESSAGE[0]=39`（数字前缀 + 冷却秒数） |
 | 附件状态保留 | `modify` 不带 `attachments` 参数时不会自动移除已登记附件（attachs 保留）；删除附件后 `attachurl` 变 `.jp_` 缓存后缀，数分钟内清除 |
 
+### 9.7 第八轮：剩余 7 分篇只读接口实测（UA=`NGA_WP_JW`，2026-12-07）
+
+按新规则统一 UA=`NGA_WP_JW`，脚本与快照置于 `NGA-WEB-API/.tmp/batch11/`。27 个请求覆盖 Account/Follow/Item/Message/Mission/Notice/Resource 的只读接口。
+
+| 分篇 | 实测结果 |
+| --- | --- |
+| AccountApi | `check_in get_stat` 裸 GET 回首页，**+`__output=8` 成功**（签到状态字段与 Kotlin `CheckInStatus` 别名完全吻合）；`set_sign get`（`raw=3` 裸 JSON，`data[0]`=签名 BBCode）、`get_block_word`（三行配置文本）、`get_personal_checksum`（checksum 串）均成功 |
+| FollowApi | `get_push_list`/`get_follow` 官方 body `__output=3` 形态成功（动态/关注列表）；**旧版 `get_push` 返回 `error[0]="UPDATING ..."`——服务端证实停用** |
+| ItemApi | `info`（`types=1,1` → `<type>_<sub_type>` 键）、`store`、`inventory` 成功；**`store_list`/`list_type` 普通账号"权限不够"（管理接口）** |
+| MessageApi | `message act=list` 裸 GET 回首页，**+`__output=8` 成功**（11KB 会话列表，数字键对象）；`list_block`（`raw=1` 裸 JSON，无黑名单时空对象）成功 |
+| MissionApi | `mission get` 裸 GET 回首页，+`__output=8` 可达但 `event=1&type=1` 组合空；`mission_manage2 ui_js` 普通账号返回**裸文本"权限不够"**（特殊错误形态，非 JSON） |
+| NoticeApi | `noti get_all` 裸 GET 回首页，+`__output=8` 可达（当前无提醒返回空）；`noti if` `__output=8` 成功（`data[0]` 数字键 0–4 计数器） |
+| ResourceApi | `bbs_index_data.js`（47KB 版面数据）、静态 JS（bbscode_core/commonui）可达；`url_conv bili_from_btv` 对测试 BV 返回 `data[0]=404`；`set_avatar get`（头像列表+checksum）、`set_sign get_edit`（checksum+动态上传地址 `img8.nga.cn/attach.php`）成功 |
+
+| 通用发现 | 记录 |
+| --- | --- |
+| 裸 GET 回首页形态 | `nuke.php` 多个 `__lib` 组合（check_in/noti/message/mission）在不带 `__output` 时返回站点首页 HTML——**Kotlin 拦截器补 `__output=11/8` 是必要行为**，非可省略项 |
+| 管理接口权限 | `store_list`/`list_type`（item）、`mission_manage2 ui_js` 对普通账号返回"权限不够"；`mission_manage2` 为裸文本错误（非 JSON） |
+
 ## 10. 来源索引
 
 - `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`

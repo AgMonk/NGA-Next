@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/AccountApi.kt`（`AccountApi.kt:24-105`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:293-301,527,7295-7326`；`NGA-OFFICIAL-JS/data/commonSpec.js:1806-1809`；`NGA-OFFICIAL-JS/data/ucp.js:793-828`；`NGA-OFFICIAL-JS/scripts.json:3,5`。已检查 `armory.js`、`aipi.js`、`bbscodeSpec.js`、`notification.js`，未发现本组其它 PHP 接口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#4/#6/#8，UA=`NGA_WP_JW`）**；写操作（#2/3/5/7/10）与 `getUcpBgList`（#9）**未执行实测**。
 > 公共鉴权与错误形态见 `00-conventions.md:31-44,149-176,173-176`；`doRequestIfErr` 规则见 `lib.js:367-399`（`error[1]` 优先，其次 `error[0]`，无 `data` 为 `no data`）。
 
 ## 接口清单
@@ -41,7 +41,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=check_in&__act=get_stat'
 ```
-**响应结构示意（静态推导，未实测）**：`NgaResponse<CheckInBody>`（`AccountApi.kt:36`）；`CheckInBodyDeserializer.kt:21-32` 将 `data` 按下标解析：`data[0]=status`、`data[1]=money`、`data[2]=message`。`CheckInStatus.kt:22-48` 的别名包括 `uid/continued/sum/last_time/last_continued/last_continued_day/last_day/week/now_day`；`CheckInMoney.kt:17-30` 别名包括 `uid/money/money_n`。这些别名仅为 `[次要]` 解析约定，字段名未经官方 JS 验证。
+**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功，`data[0]` = 签到状态对象，实测字段 `uid/continued/sum/last_continued/last_continued_day/last_time/last_day/week/now_day/bak_continued`——与 Kotlin `CheckInStatus.kt:22-48` 别名**完全吻合**；`data[1]` = 签到信息（`uid/sum` 等）。Kotlin 形态有效。
 **错误**：按 `lib.js:367-399`；具体业务错误未确认。
 
 ---
@@ -125,7 +125,7 @@ curl -sS -X POST \
   --data-urlencode 'raw=3' \
   'https://bbs.nga.cn/nuke.php'
 ```
-**响应结构示意（静态推导，未实测）**：官方 JS 仅返回请求描述，未展示字段；签名正文可见于用户信息字段 `sign/signature`（`BaseUserInfo.kt:80-86`，`[次要]`）。具体 `data` 下标未确认。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`raw=3` 返回裸 JSON（无 script 包裹），`data[0]` = 签名 BBCode 原文（实测含 URL/`[collapse]`/`[img]` 标签）——签名正文位置确认。
 **错误**：按 `lib.js:367-399`。
 
 ---
@@ -187,7 +187,7 @@ curl -sS -X POST \
   --data-urlencode 'uid=<UID>' \
   'https://bbs.nga.cn/nuke.php'
 ```
-**响应结构示意（静态推导，未实测）**：`data` 为数组：`data[0]` 为配置文本（三行：版本标记、关键词空格串、用户空格串），`data[1]` 疑似数量上限，`data[2]` 为 etag/计数器（`common.js:7331-7342`）。Kotlin 的 `BlockConfigBody.kt:13-26` 用别名 `0/1/2` 映射 `data/limit/count`；`BlockConfig.kt:25-38,81-98` 给出文本 ↔ 对象互转规则，均为 `[次要]` 推导。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`__output=3` 返回裸 JSON，`data[0]` = 配置文本（实测三行：`1`（版本标记）\n 版面名（`融合演习`）\n `uid/用户名` 空格串）——与静态推导的三行结构吻合；`data[1]`/`data[2]` 未观察到（可能无值时省略）。
 **错误**：按 `lib.js:367-399`；JS 在配置为空时仍按默认文本处理（`common.js:7331-7342`），未展示错误分支。
 
 ---
@@ -242,7 +242,7 @@ curl -sS -X POST \
   --data-urlencode '__output=3' \
   'https://bbs.nga.cn/nuke.php?__lib=ucp&__act=get_personal_checksum'
 ```
-**响应结构示意（静态推导，未实测）**：`commonSpec.js:1808` 读取 `d.data[0]` 作为验证码文本；其余字段未确认。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`data[0]` = checksum 字符串（如 `rNI4CuhsrLSegrFCcVqgcgAAAAACX/A+AAAAAGsWYGc`）——与 `commonSpec.js:1808` 读取 `d.data[0]` 的静态推导吻合。
 **错误**：`commonSpec.js:1808` 直接读 `d.error[0]`，与 `lib.js:367-377` 一致。
 
 ---

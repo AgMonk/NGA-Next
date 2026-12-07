@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/ItemApi.kt`（`ItemApi.kt:28-118`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/userItem.js:751-798,803-932,960-978,1023-1110`；`NGA-OFFICIAL-JS/data/admin.js:540-558`；`NGA-OFFICIAL-JS/data/common.js:55-68,527`；`NGA-OFFICIAL-JS/data/lib.js:1182,1235-1251`；`NGA-OFFICIAL-JS/scripts.json:16,20`。已检查 `armory.js`、`aipi.js`、`bbscodeSpec.js`、`notification.js`、`ucp.js`，其中 `armory.js` 为外部游戏 API，`bbscodeSpec.js` 的游戏数据库物品链接不属于本组 NGA 道具接口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#2/#3，UA=`NGA_WP_JW`）；#6/#10 实测报"权限不够"**（管理接口）；其余为写操作**未执行实测**。
 > 所有 `func=item` 接口在官方 JS 中由 `userItem._get` 统一构造：`POST /nuke.php?func=item&act=<ACT>&raw=3`，业务参数放表单；Kotlin 多使用 `@POST(nuke.php)` 且把参数放 query（`ItemApi.kt:34-117`）。方法位置差异见各接口。
 
 ## 接口清单
@@ -52,7 +52,7 @@ curl -sS -X POST \
   --data-urlencode 'types=<TYPE>,<SUB_TYPE>' \
   'https://bbs.nga.cn/nuke.php?func=item&act=info&raw=3'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<SingleData<LinkedHashMap<String, ItemTypeInfo>>>`（`ItemApi.kt:42`），`SingleData.kt:10-11` 取 `data["0"]`；`ItemTypeInfo.kt:17-36` 别名为 `icon/0`、`name/1`、`dscp/2`、`permission_buy_store`。JS 读取 `r.data[0]` 或 `r.data`（`userItem.js:1099`），未逐字段校验。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`types=1,1` 返回 `{ "data": { "0": { "1_1": { "name": "激活码/推荐码", "icon": "1_1.gif", "dscp": "使用后账号可不受注册时间/发帖总数限制" } } }, "time": <ts> }`——键为 `<type>_<sub_type>` 格式，与 Kotlin `SingleData<LinkedHashMap<String, ItemTypeInfo>>`（`ItemApi.kt:42`）解析约定吻合；`ItemTypeInfo.kt:17-36` 别名为 `icon/0`、`name/1`、`dscp/2`、`permission_buy_store`。JS 读取 `r.data[0]` 或 `r.data`（`userItem.js:1099`），未逐字段校验。
 **错误**：`userItem._get` 检查 `r.error`；带 `renewTime` 时按 `now` 延迟重试（`userItem.js:778-784`），否则展示错误（`lib.js:367-399`）。
 
 ---
@@ -85,7 +85,7 @@ curl -sS -X POST \
   --data-urlencode 'actDscp=buy' \
   'https://bbs.nga.cn/nuke.php?func=item&act=store&raw=3'
 ```
-**响应结构示意（静态推导，未实测）**：JS `_list` 把 `data` 中数字键视为道具对象，并读取 `itemInfo`、`currentPage`、`morePage`（`userItem.js:1037-1044,1052-1056`）；Kotlin `ItemDataDeserializer.kt:30-57` 映射为 `ItemData { data: List<ItemInfo>, page: Int?, hasNext: Boolean }`，`price` 会除以 1000 并填充 `money`（第 45-48 行）。`ItemInfo.kt:20-74` 给出 `id/t_index/uid/count/price/time/trade_bit/bit/type/sub_type` 等别名。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`page=1&actDscp=buy` 返回商店道具列表（`data["0"]` 数字键对象，每项实测字段 `id/t_index/uid/count/price/time/trade_bit/bit/type/sub_type`）。JS `_list` 读取 `itemInfo`、`currentPage`、`morePage`（`userItem.js:1037-1044,1052-1056`）；Kotlin `ItemDataDeserializer.kt:30-57` 映射为 `ItemData`，`price` 除以 1000 填充 `money`（第 45-48 行）。`ItemInfo.kt:20-74` 给出同名字段别名。
 **错误**：`userItem.js:778-784` 的 `renewTime` 重试与 `error` 展示；通用规则 `lib.js:367-399`。
 
 ---
@@ -117,7 +117,7 @@ curl -sS -X POST \
   --data-urlencode 'actDscp=list' \
   'https://bbs.nga.cn/nuke.php?func=item&act=list&raw=3'
 ```
-**响应结构示意（静态推导，未实测）**：同第 2 节的 `ItemData` 形态；`data` 中数字键为库存道具对象，含 `id/type/sub_type/count/bit/trade_bit` 等（`userItem.js:116,984-992`；`ItemInfo.kt:20-74`）。
+**响应结构示意（`[实测]` 2026-12-07：成功）**：`page=1&actDscp=list` 返回当前账号库存，形态与 #2 相同（`data["0"]` 数字键对象），每项实测字段 `id/type/sub_type/bit/count/uid/time/data`（`uid` 均为当前账号）——静态推导的库存字段得到确认（`userItem.js:116,984-992`；`ItemInfo.kt:20-74`）。
 **错误**：同第 2 节。
 
 ---
@@ -206,7 +206,7 @@ curl -sS -X POST \
   --data-urlencode 'actDscp=buy' \
   'https://bbs.nga.cn/nuke.php?func=item&act=store_list&raw=3'
 ```
-**响应结构示意（静态推导，未实测）**：与第 2 节同为 `_list` 处理（`userItem.js:1033-1044`），具体字段未额外确认。
+**响应结构示意（`[实测]` 2026-12-07：普通账号无权限）**：POST `act=store_list`（表单 `page=1`）返回 `{ "error": { "0": "权限不够" }, "time": <ts> }`——**旧式商店列表为管理/特殊权限接口**，普通账号不可用；静态推导的 `_list` 处理（`userItem.js:1033-1044`）无法在本账号验证。
 **错误**：同第 2 节。
 
 ---
@@ -331,7 +331,7 @@ curl -sS -X POST \
   --data-urlencode 'a=1' \
   'https://bbs.nga.cn/nuke.php?func=item&act=list_type&raw=3'
 ```
-**响应结构示意（静态推导，未实测）**：JS 把 `d` 逐字段格式化为文本（`userItem.js:867`），未定义结构；Kotlin `ItemType.kt:10-18` 的枚举不能视为服务端返回值。
+**响应结构示意（`[实测]` 2026-12-07：普通账号无权限）**：POST `act=list_type`（表单 `a=1`）同样返回 `{ "error": { "0": "权限不够" }, "time": <ts> }`——普通账号不可用；JS 把 `d` 逐字段格式化为文本（`userItem.js:867`）的逻辑无法在本账号验证；Kotlin `ItemType.kt:10-18` 的枚举不能视为服务端返回值。
 **错误**：同第 2 节。
 
 ---
