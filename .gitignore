@@ -2,6 +2,12 @@
 NGA-OFFICIAL-JS/scripts/_raw.html
 NGA-OFFICIAL-JS/scripts/*.part
 
+# Cookies / 凭据（禁止入库）
+**/*cookie*
+**/*Cookie*
+**/*COOKIE*
+**/.uploads/
+
 # 系统
 .DS_Store
 Thumbs.db
