@@ -289,7 +289,7 @@ curl -sS \
 | `checksum` | string | 是 | body | 来自编辑信息接口 `data[1]` | — | 上传校验 | `[权威]` `imgEdit.js:1392,1500,1574,1591` | 已实测 |
 | `avatar` | int | 否 | body | `1` | — | 仅头像上传分支 | `[权威]` `imgEdit.js:1389` | 已实测 |
 | `lite` | string | 否 | body | `js` | — | 仅头像上传分支 | `[权威]` `imgEdit.js:1391` | 已实测 |
-| `n<uid>_<title>` | string | 否 | body | `KEEP` 或图片 data URL | — | 头像保留/新增项 | `[权威]` `imgEdit.js:1378-1383` | 已实测 |
+| `n<uid>_<title>` | string | 否 | body | **小写 `keep`**（保留已有，大写 `KEEP` 报 ec=6）或图片 data URL（新增） | — | 头像保留/新增项 | `[权威]` `imgEdit.js:1378-1383,1299` | 已实测 |
 | `upload_file_base64_1` | string | 否 | body | `data:image/(jpg\|gif\|jpeg\|png\|webp);base64,...` | — | 图片上传内容；JS 限制 15360 KB | `[权威]` `imgEdit.js:1541-1547,1572` | 已实测 |
 | `opt` | int | 否 | body | 来自 `setSignGetEdit` 的 `opt`；`16` 用于删除 | — | 图片槽位/类型 | `[权威]` `imgEdit.js:1498,1573` | `uupload` 已实测 |
 | `del` | string | 否 | body | `.u/<文件名>`；**完整相对路径或无前缀纯文件名都报 ec=6** | — | 删除分支（multipart/form-data；opt=16；checksum 必须来自 opt=16 fresh base） | `[权威]` `imgEdit.js:1499` | **已实测** |
@@ -329,7 +329,7 @@ curl -sS -X POST 'https://img8.nga.cn/attach.php?opt=' \
 
 | error_code | 原文解码 | 触发场景 |
 |---|---|---|
-| `6` | 文件类型错误 | `multipart/form-data` 提交头像 upload；`opt≥1` 与 checksum 不匹配 |
+| `6` | 文件类型错误 | `multipart/form-data` 提交头像 upload；`opt≥1` 与 checksum 不匹配；**KEEP 值误用大写 `KEEP`（须小写 `keep`）** |
 | `11` | 生成缩略图错误 `file_not_load_or_not_found` | `x-www-form-urlencoded` 提交过小/无效图片 |
 | `12` | 操作超时 | checksum 与 URL 中 opt 不匹配（如 fresh checksum + `opt=1`/`16`/空 opt 之外的值） |
 | (无 error_code，data.url="") | — | KEEP-only 提交（无新图、仅保留现有头像） |
@@ -348,12 +348,13 @@ curl -sS -X POST 'https://img8.nga.cn/attach.php?opt=' \
 | 初始 | 空头像 `data[0]=""` | — |
 | Step A | uploadbase 一次上传 3 张 200×200 PNG（每张 590B，不同颜色） | ✅ upload_url = `\|.a/63137267_0.jpg?n\|.a/63137267_1.jpg?n\|.a/63137267_2.jpg?n` |
 | Step B | set_avatar set 持久化 + 等 3 秒 | ✅ setAvatarGet 验证 3 张；**第一张 CDN 完整 URL `https://img.nga.cn/avatars/...`，后两张短格式 `.a/...`**——第一张被激活为默认头像 |
-| Step C | KEEP 保留 3 张 + 新增 2 张大图（200×200 渐变 83KB） | ❌ ec=6 文件类型错误（KEEP 混合新图时失败）；纯 KEEP-only 之前验证过可用（无新图） |
+| Step C | KEEP 保留 3 张 + 新增 1 张（**值必须小写 `keep`**） | ✅ upload_url = `\|.a/63137267_0.jpg\|.a/63137267_1.jpg\|.a/63137267_2.jpg\|.a/63137267_3.jpg?n`；持久化后 4 张验证通过（保留项 URL 无 `?n`，新增项带 `?n`） |
+| Step C' | 同上但用大写 `KEEP` | ❌ ec=6 文件类型错误——服务端把大写 `KEEP` 当作非法图片 data URL 解析 |
 | Step D | `avatar=""` 清空 | ✅ 恢复初始空头像 |
 
 **多头像字段名规则**：`n<uid>_<title>` 其中 `<title>` 是数字索引，从 0 开始。已有头像的 title 可从 setAvatarGet 返回的完整 URL 中提取（`\.a/\d+_(\d+)\.` 匹配）。
 
-**未解决**：KEEP + 新增混合返回 ec=6 的具体原因；可能与"保留已有+上传新图"的服务端校验逻辑有关，纯 KEEP 场景已验证可用。
+**KEEP 关键字大小写敏感（9.13 实测根因）**：官方 JS 定义 `KEEP='keep'`（小写，`imgEdit.js:1299`），保留已有头像时字段值必须是**小写 `'keep'`**；传大写 `'KEEP'` 会被服务端当作图片 data URL 解析而报 `error_code=6 "文件类型错误"`。这是之前"KEEP 混合上传失败"的根因。
 
 ### `uupload` / `uget` 分支签名图上传（**已实测 9.11**）
 
@@ -405,6 +406,6 @@ curl -sS -X POST 'https://img8.nga.cn/attach.php?opt=16&func=uupload&opt=16&uid=
 - `bbscodeSpec` / `bbscodeMd` / `combine` / `service` 仅确认 URL 与脚本内容片段，完整导出变量和数据形态待确认。
 - `indexForums`、`bbsCode`、`ui` 的 Kotlin 解析模型是客户端转换结果；JS 侧原始信封与字段全集待确认。
 - `urlConvBili`、`authYs4funGameInfo`、`setSignGetEdit` 的响应字段仅从 JS 使用点反推，字段全集与 `opt` 枚举待确认。
-- `userImage` delete 分支已实测（del 必须 `.u/` 短名）；头像 upload 的 KEEP+新图混合场景报 ec=6 的根因待确认；`opt` 取值语义（`1` vs `16` 分别对应什么类型）与不同图片类型的扩展名约束待确认。
+- `userImage` delete 分支已实测（del 必须 `.u/` 短名）；头像 KEEP+新图混合已实测通过（KEEP 值必须小写 `keep`）；`opt` 取值语义（`1` vs `16` 分别对应什么类型）与不同图片类型的扩展名约束待确认。
 - 多头像场景下，setAvatarGet 只对第一张返回完整 CDN URL、其余返回 `.a/` 短格式——是否为"激活/默认头像"的服务端规则待确认。
 - 资源请求在 `img4.nga.cn` 与 `bbs.nga.cn` 之间的 Cookie/同源行为仅由浏览器策略推断，未实测。

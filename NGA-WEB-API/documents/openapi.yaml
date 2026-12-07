@@ -1023,7 +1023,7 @@ paths:
       x-doc-ref:
         - ResourceApi.md#12-用户图片上传列表删除-userimage
       x-variants:
-        - 'ResourceApi.md#12 upload: func=upload&uid=&checksum=&avatar=1&lite=js&n<uid>_<title>=KEEP|data-url；**已实测 x-www-form-urlencoded**，multipart 报 ec=6；需足够大图片；__output 未传即可'
+        - 'ResourceApi.md#12 upload: func=upload&uid=&checksum=&avatar=1&lite=js&n<uid>_<title>=keep|data-url；**已实测 x-www-form-urlencoded**，multipart 报 ec=6；保留项值必须小写 keep（大写 KEEP 报 ec=6）；需足够大图片；__output 未传即可'
         - 'ResourceApi.md#12 uupload/uget: func=uupload|uget&uid=&checksum=&opt=&upload_file_base64_1=&__output=1；multipart 可用，已实测'
         - 'ResourceApi.md#12 delete: func=uupload&opt=16&del=.u/短名&uid=&checksum=&__output=1；**multipart + del=.u/短名**，完整路径/无前缀名均报 ec=6；已实测成功 ec=100'
       parameters:
