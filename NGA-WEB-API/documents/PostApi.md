@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/PostApi.kt`（`PostApi.kt:30-198`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:157-160,336-349,415-460,462-465,526-528`、`post.js:63-69,819-1000,2261-2263,2794-2870,2980-3041,3134-3190,3224-3309,3366-3441,3527-3542,3631-3766`、`bbscode.js:4852-4854`；`scripts.json:8` 给出 `post` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测 `prepare`（reply/modify 双动作、`__output=3/8` 双形态）与 `sendPost`（reply 发帖、modify 编辑，均成功）**，在用户授权的主题 `tid=【已抹除】` 中执行；附件相关接口（#3/#4）未实测。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测 `prepare`（reply/modify 双动作、`__output=3/8` 双形态）、`sendPost`（reply/modify 均成功）、`attachUpload`（上传成功）与 `attachDel`（时限/清理两种错误形态）**，在用户授权的主题 `tid=【已抹除】` 中执行；`topicKey`/`getRecentAttach` 等辅助接口未实测。
 
 ## 接口清单
 
@@ -187,8 +187,14 @@ curl -sS -X POST \
   'https://img4.nga.cn/attach.php'
 ```
 `<attach_url>` 以准备响应为准；示例中的域名为 `postfunc._ATTACH_UPLOAD` 常见形态的静态推导（`post.js:69`），未实测。
-**响应结构示意（静态推导，未实测；不代表成功）**：JS `eval` 响应后读取 `window.script_muti_get_var_store`，成功时取 `data.attachments`、`data.attachments_check`、`data.url`、`data.isImg`、`data.thumb`、`time`（`post.js:958-982`）。`error_code` 映射表见错误段。Kotlin 用 `UploadBody` 解析同名字段（`UploadBody.kt:11-42`）。
-**错误**：`error_code`：`1`附件上传关闭、`2`版面错误、`3`验证超时、`4`文件错误、`5`无上传文件、`6`类型错误、`7`名称过长、`8`说明过长、`9`文件过大、`10`临时文件失败、`13`发帖数不足 5、`100`未知错误；`error` 字段存在时直接展示（`[权威]` `post.js:960-979`）。
+**响应结构示意（`[实测]` 2026-12-07：上传成功，419KB PNG → 32KB JPG）**：
+- `<attach_url>` 实测为 `https://img8.nga.cn/attach.php`（来自 prepare 响应，非静态推导的 img4）。
+- `__output=1` 响应为**单引号 JS 对象字面量**（如 `{data:{attachments:'...',attachments_check:'...'}}`）——**必须 eval/JS 方式解析，不是 JSON**（D2 的 `1` 形态实测确认）。
+- `data.attachments` 为 `~` 分隔键值串，实测字段：`fid / watermark / aid / ext / url_utf8_org_name / path / url_dscp / size / name / tmp_file / w / h / tmp_shoot_size / isimg / thumb`（如 `fid~-【已抹除】~aid~-laxlQ59-8rif~ext~jpg~...~size~32688~name~-laxlQ59-8rifKwT1kShi-b9.jpg~tmp_file~/data/www/img.nga.cn/temp_attachments/-laxlQ59-8rif.jpg.tmp~w~630~h~405~isimg~1~thumb~56`）。
+- **服务端自动转换**：419KB PNG 被转为 32KB JPG（`ext=jpg`、`name` 以 `.jpg` 结尾、尺寸重算 w/h）——客户端不能假设上传格式与原文件一致。
+- `tmp_file` 指向 `temp_attachments/*.tmp`——**未随帖发布的附件为临时文件，会被系统清理**（实测约数分钟后 `attach_del` 返回"无附件"）。
+- `attachments_check`、`url`、`isImg`、`thumb` 字段与静态推导吻合。`attachment_file1` 字段名实测有效（JS 形态）。
+**错误**：`error_code` 映射表见上；本轮未触发错误分支。
 
 ---
 
@@ -218,8 +224,11 @@ curl -sS -X POST \
   --data-urlencode 'tid=<TID>' \
   --data-urlencode 'pid=0'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`，JS 删除入口未读取响应内容，仅弹确认框（`[次要]` `PostApi.kt:182`；`[权威]` `bbscode.js:4854`）。
-**错误**：按公共 `error` / 空 `data` 规则处理；未执行实测。
+**响应结构示意（`[实测]` 2026-12-07，两种形态）**：
+- 普通账号删除刚上传的游离附件（未随帖发布）：`{ "error": { "0": "超过修改时限，如需删除请联系版主" }, "time": <ts> }`——**附件删除受发帖修改时限约束**。
+- 时限过后再删（同 aid）：`{ "error": { "0": "无附件" }, "time": <ts> }`——临时附件已被系统清理。
+- 版主账号删除：同样返回"无附件"（附件已清理，未能验证版主删除成功形态）。
+**错误**：`error[0]` 承载"超过修改时限"/"无附件"提示（又一 `error` 非错误形态实例）；Kotlin 声明 `NgaResponse<List<String>>`（`[次要]` `ForumApi.kt:94` 同构）。
 
 ---
 
@@ -359,8 +368,8 @@ curl -sS -X POST \
 
 - ~~`prepare`：JS `__output=3` 与 Kotlin `8` 冲突；`8` 是否服务端支持未确认。~~ **已实测解决**：`3` 与 `8` 均有效且响应结构一致（P1 可结项）。
 - ~~`sendPost`：JS 未传 `__output`；Kotlin `8` 是否影响响应未确认~~。**已实测（部分解决）**：官方形态（不传 `__output`）发帖/编辑均成功；Kotlin `8` 形态未单独实测。
-- `attachUpload`：`<attach_url>` 的 host/路径来自页面常量或准备响应，未在本文档固定；`attachment_file0`（Kotlin）与 `attachment_file1`（JS）是否等价待确认。`[实测]` 准备响应返回 `attach_url=https://img8.nga.cn/attach.php`；上传本身未实测。
-- `attachDel`：JS `__lib=del_attach&__act=del_attach` 与 Kotlin `func=delattach` 冲突；两种写法的服务端行为待确认。
+- `attachUpload`：~~`<attach_url>` 的 host/路径来自页面常量或准备响应，未在本文档固定；`attachment_file0`（Kotlin）与 `attachment_file1`（JS）是否等价待确认。~~ `[实测]` `attach_url` 来自 prepare 响应（`img8.nga.cn/attach.php`）、`attachment_file1` 上传成功；Kotlin `attachment_file0` 未单独实测。
+- `attachDel`：JS `__lib=del_attach&__act=del_attach` 与 Kotlin `func=delattach` 冲突；两种写法的服务端行为待确认。`[实测]` JS 形态可达分发（返回时限/无附件提示）；Kotlin `func=delattach` 形态未测。
 - `topicKey`：`raw=1` 与 `__output=8` 的响应形态差异待确认；缓存脚本路径是否可直接消费待确认。
 - `getRecentAttach`、`phpRawurlencode`、`getPostHint`、`perCheck`：响应字段仅从 JS 使用方式反推，字段全集待确认；`perCheck` 当前为注释代码，不作为已确认官方接口。
 - ~~所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）未执行实测~~。`[实测]` **`sendPost` 的 reply 与 modify 已在授权主题中实测成功**；`attachUpload`/`attachDel`/`perCheck` 仍未实测。

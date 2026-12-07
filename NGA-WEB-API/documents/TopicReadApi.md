@@ -2,7 +2,7 @@
 
 > **对应 Kotlin 文件**：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/TopicReadApi.kt`
 > **主要官方 JS 来源**：`NGA-OFFICIAL-JS/data/read.js`、`common.js`、`lib.js`、`bbscode.js`、`loaderRead.js`、`iframeRead2.js`、`dsList.js`、`quoteTo.js`、`scripts.json`
-> 来源标记沿用 `00-conventions.md`：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已完成只读实测**（见 `00-conventions.md` 9.1/9.2 节）；#8/#9/#10/#11/#15/#16 为写操作，保持未实测；`editHistory`/`readHistory` 已用当前账号自己的内容补测成功。
+> 来源标记沿用 `00-conventions.md`：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已完成只读实测**（见 `00-conventions.md` 9.1/9.2 节）；#9/#10 赞踩已实测 toggle 闭环（9.5 节）；#8/#11/#15/#16 写操作保持未实测；`editHistory`/`readHistory` 已用当前账号自己的内容补测成功。
 > Cookie 示例只使用占位符：`<UID>`、`<URLENCODED_NAME>`、`<CID>`。
 
 ## 0. 公共说明
@@ -361,16 +361,19 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php'
 ```
 
-响应示例（**静态推导，非实测**；`read.js:1091` 读取 `d.data[0]`、`d.data[1]`、`d.data[2]`）：
+响应示例（**`[实测]` 2026-12-07：toggle 机制闭环验证**）。对他人回复（tid=37938704, pid=719892281）连续执行 `value=1`：
 
 ```text
-{
-  "data": [ "<提示文本>", <变化值>, <标志位> ],
-  "time": <unix_seconds>
-}
+第 1 次：{ "data": { "0": "你对这个帖子表示支持", "1": 1, "2": 4 }, "time": <ts> }
+第 2 次：{ "data": { "0": "你取消了对这个帖子的支持", "1": -1, "2": 17 }, "time": <ts> }
 ```
 
-错误：`doRequestIfErr`，`read.js:1087`。
+`[实测]` 要点：
+- **`__act=add` 是 toggle 语义**：再次执行即取消（与用户/官方行为一致，待确认项部分解决）；`data[1]` 为变化量（+1/-1）；`data[0]` 提示文案与静态推导吻合。
+- `data[2]` 观察值 4/17/8/18（支持/取消/反对/取消反对），语义未确认（非总赞数，疑似冷却/状态值，待确认项 10 更新）。
+- **`readReply` 的 `recommend` 字段实测不随点赞状态变化**（点赞前后均为 0）——不能用它判断赞状态，真实计数只在 vote 响应中。
+- **不能对自己发布的帖子赞/踩**：`{ "error": { "0": "不能支持或反对自己发布的帖子" } }`（`error[0]` 又一非致命提示形态）。
+- 官方 JS 形态（`__lib`/`__act` 与业务字段全在 body、`raw=3`）实测可用。
 
 ---
 
@@ -391,7 +394,7 @@ curl -sS -X POST \
 
 请求示例（静态推导）：同 #9，将 `value=1` 改为 `value=-1`。
 
-响应示例（**静态推导，非实测**）：同 #9。错误：同 #9。
+响应示例（**`[实测]` 2026-12-07**）：`value=-1` 连续执行同样 toggle：第 1 次 `{ "data": { "0": "你对这个帖子表示反对", "1": -1, "2": 8 }, "time": <ts> }`，第 2 次 `{ "data": { "0": "你取消了对这个帖子的反对", "1": 1, "2": 18 }, "time": <ts> }`——取消时 `data[1]` 回正。机制、规则同 #9（不能对自己帖子操作）。
 
 ---
 
@@ -637,11 +640,11 @@ curl -sS -X POST \
 1. `raw=3` 与 `__output=3` / Kotlin 默认 `__output=11` 是否等价。`[实测]` 间接证据：`get_report_predef` 用 `__output=3` 成功返回 script 包裹形态；`lite=js` 与 `__output=8` 结构等价、信封不同。`raw=3` 本身未单独实测。
 2. ~~`HTML_MODE` 是否是服务端参数~~。**已实测解决**：服务端忽略该参数（带与不带的响应字节数一致），确认为 Kotlin 客户端标记。
 3. `read.php` 上 `__output=8` 是否为官方契约。`[实测]` `__output=8` 有效（返回 JSON 形态，Content-Type 标为 `text/javascript`）；"官方契约"仍指官方 JS 未显式使用，Kotlin 形态可用。
-4. Kotlin 对 `report`/`agree`/`disagree`/`vote`/`editHistory` 使用 `@Query`，而官方 JS 把多数业务字段放进 POST body；服务端是否同时接受两种位置未验证。**`[实测]` `editHistory` 已实测：GET query 与 POST body 返回完全相同数据**；其余为写操作未测。
-5. `editHistory` 官方为 POST、Kotlin 为 GET；两者是否可互换未验证。**已实测解决**：GET 与 POST 返回数据完全相同，可互换。
+4. Kotlin 对 `report`/`agree`/`disagree`/`vote`/`editHistory` 使用 `@Query`，而官方 JS 把多数业务字段放进 POST body；服务端是否同时接受两种位置未验证。**`[实测]` `editHistory` GET query 与 POST body 返回完全相同数据；`agree`/`disagree` 官方 body 形态实测可用**；其余未测。
+5. `editHistory` 官方为 POST、Kotlin 为 GET；**已实测解决**：GET 与 POST 返回数据完全相同，可互换。
 6. ~~`page='e'`（最新一页）仅见 Kotlin 注释~~。**已实测解决**：`page=e` 返回最后一页（`__PAGE` 为实际末页页码）。
-7. `readHistory` 查询主楼时 `tid`/`pid` 的确切必填组合；官方链接总是同时带二者。**已实测（部分解决）**：`tid`+`pid=0`（主楼）+ `view_edit_bakup` 组合有效；仅 `tid` 或仅 `pid` 的组合未测。
+7. `readHistory` 查询主楼时 `tid`/`pid` 的确切必填组合。**已实测（部分解决）**：`tid`+`pid=0`（主楼）+ `view_edit_bakup` 组合有效；仅 `tid` 或仅 `pid` 的组合未测。
 8. ~~`toReply` 是否必须同时传 `tid`~~。**已实测（部分解决）**：`tid`+`pid`+`to=1` 返回 302 + `Location`（`page=<目标页>#pid<PID>Anchor`）；仅 `pid`+`to` 的写法未复测。
 9. `readReply`/`readTopic` 的 `pid=0`、主楼语义及 `opt` bit 取值含义。`[实测]` 主楼 `pid=0` 出现在 `__R` 中确认；`opt` 未复测。
-10. 官方-only 接口 #13–#16 的完整响应字段、权限分支与错误形态。`[实测]` #13 `lite=js`、#14 `get_report_predef` 已实测（结构见各节）；#15/#16 为写操作未测。
-11. ~~本文未做网络请求~~。**`[实测]` 2026-12-07 已覆盖 #1/#2/#3/#5/#6/#7/#12/#13/#14（其中 #3/#12 在 9.2 轮用自己内容补测成功）；#8/#9/#10/#11/#15/#16 写操作保持未实测**。
+10. 官方-only 接口 #13–#16 的完整响应字段、权限分支与错误形态。`[实测]` #13 `lite=js`、#14 `get_report_predef`、**#9/#10 赞踩 toggle** 已实测；`vote` 响应 `data[2]` 的语义（观察值 4/17/8/18，疑似冷却/状态值）仍待确认；#11/#15/#16 为写操作未测。
+11. ~~本文未做网络请求~~。**`[实测]` 2026-12-07 已覆盖 #1/#2/#3/#5/#6/#7/#9/#10/#12/#13/#14；#8/#11/#15/#16 写操作保持未实测**。
