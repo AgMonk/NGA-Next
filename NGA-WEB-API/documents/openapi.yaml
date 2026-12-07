@@ -408,8 +408,8 @@ paths:
         - 'UserApi.md#7 getAvatar: body __lib=set_avatar&__act=get&uid=&raw=3；[权威]，读取用途'
         - 'UserApi.md#8 setAvatar: body __lib=set_avatar&__act=set&uid=&avatar=&disable=&raw=3；写操作未实测'
         - 'UserApi.md#9 userReputationGet: body __lib=user_reputation&__act=get&uid=&user=&raw=3；[权威]，读取用途'
-        - 'UserApi.md#11 remarkAdd: body __lib=user_remark&__act=add&uid=&remark=&pub=；写操作未实测'
-        - 'UserApi.md#12 remarkDel: body __lib=user_remark&__act=del&uid=&rid=；写操作未实测'
+        - 'UserApi.md#11 remarkAdd: body __lib=user_remark&__act=add&uid=&remark=&pub=；版主专属，普通账号返回权限不够'
+        - 'UserApi.md#12 remarkDel: body __lib=user_remark&__act=del&uid=&rid=；版主专属，普通账号返回权限不够'
         - 'UserApi.md#14 userForumCreate: __output=3 + body __lib=user_forum&__act=create；写操作未实测，data[0] 为 JS 函数定义字符串'
         - 'UserApi.md#15 userLogRecent: body __lib=admin_log_search&__act=user_log_recent&uid=&raw=3；管理权限，读取用途'
       parameters:
@@ -1008,7 +1008,7 @@ paths:
         <uploadbase> 为动态地址，来自 setAvatarGet/setSignGetEdit 的 data[2]，JS 会先移除其中的 checksum=...& 段再自行补 checksum；本 path 以模板占位，实际 host/路径可能不是 bbs.nga.cn，未实测。
         以 func 区分 upload（头像上传）、uupload（签名/用户图片上传）、uget（列表）与删除分支（uupload 配合 opt=16 与 del）。
         [权威] uupload/uget/删除分支 __output=1；upload 分支未传 __output，[待确认]。
-        上传与删除为写操作，未执行实测；d.data.thumbs/base 与 d.msg/error 均为静态推导，不为成功凭据。
+        上传与删除为写操作：uupload 已实测成功（须 application/x-www-form-urlencoded，multipart 返回 ec=6；opt 须同时在 URL 与 body），删除分支未闭环；d.data.thumbs/base 与 d.msg/error 仍为静态推导。
       operationId: userImagePost
       x-verification: static
       x-response-components:
@@ -1021,7 +1021,7 @@ paths:
         - ResourceApi.md#12-用户图片上传列表删除-userimage
       x-variants:
         - 'ResourceApi.md#12 upload: func=upload&uid=&checksum=&avatar=1&lite=js&n<uid>_<title>=KEEP|data-url；__output 未传 [待确认]'
-        - 'ResourceApi.md#12 uupload/uget: func=uupload|uget&uid=&checksum=&opt=&upload_file_base64_1=&__output=1；写操作未实测'
+        - 'ResourceApi.md#12 uupload/uget: func=uupload|uget&uid=&checksum=&opt=&upload_file_base64_1=&__output=1；uupload 已实测成功（urlencoded）'
         - 'ResourceApi.md#12 delete: func=uupload&opt=16&del=<文件名>&uid=&checksum=&__output=1；写操作未实测'
       parameters:
         - $ref: '#/components/parameters/UploadPath'
