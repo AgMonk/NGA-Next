@@ -65,3 +65,11 @@ android-jpc: 实现首页帖子列表
 | NGA-BBSCODE-SMILES | bbscode-smiles |
 | NGA-WEB-API | web-api |
 | NGA-ANDROID-JPC | android-jpc |
+
+## 临时文件规则
+
+实测脚本、响应快照、临时工具等中间产物**一律放在当前项目目录下的 `.tmp/` 中**（如 `NGA-WEB-API/.tmp/`）。
+
+- **禁止**写入系统临时目录（`$env:TEMP`、`/tmp`、`AppData/Local/Temp`）或桌面等工作区外的任何路径——工作区外的写操作会频繁触发授权请求，打断协作。
+- `.tmp/` 目录不入仓：首次创建时确认其已被本地 exclude 或 `.gitignore` 排除。
+- 临时文件用完即删，不留存 Cookie 等凭据内容；确需保留的实测记录写入 `documents/` 正式文档。
