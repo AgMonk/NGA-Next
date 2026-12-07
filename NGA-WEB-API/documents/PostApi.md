@@ -364,4 +364,4 @@ curl -sS -X POST \
 - `topicKey`：`raw=1` 与 `__output=8` 的响应形态差异待确认；缓存脚本路径是否可直接消费待确认。
 - `getRecentAttach`、`phpRawurlencode`、`getPostHint`、`perCheck`：响应字段仅从 JS 使用方式反推，字段全集待确认；`perCheck` 当前为注释代码，不作为已确认官方接口。
 - ~~所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）未执行实测~~。`[实测]` **`sendPost` 的 reply 与 modify 已在授权主题中实测成功**；`attachUpload`/`attachDel`/`perCheck` 仍未实测。
-- `[实测]` 新增观察：普通回复编辑后（45 秒内）`edit_history` 返回空备份（`data.0` 为空对象）；主楼编辑存在备份记录——回复编辑备份的产生条件（延迟/阈值/版面开关）待确认。
+- `[实测]` 编辑备份产生条件（2026-12-07 两轮验证）：**发布后约 5 分钟内编辑不产生备份**（43 秒后编辑，0/45 秒复查均无备份）；**距发布/上次编辑超过约 5 分钟后编辑立即产生备份**（10 分钟后编辑，`edit_history` 即时返回新备份）。备份内容为**编辑前版本**，正文前缀 `[beforeeditby]<uid>` 标记编辑者（如 v1→v2 无备份、v2→v3 备份了 v2）。精确阈值未测。

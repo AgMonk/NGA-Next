@@ -248,7 +248,7 @@ curl -sS \
 | 项 | 记录 |
 | --- | --- |
 | editHistory 成功形态 | 查自己主楼（`tid=【已抹除】&pid=0`）返回备份列表，`data["0"]` 数字键 `{0:backupId, 1:时间戳, 2:版本URL}` 与 Kotlin `EditHistory` 推导完全吻合；**GET（`__output=8`）与 POST（`__output=3`）返回数据完全相同，可互换** |
-| editHistory 其他形态 | 查他人主题 `error[0]="权限不够"`（编辑历史仅作者/版主可查）；查无备份回复 `data.0` 为空对象；**普通回复编辑后 45 秒内无备份记录，主楼编辑有备份**（备份产生条件待确认） |
+| editHistory 其他形态 | 查他人主题 `error[0]="权限不够"`（编辑历史仅作者/版主可查）；查无备份回复 `data.0` 为空对象；**备份产生条件两轮验证：发布约 5 分钟内编辑不产生备份（43 秒后编辑，0/45 秒复查均空）；超过约 5 分钟后编辑即时产生备份（10 分钟后）**；备份内容为编辑前版本，正文前缀 `[beforeeditby]<uid>`；精确阈值未测 |
 | readHistory | 用真实 `backupId` 实测通过：`read.php?tid=&pid=0&view_edit_bakup=<ID>&__output=8` 返回 JSON（结构同 readTopic）；官方无参形态返回 HTML |
 | getModifyInfo | 对自己主题/回复所在两个版面均返回"权限不够"——**确需版面管理权限，作者身份不豁免** |
 | prepare（reply/modify） | `__output=3` 与 `__output=8` 均有效且结构相同（P1 冲突解决）；响应含 `auth`（上传校验码）、`attach_url`（实测 `img8.nga.cn/attach.php`）、`cost_info`；modify 动作额外返回 `content`（原文含尾部空格） |
