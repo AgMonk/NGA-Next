@@ -44,7 +44,7 @@
 | 12 | `editHistory` | GET（Kotlin）/ POST（官方） | `/nuke.php` | `[权威]` POST + `[次要]` GET | `TopicReadApi.kt:207-219`；`read.js:3135-3136` |
 | 13 | 快速浏览 `lite=js` | GET | `/read.php` | `[权威]`，Kotlin 无对应方法 | `bbscode.js:3211-3217` |
 | 14 | 举报理由预定义 | GET | `/nuke.php` | `[权威]`，Kotlin 无对应方法 | `common.js:7107-7117` |
-| 15 | 推荐此帖给工作人员 | POST | `/nuke.php` | `[权威]`，Kotlin 无对应方法 | `common.js:7129-7133` |
+| 15 | 推荐此帖给工作人员 | POST | `/nuke.php` | `[权威]`，Kotlin 无对应方法 | `common.js:7129-7133`；bot 实测"权限不够"（需≥20威望或版主） |
 | 16 | 投票结算 | POST | `/nuke.php` | `[权威]`，Kotlin 无对应方法 | `common.js:265-268`、`read.js:2692` |
 
 ---
@@ -560,6 +560,7 @@ curl -sS -X POST \
 ## 15. 推荐此帖给工作人员 `[权威]`（Kotlin 无对应方法）
 
 - 官方 JS：`__API._base+'__lib=log_post&__act=recommend'`，POST 字段 `{tid,pid,raw:3}`；`common.js:7129-7133`。
+- **权限实测（9.14）**：bot 普通账号 uid 63137267 调用返回 `{"error":{"0":"权限不够 你需要至少20威望并且可以在版面发布评论或是版面的版主"}}`。该操作需 **≥20 威望 或 版面评论权限 或 版主**；带 `pid` 与不带 `pid` 均为同一错误。普通账号无法完成写闭环。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
