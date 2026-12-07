@@ -89,7 +89,7 @@ curl -sS \
 }
 ```
 
-`[实测]` 要点：①`__R` 是**数字键对象**（键 `"0"`），不是数组——静态推导示例需按此修正，Kotlin `ReplyListBody` 的数字键别名与实测吻合；②`alterinfo` 等字段值可能含**未转义制表符**（D3），JSON.parse 前必须转义；③响应顶层含 `encode:"GBK"` 字段（静态推导未记录）；④`postdate` 为格式化字符串、`postdatetimestamp` 为 unix 时间戳。
+`[实测]` 要点：①`__R` 是**数字键对象**（键 `"0"`），不是数组——静态推导示例需按此修正，Kotlin `ReplyListBody` 的数字键别名与实测吻合；②`alterinfo` 等字段值可能含**未转义制表符**（D3），JSON.parse 前必须转义；③响应顶层含 `encode:"GBK"` 字段（静态推导未记录）；④`postdate` 为格式化字符串、`postdatetimestamp` 为 unix 时间戳；⑤**计数字段语义**（Kotlin `ReplyInfo.kt:106-127`）：`score`=**赞数**（agreeCount）、`score_2`=**踩数**（disagreeCount，疑似仅版主可见）、`recommend`=**推荐分**（recommendScore，**不是赞数**，实测不随赞踩变化）；⑥附件登记后 `__R[0]` 出现 `attachs` 字段（对象：`attachurl/size/type/subid/url_utf8_org_name/dscp/path/name/ext/thumb/hash`）。
 
 错误：按 0.1 节处理；本接口官方侧仅见页面链接，未见专用错误码。
 

@@ -224,11 +224,12 @@ curl -sS -X POST \
   --data-urlencode 'tid=<TID>' \
   --data-urlencode 'pid=0'
 ```
-**响应结构示意（`[实测]` 2026-12-07，两种形态）**：
-- 普通账号删除刚上传的游离附件（未随帖发布）：`{ "error": { "0": "超过修改时限，如需删除请联系版主" }, "time": <ts> }`——**附件删除受发帖修改时限约束**。
-- 时限过后再删（同 aid）：`{ "error": { "0": "无附件" }, "time": <ts> }`——临时附件已被系统清理。
-- 版主账号删除：同样返回"无附件"（附件已清理，未能验证版主删除成功形态）。
-**错误**：`error[0]` 承载"超过修改时限"/"无附件"提示（又一 `error` 非错误形态实例）；Kotlin 声明 `NgaResponse<List<String>>`（`[次要]` `ForumApi.kt:94` 同构）。
+**响应结构示意（`[实测]` 2026-12-07：完整闭环——上传 → modify 登记 → 删除）**：
+- **游离附件（未随帖发布）无法由普通账号删除**：`error[0]="超过修改时限，如需删除请联系版主"`；数分钟后临时文件被系统清理（再删报"无附件"）。
+- **登记后可删（用户确认的情形，已实测）**：上传 → `sendPost modify` 带 `attachments`/`attachments_check` 参数登记到回复 → `attach_del` 用 **`aid`=<上传响应的 `name` 字段全名>（如 `-laxlQ60-bffsKwT1kShi-b9.jpg`）** 删除 → `{ "data": { "0": "操作成功 图片缓存将在数分钟内删除" }, "time": <ts> }`。
+- **参数陷阱（实测）**：`aid` 传上传响应的短 `aid`（如 `-laxlQ60-bffs`）报 `"无指定附件"`——**必须用 `name` 全名**；登记后附件在 `read.php` 中出现于 `__R[0].attachs`（对象，字段 `attachurl/size/type/subid/url_utf8_org_name/dscp/path/name/ext/thumb/hash`），删除后 `attachurl` 变 `.jp_` 缓存后缀。
+- **modify 不带 `attachments` 参数时不会自动移除已登记附件**（attachs 保留）。
+**错误**：`error[0]` 承载"超过修改时限"/"无指定附件"/"无附件"提示；JS 形态（`__lib=del_attach&__act=del_attach`）实测可达分发。
 
 ---
 
@@ -368,8 +369,8 @@ curl -sS -X POST \
 
 - ~~`prepare`：JS `__output=3` 与 Kotlin `8` 冲突；`8` 是否服务端支持未确认。~~ **已实测解决**：`3` 与 `8` 均有效且响应结构一致（P1 可结项）。
 - ~~`sendPost`：JS 未传 `__output`；Kotlin `8` 是否影响响应未确认~~。**已实测（部分解决）**：官方形态（不传 `__output`）发帖/编辑均成功；Kotlin `8` 形态未单独实测。
-- `attachUpload`：~~`<attach_url>` 的 host/路径来自页面常量或准备响应，未在本文档固定；`attachment_file0`（Kotlin）与 `attachment_file1`（JS）是否等价待确认。~~ `[实测]` `attach_url` 来自 prepare 响应（`img8.nga.cn/attach.php`）、`attachment_file1` 上传成功；Kotlin `attachment_file0` 未单独实测。
-- `attachDel`：JS `__lib=del_attach&__act=del_attach` 与 Kotlin `func=delattach` 冲突；两种写法的服务端行为待确认。`[实测]` JS 形态可达分发（返回时限/无附件提示）；Kotlin `func=delattach` 形态未测。
+- ~~`attachUpload`：~~ **`[实测]` 上传成功**：`attach_url` 来自 prepare 响应（`img8.nga.cn/attach.php`）、`attachment_file1`（JS 形态）有效；PNG 自动转 JPG。`attachment_file0`（Kotlin）未单独实测。
+- `attachDel`：JS `__lib=del_attach&__act=del_attach` 与 Kotlin `func=delattach` 冲突。`[实测]` JS 形态完整闭环可用；**`aid` 必须为上传响应 `name` 全名（短 `aid` 无效）**；游离附件受修改时限约束；Kotlin `func=delattach` 形态未测。
 - `topicKey`：`raw=1` 与 `__output=8` 的响应形态差异待确认；缓存脚本路径是否可直接消费待确认。
 - `getRecentAttach`、`phpRawurlencode`、`getPostHint`、`perCheck`：响应字段仅从 JS 使用方式反推，字段全集待确认；`perCheck` 当前为注释代码，不作为已确认官方接口。
 - ~~所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）未执行实测~~。`[实测]` **`sendPost` 的 reply 与 modify 已在授权主题中实测成功**；`attachUpload`/`attachDel`/`perCheck` 仍未实测。
