@@ -391,6 +391,83 @@ curl -sS \
 - 反射给主账号的咕哒 buff 同样出现在其 `__U.buffs["131"]`（id 1153980）
 - `buy_and_use` 变叔叔术实测报 `"暂停销售 等待补货"`（该商品无货，未扣费）；库存驱散/禁制（3_2，buff_id=101）可消除法术状态，可用于清理变身 buff（「除版主外只能对自己使用」）
 
+### 9.11 第十二轮：P1 补测（UA=`NGA_WP_JW`，2026-12-07，Cookie 必须带 `Referer: https://bbs.nga.cn/`）
+
+> 重要教训：**`Referer` 头对 `func=item` 模块是硬性前置**（不带 Referer 时 `item list/store` 全返回"请求错误"，加后立即成功）；其他 `nuke.php` 接口（`ucp`/`noti`/`forum_favor2` 等）无此限制但加了也无妨——实测脚本统一加 `Referer: https://bbs.nga.cn/`。
+
+#### 9.11.1 ItemApi stack + split 闭环（#12）
+
+**前置**：主账号（uid 39841854）inventory 有 4 张独立 id 但 type=3/sub_type=1 的变羊术（id=2648834/2679769/2679770/2679879，每张 count=1）。
+
+**请求形态**（POST /nuke.php?func=item&act=stack&raw=3，body 带 `Referer`）：
+
+- `stack(id=2679879, count=0)` → `{"data":{"0":"操作成功"}}`
+  - 合并后 inventory：原指定 id 保留 count=4（2679879→count=4），3 张被合并的从列表消失
+  - **保留的是参数 `id` 指定的那张，不是 id 数值最大的**
+- `stack(id=2679879, count=3)` → 拆出一张新 id=3358775 count=3，原 id=2679879 count=1
+- `stack(id=3358775, count=1)` → 拆出一张新 id=3358776 count=1，原 count=2 不变
+- `stack(id=3358775, count=1)` → 拆出 id=3358777 count=1，至此 **count=4 完全拆回 4 张 count=1 独立 id**
+
+**结论**：
+- `stack(count=0)` 合并同类为一张 count=N，保留参数 id 指定的那一张
+- `stack(count=k)` 从一张 count=N 中拆出 k 张 count=1（N≥k≥1），拆分产生新独立 id（服务器分配，不可预测），原 id count 变为 N−k
+- **同类守恒**：合并→拆分循环可完全恢复（只是独立 id 变化），无道具丢失
+- 错误形态：`stack()` 不带 `id`/`count` 参数报"参数错误"
+
+#### 9.11.2 AccountApi setSign 闭环（#2）
+
+**前置**：主账号 uid=39841854，原始签名为带 collapse/url/img tag 的 BBCode（见实测快照 `p1/setsign_before.txt`）。
+
+**请求形态**（必须 **GET**，带 `__output=3`）：
+
+| 操作 | 形态 | 结果 |
+|---|---|---|
+| 读原文 | `GET /nuke.php?__lib=set_sign&__act=get&uid=39841854&opt=1&__output=3` | `{"data":{"0":"[url=..."]}}` 裸 JSON（无 script 包裹，与 `__output=3` 预期一致） |
+| 写临时值 | `POST /nuke.php` body `__lib=set_sign&__act=set&uid=39841854&sign=[b]TEST_P1_RESTORE[b]...&raw=3` | `{"data":{"0":"操作成功 需等待缓存更新"}}` |
+| 读回验证 | 同读原文 | `data[0]` 含临时值中文（注意 curl 中文编码需 UTF-8 与 GBK 正确转换） |
+| 恢复原文 | POST 同写临时值，sign 恢复 BBCode | 读回与原文一致（签名功能闭环） |
+
+**关键修正**：AccountApi 文档此前误写 `set_sign get` 为 POST 且漏 `uid`/`opt`——正确形态为 **GET + `uid=<UID>` + `opt=<槽位>` + `__output=3`**；`set_sign set` 才是 POST（`raw=3`）。Kotlin 参考实现（`AccountApi.kt:24-105`）两者都用 GET，写操作形态待确认（主账号已用 POST 实测成功）。
+
+#### 9.11.3 ResourceApi userImage 探索（#12）
+
+**前置**：主账号 uid=39841854，先调 `set_sign get_edit`（GET 形态同上）拿到 checksum=`b8d718734fb9271524fe506555f62aec`，动态 uploadbase=`https://img8.nga.cn/attach.php?checksum=...&opt=`。
+
+**请求形态**（POST `<uploadbase>&func=uupload&uid=<UID>&__output=1`，body 带 checksum + base64 data URL + opt）：
+
+| 参数 | 值 | 结果 |
+|---|---|---|
+| upload_file_base64_1 | `data:image/png;base64,<合法 1x1 PNG>` | error_code=17 "用户文件过多" |
+| opt | 0–16 全量穷举 | 同 error_code=17（槽位满） |
+| uget 列表 | func=uget & checksum | `{data:{base:'https://user-file.nga.cn',thumbs:'',nouse:''}}`（空列表） |
+
+**结论**：
+- upload 参数形态（base64 data URL + `upload_file_base64_1` + `checksum` + `opt`）**已确认正确**——错误来自槽位配额，非参数格式
+- uget 列表返回 **thumbs 空串 + base URL**（空列表时 thumbs 为 ''，非数字键空对象）
+- userImage 写闭环（upload→list→delete）需要槽位空的 bot 账号实测（主账号槽位满无法继续）
+- `set_avatar get`（头像列表+checksum）返回 `{"data":{"0":""}}` 空头像列表——当前账号未设置自定义头像
+
+#### 9.11.4 ItemApi buy_and_use 售罄形态（#15）
+
+**前置**：主账号 money=90719，store 在售最便宜商品 id=1352607（type=5/sub_type=20，price=10330）≤ money。
+
+| 操作 | 形态 | 结果 |
+|---|---|---|
+| buy_and_use 低价值商品 | `POST /nuke.php?func=item&act=buy_and_use&raw=3` body `id=1352607&count=1` | `{"error":{"0":"暂停销售 等待补货"}}`，未扣费 |
+| item info 用 id 不是 types | `POST func=item&act=info&raw=3` body `ids=1352607` | "参数错误"——info 正确参数是 `types=5,20`（不是 ids） |
+
+**结论**：store 返回在售≠实际可买——server 端有"暂停销售"状态，客户端 API 无法预判，必须 buy 实测。9.10 轮变叔叔术（price≈1000019）同错；9.11 轮 10330 最低价商品亦同错。
+
+#### 9.11.5 综合发现
+
+| 发现 | 说明 |
+|---|---|
+| Referer 硬性前置 | `func=item`（list/store/buy/use/stack）不带 Referer 全"请求错误"；其他 nuke.php 接口无此限制 |
+| item info 参数 | 用 `types=5,20` 不是 `ids=...`（参数名易混淆） |
+| buy 禁令 9.9 已证 | type=3（对人）报"只能购买时当场使用"，buy_and_use 是唯一可买途径 |
+| buy_and_use 售罄 | server 端"暂停销售"状态无法通过客户端 API 预判，必须 buy 实测 |
+| userImage 槽位 | error_code=17 "用户文件过多"是槽位配额限制，非参数错误 |
+
 ## 10. 来源索引
 
 - `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`

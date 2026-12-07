@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/ItemApi.kt`（`ItemApi.kt:28-118`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/userItem.js:751-798,803-932,960-978,1023-1110`；`NGA-OFFICIAL-JS/data/admin.js:540-558`；`NGA-OFFICIAL-JS/data/common.js:55-68,527`；`NGA-OFFICIAL-JS/data/lib.js:1182,1235-1251`；`NGA-OFFICIAL-JS/scripts.json:16,20`。已检查 `armory.js`、`aipi.js`、`bbscodeSpec.js`、`notification.js`、`ucp.js`，其中 `armory.js` 为外部游戏 API，`bbscodeSpec.js` 的游戏数据库物品链接不属于本组 NGA 道具接口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#2/#3，UA=`NGA_WP_JW`）；#6/#10 实测报"权限不够"**（管理接口）；其余为写操作**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#2/#3，UA=`NGA_WP_JW`）；#6/#10 实测报"权限不够"**（管理接口）；**#5 use 已实测**（9.9 节，对人道具 arg=uid 确认，成功后双方均收到 0:11 系统消息）；**#4 buy 对 type=3 报"只能购买时当场使用"**（9.9 节，只买不用禁令证实，须 `buy_and_use`）；**#15 buy_and_use 对在售低价值商品（price=10330）亦报"暂停销售 等待补货"**（9.11 节，server 端状态无法通过客户端 API 预判）；**#12 stack + split 闭环已实测**（9.11 节，`count=0` 合并同类、`count=k` 拆出 k 张 count=1，同类守恒）；其余写操作（#7/#8/#9/#11/#13/#14/#16）未执行实测。**重要：所有 `func=item` 接口必须带 `Referer: https://bbs.nga.cn/` 头**（9.11 发现，不带 Referer 全"请求错误"）。
 > 所有 `func=item` 接口在官方 JS 中由 `userItem._get` 统一构造：`POST /nuke.php?func=item&act=<ACT>&raw=3`，业务参数放表单；Kotlin 多使用 `@POST(nuke.php)` 且把参数放 query（`ItemApi.kt:34-117`）。方法位置差异见各接口。
 
 ## 接口清单
@@ -12,8 +12,8 @@
 | 1 | 道具类型信息 `info` | GET/POST | `/nuke.php` | `[权威]` + `[次要]` | `__output` 与 `types` 格式两来源不同 |
 | 2 | 商店道具列表 `store` | POST | `/nuke.php` | `[权威]` + `[次要]` | `actDscp` 仅 JS 传入 |
 | 3 | 库存道具列表 `inventory` | POST | `/nuke.php` | `[权威]` + `[次要]` | `actDscp` 仅 JS 传入 |
-| 4 | 购买道具 `buy` | POST | `/nuke.php` | `[权威]` + `[次要]` | 写操作，未执行实测 |
-| 5 | 使用道具 `use` | POST | `/nuke.php` | `[权威]` + `[次要]` | `act` 由 `type` 决定 |
+| 4 | 购买道具 `buy` | POST | `/nuke.php` | `[权威]` + `[次要]` | `[实测]`（9.9）对 type=3（对人）报"只能购买时当场使用"——只买不用禁令证实；对 type=1/2 等低价值道具 P1 小额补测 |
+| 5 | 使用道具 `use` | POST | `/nuke.php` | `[权威]` + `[次要]` | `[实测]`（9.9）对人道具 arg=uid，成功后双方均收到 0:11 系统消息 |
 | 6 | 商店列表（旧式）`storeList` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 7 | 创建道具 `create` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 8 | 兑换码操作 `code` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
@@ -23,7 +23,7 @@
 | 12 | 堆叠/拆分 `stack` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 13 | 出售道具 `sell` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 14 | 赠送道具 `give` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
-| 15 | 购买并使用 `buyAndUse` | POST | `/nuke.php` | `[权威]`（Kotlin 以 `use`+`type` 覆盖） | 写操作，未执行实测 |
+| 15 | 购买并使用 `buyAndUse` | POST | `/nuke.php` | `[权威]`（Kotlin 以 `use`+`type` 覆盖） | `[实测]`（9.10）对在售"变叔叔术"报"暂停销售 等待补货"；换在售商品可绕过只买不用禁令，P1 继续补测 |
 | 16 | 解锁库存 `unlock` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 
 ---
