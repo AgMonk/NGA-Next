@@ -19,8 +19,8 @@
 | 8 | 设置头像 `setAvatar` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 9 | 用户声望查询 `userReputationGet` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 10 | 获取用户备注 `remarkGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
-| 11 | 添加用户备注 `remarkAdd` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
-| 12 | 删除用户备注 `remarkDel` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 11 | 添加用户备注 `remarkAdd` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 版主专属；bot 实测"权限不够" |
+| 12 | 删除用户备注 `remarkDel` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 版主专属；bot 实测"权限不够" |
 | 13 | 游戏资料 `getGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 14 | 创建个人版面 `userForumCreate` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 15 | 最近访问记录 `userLogRecent` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 管理权限，静态推导 |
@@ -337,7 +337,7 @@ curl -sS \
 **来源**：`[权威]` `common.js:192-193`（`__API.remarkAdd`：`u:this._base`，`a:{__lib:'user_remark',__act:'add',uid,remark,pub}`）。
 **请求**：`POST /nuke.php?`，表单字段同上。
 **`__output`**：未传；官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**权限实测（9.14）**：`user_remark` 为**版主专属功能**（UI 标注"版主可见,用户信息备忘"）。bot 普通账号 uid 63137267 调用 add/get 均返回 `{"error":{"0":"权限不够"}}`，无法用普通账号完成写闭环；错误形态与 `common.js` 一致（`error` 信封）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -369,7 +369,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `common.js:195-196`（`__API.remarkDel`：`__lib=user_remark&__act=del&uid&rid`）。
 **请求**：`POST /nuke.php?`，表单字段同上。
 **`__output`**：未传；官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**权限实测（9.14）**：同 `remarkAdd`，`user_remark` 为版主专属；bot 普通账号调用返回 `{"error":{"0":"权限不够"}}`，无法完成写闭环。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|

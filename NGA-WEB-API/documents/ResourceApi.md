@@ -290,8 +290,8 @@ curl -sS \
 | `avatar` | int | 否 | body | `1` | — | 仅头像上传分支 | `[权威]` `imgEdit.js:1389` | 已实测 |
 | `lite` | string | 否 | body | `js` | — | 仅头像上传分支 | `[权威]` `imgEdit.js:1391` | 已实测 |
 | `n<uid>_<title>` | string | 否 | body | **小写 `keep`**（保留已有，大写 `KEEP` 报 ec=6）或图片 data URL（新增） | — | 头像保留/新增项 | `[权威]` `imgEdit.js:1378-1383,1299` | 已实测 |
-| `upload_file_base64_1` | string | 否 | body | `data:image/(jpg\|gif\|jpeg\|png\|webp);base64,...` | — | 图片上传内容；JS 限制 15360 KB | `[权威]` `imgEdit.js:1541-1547,1572` | 已实测 |
-| `opt` | int | 否 | body | 来自 `setSignGetEdit` 的 `opt`；`16` 用于删除 | — | 图片槽位/类型 | `[权威]` `imgEdit.js:1498,1573` | `uupload` 已实测 |
+| `upload_file_base64_1` | string | 否 | body | `data:image/(jpg\|gif\|jpeg\|png\|webp);base64,...`；**须 x-www-form-urlencoded，multipart 报 ec=6** | — | 图片上传内容；JS 限制 15360 KB | `[权威]` `imgEdit.js:1541-1547,1572` | 已实测 |
+| `opt` | int | 否 | body | 位掩码：`1`=uupload 上传；`16`=delete 删除；须同时在 URL 与 body | — | 图片槽位/用途 | `[权威]` `imgEdit.js:1498,1573` | uupload/delete 已实测 |
 | `del` | string | 否 | body | `.u/<文件名>`；**完整相对路径或无前缀纯文件名都报 ec=6** | — | 删除分支（multipart/form-data；opt=16；checksum 必须来自 opt=16 fresh base） | `[权威]` `imgEdit.js:1499` | **已实测** |
 | `__output` | int | 否 | body | `1`（`uupload`/`uget`/删除） | — | `upload` 分支未传 | `[权威]` `imgEdit.js:1501,1575,1590` | 静态推导 |
 
@@ -356,9 +356,22 @@ curl -sS -X POST 'https://img8.nga.cn/attach.php?opt=' \
 
 **KEEP 关键字大小写敏感（9.13 实测根因）**：官方 JS 定义 `KEEP='keep'`（小写，`imgEdit.js:1299`），保留已有头像时字段值必须是**小写 `'keep'`**；传大写 `'KEEP'` 会被服务端当作图片 data URL 解析而报 `error_code=6 "文件类型错误"`。这是之前"KEEP 混合上传失败"的根因。
 
-### `uupload` / `uget` 分支签名图上传（**已实测 9.11**）
+### `uupload` / `uget` 分支签名图上传（**已实测 9.11，9.14 修正编码与 opt 语义**）
 
-uploadbase 来源不同：`set_sign&__act=get_edit&uid=<uid>&opt=<1或16>&__output=3`（非 `set_avatar get`），且需在 uploadbase 后拼 `&func=uupload&uid=<uid>`（不是 body 里的 func），图片字段名 `upload_file_base64_1=<data_url>`（不是 `n<uid>_<title>`），需要 `opt` 参数。成功返回 `data.thumbs`（tab 分隔相对路径）+ `data.base`（前缀），列表用 `func=uget`。
+uploadbase 来源不同：`set_sign&__act=get_edit&uid=<uid>&opt=<1或16>&__output=3`（非 `set_avatar get`），且需在 uploadbase 后拼 `&func=uupload&uid=<uid>`（不是 body 里的 func），图片字段名 `upload_file_base64_1=<data_url>`（不是 `n<uid>_<title>`）。成功返回 `data.thumbs`（tab 分隔相对路径）+ `data.base`（前缀，`https://user-file.nga.cn`），列表用 `func=uget`。
+
+**编码要求（9.14 实测修正）**：`uupload` 上传**必须 x-www-form-urlencoded**（`--data-urlencode`），**multipart/form-data 报 `error_code=6`**——与头像 `upload` 分支一致。注意：官方 JS 走 `xr:1` 的 `FormData`（`lib.js:1202-1232`），但当前服务端只认 urlencoded（`FormData` 的 multipart 被拒）。`__inchst=UTF-8` 非必需（加了也报 ec=6，因为根因是编码而非字符集）。
+
+**opt 语义（9.14 实测，`opt` 为位掩码）**：
+
+| opt | 用途 | 实测结果 |
+|---|---|---|
+| `1` | **uupload 上传**（签名图/用户图片槽位） | ✅ 成功；`get_edit opt=1` 返回的 uploadbase 为 `?opt=`（空） |
+| `16` | **delete 删除专用** | 上传报 ec=6；`get_edit opt=16` 返回 uploadbase 为 `?opt=16` |
+| 任意 | `uget` 列表 | 与 opt 无关，`opt=1`/`opt=16` 的 checksum 都列出**同一文件池** |
+
+- `opt` 必须同时出现在 **URL（uploadbase 自带）和 body**；把 opt 从 URL 移除（仅 body 带）报 `error_code=3 校验码超时`。
+- 删除走 `opt=16` 的 fresh checksum + URL `opt=16`（见下节）。
 
 ### 删除分支（**已实测 9.12，bot uid 63137267**）
 
@@ -406,6 +419,6 @@ curl -sS -X POST 'https://img8.nga.cn/attach.php?opt=16&func=uupload&opt=16&uid=
 - `bbscodeSpec` / `bbscodeMd` / `combine` / `service` 仅确认 URL 与脚本内容片段，完整导出变量和数据形态待确认。
 - `indexForums`、`bbsCode`、`ui` 的 Kotlin 解析模型是客户端转换结果；JS 侧原始信封与字段全集待确认。
 - `urlConvBili`、`authYs4funGameInfo`、`setSignGetEdit` 的响应字段仅从 JS 使用点反推，字段全集与 `opt` 枚举待确认。
-- `userImage` delete 分支已实测（del 必须 `.u/` 短名）；头像 KEEP+新图混合已实测通过（KEEP 值必须小写 `keep`）；`opt` 取值语义（`1` vs `16` 分别对应什么类型）与不同图片类型的扩展名约束待确认。
+- `userImage` 全分支已实测：头像 upload（KEEP 值必须小写 `keep`）；`uupload` 上传必须 x-www-form-urlencoded（multipart 报 ec=6）、`opt=1`；delete `opt=16` + `del` 必须 `.u/` 短名；`uget` 列表不区分 opt 共用同一文件池。针对**版主权限接口**（`user_remark` add/del/get）做实测时返回"权限不够"，bot 普通账号无版主权限，无法覆盖；不同图片类型的扩展名约束仍待确认。
 - 多头像场景下，setAvatarGet 只对第一张返回完整 CDN URL、其余返回 `.a/` 短格式——是否为"激活/默认头像"的服务端规则待确认。
 - 资源请求在 `img4.nga.cn` 与 `bbs.nga.cn` 之间的 Cookie/同源行为仅由浏览器策略推断，未实测。

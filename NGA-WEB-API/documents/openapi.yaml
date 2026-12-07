@@ -7,7 +7,7 @@ info:
 
     - 证据标记：[权威] 官方 JS；[次要] Kotlin 参考实现；[实测] 本地只读请求；[待确认] 证据不足。
     - 验证状态分三档：`x-verification: read-verified` 已实测只读；`write-verified` 已实测写操作闭环；`static` 仅静态源码推导。
-    - 只读端点已于 2026-12-07 十一轮实测（00-conventions.md 9.1-9.11）覆盖全部 13 分篇；写操作 P0 批次（关注/收藏夹/提醒/签到/黑名单/道具 use/buy 禁令）闭环完成；bot 账号 uid 63137267 实测 userImage 全分支闭环（头像 upload + uupload/uget + delete）、setAvatar 持久化闭环（set_avatar __act=set）；delete 根因：del 参数必须 .u/短格式；buy_and_use 对在售商品报"暂停销售"。每个 operation 的 x-variants 条目已标注验证状态，未标记者均为 static。
+    - 只读端点已于 2026-12-07 十一轮实测（00-conventions.md 9.1-9.11）覆盖全部 13 分篇；写操作 P0 批次（关注/收藏夹/提醒/签到/黑名单/道具 use/buy 禁令）闭环完成；bot 账号 uid 63137267 实测 userImage 全分支闭环（头像 upload 需 x-www-form-urlencoded 且 KEEP 值小写 keep + uupload 上传需 x-www-form-urlencoded 且 opt=1 + uget + delete 需 opt=16 且 del=.u/短名）、setAvatar 持久化闭环（set_avatar __act=set）；user_remark 为版主专属，bot 返回"权限不够"；buy_and_use 对在售商品报"暂停销售"。每个 operation 的 x-variants 条目已标注验证状态，未标记者均为 static。
     - Kotlin 默认补 __output=11、不跟随 302、HTML_MODE 伪参数均为客户端行为，不作为服务端契约；仅在描述中注明。User-Agent: NGA_WP_JW 经实测（2026-12-07）为必要行为：浏览器 UA 下 ucp get 的 username 匿名化且响应缺字段，无 UA/curl 返回 503（D5 修正）。
     - Cookie 仅写占位符，不得填入真实值。
     - raw=1/3 与 __output 的等价关系未确认，本契约不建立映射，也不编造默认值、枚举或错误码。
@@ -1024,7 +1024,7 @@ paths:
         - ResourceApi.md#12-用户图片上传列表删除-userimage
       x-variants:
         - 'ResourceApi.md#12 upload: func=upload&uid=&checksum=&avatar=1&lite=js&n<uid>_<title>=keep|data-url；**已实测 x-www-form-urlencoded**，multipart 报 ec=6；保留项值必须小写 keep（大写 KEEP 报 ec=6）；需足够大图片；__output 未传即可'
-        - 'ResourceApi.md#12 uupload/uget: func=uupload|uget&uid=&checksum=&opt=&upload_file_base64_1=&__output=1；multipart 可用，已实测'
+        - 'ResourceApi.md#12 uupload/uget: func=uupload|uget&uid=&checksum=&opt=1&upload_file_base64_1=&__output=1；**上传必须 x-www-form-urlencoded（multipart 报 ec=6），opt=1**；uget 列表不区分 opt 共用同一文件池；已实测'
         - 'ResourceApi.md#12 delete: func=uupload&opt=16&del=.u/短名&uid=&checksum=&__output=1；**multipart + del=.u/短名**，完整路径/无前缀名均报 ec=6；已实测成功 ec=100'
       parameters:
         - $ref: '#/components/parameters/UploadPath'
