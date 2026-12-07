@@ -1,0 +1,247 @@
+# 00 全局约定
+
+> 适用范围：NGA Web 端 PHP 接口（`thread.php` / `read.php` / `nuke.php` / `forum.php` / `post.php`）。  
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 无足够证据。  
+> 本文只描述全局约定，具体接口的路径、参数与响应结构见各 `*Api.md` 分篇。
+
+## 1. 基址与路径
+
+| 项       | 约定                                                   | 来源                                                                     |
+| ------- | ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| 默认 Host | `bbs.nga.cn`                                         | `[权威]` `scripts.json` 中 `service` 为 `https://bbs.nga.cn/js_service.js` |
+| 备用 Host | `ngabbs.com`、`nga.178.com`、`g.nga.cn`                | `[次要]` `NgaDomain.kt:8-28`；官方 JS 未明确列为 API 基址，使用前需确认                   |
+| 接口路径    | 官方 JS 使用相对路径，如 `/nuke.php`、`/read.php`、`/thread.php` | `[权威]` `common.js:527`、`read.js:1579-1591`                             |
+| 静态资源    | `https://img4.nga.cn/common_res/...` 等               | `[权威]` `scripts.json`                                                  |
+
+文档中请求示例统一使用 `https://bbs.nga.cn` 作为完整 URL；接口表中仍保留官方 JS 的相对路径写法。
+
+## 2. 请求方法与编码
+
+| 项             | 约定                                           | 来源                                       |
+| ------------- | -------------------------------------------- | ---------------------------------------- |
+| GET           | URL 拼接参数；官方 JS 通过插入 `<script>` 发起 JSONP 风格请求 | `[权威]` `lib.js:1093-1109,1182-1189`      |
+| POST          | 参数作为表单字段提交；XHR 模式下官方 JS 使用 `FormData`        | `[权威]` `lib.js:1192-1229`                |
+| `doRequest2`  | `'u'` 后的地址作为 URL，其余成对参数进入 POST 参数对象          | `[权威]` `common.js:46-68`                 |
+| `__API.toUri` | 第一个参数缺省时使用 `/nuke.php?`，后续成对参数写入参数对象         | `[权威]` `common.js:473-481,526-528`       |
+| 输入字符集         | UTF-8 页面下官方 JS 自动补 `__inchst='UTF-8'`        | `[权威]` `lib.js:1195-1200`                |
+| 客户端编码         | Kotlin 拦截器固定添加 `__inchst=UTF8`               | `[次要]` `QueryParameterInterceptor.kt:18` |
+
+> `__inchst` 的 `UTF-8` 与 `UTF8` 两种写法均已观察到；示例优先使用 `UTF8`，不与 Kotlin 客户端行为冲突。两种写法是否完全等价属 `[待确认]`。
+
+## 3. 鉴权与请求头
+
+### 3.1 Cookie
+
+| Cookie 字段                    | 语义          | 来源                          |
+| ---------------------------- | ----------- | --------------------------- |
+| `ngaPassportUid`             | 用户 ID       | `[次要]` `NgaCookie.kt:31,46` |
+| `ngaPassportUrlencodedUname` | URL 编码后的用户名 | `[次要]` `NgaCookie.kt:36,51` |
+| `ngaPassportCid`             | 登录令牌        | `[次要]` `NgaCookie.kt:41,56` |
+
+- 官方 JS 运行在浏览器中，Cookie 由浏览器自动携带；未发现官方 JS 显式拼接上述三个字段。
+- Kotlin 端对 `.php` 路径附加 Cookie，非 `.php` 路径附加空 Cookie；用户名按 `GB18030` 编码后写入 `[次要]` `HeaderInterceptor.kt:17-22`、`NgaCookie.kt:26,130-132`。
+- 文档中 Cookie 一律写作占位符，不记录真实值。
+
+### 3.2 Header
+
+| Header       | 约定                                       | 来源                               |
+| ------------ | ---------------------------------------- | -------------------------------- |
+| `Cookie`     | 登录态接口必传；占位示例见第 7 节                       | `[次要]` + `[实测]`                  |
+| `Referer`    | Kotlin 固定为 `https://<host>`；官方 JS 由浏览器提供 | `[次要]` `HeaderInterceptor.kt:20` |
+| `Host`       | Kotlin 固定为请求 host                        | `[次要]` `HeaderInterceptor.kt:19` |
+| `User-Agent` | Kotlin 使用 `NGA_WP_JW`；官方 JS 使用浏览器默认 UA   | `[次要]` `HeaderInterceptor.kt:21` |
+
+
+
+> `User-Agent: NGA_WP_JW` 是 Kotlin 客户端行为，不作为官方接口契约要求。服务端是否据此分支返回 `[待确认]`。
+
+## 4. 公共参数
+
+| 参数         | 位置         | 典型值                        | 说明                                  | 来源                                                  |
+| ---------- | ---------- | -------------------------- | ----------------------------------- | --------------------------------------------------- |
+| `__output` | query      | `3`、`11`                   | 输出模式；见第 5 节                         | `[权威]` + `[次要]` + `[实测]`                            |
+| `__inchst` | query      | `UTF8`、`UTF-8`             | 输入字符集声明                             | `[权威]` + `[次要]`                                     |
+| `__lib`    | query      | `nuke.php` 模块名             | `nuke.php` 的模块分发参数                  | `[权威]` `common.js:527` + `[次要]` `QS.kt:12`          |
+| `__act`    | query      | 模块动作名                      | `nuke.php` 的动作参数                    | `[权威]` + `[次要]` `QS.kt:13`                          |
+| `func`     | query      | `ucp`、`message` 等          | 旧式功能分发参数                            | `[权威]` `read.js:1428` + `[次要]` `QS.kt:11,29`        |
+| `action`   | query/body | `reply`、`quote`、`modify` 等 | `post.php` 操作类型                     | `[权威]` `read.js:2896,2944,2991` + `[次要]` `QS.kt:15` |
+| `info`     | query/body | 文本                         | 操作附言/说明                             | `[次要]` `QS.kt:16`                                   |
+| `type`     | query/body | 依接口而定                      | 子类型，接口级定义                           | `[次要]` `QS.kt:22`                                   |
+| `fid`      | query      | `-547859`                  | 版面 ID；负数含义未在通用层确认                   | `[实测]`                                              |
+| `stid`     | query      | `29076636`                 | 合集/特殊版面 ID；实测 `thread.php?stid=` 可用 | `[实测]`                                              |
+| `tid`      | query      | `37938704`                 | 主题 ID                               | `[权威]` `read.js:1579` + `[实测]`                      |
+| `pid`      | query      | 从主题响应中选择                   | 回复 ID                               | `[权威]` `read.js:1581`                               |
+| `uid`      | query      | 用户 ID                      | 用户标识                                | `[权威]` `read.js:1428`                               |
+| `page`     | query      | `1`、`2`、…                  | 页码                                  | `[权威]` `common.js:5956`                             |
+
+> 未观察到统一的 `pageSize` 参数；不要在文档中为分页接口补默认每页条数。
+
+## 5. 输出模式 `__output`
+
+`__output` 不是简单开关：1–14 在三个代表性只读端点上均返回了 HTTP 200 或 403，不能按“有效/无效”二分；支持集合与响应形态依端点而异。
+
+| `__output` | `thread.php` | `read.php` | `nuke.php` | 说明 |
+|---:|---|---|---|---|
+| `1` | JS 变量赋值，`data`/`encode`/`time` | JS 变量赋值，需制表符转义 | JS 变量赋值，`data`/`time` | 官方 JS 可直接以 `<script>` 加载 |
+| `2` | HTTP 200，空 body | HTTP 200，空 body | 文本 `Array` | 非 JSON |
+| `3` | HTML + JS 变量包裹 | HTML + JS 变量包裹 | HTML + JS 变量包裹 | 官方 JS 最常用，加载器负责解包 |
+| `4` | HTTP 200，空 body | HTTP 200，空 body | HTML 页面 | 非 JSON |
+| `5` | 完整 HTML 页面 | 完整 HTML 页面 | HTML 页面 | 渲染态输出，不适合 JSON 解析 |
+| `6` | HTTP 200，空 body | HTTP 200，空 body | HTTP 403，空 body | 端点差异明显 |
+| `7` | HTTP 200，空 body | HTTP 200，空 body | HTML `alert("Array")` | 调试/异常形态 |
+| `8` | 纯 JSON，`data`/`encode`/`time` | 纯 JSON，需制表符转义 | 纯 JSON，`data`/`time` | `Content-Type` 不稳定 |
+| `9` | XML，根节点 `<root>` | XML，根节点 `<root>` | HTTP 403，空 body | XML 声明 `GB18030` |
+| `10` | HTTP 200，空 body | XML，根节点 `<root>` | HTTP 403，空 body | 端点差异明显 |
+| `11` | 纯 JSON，`data`/`time` | 纯 JSON，`data`/`time` | 纯 JSON，`data`/`time` | Kotlin 默认补充值，三个端点均可用 |
+| `12` | 纯 JSON，`code`/`result` | HTTP 200，空 body | 纯 JSON，`code`/`result` | 新信封，实测 `code=0` |
+| `13` | HTTP 200，空 body | HTTP 200，空 body | HTTP 403，空 body | — |
+| `14` | 纯 JSON，`code`/`result` | HTTP 200，空 body | 纯 JSON，`code`/`result` | 与 `12` 类似 |
+
+### 5.1 解析规则
+
+- `1` / `3`：定位 `window.script_muti_get_var_store=`，解出变量后的 JSON；`1` 是纯脚本，`3` 外层多一层 HTML。
+- `8`：已是纯 JSON，但 `thread.php` / `read.php` 响应含 `encode` 字段；`read.php` 中存在未转义制表符，解析前需将 `\t` 替换为 `\\t`，与 Kotlin `ResponseInterceptor.kt:40`、`ReadResponseInterceptor.kt:25` 的处理一致。
+- `9` / `10`：XML，声明为 `GB18030`，根节点 `<root>`；按 XML 解析，不按 JSON 解析。
+- `11`：纯 JSON；Kotlin 在未显式传 `__output` 且非 HTML 模式时自动补 `11` `[次要]` `QueryParameterInterceptor.kt:20-23`。
+- `12` / `14`：顶层为 `code` + `result`，与 `11` 的 `data` + `time` 不同；`read.php` 上为空。
+- `5` 及 `2/4/6/7/10/13` 的空/HTML/403 形态是端点观测结果，不上升为“全局无效”；各接口分篇需记录自身支持的输出值。
+
+官方 JS 中 `1`、`2`、`3` 均有使用 `[权威]` `common.js:357,1210`、`commonSpec.js:1802-1804`；上述矩阵为 2026-12-07 本地只读实测结果。
+
+## 6. 响应格式
+
+### 6.1 JSON 系输出信封
+
+| `__output` | 顶层 key | 端点支持 | 说明 |
+|---:|---|---|---|
+| `8` | `data`, `encode`, `time` | `thread.php`、`read.php`、`nuke.php` | `read.php` 需先做制表符转义 |
+| `11` | `data`, `time` | 三个实测端点均支持 | Kotlin 默认值；错误时额外出现 `error` |
+| `12` / `14` | `code`, `result` | `thread.php`、`nuke.php` | `read.php` 为空；实测 `code=0` |
+
+```text
+{
+  "data": { ... },        // object 或 array-like object，按接口定义
+  "time": <unix_seconds>, // 实测为 int 秒级时间戳
+  "encode": "GBK",        // 见于 1/3/8，11 中未观察到
+  "error": ...            // 可选；出错时出现
+}
+```
+
+本地实测：
+
+| 请求 | HTTP | 顶层 key |
+|---|---:|---|
+| `thread.php?fid=-547859&__output=11` | 200 | `data`, `time` |
+| `thread.php?stid=29076636&__output=11` | 200 | `data`, `time` |
+| `read.php?tid=37938704&__output=11` | 200 | `data`, `time` |
+| `thread.php?fid=-547859&__output=8` | 200 | `data`, `encode`, `time` |
+| `thread.php?fid=-547859&__output=12` | 200 | `code`, `result` |
+| `nuke.php?__lib=nga_index&__act=get_all_forums&__output=14` | 200 | `code`, `result` |
+
+`thread.php` 的 `data` 观察到 `__CU`、`__GLOBAL`、`__ROWS`、`__T`、`__T__ROWS`、`__T__ROWS_PAGE`、`__R__ROWS_PAGE`、`__F`；`read.php` 另观察到 `__U`、`__R`、`__PAGE`。这些字段属于接口分篇，不在通用层固定类型。
+
+### 6.2 `__output=3` 解包
+
+1. 去掉 HTML 包裹，定位 `window.script_muti_get_var_store=` 后的 JSON 文本。
+2. JSON 内部结构同上。
+3. Kotlin 侧由 `JsResponseInterceptor` 负责剥离前缀 `[次要]` `JsResponseInterceptor.kt:20-29`。
+
+### 6.3 `error` 与 `__MESSAGE`
+
+| 字段               | 形态                                         | 处理约定                                                                | 来源                                                                 |
+| ---------------- | ------------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `error`          | 数组或字符串映射，常以 `error[0]` 为主消息，`error[1]` 为补充 | 官方 JS `doRequestIfErr` 先检查 `error[1]`，否则返回 `error[0]`               | `[权威]` `lib.js:367-399`                                            |
+| `data.__MESSAGE` | 嵌套在 `data` 中的消息对象                          | 官方 JS 直接读取 `data.__MESSAGE[1]`；Kotlin 会提升到顶层 `message` 并将 `data` 置空 | `[权威]` `common.js:6713-6714`；`[次要]` `ResponseInterceptor.kt:68-91` |
+| `message`        | Kotlin 归一化后的顶层字段                           | 仅在 Kotlin 客户端加工后的响应中出现，不应写成服务端原始字段                                  | `[次要]` `NgaResponse.kt:17`                                         |
+
+`NgaMessage` 的数字键别名 `0..6` 分别映射 `errorCode`、`message`、`message2`、`code`、`message4`、`topicId`、`message6`，仅作为 Kotlin 侧解析约定 `[次要]` `NgaMessage.kt:10-30`。
+
+## 7. 错误与状态码
+
+| 类别           | 观察                                                       | 处理约定                                                | 来源                                             |
+| ------------ | -------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------- |
+| 业务错误         | 响应含 `error` 数组                                           | 以 `error[0]` 为主消息；`error[1]` 存在时一并展示                | `[权威]` `lib.js:367-377`                        |
+| 空数据          | 无 `data` 或 `data` 为空数组/空对象                               | 官方 JS 返回 `no data`；默认回调使用 `ERROR NO DATA`           | `[权威]` `lib.js:378-391,1141`                   |
+| 请求失败         | 加载器 `onerror` / 超时                                       | 官方 JS 返回 `ERROR REQUEST` / `SERVER_RETURN_<status>` | `[权威]` `lib.js:1151-1153,1209-1210`            |
+| 数据过期         | `time` 与当前时间差超过 `tt` 或 `x.timeout`                       | `doRequestIfErr` 返回 `true` 表示超时                     | `[权威]` `lib.js:392-399`                        |
+| HTTP 500 空响应 | `thread.php?fid=0&__output=11` 本地实测 200 字节为空             | Kotlin 将空 body 映射为 500 与提示“服务器错误, 请稍后重试”            | `[实测]` + `[次要]` `ResponseInterceptor.kt:27-33` |
+| HTTP 302     | Kotlin 不跟随重定向并保留响应                                       | 官方 JS 行为 `[待确认]`                                    | `[次要]` `NgaApi.kt:47`                          |
+| 接口特有错误       | 如 `aipi.js` 的 `4096:WAIT` / `4096:CACHE` / `4096:OUTPUT` | 写入对应接口分篇，不提升为全局错误码                                  | `[权威]` `aipi.js:242,251,279`                   |
+
+> 官方 JS 未提供统一数字错误码表；本文不编造全局错误码。
+
+## 8. 调用示例
+
+> `<UID>`、`<URLENCODED_NAME>`、`<CID>` 为占位符；不要替换为真实 Cookie 后写入仓库。  
+> Windows Schannel 环境若遇到证书吊销检查失败，可额外加 `--ssl-no-revoke`；这不是接口契约的一部分。
+
+### 8.1 GET：读取版面主题列表
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/thread.php?fid=-547859&__output=11&__inchst=UTF8'
+```
+
+### 8.2 GET：读取主题（含回复）
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/read.php?tid=37938704&__output=11&__inchst=UTF8'
+```
+
+### 8.3 GET：官方 JS 默认输出模式
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?fid=-547859&__output=3'
+```
+
+响应需按第 6.2 节解包 `window.script_muti_get_var_store`。
+
+### 8.4 POST：`nuke.php` 表单字段形式
+
+```bash
+curl -sS \
+  -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=<MODULE>' \
+  --data-urlencode '__act=<ACTION>' \
+  --data-urlencode '__output=11' \
+  --data-urlencode '__inchst=UTF8' \
+  'https://bbs.nga.cn/nuke.php'
+```
+
+`<MODULE>` / `<ACTION>` 仅作占位；具体组合必须在各接口分篇中按官方 JS 填写，不得在本通用示例里推定。
+
+## 9. 本地只读验证记录
+
+| 项         | 记录                                                                                                       |
+| --------- | -------------------------------------------------------------------------------------------------------- |
+| 时间        | 2026-12-07                                                                                               |
+| Cookie 来源 | 主仓库根目录 `cookies.txt`，仅在本地使用，未输出值、未入仓                                                                     |
+| 验证范围 | `thread.php?fid=-547859`、`read.php?tid=37938704`、`nuke.php?__lib=nga_index&__act=get_all_forums` 上穷举 `__output=1..14`；另测 `stid=29076636`、`fid=0` |
+| 未验证 | 所有写操作、登录态失效分支、302 分支、分页边界；`post.php` 的输出模式集合 |
+| 结论 | `1/3` 为脚本变量形态，`5` 为完整 HTML，`8/11/12/14` 为 JSON 但信封不同，`9/10` 为 XML；空 body 与 403 按端点/取值出现，不视为全局无效；`read.php` 在 `1/3/8` 需制表符转义 |
+
+## 10. 来源索引
+
+- `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`
+- `NGA-OFFICIAL-JS/data/lib.js:367-399,1093-1109,1121-1153,1182-1229`
+- `NGA-OFFICIAL-JS/data/message.js:99-105`
+- `NGA-OFFICIAL-JS/data/post.js:934,959`
+- `NGA-OFFICIAL-JS/data/read.js:1428,1579-1591`
+- `kotlin/nga-web-api/.../HeaderInterceptor.kt:17-22`
+- `kotlin/nga-web-api/.../QueryParameterInterceptor.kt:18-23`
+- `kotlin/nga-web-api/.../ResponseInterceptor.kt:23-41,68-91`
+- `kotlin/nga-web-api/.../JsResponseInterceptor.kt:20-29`
+- `kotlin/nga-web-api/.../NgaResponse.kt:13-20`
+- `kotlin/nga-web-api/.../NgaMessage.kt:10-30`
+- `kotlin/nga-web-api/.../NgaCookie.kt:30-41,130-132`
+- `kotlin/nga-web-api/.../NgaDomain.kt:8-28`
+- `kotlin/nga-web-api/.../QS.kt:10-43`
