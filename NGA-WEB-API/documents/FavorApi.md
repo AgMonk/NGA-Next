@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/FavorApi.kt`（`FavorApi.kt:27-139`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:186-190,5907-5956,5990-6018,6048-6093,6144-6160`；`scripts.json` 中 `common` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（可逆闭环）**：`list`（#1）、`add`（v2，#3）、`del`（v2，#5）、`list_folder`（#6，9.4 节）；`folderModify`（#7，opt 位掩码切换闭环，9.8 节）；旧版接口（#2/#4）与 `del_folder`（#8）未实测；`folder=-1` 新建分支跨账号证实不可用（9.8 节）。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（可逆闭环）**：`list`（#1）、`add`（v2，#3）、`del`（v2，#5）、`list_folder`（#6，9.4 节）；`folderModify`（#7，9.8/9.9 节）；`folder=-1` 新建收藏夹可用（9.9 节修正，新夹直接成为默认夹）；旧版接口（#2/#4）与 `del_folder`（#8）未实测。
 
 ## 接口清单
 
@@ -85,7 +85,7 @@ curl -sS -X POST \
 | `__act` | string | 是 | query | `add` | — | 动作名 | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:51` | 静态推导 |
 | `action` | string | 否 | query | `add`（仅 Kotlin） | — | JS 未传；差异待确认 | `[次要]` `FavorApi.kt:52` | 待确认 |
 | `__output` | string/int | 否 | query | `3`（JS） | — | JS 显式指定 | `[权威]` `common.js:6084` | 静态推导 |
-| `folder` | long | 是 | body（JS）/query（Kotlin） | 收藏夹 ID；JS 新建收藏夹传 `-1` | — | JS 从单选框 `_id` 读取并 `|0` | `[权威]` `common.js:6073,6084`；`[次要]` `FavorApi.kt:56` | 静态推导 |
+| `folder` | long | 是 | body（JS）/query（Kotlin） | 收藏夹 ID；JS 新建收藏夹传 `-1` | — | JS 从单选框 `_id` 读取并 `|0`；`[实测]`（9.9 节）`folder=-1` 新建收藏夹**可用**：新夹自动命名「未命名的收藏夹#NNN」并**直接成为默认夹**（`type=2 + default:1`），原默认夹变 `type=0`；此前报错（"帖子不存在"/"帐号声望不足"）源于测试主题不可收藏与声望门槛 | `[权威]` `common.js:6073,6084`；`[次要]` `FavorApi.kt:56`；`[实测]` 9.9 节 | 实测确认 |
 | `tid` | long | 是 | body（JS）/query（Kotlin） | 主题 ID | — | JS `tid|0` | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:57` | 静态推导 |
 | `pid` | long | 否 | body（JS）/query（Kotlin） | 回复 ID；主楼 JS 传 `0` | — | Kotlin 可空 | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:58` | 静态推导 |
 

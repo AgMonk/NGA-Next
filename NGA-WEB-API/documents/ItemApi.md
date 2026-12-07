@@ -127,7 +127,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `userItem.js:911-917`（`_get('buy',{id,count})`；`count` 缺省补 `1`）；`[次要]` `ItemApi.kt:87-97`（`@POST`，`func=item&act=buy`，`id/count` query）。
 **请求**：`POST /nuke.php?func=item&act=buy&raw=3`，表单 `id/count`（JS）；Kotlin 放 query。
 **`__output`**：JS 未传；Kotlin 未指定，拦截器补 `11` 仅为客户端行为。官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**未执行实测**：写操作，未发起请求；**`[实测]`（9.9 节）错误形态**：对 type=3（对人）道具 `buy` 报 `"只能购买时当场使用"`（裸 JSON error）——对此类道具须改用 `buy_and_use`（`#15`），Kotlin 注释（`ItemApi.kt:82`）得到证实；本次 buy 未扣费。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -158,7 +158,7 @@ curl -sS -X POST \
 **请求**：`POST /nuke.php?func=item&act=use|buy_and_use&raw=3`，表单 `id/arg`（JS）；Kotlin 把三者放 query 且无 `raw`。
 **`act` 取值**：`[次要]` `ItemUseType.kt:12-24`：`use`=使用库存道具，`buy_and_use`=从商店购买并使用。
 **`__output`**：JS 未传；Kotlin 未指定，拦截器补 `11` 仅为客户端行为。官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**`[实测]`（2026-12-07：对人道具使用成功）**：`act=use` + body `id=<库存道具ID>&arg=<目标UID>` 对 type=3 道具（3_7 变poi术）返回 `data[0]="操作成功 少前涩图bot 的头像被变成poi 持续三天"`（script 包裹）——**对用户道具 `arg`=uid 确认**；使用后道具从 `inventory`（#3）消失（消耗确认）；被使用者与使用者均收到 `noti` 系统消息（`0:11`，触发者 `#SYSTEM#`，见 9.9 节）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
