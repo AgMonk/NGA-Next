@@ -6,8 +6,8 @@ info:
     由 NGA-WEB-API/documents/ 下 13 份 Markdown 接口文档汇总，依据 00-conventions.md 与 implementation-differences.md 统一口径。
 
     - 证据标记：[权威] 官方 JS；[次要] Kotlin 参考实现；[实测] 本地只读请求；[待确认] 证据不足。
-    - 除 00-conventions.md 记录的只读端点外，全部内容为静态源码推导；写操作未执行实测，operation 上以 x-verification: static 标注。
-    - Kotlin 默认补 __output=11、User-Agent: NGA_WP_JW、不跟随 302、HTML_MODE 伪参数均为客户端行为，不作为服务端契约；仅在描述中注明。
+    - 只读端点与核心写操作链路（sendPost reply/modify、附件上传/登记/删除、收藏闭环、赞踩 toggle、子版面屏蔽）已于 2026-12-07 实测（00-conventions.md 9.1-9.6）；其余写操作仍为静态源码推导，operation 上以 x-verification: static 标注。
+    - Kotlin 默认补 __output=11、不跟随 302、HTML_MODE 伪参数均为客户端行为，不作为服务端契约；仅在描述中注明。User-Agent: NGA_WP_JW 经实测（2026-12-07）为必要行为：浏览器 UA 下 ucp get 的 username 匿名化且响应缺字段，无 UA/curl 返回 503（D5 修正）。
     - Cookie 仅写占位符，不得填入真实值。
     - raw=1/3 与 __output 的等价关系未确认，本契约不建立映射，也不编造默认值、枚举或错误码。
     - OpenAPI 不允许同一 path+method 多个 operation；同一端点的多组参数变体已合并，变体清单见各 operation 的 x-variants 与 description。
@@ -104,8 +104,8 @@ paths:
         - UserApi.md#10-获取用户备注-remarkget
       x-variants:
         - 'AccountApi.md#1 checkInGet: __lib=check_in&__act=get_stat；[次要]/[待确认]，官方 JS 未发现 check_in'
-        - 'ForumApi.md#2 blockSubForumList: __lib=user_option&info=add_to_block_tids&__act=get&fid=；仅 [次要]，官方 JS 仅确认 __act=set'
-        - 'ForumApi.md#5 favorList: __lib=forum_favor2&__act=forum_favor&action=get；仅 [次要]，官方 JS 仅确认 add/del/sync'
+        - 'ForumApi.md#2 blockSubForumList: __lib=user_option&info=add_to_block_tids&__act=get&fid=；仅 [次要]，官方 JS 仅确认 __act=set；[实测] get 形态 HTTP 500 空 body（9.1 节）'
+        - 'ForumApi.md#5 favorList: __lib=forum_favor2&__act=forum_favor&action=get；仅 [次要]，官方 JS 仅确认 add/del/sync；[实测] 双输出形态有效：POST+__output=3 script 包裹 / GET+__output=11 JSON data[0] 分组（9.1 节）'
         - 'MessageApi.md#1 list: __lib=message&__act=message&act=list&page=&rand=&asuid=&__output=3；[权威]，另一调用点走 raw=1'
         - 'MessageApi.md#2 read: __lib=message&__act=message&act=read&mid=&page=&rand=&asuid=&raw=1；[权威]，Kotlin 显式 __output=8 为 [次要]'
         - 'MessageApi.md#7 blockList: __lib=message&__act=message&act=list_block&raw=1&rand=&asuid=；[权威]'
@@ -249,9 +249,9 @@ paths:
         POST /nuke.php 的全部已知变体合并于此。__lib/__act/func 与 action 组合区分业务接口；同一端点的多组参数形态在 x-variants 中逐条列出。
 
         [权威] 官方 JS 常以 u 字符串 + a 对象构造 POST 表单，参数在 body；[次要] Kotlin 多把同名字段放 query。本 operation 同时列出 query 公共参数与 form body 字段，位置差异 [待确认]。
-        除 Marked 为读取用途的变体外均为写操作，未执行实测；静态推导响应不得视为成功凭据。
+        除 Marked 为读取用途的变体外均为写操作；sendPost/attachUpload/attachDel（JS 形态）、topic_favor_v2 add/del、forum_favor2 add/del、user_option set、agree/disagree 已于 2026-12-07 实测（00-conventions.md 9.2-9.6），其余变体未实测；静态推导响应不得视为成功凭据。
         __output 与 raw 并存且未确认等价关系；官方显式 3 的变体按脚本包裹响应理解，其余按多形态响应 [待确认]。
-        附件删除存在 __lib=del_attach&__act=del_attach 与 func=delattach 两套冲突写法；auth_ys4fun get_game_info 与 set_sign set 等组合来自多份文档，已合并为同一变体组。
+        附件删除存在 __lib=del_attach&__act=del_attach 与 func=delattach 两套冲突写法，JS 形态已实测可用（aid 须传上传响应 name 全名，9.6 节），func=delattach 未测；auth_ys4fun get_game_info 与 set_sign set 等组合来自多份文档，已合并为同一变体组。
       operationId: nukePost
       x-verification: static
       x-response-components:
@@ -355,15 +355,15 @@ paths:
         - 'FavorApi.md#4 del-old: __lib=topic_favor&__act=topic_favor&raw=3&action=del&tidarray=&page=；Kotlin 已标记 @Deprecated'
         - 'FavorApi.md#5 del-v2: __lib=topic_favor_v2&__act=del&__output=3&tidarray=&folder=&page=；Kotlin 额外 action=del、无 page [次要]/[待确认]'
         - 'FavorApi.md#6 folderList: __lib=topic_favor_v2&__act=list_folder&__output=3&page=&uid=；读取用途'
-        - 'FavorApi.md#7 folderModify: __lib=topic_favor_v2&__act=modify_folder&raw=3&name=&opt=&folder=；opt 位掩码 JS 1|2 vs Kotlin 0/1 [待确认]'
+        - 'FavorApi.md#7 folderModify: __lib=topic_favor_v2&__act=modify_folder&raw=3&name=&opt=&folder=；opt 位掩码 JS 1|2 vs Kotlin 0/1 [待确认]；[实测] list_folder 默认夹 type=2 印证位掩码 2=默认（9.4 节）'
         - 'FavorApi.md#8 del_folder: __lib=topic_favor_v2&__act=del_folder&raw=3&folder=；[权威]，写操作未实测'
         - 'FollowApi.md#1 dynamics: __lib=follow_v2&__act=get_push_list&__output=3(JS)|8(Kotlin)&page=；读取用途'
         - 'FollowApi.md#2/#3/#4 post + follow + unfollow: __lib=follow_v2&__act=follow&raw=3&id=&type=位掩码；type 1 关注用户、8 取消关注用户，另外 2/4/16/32/64/128 见文档'
         - 'FollowApi.md#5 list: __lib=follow_v2&__act=get_follow&__output=3&page=；读取用途'
-        - 'FollowApi.md#6 get_push: __lib=follow&__act=get_push&raw=3&start=；[权威] 但 UI 入口被 return 空串禁用，有效性 [待确认]'
-        - 'ForumApi.md#3 blockSubForumAdd: __lib=user_option&__act=set&raw=3&add=&fid=&type=1&info=add_to_block_tids；写操作未实测'
-        - 'ForumApi.md#4 blockSubForumDel: __lib=user_option&__act=set&raw=3&del=&fid=&type=1&info=add_to_block_tids；写操作未实测'
-        - 'ForumApi.md#6/#7 favorAdd + favorDel: __lib=forum_favor2&__act=forum_favor&__output=3&action=add|del；合集写法 fid=t<stid> 与 stid=<stid> 并存，Kotlin 独立 stid [待确认]'
+        - 'FollowApi.md#6 get_push: __lib=follow&__act=get_push&raw=3&start=；[实测] 服务端返回 error[0]=UPDATING ...，证实停用（9.7 节）'
+        - 'ForumApi.md#3 blockSubForumAdd: __lib=user_option&__act=set&raw=3&add=&fid=&type=1&info=add_to_block_tids；[实测] 版主账号写形态有效，data[0]=操作成功（9.4 节）'
+        - 'ForumApi.md#4 blockSubForumDel: __lib=user_option&__act=set&raw=3&del=&fid=&type=1&info=add_to_block_tids；[实测] 版主账号写形态有效，data[0]=操作成功（9.4 节）'
+        - 'ForumApi.md#6/#7 favorAdd + favorDel: __lib=forum_favor2&__act=forum_favor&__output=3&action=add|del；[实测] add/del 闭环有效，列表字节级确认出入（9.4 节）；合集写法 fid=t<stid> 与 stid=<stid> 是否等价未分别测试 [待确认]'
         - 'ForumApi.md#8 favorSync: __lib=forum_favor2&__act=forum_favor&__output=3&action=sync；写操作未实测'
         - 'ForumApi.md#9 getModifyInfo: __lib=modify_forum&__act=get_modify_info&fid=&__output=3；读取用途'
         - 'ItemApi.md#1 info: func=item&act=info&raw=3|1；形态A types=<TYPE>,<SUB_TYPE>，形态B type=&sub_type=；Kotlin __output=8&types= 为 [次要]，分隔符 [待确认]'
@@ -398,7 +398,7 @@ paths:
         - 'ResourceApi.md#8 urlConvBili: __lib=url_conv&__act=bili_from_btv&__output=3&id=；[权威]'
         - 'ResourceApi.md#9 + UserApi.md#13 authYs4funGameInfo/getGameInfo: __lib=auth_ys4fun&__act=get_game_info&__output=3&uid=&key=&game_id=128；同一端点，跨文档合并'
         - 'TopicReadApi.md#8 report: __lib=log_post&__act=report + body tid=&pid=&info=&__output=3；写操作未实测'
-        - 'TopicReadApi.md#9/#10 agree + disagree: body __lib=topic_recommend&__act=add&value=1|-1&tid=&pid=&raw=3；同一端点，写操作未实测'
+        - 'TopicReadApi.md#9/#10 agree + disagree: body __lib=topic_recommend&__act=add&value=1|-1&tid=&pid=&raw=3；同一端点，[实测] toggle 闭环有效（再执行即取消；自帖返回错误，9.5 节）'
         - 'TopicReadApi.md#11 vote: body __lib=vote&__act=vote&tid=&voteid=逗号串&raw=3；写操作未实测'
         - 'TopicReadApi.md#12 editHistory: body __lib=edit_history&__act=edit_history&__output=3&tid=&pid=&page=；Kotlin GET+__output=8 [次要]/[待确认]，读取用途'
         - 'TopicReadApi.md#14 get_report_predef: __lib=log_post&__act=get_report_predef&fid=&stid=&__output=3；总览标 GET，实际 doRequest2 走 POST 表单 [待确认]'
@@ -681,8 +681,8 @@ paths:
         - PostApi.md#1-发帖准备-prepare
         - PostApi.md#2-正式发帖-sendpost
       x-variants:
-        - 'PostApi.md#1 prepare: action=new|reply|quote|modify&fid=&stid=&tid=&pid=&comment=&__output=3(JS)|8(Kotlin)；[权威]+[次要]，输出冲突 [待确认]'
-        - 'PostApi.md#2 sendPost: action=&fid=&stid=&tid=&pid=&comment=&step=2&nojump=1&lite=htmljs&post_subject=&post_content=&attachments= 等；[权威] 未传 __output，写操作未实测'
+        - 'PostApi.md#1 prepare: action=new|reply|quote|modify&fid=&stid=&tid=&pid=&comment=&__output=3(JS)|8(Kotlin)；[权威]+[次要]，[实测] 3/8 均有效且响应结构一致，冲突解除（9.2 节）'
+        - 'PostApi.md#2 sendPost: action=&fid=&stid=&tid=&pid=&comment=&step=2&nojump=1&lite=htmljs&post_subject=&post_content=&attachments= 等；[权威] 未传 __output；[实测] reply/modify 均成功，成功提示在 error[0]=:发贴完毕 且 data.__MESSAGE 同时存在（9.2 节）'
       parameters:
         - $ref: '#/components/parameters/Output'
         - $ref: '#/components/parameters/Inchst'
@@ -711,9 +711,9 @@ paths:
         - PostApi
       summary: 附件上传
       description: |-
-        实际地址为动态 <attach_url>：通常为 //<__ATTACH_BASE_UPLOAD_SEC>/attach.php，准备响应 attach_url 可覆盖；示例域名 img4.nga.cn 为静态推导，未实测。
+        实际地址为动态 <attach_url>：通常为 //<__ATTACH_BASE_UPLOAD_SEC>/attach.php，准备响应 attach_url 可覆盖；[实测] attach_url 为 https://img8.nga.cn/attach.php（9.5 节）。
         [权威] post.js:934 固定 __output=1，JS eval 响应后读取 window.script_muti_get_var_store 下的 data.attachments/attachments_check/url/isImg/thumb 与 time；Kotlin 未显式传 __output，[待确认]。
-        写操作未执行实测；error_code 映射 1/2/3/4/5/6/7/8/9/10/13/100 来自官方 JS（[权威]），不作为本契约编造的错误码表，只在该变体描述中引用。
+        [实测] 2026-12-07 上传成功（PNG 自动转 JPG；响应为单引号 JS 对象字面量，须 eval 解析；attachments 为 ~ 分隔键值串，见 9.5 节）；error_code 映射 1/2/3/4/5/6/7/8/9/10/13/100 来自官方 JS（[权威]），不作为本契约编造的错误码表，只在该变体描述中引用。
       operationId: attachUpload
       x-verification: static
       x-response-components:

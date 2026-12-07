@@ -9,9 +9,9 @@
 | # | 接口 | 方法 | 路径 | 来源 | 契约状态 |
 |---:|---|---|---|---|---|
 | 1 | 发帖准备 `prepare` | POST | `/post.php` | `[权威]` + `[次要]` | JS `__output=3`、Kotlin `__output=8`；冲突已记录 |
-| 2 | 正式发帖 `sendPost` | POST | `/post.php` | `[权威]` + `[次要]` | JS 未传 `__output`，Kotlin 传 `8`；未执行实测 |
-| 3 | 附件上传 `attachUpload` | POST | `<attach_url>`（`attach.php` 或准备响应 `attach_url`） | `[权威]` + `[次要]` | `__output=1`；未执行实测 |
-| 4 | 附件删除 `attachDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | JS 与 Kotlin 的模块/动作参数冲突；未执行实测 |
+| 2 | 正式发帖 `sendPost` | POST | `/post.php` | `[权威]` + `[次要]` | reply/modify 已实测成功（9.2 节）；JS 未传 `__output` |
+| 3 | 附件上传 `attachUpload` | POST | `<attach_url>`（`attach.php` 或准备响应 `attach_url`） | `[权威]` + `[次要]` | 已实测（9.5/9.6 节）；`__output=1` |
+| 4 | 附件删除 `attachDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | JS 形态已实测（9.5/9.6 节）；Kotlin `func=delattach` 形态未测 |
 | 5 | 主题分类 `topicKey` | GET | `/nuke.php` 或缓存 JS | `[权威]` + `[次要]` | JS 用 `raw=1`，Kotlin 用 `__output=8` |
 | 6 | 最近附件 `getRecentAttach` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
 | 7 | PHP rawurlencode `phpRawurlencode` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=3` |
@@ -85,11 +85,11 @@ curl -sS -X POST \
 
 ---
 
-## 2. 正式发帖 `sendPost` `[权威]` `[次要]`（写操作，未执行实测）
+## 2. 正式发帖 `sendPost` `[权威]` `[次要]`（写操作，已实测 9.2 节）
 
 **来源**：`[权威]` `common.js:415-460`（`__API.post` 字段顺序）、`post.js:3224-3309,3631-3688`；`[次要]` `PostApi.kt:142-158`、`PostParamBuilder.kt:38-78`。
 **请求**：`POST /post.php`；JS 在 `argmap` 中丢弃空串/`0`/`undefined`/`null`，始终带 `nojump=1`、`lite=htmljs`、`step=2`（`post.js:3666-3676`）。Kotlin 用 `@FormUrlEncoded` 传 `postParam`，并用 `@StaticQuery` 固定 `step=2`、`__output=8`（`PostApi.kt:144-149`）。
-**`__output`**：`[权威]` JS 未传；`[次要]` Kotlin `8`。官方契约值待确认；不默认 11。
+**`__output`**：`[权威]` JS 未传；`[次要]` Kotlin `8`。`[实测]` 官方无参形态发帖/编辑成功（9.2 节）；Kotlin 补 `8` 形态未单独实测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -118,7 +118,7 @@ curl -sS -X POST \
 | `post_opt` | int | 否 | body | 选项 bit 或 | — | Kotlin 用 `PostOption` 列表按位或 | `[权威]` `post.js:3667`；`[次要]` `PostParamBuilder.kt:57` | 静态推导 |
 | `__inchst` | string | 否 | body | `UTF-8`（JS 在 UTF-8 页面补） | — | Kotlin 侧为 `UTF8` | `[权威]` `post.js:3678-3683`；`[次要]` `QueryParameterInterceptor.kt:18` | 静态推导 |
 
-**请求示例（静态推导，未执行实测；不代表成功）**：
+**请求示例（官方 JS 形态；`[实测]` 2026-12-07 reply/modify 均成功）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
@@ -154,11 +154,11 @@ curl -sS -X POST \
 
 ---
 
-## 3. 附件上传 `attachUpload` `[权威]` `[次要]`（写操作，未执行实测）
+## 3. 附件上传 `attachUpload` `[权威]` `[次要]`（写操作，已实测 9.5/9.6 节）
 
 **来源**：`[权威]` `post.js:69,688,819-835,856-1000,2316-2325,2839-2840`；`[次要]` `PostApi.kt:166-167`、`UploadBodyBuilder.kt:43-63`、`UploadBody.kt:11-42`。
 **请求**：`POST <attach_url>`（通常是 `//<__ATTACH_BASE_UPLOAD_SEC>/attach.php`，准备响应可返回 `attach_url` 覆盖），`multipart/form-data`。
-**`__output`**：`[权威]` `post.js:934` 明确 `__output=1`；Kotlin 未显式传，待确认。
+**`__output`**：`[权威]` `post.js:934` 明确 `__output=1`；`[实测]` `1` 形态有效（9.5 节）；Kotlin 未显式传，待确认。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -175,7 +175,7 @@ curl -sS -X POST \
 | `debug` | int | 否 | body | `1` | — | JS 仅 `window.__DEBUG` 时传 | `[权威]` `post.js:935-936` | 静态推导 |
 | `__output` | int | 否 | body | `1` | — | JS 固定 | `[权威]` `post.js:934` | 静态推导 |
 
-**请求示例（静态推导，未执行实测）**：
+**请求示例（JS 形态；`[实测]` 2026-12-07 上传成功）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
@@ -186,7 +186,7 @@ curl -sS -X POST \
   -F 'attachment_file1_url_utf8_name=<URLENCODED_NAME>' \
   'https://img4.nga.cn/attach.php'
 ```
-`<attach_url>` 以准备响应为准；示例中的域名为 `postfunc._ATTACH_UPLOAD` 常见形态的静态推导（`post.js:69`），未实测。
+`<attach_url>` 以准备响应为准；示例中的域名为 `postfunc._ATTACH_UPLOAD` 常见形态的静态推导（`post.js:69`），`[实测]` `attach_url` 为 `https://img8.nga.cn/attach.php`（9.5 节）。
 **响应结构示意（`[实测]` 2026-12-07：上传成功，419KB PNG → 32KB JPG）**：
 - `<attach_url>` 实测为 `https://img8.nga.cn/attach.php`（来自 prepare 响应，非静态推导的 img4）。
 - `__output=1` 响应为**单引号 JS 对象字面量**（如 `{data:{attachments:'...',attachments_check:'...'}}`）——**必须 eval/JS 方式解析，不是 JSON**（D2 的 `1` 形态实测确认）。
@@ -198,7 +198,7 @@ curl -sS -X POST \
 
 ---
 
-## 4. 附件删除 `attachDel` `[权威]` `[次要]`（写操作，未执行实测；参数冲突）
+## 4. 附件删除 `attachDel` `[权威]` `[次要]`（写操作，已实测 9.5/9.6 节）
 
 **来源**：`[权威]` `bbscode.js:4852-4854`（删除/移到首位两个入口）；`[次要]` `PostApi.kt:176-182`（`func=delattach`）。
 **请求**：官方 JS 为 `POST /nuke.php?__lib=del_attach&__act=del_attach&__output=3`，`doRequest2` 把后续成对参数放入 POST body；`opt=1` 表示“移到首位”，不带 `opt` 为删除。Kotlin 为 `POST /nuke.php?func=delattach&aid=&tid=&pid=`，与 JS 不一致，**不得写成已确认的官方契约**。
@@ -214,7 +214,7 @@ curl -sS -X POST \
 | `pid` | long | 是 | body（JS）/query（Kotlin） | 回复 ID；主楼为 `0` | — | JS 用 `(pid\|0)` 保证有值 | `[权威]` `bbscode.js:4853-4854`；`[次要]` `PostApi.kt:181` | 静态推导 |
 | `__output` | int | 否 | query | `3` | — | JS 固定 | `[权威]` `bbscode.js:4853-4854` | 静态推导 |
 
-**请求示例（静态推导，未执行实测）**：
+**请求示例（JS 形态；`[实测]` 2026-12-07 删除成功，须登记后执行）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \

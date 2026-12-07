@@ -41,6 +41,7 @@
 | `TopicReadApi.md` | 主题阅读/回复列表接口 | 已创建 |
 | `UserApi.md` | 用户信息相关接口 | 已创建 |
 | `implementation-differences.md` | 官方 JS 与 Kotlin 实现的差异清单 | 已创建 |
+| `write-ops-test-plan.md` | 写操作补测计划（P0–P3 优先级 + 基线修正） | 已创建，待执行 |
 | `openapi.yaml` | 聚合可机读契约 | 已创建；**已实测 YAML 解析器（修复 22 处 flow 内未加引号方括号语法错误后通过）** |
 
 文件分组沿用 Kotlin 实现的 13 个 `*Api.kt`，便于逐文件追溯。Kotlin 侧共观察到 80 个 `@GET/@POST` 方法；结合官方 JS 独有接口后，13 份分篇共记录 130 个接口变体。OpenAPI 按 `(method, path)` 合并为 16 个 operation，变体清单保留在 `x-variants`。

@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/ForumApi.kt`（`ForumApi.kt:34-149`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:8235-8238,8352`、`commonSpec.js:1251-1255`、`forum.js:888-894,936-949,1151-1164`；`scripts.json:4` 给出 `forum` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已完成只读实测**（见 `00-conventions.md` 9.1 节）：#1/#2/#5/#9 已实测，#3/#4/#6/#7/#8 写操作保持未实测。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 实测进度**：#1/#2 只读实测（9.1 节）；#3/#4 子版面屏蔽写闭环、#6/#7 收藏版面写闭环已实测（9.4 节）；#9 `getModifyInfo` 版主账号实测（9.3 节）；#8 `favorSync` 未实测。
 
 ## 接口清单
 
@@ -10,13 +10,13 @@
 |---:|---|---|---|---|---|
 | 1 | 版面搜索 `search` | GET | `/forum.php` | `[权威]` + `[次要]` | `key` 已确认；`page` 仅 Kotlin |
 | 2 | 子版面屏蔽列表 `blockSubForumList` | GET | `/nuke.php` | `[次要]`（JS 未确认） | 仅 Kotlin，待确认 |
-| 3 | 添加子版面屏蔽 `blockSubForumAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
-| 4 | 移除子版面屏蔽 `blockSubForumDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
+| 3 | 添加子版面屏蔽 `blockSubForumAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节，版主账号 set 形态） |
+| 4 | 移除子版面屏蔽 `blockSubForumDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节，版主账号 set 形态） |
 | 5 | 收藏版面列表 `favorList` | GET | `/nuke.php` | `[次要]`（JS 未确认） | 仅 Kotlin，待确认 |
-| 6 | 添加收藏版面 `favorAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | `stid` 编码方式冲突；未执行实测 |
-| 7 | 删除收藏版面 `favorDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | `stid` 编码方式冲突；未执行实测 |
+| 6 | 添加收藏版面 `favorAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节）；`stid` 编码方式冲突保留 |
+| 7 | 删除收藏版面 `favorDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节）；`stid` 编码方式冲突保留 |
 | 8 | 收藏同步 `favorSync` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 未执行实测 |
-| 9 | 版面管理信息 `getModifyInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 只读用途，静态推导 |
+| 9 | 版面管理信息 `getModifyInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 已实测（9.3 节，版主账号） |
 
 公共鉴权：浏览器由 Cookie 自动携带；示例统一使用占位符 `ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>`（`00-conventions.md:31-44,173-176`）。
 
@@ -74,7 +74,7 @@ curl -sS \
 
 ---
 
-## 3. 添加子版面屏蔽 `blockSubForumAdd` `[权威]` `[次要]`（写操作，未执行实测）
+## 3. 添加子版面屏蔽 `blockSubForumAdd` `[权威]` `[次要]`（写操作，已实测 9.4 节）
 
 **来源**：`[权威]` `forum.js:888-894`（`commonui.ignoreTopic`，`ignore=true` 时 URL 拼 `add=<tid>`，body 带 `fid/type/info`）；`[次要]` `ForumApi.kt:68-77`、`QS.kt:29,31,35`。
 **请求**：`POST /nuke.php?__lib=user_option&__act=set&raw=3&add=<mirrorId>`，body 为 `fid`、`type=1`、`info=add_to_block_tids`。Kotlin 以 `@StaticQuery` 传 `type`/`info`，`add` 用 `@Query`。
@@ -105,7 +105,7 @@ curl -sS -X POST \
 
 ---
 
-## 4. 移除子版面屏蔽 `blockSubForumDel` `[权威]` `[次要]`（写操作，未执行实测）
+## 4. 移除子版面屏蔽 `blockSubForumDel` `[权威]` `[次要]`（写操作，已实测 9.4 节）
 
 **来源**：`[权威]` `forum.js:888-894`（`ignore=false` 时 URL 拼 `del=<tid>`）；`[次要]` `ForumApi.kt:85-94`、`QS.kt:37`。
 **请求**：`POST /nuke.php?__lib=user_option&__act=set&raw=3&del=<mirrorId>`，body 同上。
@@ -166,7 +166,7 @@ curl -sS \
 
 ---
 
-## 6. 添加收藏版面 `favorAdd` `[权威]` `[次要]`（写操作，未执行实测）
+## 6. 添加收藏版面 `favorAdd` `[权威]` `[次要]`（写操作，已实测 9.4 节）
 
 **来源**：`[权威]` `forum.js:936-945`、`common.js:8230-8238`；`[次要]` `ForumApi.kt:116-127`、`FavorForum.kt:12-41`。
 **请求**：`POST /nuke.php?__lib=forum_favor2&__act=forum_favor&__output=3&action=add&fid=<FID>`；JS 在合集场景将 `stid` 编码为 `fid=t<stid>`（`forum.js:939`），Kotlin 用独立的 `fid` / `stid` 参数（`ForumApi.kt:125-126`），两者冲突，不能互换而不确认。
@@ -196,7 +196,7 @@ curl -sS -X POST \
 
 ---
 
-## 7. 删除收藏版面 `favorDel` `[权威]` `[次要]`（写操作，未执行实测）
+## 7. 删除收藏版面 `favorDel` `[权威]` `[次要]`（写操作，已实测 9.4 节）
 
 **来源**：`[权威]` `common.js:8215-8239`（`delRemote` 分支）；`[次要]` `ForumApi.kt:135-146`。
 **请求**：`POST /nuke.php?__lib=forum_favor2&__act=forum_favor&__output=3&action=del&fid=<FID>`；合集场景同 `favorAdd`，JS 使用 `stid=<stid>` 参数名（`common.js:8237`），与 `forum.js:939` 的 `t<stid>` 写法并存，待确认。
