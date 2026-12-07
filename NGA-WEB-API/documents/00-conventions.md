@@ -53,7 +53,10 @@
 
 
 
-> `User-Agent: NGA_WP_JW` 是 Kotlin 客户端行为，不作为官方接口契约要求。服务端是否据此分支返回 `[待确认]`。
+> **`[实测]` 2026-12-07 修正（UA 对照实验）**：`User-Agent` 对部分接口有实质影响，不再是无差别的客户端行为：
+> - `__lib=ucp&__act=get`（UserApi userinfo）：浏览器 UA 下 `username` 被**匿名化为 `UID<uid>`** 且响应缺字段（约少 545 字节）；`NGA_WP_JW` 返回真实用户名与完整字段；无 UA/`curl` 直接 503。**客户端必须使用 `NGA_WP_JW`**（详见 `UserApi.md` #3）。
+> - `thread.php`/`read.php`：浏览器 UA 下 `username`/`author` 正常返回，未观察到 UA 依赖。
+> - **503 空响应是 `__lib=ucp` 的频率限制形态**（约 8 次连续请求触发，冷却约 90 秒），与 UA 无关，任何 UA 触发限流后均 503。
 
 ## 4. 公共参数
 

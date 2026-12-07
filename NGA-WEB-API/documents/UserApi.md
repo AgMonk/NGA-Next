@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/UserApi.kt`（`UserApi.kt:28-130`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:192-204,283-291`；`NGA-OFFICIAL-JS/data/ucp.js:163-169,342-344,398-409,426-427,438-467,586-600`；`NGA-OFFICIAL-JS/data/bbscodeSpec.js:238-345`；`NGA-OFFICIAL-JS/data/bbscode.js:829,833,842`；`NGA-OFFICIAL-JS/data/notification.js:79`；`NGA-OFFICIAL-JS/scripts.json:3,6,27`。已检查 `armory.js`、`aipi.js`、`scripts.json` 所列其余脚本，未发现本组其它 NGA PHP 接口（`armory.js` 主要访问外部游戏 API）。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测 `info`（#3，UA 对照实验）**；其余接口仍为静态推导，写操作**未执行实测**。
 > 公共鉴权、Cookie 占位符与错误形态见 `00-conventions.md:31-44,149-176,173-176`；`doRequestIfErr` 规则见 `lib.js:367-399`。
 
 ## 接口清单
@@ -101,7 +101,20 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=ucp&__act=get&lite=js&uid=<UID>'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<SingleData<UserDetail>>`（`UserApi.kt:79`），`SingleData.kt:10-11` 取 `data["0"]`；`UserDetail.kt:17-87` 与 `BaseUserInfo.kt:24-99` 给出字段别名（如 `group/follow/ipLoc/more_info/userForum/usernameChanged/email/reputation/ucpbg`、`gid/memberid/honor/money/medal/regdate/posts/rvrc/sign/bit/remark`）。这些别名均为 `[次要]` 解析约定。
+**响应结构示意（`[实测]` 2026-12-07：UA 对照实验，2 样本 × 4 UA × 2 形态）**：
+
+**`User-Agent` 是本接口返回完整信息的必要条件**（见 `00-conventions.md` 3.2/D5 修正）：
+
+| User-Agent | 结果（两个样本 uid 一致） |
+|---|---|
+| `NGA_WP_JW` | 200，`username`=**真实用户名**（`HetmesAskalana` / `沐雨易风`），约 1688 字节 / 39 字段 |
+| 浏览器 Chrome UA | 200 但 `username`=**`UID<uid>` 匿名化**（如 `UID61051965`），约 1143 字节——**部分信息缺失** |
+| 无 UA / `curl/*` | **503 空响应** |
+
+- `lite=js`（JS 形态）与 `__output=8`（Kotlin 形态）均可用且数据相同；`lite=js` 与 `__output=8` 可叠加（未观察到冲突）。
+- **503 是频率限制而非 UA 拒绝**：`__lib=ucp&__act=get` 连续请求（约 8 次/分钟级）触发 503 空响应，冷却约 90 秒恢复；UA 差异需在限流窗口外对照。
+- 响应结构与静态推导一致：`NgaResponse<SingleData<UserDetail>>`，`data["0"]` 含 39 字段（`username/uid/more_info/userForum/reputation/...`）。
+- **范围限定**：UA 匿名化目前仅在 `__lib=ucp&__act=get` 观察到；`thread.php`/`read.php` 的 `__T[].author`、`__U[].username` 在浏览器 UA 下实测返回真实用户名，不受影响。
 **错误**：按 `lib.js:367-399`；`data.__MESSAGE` 提升为顶层 `message` 是 Kotlin 行为（`00-conventions.md:149-157`）。
 
 ---
@@ -454,7 +467,7 @@ curl -sS -X POST \
 ## 待确认项
 
 1. `listTopic`/`listReply` 在官方 JS 中仅为页面链接，未作为脚本请求；`recommend`、`fid`、`page` 的实际语义与分页边界未确认。
-2. `info` 中 JS 使用 `lite=js`、Kotlin 使用 `__output=8`；`lite` 是否影响响应结构以及 `__output=8` 是否为官方契约待确认。
+2. `info` 中 JS 使用 `lite=js`、Kotlin 使用 `__output=8`；~~`lite` 是否影响响应结构以及 `__output=8` 是否为官方契约待确认~~。`[实测]`（2026-12-07）两种形态均可用且数据相同，可叠加；见 #3 UA 对照实验。
 3. `infoHtml` 的 `HTML_MODE` 是 Kotlin 内部标记（`QS.kt:18-21`），服务端是否接受该参数、以及 `__UCPUSER` HTML 结构待确认。
 4. `oldName` 官方 JS 经 `doRequest2` 走 POST 表单，Kotlin 为 GET；服务端是否同时支持两种方法待确认。
 5. `recentTopic` 的官方 JS 证据位于注释块（`ucp.js:438-467`），当前是否仍可用待确认；`raw=1` 与 `__output` 关系未定义。
@@ -462,3 +475,4 @@ curl -sS -X POST \
 7. 多个官方 JS 接口使用 `raw=1/3` 而非 `__output`；本文未把 `raw` 推导为 `__output` 值。
 8. 所有写操作（头像、备注、个人版面）均未执行实测；成功响应、业务错误码和权限边界未验证。
 9. `ucp.js` 中的登录/绑定/解绑等 `login` 模块请求（`ucp.js:719-918`）属于认证模块，未纳入本文件。
+10. **`User-Agent` 硬依赖**（`[实测]` 2026-12-07）：`info` 接口浏览器 UA 下 `username` 匿名化为 `UID<uid>` 且响应缺字段，无 UA/curl 直接 503——**客户端必须使用 `NGA_WP_JW`**；其他接口（thread/read）未观察到 UA 依赖。另注意 `__lib=ucp` 有频率限制（约 8 次连续请求后 503，冷却约 90 秒）。

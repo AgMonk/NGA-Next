@@ -11,7 +11,7 @@
 | D2 | `__output=1/3` 解析 | `window.script_muti_get_var_store` 变量包裹；`3` 多一层 HTML | `JsResponseInterceptor` 仅用于资源 JS，不用于 PHP API | 文档要求解包后再解析；制表符需转义 | `[权威]` `lib.js:1106,1123-1124`；`[次要]` `JsResponseInterceptor.kt:20-29` |
 | D3 | `__output=1/3/8` 制表符 | `read.php` 响应含未转义制表符 | Kotlin 侧已有 `\t` → `\\t` 处理 | 记录为解析注意项，不改变参考项目代码 | `[实测]`（2026-12-07：`read.php` `__output=8` 的 `alterinfo` 字段实测含未转义 TAB）；`[次要]` `ResponseInterceptor.kt:40`、`ReadResponseInterceptor.kt:25` |
 | D4 | `__inchst` 取值 | 自动补 `UTF-8` | 固定 `UTF8` | 两种写法均未观察到解析失败；示例用 `UTF8`，是否完全等价 `[待确认]` | `[权威]` `lib.js:1195-1200`；`[次要]` `QueryParameterInterceptor.kt:18` |
-| D5 | `User-Agent` | 浏览器默认 UA | 固定 `NGA_WP_JW` | 视为 Kotlin 客户端行为，不上升为官方契约 | `[次要]` `HeaderInterceptor.kt:21` |
+| D5 | `User-Agent` | 浏览器默认 UA | 固定 `NGA_WP_JW` | **`[实测]`（2026-12-07 修正）UA 有实质影响**：`__lib=ucp&__act=get` 浏览器 UA 下 `username` 匿名化为 `UID<uid>` 且响应缺字段，无 UA/curl 503；`NGA_WP_JW` 返回完整信息——**Kotlin 的 UA 选择是必要的**；thread/read 未观察到 UA 依赖。详见 `00-conventions.md` 3.2 |
 | D6 | 重定向 | 官方 JS 行为 `[待确认]` | `followRedirects(false)`，保留 302 | 文档中单独标注，不推断服务端意图 | `[次要]` `NgaApi.kt:47` |
 | D7 | Cookie 字段 | 浏览器自动携带，未见显式拼接 | 解析 `ngaPassportUid` / `ngaPassportUrlencodedUname` / `ngaPassportCid`，用户名按 GB18030 URL 编码 | Cookie 字段名记为 `[次要]`；文档中只写占位符 | `[次要]` `NgaCookie.kt:30-41,130-132` |
 | D8 | 错误信息提升 | 官方 JS 读 `data.__MESSAGE[1]` | Kotlin 提升到顶层 `message` 并清空 `data` | 明确区分"服务端原始字段"和"客户端归一化字段" | `[权威]` `common.js:6713-6714`；`[次要]` `ResponseInterceptor.kt:68-91` |
