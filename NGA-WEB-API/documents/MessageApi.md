@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/MessageApi.kt`（`MessageApi.kt:29-195`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:186-190,209-259`、`message.js:234-375,593-704,707-740,798-862`；`scripts.json` 给出 `message` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#7，UA=`NGA_WP_JW`）**；写操作（#3/4/5/6/8/9/10）**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（UA=`NGA_WP_JW`）**：只读 #1/#7（9.7 节）；写操作 #8/#9 黑名单增删闭环（9.8 节）；#3/4/5/6/10 仍未实测。
 
 ## 接口清单
 
@@ -15,8 +15,8 @@
 | 5 | 添加参与者 `add` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
 | 6 | 移除参与者 `kick` / `leave_topic` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
 | 7 | 黑名单列表 `blockList` | GET | `/nuke.php` | `[权威]` + `[次要]` | `rand` 由 JS 补充 |
-| 8 | 添加黑名单 `blockAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
-| 9 | 删除黑名单 `blockDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
+| 8 | 添加黑名单 `blockAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.8 节） |
+| 9 | 删除黑名单 `blockDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.8 节） |
 | 10 | 删除私信会话 `del_topic` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 未执行实测 |
 
 公共鉴权：浏览器由 Cookie 自动携带；示例统一使用占位符 `ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>`（`00-conventions.md:31-44,173-176`）。
@@ -119,7 +119,7 @@ curl -sS -X POST \
 
 **来源**：`[权威]` `common.js:215-219`、`message.js:263-280`；`[次要]` `MessageApi.kt:94-106`。
 **请求**：`POST /nuke.php?__lib=message&__act=message&act=reply&raw=3`；JS body，Kotlin query（`MessageApi.kt:103-105`）。
-**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。`[实测]` JS 形态有效（9.8 节）；Kotlin 补 `11` 未单独实测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -151,7 +151,7 @@ curl -sS -X POST \
 
 **来源**：`[权威]` `common.js:221-225`、`message.js:282-299`；`[次要]` `MessageApi.kt:114-125`。
 **请求**：`POST /nuke.php?__lib=message&__act=message&act=add&raw=3`；JS body，Kotlin query。
-**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。`[实测]` JS 形态有效（9.8 节）；Kotlin 补 `11` 未单独实测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -181,7 +181,7 @@ curl -sS -X POST \
 
 **来源**：`[权威]` `common.js:245-249`、`message.js:719-728`；`[次要]` `MessageApi.kt:133-144`（方法名 `kick`）。
 **请求**：`POST /nuke.php?__lib=message&__act=message&act=leave_topic&raw=3`；JS body，Kotlin query。
-**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。`[实测]` JS 形态有效（9.8 节）；Kotlin 补 `11` 未单独实测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -229,7 +229,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=message&__act=message&act=list_block&raw=1'
 ```
-**响应结构示意（`[实测]` 2026-12-07：成功）**：`raw=1` 返回裸 JSON（无 script 包裹），无黑名单时 `{ "data": { "0": {} }, "time": <ts> }`——`data["0"]` 为空对象；Kotlin 以 `List<List<SimpleUserInfo>>` 解析（`MessageApi.kt:158`），JS 对字符串/对象分别渲染（`message.js:335-339`）。
+**响应结构示意（`[实测]` 2026-12-07：有黑名单时）**：`raw=1` 返回裸 JSON（无 script 包裹），`{ "data": { "0": { "0": { "uid": <UID>, "username": "<用户名>", "avatar": "" } }, "time": <ts> } }`——数字键对象；无黑名单时 `data["0"]` 为空 `{}`。Kotlin 以 `List<List<SimpleUserInfo>>` 解析（`MessageApi.kt:158`），JS 对字符串/对象分别渲染（`message.js:335-339`）。
 **错误**：`r.error` / 无 `data` 分别显示 `r.error` / “无数据”（`message.js:331-337`）。
 
 ---
@@ -238,7 +238,7 @@ curl -sS \
 
 **来源**：`[权威]` `common.js:227-231`、`message.js:300-317`；`[次要]` `MessageApi.kt:165-175`。
 **请求**：`POST /nuke.php?__lib=message&__act=message&act=add_block&raw=3`；JS body，Kotlin query。
-**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。`[实测]` JS 形态有效（9.8 节）；Kotlin 补 `11` 未单独实测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -249,7 +249,7 @@ curl -sS \
 | `buids` | string/list | 是 | body（JS）/query（Kotlin） | 用户 ID 或逗号列表 | — | 被加入黑名单的用户 | `[权威]` `common.js:230`、`message.js:304`；`[次要]` `MessageApi.kt:174` | 静态推导 |
 | `asuid` | uid | 否 | query | 用户 ID | — | JS 代理身份参数 | `[权威]` `common.js:229` | 静态推导 |
 
-**请求示例（静态推导，未执行实测）**：
+**请求示例（JS 形态；`[实测]` 2026-12-07 闭环成功）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
@@ -257,7 +257,7 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?__lib=message&__act=message&act=add_block&raw=3' \
   --data-urlencode 'buids=<TARGET_UID>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本（`message.js:308-313`）。
+**响应结构示意（`[实测]` 2026-12-07：add/del 均闭环成功）**：`data[0]="操作成功"`（script 包裹）；`list_block`（#7，`raw=1`）即时反映：添加后 `data.0` 为数字键对象 `{uid,username,avatar}`，删除后为空 `{}`。
 **错误**：同 `new`。
 
 ---
@@ -266,7 +266,7 @@ curl -sS -X POST \
 
 **来源**：`[权威]` `common.js:239-243`、`message.js:707-717`；`[次要]` `MessageApi.kt:182-192`。
 **请求**：`POST /nuke.php?__lib=message&__act=message&act=del_block&raw=3`；JS body，Kotlin query。
-**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。`[实测]` JS 形态有效（9.8 节）；Kotlin 补 `11` 未单独实测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -277,7 +277,7 @@ curl -sS -X POST \
 | `buids` | string/list | 是 | body（JS）/query（Kotlin） | 用户 ID 或逗号列表 | — | 被移除黑名单的用户 | `[权威]` `common.js:242`、`message.js:710`；`[次要]` `MessageApi.kt:191` | 静态推导 |
 | `asuid` | uid | 否 | query | 用户 ID | — | JS 代理身份参数 | `[权威]` `common.js:241` | 静态推导 |
 
-**请求示例（静态推导，未执行实测）**：
+**请求示例（JS 形态；`[实测]` 2026-12-07 闭环成功）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
@@ -285,7 +285,7 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?__lib=message&__act=message&act=del_block&raw=3' \
   --data-urlencode 'buids=<TARGET_UID>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本（`message.js:712-714`）。
+**响应结构示意（`[实测]` 2026-12-07：删除成功）**：`data[0]="操作成功"`（script 包裹）；`list_block` 即时恢复空对象（`message.js:712-714`）。
 **错误**：同 `new`。
 
 ---
@@ -323,5 +323,5 @@ curl -sS -X POST \
 1. `raw=1`/`raw=3` 与 `__output` 的精确等价关系；本文只记录 JS 实际拼接值，不把它们改写成 `__output=11`。
 2. `list`/`read`/`list_block` 的 Kotlin 显式 `__output=8`/默认补 `11` 与官方 JS `raw=1`/`__output=3` 的差异；服务端支持集合未实测。
 3. `asuid`、`isolate`、`rand` 是否属于官方长期契约，还是前端兼容参数；`asuid` 的含义未在 JS 注释中明确。
-4. 所有写操作（新建/回复/添加/移除/黑名单增删/删除会话）均未执行实测，成功响应结构和业务错误码未验证。
+4. ~~所有写操作（新建/回复/添加/移除/黑名单增删/删除会话）均未执行实测~~。`[实测]`（9.8 节）黑名单 `add_block`/`del_block` 已闭环实测（均"操作成功"，`list_block` 即时反映）；新建/回复/添加/移除参与者/删除会话仍未实测。
 5. `message.js:910-927` 的 `tmp_message` 调试函数包含硬编码 UID/文案，仅证明 `act=new` 调用形态，不作为示例数据来源。

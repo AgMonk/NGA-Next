@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/AccountApi.kt`（`AccountApi.kt:24-105`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:293-301,527,7295-7326`；`NGA-OFFICIAL-JS/data/commonSpec.js:1806-1809`；`NGA-OFFICIAL-JS/data/ucp.js:793-828`；`NGA-OFFICIAL-JS/scripts.json:3,5`。已检查 `armory.js`、`aipi.js`、`bbscodeSpec.js`、`notification.js`，未发现本组其它 PHP 接口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#4/#6/#8，UA=`NGA_WP_JW`）**；写操作（#2/3/5/7/10）与 `getUcpBgList`（#9）**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（UA=`NGA_WP_JW`）**：只读 #1/#4/#6/#8（9.7 节）；写操作 #2 `checkInPost`（9.8 节，已签到错误形态）；#3/5/7/10 与 #9 仍未实测。
 > 公共鉴权与错误形态见 `00-conventions.md:31-44,149-176,173-176`；`doRequestIfErr` 规则见 `lib.js:367-399`（`error[1]` 优先，其次 `error[0]`，无 `data` 为 `no data`）。
 
 ## 接口清单
@@ -10,7 +10,7 @@
 | # | 接口 | 方法 | 路径 | 来源 | 契约状态 |
 |---:|---|---|---|---|---|
 | 1 | 查询签到状态 `checkInGet` | GET | `/nuke.php` | `[次要]` | 官方 JS 未发现 `check_in` 请求 |
-| 2 | 执行签到 `checkInPost` | POST | `/nuke.php` | `[次要]` / `[待确认]` | 写操作，未执行实测 |
+| 2 | 执行签到 `checkInPost` | POST | `/nuke.php` | `[次要]` / `[待确认]` | 已实测错误形态（9.8 节）；成功形态未测 |
 | 3 | 修改签名 `signatureSet` | POST | `/nuke.php` | `[次要]` + `[权威]`（同名动作） | 参数位置两来源不同 |
 | 4 | 查询签名 `getSign` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 5 | 设置签名 `setSign` | POST | `/nuke.php` | `[权威]`（Kotlin 部分覆盖） | 写操作，未执行实测 |
@@ -41,7 +41,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=check_in&__act=get_stat'
 ```
-**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功，`data[0]` = 签到状态对象，实测字段 `uid/continued/sum/last_continued/last_continued_day/last_time/last_day/week/now_day/bak_continued`——与 Kotlin `CheckInStatus.kt:22-48` 别名**完全吻合**；`data[1]` = 签到信息（`uid/sum` 等）。Kotlin 形态有效。
+**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功，`data[0]` = 签到状态对象，实测字段 `uid/continued/sum/last_continued/last_continued_day/last_time/last_day/week/now_day/bak_continued`——与 Kotlin `CheckInStatus.kt:22-48` 别名**完全吻合**；`data[1]` = 签到信息（`uid/sum/money/money_n/have_common_exam`）；**`data[2]` = 每日随机文案**（两次请求分别 "银色黎明是守序中立阵营"/"Pikapi?"，9.8 节）。Kotlin 形态有效。
 **错误**：按 `lib.js:367-399`；具体业务错误未确认。
 
 ---
@@ -50,8 +50,7 @@ curl -sS \
 
 **来源**：`[次要]` `AccountApi.kt:42-49`（`@POST(nuke.php)`，`__lib=check_in&__act=check_in`）。官方 JS 未发现对应请求。
 **请求**：`POST /nuke.php?__lib=check_in&__act=check_in`。
-**`__output`**：待确认；Kotlin 未显式指定，拦截器补 `11` 仅为客户端行为。
-**未执行实测**：本接口为写操作，未发起请求；下方响应仅为结构示意，不代表签到成功。
+**`__output`**：待确认；`[实测]` `__output=8` 可达且返回**裸 JSON**（非 script 包裹，9.8 节）；Kotlin 拦截器补 `11` 未单独实测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -59,14 +58,14 @@ curl -sS \
 | `__act` | string | 是 | query | `check_in` | — | 动作名 | `[次要]` `AccountApi.kt:45` | 待确认 |
 | `__output` | string/int | 否 | query | 未确认 | — | 官方 JS 未出现 | `[次要]` `QueryParameterInterceptor.kt:20-23` | 待确认 |
 
-**请求示例（静态推导，未执行实测）**：
+**请求示例（Kotlin 形态；`[实测]` 2026-12-07 已签到错误形态）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
   -H 'Referer: https://bbs.nga.cn' \
-  'https://bbs.nga.cn/nuke.php?__lib=check_in&__act=check_in'
+  'https://bbs.nga.cn/nuke.php?__lib=check_in&__act=check_in&__output=8'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：`NgaResponse<CheckInResult>`（`AccountApi.kt:49`）；`CheckInResultDeserializer.kt:19-24` 读取 `data[0]` 为消息、`data[1]` 为 `status`；`missions` 字段解析代码被注释（同文件 25-28 行），实际结构待确认。
+**响应结构示意（`[实测]` 2026-12-07：账号当日已签到）**：POST `__lib=check_in&__act=check_in&__output=8` 返回**裸 JSON**（非 script 包裹）：`{ "error": { "0": "你今天已经签到了(以当前服务器时间 2026-12-07 16:29:21 计算)" }, "time": <ts> }`——已签到错误形态；成功响应结构（`CheckInResultDeserializer` 的 `data[0]` 消息 + `data[1]` status）仍未实测。注意请求须携带 `Content-Length`（空 body 会被 nginx 以 411 拒绝，9.8 节工程注意）。
 **错误**：按 `lib.js:367-399`；重复签到等业务错误未确认。
 
 ---
@@ -306,10 +305,10 @@ curl -sS -X POST \
 
 ## 待确认项
 
-1. `check_in` 模块在官方 JS 中完全未出现；签到状态与签到动作的 `__lib/__act` 组合、参数与响应仅来自 `[次要]` Kotlin。
+1. ~~`check_in` 模块在官方 JS 中完全未出现；签到状态与签到动作的 `__lib/__act` 组合、参数与响应仅来自 `[次要]` Kotlin。~~ Kotlin 形态经实测验证有效（`get_stat`/`check_in` 均 `__output=8` 可达，9.7/9.8 节）；成功签到的响应结构仍未实测（当日已签到）。
 2. `signatureSet` 与 `setSign` 的 `uid/sign/disable` 位置不同：Kotlin 用 query/body 混合，官方 JS 全部放 POST 表单；`disable` 语义与是否必需待确认。
 3. 屏蔽配置查询的 `__output`：官方 JS 为 `3`，Kotlin 固定 `8`；两者响应形态是否一致待确认。
 4. `raw=3` 与 `__output=3` 的关系未在官方 JS 中定义；本文未把 `raw=3` 当作 `__output` 契约。
 5. `blockConfigSet` 的 `data` 三行文本格式来自 JS 构造与 Kotlin 反序列化双向推导，第一行固定 `1` 的含义未确认。
-6. 所有写操作（签到、签名、屏蔽配置、背景设置）均未执行实测；成功响应、业务错误码和幂等性未验证。
+6. ~~所有写操作（签到、签名、屏蔽配置、背景设置）均未执行实测~~。`[实测]`（9.8 节）签到 `checkInPost` 已实测（已签到错误形态；成功形态未测）；签名/屏蔽配置/背景设置仍未实测。
 7. `ucp.js` 中的账号链接（注销、更换邮箱、`login` 模块等，`ucp.js:719-918`）在官方 JS 中是页面跳转或独立登录模块，未作为本文件 JSON 接口展开。

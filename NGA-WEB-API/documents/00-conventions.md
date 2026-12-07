@@ -330,6 +330,31 @@ curl -sS \
 | 裸 GET 回首页形态 | `nuke.php` 多个 `__lib` 组合（check_in/noti/message/mission）在不带 `__output` 时返回站点首页 HTML——**Kotlin 拦截器补 `__output=11/8` 是必要行为**，非可省略项 |
 | 管理接口权限 | `store_list`/`list_type`（item）、`mission_manage2 ui_js` 对普通账号返回"权限不够"；`mission_manage2` 为裸文本错误（非 JSON） |
 
+### 9.8 第九轮：P0 写操作闭环实测（UA=`NGA_WP_JW`，2026-12-07）
+
+账号：主账号（uid 39841854）、版主 【已抹除】、bot 63137267（Cookie 中途失效，经用户修正后补测）。脚本与快照 `NGA-WEB-API/.tmp/p0/`，约 40 请求。对应补测计划 `write-ops-test-plan.md` P0 批次。
+
+| 闭环 | 结果 |
+| --- | --- |
+| follow/unfollow（主→bot） | `follow_v2 follow type=1/8`（query `raw=3`，body `id`）均"操作成功"；`get_follow`（POST `__output=3`）列表即时增删，条目 `uid/username/groupid/bit_data/avatar` 吻合 9.7 |
+| 收藏夹 opt 位掩码切换（bot） | 默认夹 `type=2 + default:1`（名称为系统自动命名「未命名的收藏夹#890」）；`modify_folder opt=1` → `type=1`（默认标志消失）；`opt=2` → 恢复 `type=2 + default:1`。**实测改非默认后立即查询未见自动新增默认夹**（用户提示系统会自动新增，疑为 UI/懒触发行为，触发时机待确认） |
+| folder=-1 新建分支 | 跨账号确认服务端存在但受限：bot（低声望）报 `帐号声望不足`、主账号报 `帖子不存在`；JS「新建收藏夹」选项（radio `_id=-1`）无名称输入。实测未取得成功形态 |
+| del_folder | 未实测（无 empty 可牺牲夹）；JS 权威确认文案「删除收藏夹将失去收藏夹内的所有内容」 |
+| noti enable | `set_post_tag`（query `__output=3`，body `no_hint/tid/pid`）：`no_hint=1`、`no_hint=0` 均"操作成功"（script 包裹） |
+| noti get_all 首见有数据 | 版主回复触发（MOD REPLY pid=【已抹除】）：**响应为裸 JS 对象字面量（键名无引号，非 JSON）**，条目字段 `9:时间戳, 0:1(类型), 1:fid, 3:被提醒uid, 6:tid, 7:pid, 10:1, 12:0, 2:回复者名, 4:"UID:<uid>", 5:主题标题` + `unread:1, lasttime`；**get_all 拉取后 unread 1→0、lasttime 更新**（已读确认） |
+| noti if 计数器矛盾 | `__act=if` 五计数器全 0 与 get_all `unread:1` 并存——if 的计数语义与未读数不同，待进一步确认 |
+| check-in | `get_stat`（`__output=8`）：`data[0]` 字段 `uid/continued/sum/last_continued/last_continued_day/last_time/last_day/week/now_day/bak_continued` 吻合 Kotlin 别名、`data[1]` 含 `money`、**`data[2]` 为每日随机文案**（两次请求分别 "银色黎明是守序中立阵营"/"Pikapi?"）；`check_in`（POST `__output=8`）返回**裸 JSON**（非 script 包裹）：`{"error":{"0":"你今天已经签到了(以当前服务器时间 ... 计算)"},"time":...}`——已签到错误形态 |
+| 黑名单（主→bot） | `message act=add_block/del_block`（`raw=3`，body `buids`）均"操作成功"；`list_block`（`raw=1`）即时反映：`data.0` 数字键 `{uid,username,avatar}` → 空 `{}` |
+| 新错误形态 | `error[0]="31:你没有在这里发布回复的权限"`（bot 在 fid=-【已抹除】 无发帖权限）+ **`error[1]` 携带 HTML 附加信息**（`view_privilege` 权限说明链接）；`__MESSAGE[0]=31` 数字错误码（31=无发帖权限，39=发言频率限制，2048=未登录） |
+
+| 工程注意 | 记录 |
+| --- | --- |
+| PowerShell 5.1 Cookie | `Invoke-WebRequest -Headers` 中自定义 `Cookie` 头被忽略——须用 `curl.exe` |
+| curl 空参 | PowerShell 向原生命令传空字符串参数会丢失，导致后续参数错位、body 丢失——改用 curl `-K` 配置文件传参 |
+| nginx 411 | 无 body 的 POST 需 `Content-Length: 0`（curl `-H 'Content-Length: 0'` 或至少一个 `--data-urlencode`） |
+
+| 仍未验证 | `del_folder` 成功形态；「自动新增默认夹」触发时机；`noti if` 计数语义；bot 账号在受限版面的发帖权限分支 |
+
 ## 10. 来源索引
 
 - `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`

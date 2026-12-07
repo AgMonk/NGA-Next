@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/FavorApi.kt`（`FavorApi.kt:27-139`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:186-190,5907-5956,5990-6018,6048-6093,6144-6160`；`scripts.json` 中 `common` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测**（可逆闭环）：`list`（#1）、`add`（v2，#3）、`del`（v2，#5）、`list_folder`（#6）；旧版接口（#2/#4）与 `folderModify`/`del_folder` 未实测。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（可逆闭环）**：`list`（#1）、`add`（v2，#3）、`del`（v2，#5）、`list_folder`（#6，9.4 节）；`folderModify`（#7，opt 位掩码切换闭环，9.8 节）；旧版接口（#2/#4）与 `del_folder`（#8）未实测；`folder=-1` 新建分支跨账号证实不可用（9.8 节）。
 
 ## 接口清单
 
@@ -14,7 +14,7 @@
 | 4 | 旧版批量删除收藏 `del`（旧） | POST | `/nuke.php` | `[权威]` + `[次要]` | Kotlin 标记废弃；未执行实测 |
 | 5 | 批量删除收藏 `del`（v2） | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节） |
 | 6 | 收藏夹列表 `folderList` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节）；`__output=3` 已确认 |
-| 7 | 修改收藏夹 `folderModify` | POST | `/nuke.php` | `[权威]` + `[次要]` | `opt` 取值两来源不同；未执行实测 |
+| 7 | 修改收藏夹 `folderModify` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.8 节）；`opt` 位掩码与 `type` 对应已确认 |
 | 8 | 删除收藏夹 `del_folder` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 未执行实测 |
 
 公共鉴权：占位 Cookie 见 `00-conventions.md:31-44,173-176`。
@@ -201,7 +201,7 @@ curl -sS -X POST \
 
 **来源**：`[权威]` `common.js:5990-6007`（`__lib=topic_favor_v2&__act=modify_folder&raw=3`，`name/opt/folder`）；`[次要]` `FavorApi.kt:126-137`。
 **请求**：`POST /nuke.php?__lib=topic_favor_v2&__act=modify_folder&raw=3`；JS 参数进入 POST 表单，Kotlin `@Query` 放 query。
-**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。`[实测]` JS 形态（`raw=3`）有效（9.8 节）；Kotlin 补 `11` 未单独实测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -212,17 +212,17 @@ curl -sS -X POST \
 | `opt` | int | 是 | body（JS）/query（Kotlin） | JS 位掩码：`1` 公开、`2` 默认，可组合；Kotlin 注释仅 `1` 公开 / `0` 不公开 | — | 两来源取值不同，按 JS 位掩码优先；Kotlin 注释不完整 | `[权威]` `common.js:5997-5998,6004`；`[次要]` `FavorApi.kt:122,135`；`[次要]` `FavorFolderType.kt:12-27` | 静态推导；差异待确认 |
 | `folder` | long | 是 | body（JS）/query（Kotlin） | 收藏夹 ID | — | 目标收藏夹 | `[权威]` `common.js:6005`；`[次要]` `FavorApi.kt:136` | 静态推导 |
 
-**请求示例（静态推导，未执行实测）**：
+**请求示例（JS 形态；`[实测]` 2026-12-07 opt 切换闭环成功）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
   -H 'Referer: https://bbs.nga.cn' \
-  --data-urlencode 'name=<FOLDER_NAME>' \
-  --data-urlencode 'opt=1' \
+  --data-urlencode 'name=P0TEST2' \
+  --data-urlencode 'opt=2' \
   --data-urlencode 'folder=<FOLDER_ID>' \
   'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=modify_folder&raw=3'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`FavorApi.kt:137`）。JS 未读取字段。
+**响应结构示意（`[实测]` 2026-12-07：opt 位掩码切换闭环，bot 账号默认夹）**：`opt=1` → `data[0]="操作成功"`，`list_folder` 复查 `type` 由 `2` 变 `1`（`default:1` 标志消失）；`opt=2` → 恢复 `type=2 + default:1`。**`type` 字段即 opt 位掩码结果**：`1`=公开、`2`=默认（`name` 参数实测传空串保持原名不报错）。实测改非默认后立即查询未见自动新增默认夹（用户提示系统会自动新增，疑为 UI/懒触发行为，触发时机待确认）。
 **错误**：按 `lib.js:367-399`。
 
 ---
@@ -257,7 +257,7 @@ curl -sS -X POST \
 
 1. `thread.php?favor=` 在官方 JS 中仅作为链接出现，未作为脚本请求证据；Kotlin 的 `page` 参数与 `__output=11` 均为次要行为。`[实测]`（2026-12-07）`favor=<夹ID>&__output=11` 有效，结构同 TopicListApi #1，add/del 即时反映。
 2. `topic_favor_v2` 的 `add`/`del` 在 Kotlin 中固定 `action=add/del`，官方 JS 未传；该参数是否为服务端必需待确认。`[实测]` 未传 `action`（官方 JS 形态）成功——非必需。
-3. `folderModify` 的 `opt`：JS 使用位掩码（`1` 公开、`2` 默认），Kotlin 注释仅 `0/1`；完整取值集合待确认。`[实测]` `list_folder` 返回的夹对象含 `type` 字段（默认夹 `type=2`，与位掩码 `2`=默认 吻合）。
+3. ~~`folderModify` 的 `opt`：JS 使用位掩码（`1` 公开、`2` 默认），Kotlin 注释仅 `0/1`；完整取值集合待确认。~~ `[实测]`（9.8 节）`opt=1/2` 切换闭环成功，`type` 字段即 opt 位掩码结果（`1`=公开、`2`=默认）；Kotlin 注释不完整，按 JS 位掩码为准。
 4. `del`（v2）中 JS 传 `page`、Kotlin 不传；`folder` 在 JS 可为 `''`，Kotlin 必填 `Long`，空值语义待确认。`[实测]` `folder` 传字符串 `null` 也"操作成功"——校验宽松，客户端必须自行传真实夹 ID。
 5. ~~所有收藏写操作均未执行实测~~。`[实测]`（2026-12-07）`add`（v2）/`del`（v2）/`list_folder` 已闭环实测成功；旧版 `favorTopic`/`del`（旧）/`folderModify`/`del_folder`/`folderModify` 仍未实测。
 6. `forum_favor2` 相关接口（`common.js:8235,8352`）属于版面收藏，见 `ForumApi.md`（已实测闭环）。

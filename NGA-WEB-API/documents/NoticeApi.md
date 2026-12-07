@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/NoticeApi.kt`（`NoticeApi.kt:26-92`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:275-276`、`notification.js:134-141,154-189,293-310`；`scripts.json` 中 `notification` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#2，UA=`NGA_WP_JW`）**；写操作（#3/4）**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（UA=`NGA_WP_JW`）**：只读 #1/#2（9.7 节）；#1 有提醒数据形态、#4 enable toggle（9.8 节）；#3 clear 未实测。
 
 ## 接口清单
 
@@ -11,7 +11,7 @@
 | 1 | 查询提醒消息 `list` | GET | `/nuke.php` | `[权威]` + `[次要]` | 路径/参数已确认；输出模式两来源不同 |
 | 2 | 提醒状态 `status` | GET | `/nuke.php` | `[次要]`（JS 未确认） | 待确认 |
 | 3 | 清空提醒消息 `clear` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
-| 4 | 设置单条回复提醒 `enable` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
+| 4 | 设置单条回复提醒 `enable` | POST | `/nuke.php` | `[权威]` + `[次要]` | `no_hint=1/0` 已实测（9.8 节） |
 
 公共鉴权：占位 Cookie 见 `00-conventions.md:31-44,173-176`。
 错误形态：`__NUKE.doRequestIfErr` 先取 `error[1]` 再取 `error[0]`，无 `data` 时返回 `no data`（`lib.js:367-399`）；`notification.js:161-169,301-304` 均先调用该检查。
@@ -40,7 +40,13 @@ curl -sS \
   'https://bbs.nga.cn/nuke.php?__lib=noti&raw=3' \
   --get --data-urlencode '__act=get_all' --data-urlencode 'time_limit=1'
 ```
-**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后请求可达，当前账号无提醒时返回 `{ "data": { "0": "" }, "time": <ts> }`（空数据）——有提醒时的完整结构待积累数据后复测。数字键 `0`–`4` 与 `lasttime`（`[次要]` `NoticeData.kt:16-35`）。
+**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后请求可达。空提醒时返回 `{ "data": { "0": "" }, "time": <ts> }`；有提醒时（9.8 节）**响应为裸 JS 对象字面量（键名无引号，非标准 JSON，`JSON.parse` 会失败）**：
+
+```text
+{"data":{"0":{"0":[{ 9: 1796632090, 0:1, 1:【已抹除】, 3:39841854, 6:【已抹除】, 7:【已抹除】, 10:1, 12:0, 2:"【已抹除】", 4:"UID:39841854", 5:"<主题标题>"}],"unread":1,"lasttime":1796632087}},"time":1796632093}
+```
+
+条目字段：`9` 时间戳、`0` 类型、`1` fid、`3` 被提醒人 uid、`6` tid、`7` pid、`2` 触发者用户名、`4` "UID:<uid>"、`5` 主题标题。**`get_all` 拉取后 `unread` 1→0、`lasttime` 更新**（已读确认；即 `time_limit='lastgettime'` 的服务端机制）。
 **错误**：`error` 或无 `data` 时 `doRequestIfErr` 返回提示；JS 在主动打开且无数据时 `alert('收件箱中没有信息')`（`notification.js:166-169`）。
 
 ---
@@ -64,7 +70,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=noti&__act=if&__output=8'
 ```
-**响应结构示意（`[实测]` 2026-12-07：成功）**：`__output=8` 返回 `{ "data": { "0": { "0": 0, "1": 0, "2": 0, "3": 0, "4": 0 } }, "time": <ts> }`——数字键 `0`–`4` 五个计数器（当前全 0 = 无未读），与 Kotlin `NoticeStatus.kt:7-38` 的数字键解析吻合，服务端确认仍返回该结构。
+**响应结构示意（`[实测]` 2026-12-07：成功，但语义存疑）**：`__output=8` 返回 `{ "data": { "0": { "0": 0, "1": 0, "2": 0, "3": 0, "4": 0 } }, "time": <ts> }`——数字键 `0`–`4` 五个计数器，与 Kotlin `NoticeStatus.kt:7-38` 的数字键解析吻合。**注意（9.8 节）：五计数器全 0 与 get_all `unread:1` 并存**——if 的计数语义与未读提醒数不同（可能为延迟同步或其他分类计数），不能作为未读数依据。
 **错误**：Kotlin 使用通用 `NgaResponse`；官方 JS 无对应处理分支，错误形态待确认。
 
 ---
@@ -98,7 +104,7 @@ curl -sS -X POST \
 
 **来源**：`[权威]` `notification.js:134-141`（`__lib=noti&__act=set_post_tag&__output=3`）；`[次要]` `NoticeApi.kt:80-91`。
 **请求**：`POST /nuke.php?__lib=noti&__act=set_post_tag&__output=3`；JS 参数走 POST 表单，Kotlin `@Query` 放 query。
-**`__output`**：`[权威]` JS 显式 `3`；Kotlin 拦截器补 `11`。官方契约值 `3`（JS 调用点）已确认；Kotlin 行为为次要差异。**未执行实测**。
+**`__output`**：`[权威]` JS 显式 `3`；Kotlin 拦截器补 `11`。官方契约值 `3`（JS 调用点）已确认；`[实测]` `__output=3` 有效（9.8 节）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -109,7 +115,7 @@ curl -sS -X POST \
 | `tid` | long | 是 | body（JS）/query（Kotlin） | 主题 ID | — | JS 使用 `tid|0` | `[权威]` `notification.js:138`；`[次要]` `NoticeApi.kt:89` | 静态推导 |
 | `pid` | long | 否 | body（JS）/query（Kotlin） | 回复 ID；主楼留空或 `0` | — | JS 使用 `pid|0` | `[权威]` `notification.js:139`；`[次要]` `NoticeApi.kt:90,77` | 静态推导 |
 
-**请求示例（静态推导，未执行实测）**：
+**请求示例（JS 形态；`[实测]` 2026-12-07 toggle 成功）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
@@ -119,7 +125,7 @@ curl -sS -X POST \
   --data-urlencode 'tid=<TID>' \
   --data-urlencode 'pid=<PID>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本；Kotlin 声明 `NgaResponse<List<String>>`（`NoticeApi.kt:91`）。JS 未读取具体字段，仅处理错误。
+**响应结构示意（`[实测]` 2026-12-07）**：`no_hint=1`（关闭）与 `no_hint=0`（开启）均返回 `data[0]="操作成功"`（script 包裹），与 Kotlin `NgaResponse<List<String>>`（`NoticeApi.kt:91`）吻合。无独立查询接口，无法读回状态——服务端是否持久化 toggle 结果未验证。JS 未读取具体字段，仅处理错误。
 **错误**：`error` / 无 `data` 按 `lib.js:367-399`；JS `setNoti` 调用点无自定义错误展示（`notification.js:134-141`）。
 
 ---
