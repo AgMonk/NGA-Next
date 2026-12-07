@@ -100,7 +100,7 @@ curl -sS -X POST \
   --data-urlencode 'type=1' \
   --data-urlencode 'info=add_to_block_tids'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`；`commonui.ignoreTopic` 未读取响应（`[次要]` `ForumApi.kt:77`；`[权威]` `forum.js:889-894`）。
+**响应结构示意（`[实测]` 2026-12-07，版主账号可逆验证）**：`add=<tid>` + body `fid/type=1/info=add_to_block_tids` 返回 `{ "data": { "0": "操作成功 请刷新页面" }, "time": <ts> }`（script 包裹）——**Kotlin 的 `__lib=user_option&__act=set` 写形态有效**（与 #2 读取形态 500 形成对比）。`commonui.ignoreTopic` 未读取响应（`[次要]` `ForumApi.kt:77`；`[权威]` `forum.js:889-894`）。
 **错误**：按公共 `error` / 空 `data` 规则处理；未实测。
 
 ---
@@ -131,7 +131,7 @@ curl -sS -X POST \
   --data-urlencode 'type=1' \
   --data-urlencode 'info=add_to_block_tids'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`[次要]` `ForumApi.kt:94`）。
+**响应结构示意（`[实测]` 2026-12-07，版主账号可逆验证）**：`del=<tid>` 同 body 返回 `{ "data": { "0": "操作成功 请刷新页面" }, "time": <ts> }`——add→del 成对执行完成恢复，写入生效。
 **错误**：按公共规则；未实测。
 
 ---
@@ -188,7 +188,10 @@ curl -sS -X POST \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=forum_favor2&__act=forum_favor&__output=3&action=add&fid=<FID>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：JS 取 `d.data[0]` 弹提示（`forum.js:941-942`）；Kotlin 声明 `NgaResponse<List<String>>`（`ForumApi.kt:127`）。
+**响应结构示意（`[实测]` 2026-12-07，可逆闭环验证）**：
+- `action=add` 成功：`{ "data": { "0": "操作成功" }, "time": <ts> }`（script 包裹）——与静态推导「JS 取 `d.data[0]` 弹提示」吻合（`forum.js:941-942`）。
+- **重复收藏同一版面**：`{ "error": { "0": " 你已经收藏了这个版面" }, "time": <ts> }`——非致命提示挂在 `error[0]`（与 sendPost 成功提示同形态，解析时须区分错误与提示）。
+- 收藏后 `favorList`（#5）**即时反映**新增项。
 **错误**：`__NUKE.doRequestIfErr` 返回 `error` 时直接 `alert(e)`（`forum.js:941-942`）；未实测。
 
 ---
@@ -215,8 +218,8 @@ curl -sS -X POST \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=forum_favor2&__act=forum_favor&__output=3&action=del&fid=<FID>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：JS 回调仅 `console.log(d)` 并播放提示音（`common.js:8230-8234`）；Kotlin 声明 `NgaResponse<List<String>>`（`ForumApi.kt:146`）。
-**错误**：按公共规则；未实测。
+**响应结构示意（`[实测]` 2026-12-07）**：`action=del` 成功返回 `{ "data": { "0": "操作成功" }, "time": <ts> }`（script 包裹）；删除后 `favorList`（#5）**即时反映**移除。
+**错误**：按公共规则；实测未发现其他错误分支。
 
 ---
 
@@ -284,8 +287,8 @@ curl -sS -X POST \
 - ~~`search`：`page` 仅 Kotlin 声明，官方 JS 搜索表单未确认；`/forum.php` 的 `__output` 与响应字段未确认。~~ `[实测]` `__output=11` 有效、`data` 为数组（字段见 #1）；`page` 未复测。
 - ~~`blockSubForumList`：仅 Kotlin 有，官方 JS 未发现对应读取调用；`__act=get` 是否为官方契约待确认。~~ `[实测]` **`__act=get` 形态返回 HTTP 500 空体，不是有效契约**（与 `__output` 无关）；正确的读取方式待官方 JS 复查或抓包确认。
 - ~~`favorList`：仅 Kotlin 有，`action=get` 待确认。~~ `[实测]` **`action=get` 是有效契约**，但必须带 `__output`（GET+`11` 与 POST+`3` 双形态均返回收藏分组数据）；缺 `__output` 时服务端回退首页 HTML。
-- `blockSubForumAdd` / `blockSubForumDel`：`add`/`del` 的值在 JS 中来自版面上下文（`tid`），Kotlin 记为 `mirrorId`；语义等价性待确认。（写操作未实测）
-- `favorAdd` / `favorDel`：合集参数在官方 JS 中同时出现 `fid=t<stid>`（`forum.js:939`）与 `stid=<stid>`（`common.js:8237`）两种写法；Kotlin 的独立 `stid` 参数未被 JS 确认。（写操作未实测）
+- `blockSubForumAdd` / `blockSubForumDel`：`add`/`del` 的值在 JS 中来自版面上下文（`tid`），Kotlin 记为 `mirrorId`；`[实测]`（2026-12-07）以主题 tid 作为 `add`/`del` 值在版主账号下均"操作成功"——tid 与 mirrorId 在该版面场景等效；mirrorId 与 tid 不同值时的行为未测。
+- `favorAdd` / `favorDel`：合集参数在官方 JS 中同时出现 `fid=t<stid>`（`forum.js:939`）与 `stid=<stid>`（`common.js:8237`）两种写法；Kotlin 的独立 `stid` 参数未被 JS 确认。`[实测]` 普通版面（纯 fid）add/del 闭环可用。
 - `favorSync`：响应字段未在官方 JS 中完整读取，结构待确认。（写操作未实测）
 - ~~`getModifyInfo`：响应字段未在官方 JS 中完整读取，结构待确认。~~ `[实测]`（9.1/9.3 两轮）普通账号"权限不够"；版主账号任意版面可用，`data[0]` 仅 `{fid, owner_id}`（自管版面 `owner_id`=版主 uid，非管版面 `owner_id=0`）——接口语义为「版面管理归属查询」；`owner_id` 之外的字段未出现。
 - 所有写操作（`blockSubForumAdd`、`blockSubForumDel`、`favorAdd`、`favorDel`、`favorSync`）**未执行实测**；`forum.php` 与上述 `nuke.php` 模块的输出模式集合未验证。

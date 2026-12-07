@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/FavorApi.kt`（`FavorApi.kt:27-139`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:186-190,5907-5956,5990-6018,6048-6093,6144-6160`；`scripts.json` 中 `common` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测**（可逆闭环）：`list`（#1）、`add`（v2，#3）、`del`（v2，#5）、`list_folder`（#6）；旧版接口（#2/#4）与 `folderModify`/`del_folder` 未实测。
 
 ## 接口清单
 
@@ -41,7 +41,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/thread.php?favor=1'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 以 `TopicListBody` 解析（`FavorApi.kt:38`）；具体字段不在本文件内容中确认。
+**响应结构示意（`[实测]` 2026-12-07，`favor=<默认夹ID>&__output=11`）**：200 JSON（`text/json;charset=UTF-8`），结构与 TopicListApi #1 相同（`__CU/__GLOBAL/__ROWS/__T/__T__ROWS/__T__ROWS_PAGE/__R__ROWS_PAGE/__F`），`__T` 为收藏的主题数组，`__ROWS` 为收藏总数。add/del 后列表**即时反映**（实测 add 后 `__ROWS` +1、del 后 −1）。
 **错误**：官方 JS 无直接请求分支；错误形态待确认。
 
 ---
@@ -99,7 +99,8 @@ curl -sS -X POST \
   --data-urlencode 'pid=0' \
   'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=add&__output=3'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`FavorApi.kt:59`）；JS 未读取字段。
+**响应结构示意（`[实测]` 2026-12-07：可逆闭环验证）**：成功返回 `{ "data": { "0": "操作成功" }, "time": <ts> }`（script 包裹），与 Kotlin `NgaResponse<List<String>>` 声明吻合（`FavorApi.kt:59`）。`thread.php?favor=<夹ID>` 列表即时出现该主题。
+**`[实测]` 观察与告警**：实测时 `folder` 误传字符串 `null`，服务端仍返回"操作成功"且主题被收藏——**`folder` 参数校验宽松**，客户端必须自行保证 `folder` 为真实收藏夹 ID（可先用 `list_folder`（#6）获取），否则收藏将落入未知归属。
 **错误**：`error` / 空 `data` 按 `lib.js:367-399`。
 
 ---
@@ -160,12 +161,14 @@ curl -sS -X POST \
   --data-urlencode 'page=1' \
   'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=del&__output=3'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`FavorApi.kt:98`）。
+**响应结构示意（`[实测]` 2026-12-07）**：成功返回 `{ "data": { "0": "操作成功" }, "time": <ts> }`（script 包裹）；`thread.php?favor=<夹ID>` 列表即时移除该主题（实测 `__ROWS` −1）。实测 `folder` 误传字符串 `null` 时同样"操作成功"——**`folder` 校验宽松**（同 #3 告警）。
 **错误**：按 `lib.js:367-399`。
 
 ---
 
 ## 6. 收藏夹列表 `folderList` `[权威]` `[次要]`
+
+> `[实测]` 2026-12-07（`__output=3` + body `page=1`）：返回 `data["0"]` 为数字键收藏夹对象（每项 `{id, type, name, bytes, length, default?}`），`data["1"]=0`。默认夹实测 `type=2` 且带 `default:1`，与 JS 位掩码 `2`=默认 吻合；其余夹 `type=1`。
 
 **来源**：`[权威]` `common.js:5956`（`__lib=topic_favor_v2&__act=list_folder&__output=3&page=1&uid=`，`genFav`）、`common.js:6093`（`__output=3`，`commonui.favor` 弹窗前拉取）；`[次要]` `FavorApi.kt:107-117`。
 **请求**：`POST /nuke.php?__lib=topic_favor_v2&__act=list_folder`；官方 JS 参数进入 POST 表单。
@@ -252,9 +255,9 @@ curl -sS -X POST \
 
 ## 待确认项
 
-1. `thread.php?favor=` 在官方 JS 中仅作为链接出现，未作为脚本请求证据；Kotlin 的 `page` 参数与 `__output=11` 均为次要行为。
-2. `topic_favor_v2` 的 `add`/`del` 在 Kotlin 中固定 `action=add/del`，官方 JS 未传；该参数是否为服务端必需待确认。
-3. `folderModify` 的 `opt`：JS 使用位掩码（`1` 公开、`2` 默认），Kotlin 注释仅 `0/1`；完整取值集合待确认。
-4. `del`（v2）中 JS 传 `page`、Kotlin 不传；`folder` 在 JS 可为 `''`，Kotlin 必填 `Long`，空值语义待确认。
-5. 所有收藏写操作（旧版/新版添加、删除、修改与删除收藏夹）均未执行实测，成功响应与业务错误码未验证。
-6. `forum_favor2` 相关接口（`common.js:8235,8352`）属于版面收藏，未纳入本文件，待 `ForumApi.md` 处理。
+1. `thread.php?favor=` 在官方 JS 中仅作为链接出现，未作为脚本请求证据；Kotlin 的 `page` 参数与 `__output=11` 均为次要行为。`[实测]`（2026-12-07）`favor=<夹ID>&__output=11` 有效，结构同 TopicListApi #1，add/del 即时反映。
+2. `topic_favor_v2` 的 `add`/`del` 在 Kotlin 中固定 `action=add/del`，官方 JS 未传；该参数是否为服务端必需待确认。`[实测]` 未传 `action`（官方 JS 形态）成功——非必需。
+3. `folderModify` 的 `opt`：JS 使用位掩码（`1` 公开、`2` 默认），Kotlin 注释仅 `0/1`；完整取值集合待确认。`[实测]` `list_folder` 返回的夹对象含 `type` 字段（默认夹 `type=2`，与位掩码 `2`=默认 吻合）。
+4. `del`（v2）中 JS 传 `page`、Kotlin 不传；`folder` 在 JS 可为 `''`，Kotlin 必填 `Long`，空值语义待确认。`[实测]` `folder` 传字符串 `null` 也"操作成功"——校验宽松，客户端必须自行传真实夹 ID。
+5. ~~所有收藏写操作均未执行实测~~。`[实测]`（2026-12-07）`add`（v2）/`del`（v2）/`list_folder` 已闭环实测成功；旧版 `favorTopic`/`del`（旧）/`folderModify`/`del_folder`/`folderModify` 仍未实测。
+6. `forum_favor2` 相关接口（`common.js:8235,8352`）属于版面收藏，见 `ForumApi.md`（已实测闭环）。
