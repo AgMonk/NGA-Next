@@ -1,0 +1,1432 @@
+openapi: 3.0.3
+info:
+  title: NGA Web API 可机读接口契约
+  version: 0.1.0
+  description: |-
+    由 documents/ 下 13 份 Markdown 接口文档汇总，依据 00-conventions.md 与 implementation-differences.md 统一口径。
+
+    - 证据标记：[权威] 官方 JS；[次要] Kotlin 参考实现；[实测] 本地只读请求；[待确认] 证据不足。
+    - 除 00-conventions.md 记录的只读端点外，全部内容为静态源码推导；写操作未执行实测，operation 上以 x-verification: static 标注。
+    - Kotlin 默认补 __output=11、User-Agent: NGA_WP_JW、不跟随 302、HTML_MODE 伪参数均为客户端行为，不作为服务端契约；仅在描述中注明。
+    - Cookie 仅写占位符，不得填入真实值。
+    - raw=1/3 与 __output 的等价关系未确认，本契约不建立映射，也不编造默认值、枚举或错误码。
+    - OpenAPI 不允许同一 path+method 多个 operation；同一端点的多组参数变体已合并，变体清单见各 operation 的 x-variants 与 description。
+servers:
+  - url: https://bbs.nga.cn
+    description: 默认 Host，来自 scripts.json 的 service 地址，[权威]
+security:
+  - ngaCookie: []
+tags:
+  - name: AccountApi
+    description: 账号：签到、签名、屏蔽配置、个人设置（AccountApi.md）
+  - name: FavorApi
+    description: 收藏（FavorApi.md）
+  - name: FollowApi
+    description: 关注（FollowApi.md）
+  - name: ForumApi
+    description: 版面搜索、屏蔽、收藏（ForumApi.md）
+  - name: ItemApi
+    description: 道具与物品（ItemApi.md）
+  - name: MessageApi
+    description: 私信与短消息（MessageApi.md）
+  - name: MissionApi
+    description: 任务（MissionApi.md）
+  - name: NoticeApi
+    description: 提醒消息（NoticeApi.md）
+  - name: PostApi
+    description: 发帖、回复、附件（PostApi.md）
+  - name: ResourceApi
+    description: 静态资源、表情、BBCode 资源（ResourceApi.md）
+  - name: TopicListApi
+    description: 主题列表（TopicListApi.md）
+  - name: TopicReadApi
+    description: 主题阅读与回复列表（TopicReadApi.md）
+  - name: UserApi
+    description: 用户信息（UserApi.md）
+
+paths:
+  /nuke.php:
+    get:
+      tags:
+        - AccountApi
+        - ForumApi
+        - MessageApi
+        - MissionApi
+        - NoticeApi
+        - PostApi
+        - ResourceApi
+        - TopicListApi
+        - UserApi
+      summary: nuke.php 模块分发读取端点（多接口合并）
+      description: |-
+        GET /nuke.php 的全部已知读取变体合并于此。以 __lib/__act/func 组合区分业务接口；参数变体专有项均标为可选。
+
+        [权威] 官方 JS 多以字符串 URL 通过 <script> 发起；[次要] Kotlin 以 @GET 表达同一组合。
+        __output 依变体不同：显式 3、8、2 或仅 raw=1/3；官方未传时一律不补默认值。Kotlin 自动补 __output=11 属于客户端行为。
+        响应形态依 __output 与端点而异；本合并 operation 无法把某个 __output 值绑定到某个变体，统一按多形态响应描述，标 [待确认]。
+        MissionApi.md#4 的 __output=2 在 nuke.php 上实测为文本 Array，不应按 JSON 解析。
+        UserApi.md#4 的 HTML_MODE 是 Kotlin 内部标记，QS.kt 注明非实际参数名，服务端是否接受 [待确认]。
+
+        x-doc-ref 与 x-variants 列出全部来源；写操作不在本 operation 中表达。
+      operationId: nukeGet
+      x-verification: static
+      x-response-components:
+        - NgaDataTimeResponse
+        - NgaCodeResultResponse
+        - ScriptWrappedResponse
+        - XmlResponse
+        - HtmlResponse
+        - EmptyResponse
+      x-evidence:
+        - 权威
+        - 次要
+        - 待确认
+      x-doc-ref:
+        - AccountApi.md#1-查询签到状态-checkinget
+        - ForumApi.md#2-子版面屏蔽列表-blocksubforumlist
+        - ForumApi.md#5-收藏版面列表-favorlist
+        - MessageApi.md#1-私信会话列表-list
+        - MessageApi.md#2-私信会话阅读-read
+        - MessageApi.md#7-黑名单列表-blocklist
+        - MissionApi.md#1-任务列表-list
+        - MissionApi.md#3-任务管理入口-mission_manage
+        - MissionApi.md#4-任务管理脚本-mission_manage2-ui_js
+        - NoticeApi.md#1-查询提醒消息-list
+        - NoticeApi.md#2-提醒状态-status
+        - PostApi.md#5-主题分类-topickey
+        - PostApi.md#8-发帖提示-getposthint
+        - ResourceApi.md#10-头像编辑信息-setavatarget
+        - ResourceApi.md#11-签名图片编辑信息-setsigngetedit
+        - TopicListApi.md#7-privilege-查询版面权限信息
+        - UserApi.md#3-用户信息-info
+        - UserApi.md#4-用户信息html模式-infohtml
+        - UserApi.md#6-最近主题-recenttopic
+        - UserApi.md#10-获取用户备注-remarkget
+      x-variants:
+        - 'AccountApi.md#1 checkInGet: __lib=check_in&__act=get_stat；[次要]/[待确认]，官方 JS 未发现 check_in'
+        - 'ForumApi.md#2 blockSubForumList: __lib=user_option&info=add_to_block_tids&__act=get&fid=；仅 [次要]，官方 JS 仅确认 __act=set'
+        - 'ForumApi.md#5 favorList: __lib=forum_favor2&__act=forum_favor&action=get；仅 [次要]，官方 JS 仅确认 add/del/sync'
+        - 'MessageApi.md#1 list: __lib=message&__act=message&act=list&page=&rand=&asuid=&__output=3；[权威]，另一调用点走 raw=1'
+        - 'MessageApi.md#2 read: __lib=message&__act=message&act=read&mid=&page=&rand=&asuid=&raw=1；[权威]，Kotlin 显式 __output=8 为 [次要]'
+        - 'MessageApi.md#7 blockList: __lib=message&__act=message&act=list_block&raw=1&rand=&asuid=；[权威]'
+        - 'MissionApi.md#1 list: __lib=mission&__act=get&available=1&event=&type=；[次要]/[待确认]'
+        - 'MissionApi.md#3 mission_manage: __lib=mission_manage&__act=mission_manage；[权威] 页面链接，非 JSON 请求，响应应为 HTML [待确认]'
+        - 'MissionApi.md#4 ui_js: __lib=mission_manage2&__act=ui_js&__output=2；[权威] 脚本资源，nuke.php 上 __output=2 实测为文本 Array'
+        - 'NoticeApi.md#1 list: __lib=noti&__act=get_all&raw=3&time_limit=；[权威]，Kotlin 显式 __output=8 为 [次要]'
+        - 'NoticeApi.md#2 status: __lib=noti&__act=if&__output=8；仅 [次要]/[待确认]，官方 JS 未发现 __act=if'
+        - 'PostApi.md#5 topicKey: __lib=topic_key&__act=get&fid=&raw=1&time=；[权威]，Kotlin __output=8 为 [次要]；另有缓存脚本候选地址'
+        - 'PostApi.md#8 getPostHint: __lib=log_post&__act=get_post_hint&raw=1&fid=；[权威]'
+        - 'ResourceApi.md#10 setAvatarGet: __lib=set_avatar&__act=get&uid=&edit=1&raw=3；[权威]'
+        - 'ResourceApi.md#11 setSignGetEdit: __lib=set_sign&__act=get_edit&uid=&opt=&__output=3；[权威]'
+        - 'TopicListApi.md#7 privilege: __lib=view_privilege&__act=view&fid=；[权威]，响应 data 含 HTML 标签'
+        - 'UserApi.md#3 info: __lib=ucp&__act=get&lite=js&uid=|username=；[权威]，Kotlin __output=8 为 [次要]，差异 [待确认]'
+        - 'UserApi.md#4 infoHtml: func=ucp&uid=|username=；[权威] 仅链接证据，HTML_MODE 为 [次要]/[待确认]'
+        - 'UserApi.md#6 recentTopic: __lib=load_topic&__act=load_topic_by_uid&uid=&raw=1；[权威] 注释块 + [次要]/[待确认]'
+        - 'UserApi.md#10 remarkGet: __lib=user_remark&__act=get&raw=1&uid=；[权威]'
+      parameters:
+        - $ref: '#/components/parameters/Output'
+        - $ref: '#/components/parameters/Inchst'
+        - $ref: '#/components/parameters/Lib'
+        - $ref: '#/components/parameters/Act'
+        - $ref: '#/components/parameters/Func'
+        - $ref: '#/components/parameters/Raw'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Fid'
+        - $ref: '#/components/parameters/Tid'
+        - $ref: '#/components/parameters/Pid'
+        - $ref: '#/components/parameters/Uid'
+        - $ref: '#/components/parameters/Stid'
+        - $ref: '#/components/parameters/HTMLMode'
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 旧式子动作，已知 list/read/list_block/add_block/del_block/del_topic/leave_topic/new/reply/add/get；完整集合 [待确认]
+        - name: info
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 屏蔽项标识 add_to_block_tids；其他语义 [待确认]
+        - name: asuid
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 代理身份/指定用户参数，官方 JS 多处以 uid 传入；语义 [待确认]
+        - name: rand
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: JS 防缓存参数，不同调用点分别使用秒桶或毫秒桶；是否长期契约 [待确认]
+        - name: time_limit
+          in: query
+          required: false
+          schema:
+            oneOf:
+              - type: integer
+              - type: string
+          description: 提醒消息过滤；官方 JS 用 1 或 lastgettime，Kotlin 默认 0；单位与兼容性 [待确认]
+        - name: event
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 任务事件；Kotlin 注释给出 1/2/3/4，服务端支持集合 [待确认]
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 任务类型位掩码；语义来自 Kotlin 枚举，[待确认]
+        - name: available
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 任务列表固定 1，语义 [待确认]
+        - name: opt
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 签名图片槽位；删除分支官方 JS 用 16，完整取值 [待确认]
+        - name: edit
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 头像编辑模式，官方 JS 固定 1
+        - name: lite
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 用户信息轻量模式，官方 JS 用 js；是否影响响应结构 [待确认]
+        - name: username
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 用户名；JS 以 username= 拼接未显式编码，编码方式 [待确认]
+        - name: time
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 主题分类小时桶 Math.floor(__NOW/3600)，防缓存
+        - name: mid
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 私信会话 ID，仅供读取变体通用说明
+      responses:
+        '200':
+          $ref: '#/components/responses/NgaMultiModeResponse'
+        '403':
+          description: 部分 __output 取值在只读实测中出现 403 空 body，按端点而异，非全局错误码
+      security:
+        - ngaCookie: []
+    post:
+      tags:
+        - AccountApi
+        - FavorApi
+        - FollowApi
+        - ForumApi
+        - ItemApi
+        - MessageApi
+        - MissionApi
+        - NoticeApi
+        - PostApi
+        - ResourceApi
+        - TopicReadApi
+        - UserApi
+      summary: nuke.php 模块分发写入与查询端点（多接口合并）
+      description: |-
+        POST /nuke.php 的全部已知变体合并于此。__lib/__act/func 与 action 组合区分业务接口；同一端点的多组参数形态在 x-variants 中逐条列出。
+
+        [权威] 官方 JS 常以 u 字符串 + a 对象构造 POST 表单，参数在 body；[次要] Kotlin 多把同名字段放 query。本 operation 同时列出 query 公共参数与 form body 字段，位置差异 [待确认]。
+        除 Marked 为读取用途的变体外均为写操作，未执行实测；静态推导响应不得视为成功凭据。
+        __output 与 raw 并存且未确认等价关系；官方显式 3 的变体按脚本包裹响应理解，其余按多形态响应 [待确认]。
+        附件删除存在 __lib=del_attach&__act=del_attach 与 func=delattach 两套冲突写法；auth_ys4fun get_game_info 与 set_sign set 等组合来自多份文档，已合并为同一变体组。
+      operationId: nukePost
+      x-verification: static
+      x-response-components:
+        - NgaDataTimeResponse
+        - NgaCodeResultResponse
+        - ScriptWrappedResponse
+        - EmptyResponse
+      x-evidence:
+        - 权威
+        - 次要
+        - 待确认
+      x-doc-ref:
+        - AccountApi.md#2-执行签到-checkinpost
+        - AccountApi.md#3-修改签名-signatureset
+        - AccountApi.md#4-查询签名-getsign
+        - AccountApi.md#5-设置签名-setsign
+        - AccountApi.md#6-查询屏蔽配置-blockconfigget
+        - AccountApi.md#7-修改屏蔽配置-blockconfigset
+        - AccountApi.md#8-获取个人验证码-getpersonalchecksum
+        - AccountApi.md#9-获取个人版面背景列表-getucpbdglist
+        - AccountApi.md#10-设置个人版面背景-setucpbg
+        - FavorApi.md#2-旧版收藏主题-favortopic
+        - FavorApi.md#3-添加到收藏夹-add
+        - FavorApi.md#4-旧版批量删除收藏-del旧
+        - FavorApi.md#5-批量删除收藏-delv2
+        - FavorApi.md#6-收藏夹列表-folderlist
+        - FavorApi.md#7-修改收藏夹-foldermodify
+        - FavorApi.md#8-删除收藏夹-del_folder
+        - FollowApi.md#1-关注动态-dynamics
+        - FollowApi.md#2-关注操作通用-post
+        - FollowApi.md#3-关注用户-follow
+        - FollowApi.md#4-取消关注用户-unfollow
+        - FollowApi.md#5-关注列表-list
+        - FollowApi.md#6-旧版关注推送-get_push
+        - ForumApi.md#3-添加子版面屏蔽-blocksubforumadd
+        - ForumApi.md#4-移除子版面屏蔽-blocksubforumdel
+        - ForumApi.md#6-添加收藏版面-favoradd
+        - ForumApi.md#7-删除收藏版面-favordel
+        - ForumApi.md#8-收藏同步-favorsync
+        - ForumApi.md#9-版面管理信息-getmodifyinfo
+        - ItemApi.md#1-道具类型信息-info
+        - ItemApi.md#2-商店道具列表-store
+        - ItemApi.md#3-库存道具列表-inventory
+        - ItemApi.md#4-购买道具-buy
+        - ItemApi.md#5-使用道具-use
+        - ItemApi.md#6-商店列表旧式-storelist
+        - ItemApi.md#7-创建道具-create
+        - ItemApi.md#8-兑换码操作-code
+        - ItemApi.md#9-挂售道具-storesell
+        - ItemApi.md#10-道具类型列表-listtype
+        - ItemApi.md#11-设置堆叠数量-setcount
+        - ItemApi.md#12-堆叠拆分-stack
+        - ItemApi.md#13-出售道具-sell
+        - ItemApi.md#14-赠送道具-give
+        - ItemApi.md#15-购买并使用-buyanduse
+        - ItemApi.md#16-解锁库存-unlock
+        - MessageApi.md#3-新建私信-new
+        - MessageApi.md#4-回复私信-reply
+        - MessageApi.md#5-添加参与者-add
+        - MessageApi.md#6-移除参与者-kick--leave_topic
+        - MessageApi.md#8-添加黑名单-blockadd
+        - MessageApi.md#9-删除黑名单-blockdel
+        - MessageApi.md#10-删除私信会话-del_topic
+        - MissionApi.md#2-检查并完成任务-check
+        - NoticeApi.md#3-清空提醒消息-clear
+        - NoticeApi.md#4-设置单条回复提醒-enable
+        - PostApi.md#4-附件删除-attachdel
+        - PostApi.md#6-最近附件-getrecentattach
+        - PostApi.md#7-php-rawurlencode-phprawurlencode
+        - PostApi.md#9-发帖验证码-percheck
+        - ResourceApi.md#8-b站视频转换-urlconvbili
+        - ResourceApi.md#9-游戏信息-authys4fungameinfo
+        - TopicReadApi.md#8-举报主题或回复-report
+        - TopicReadApi.md#9-点赞-agree
+        - TopicReadApi.md#10-点踩-disagree
+        - TopicReadApi.md#11-投票-vote
+        - TopicReadApi.md#12-查询回复编辑历史列表-edithistory
+        - TopicReadApi.md#14-举报理由预定义
+        - TopicReadApi.md#15-推荐此帖给工作人员
+        - TopicReadApi.md#16-投票结算
+        - UserApi.md#5-曾用名-oldname
+        - UserApi.md#7-获取头像-getavatar
+        - UserApi.md#8-设置头像-setavatar
+        - UserApi.md#9-用户声望查询-userreputationget
+        - UserApi.md#11-添加用户备注-remarkadd
+        - UserApi.md#12-删除用户备注-remarkdel
+        - UserApi.md#13-游戏资料-getgameinfo
+        - UserApi.md#14-创建个人版面-userforumcreate
+        - UserApi.md#15-最近访问记录-userlogrecent
+      x-variants:
+        - 'AccountApi.md#2 checkInPost: __lib=check_in&__act=check_in；[次要]/[待确认]，写操作未实测'
+        - 'AccountApi.md#3/#5 signatureSet + setSign + common.js set_sign: __lib=set_sign&__act=set；uid/sign/disable 位置与 raw=3 vs __output 差异 [待确认]，写操作未实测'
+        - 'AccountApi.md#4 getSign: __lib=set_sign&__act=get&uid=&raw=3；[权威]，读取用途'
+        - 'AccountApi.md#6 blockConfigGet: __lib=ucp&__act=get_block_word&__output=3(JS)|8(Kotlin)&uid=；读取用途，输出差异 [待确认]'
+        - 'AccountApi.md#7 blockConfigSet: __lib=ucp&__act=set_block_word&__output=3&data=三行文本；写操作未实测'
+        - 'AccountApi.md#8 getPersonalChecksum: __lib=ucp&__act=get_personal_checksum&__output=3；[权威]'
+        - 'AccountApi.md#9 getUcpBgList: __lib=ucp&__act=get_ucp_bg_list&__output=3；[权威]，读取用途'
+        - 'AccountApi.md#10 setUcpBg: __lib=ucp&__act=set_ucp_bg&__output=3&bgid=；写操作未实测'
+        - 'FavorApi.md#2 favorTopic: __lib=topic_favor&__act=topic_favor&action=add|addopen_g&raw=3&tid=&pid=；[权威]，写操作未实测'
+        - 'FavorApi.md#3 add: __lib=topic_favor_v2&__act=add&__output=3&folder=&tid=&pid=；Kotlin 额外 action=add [次要]/[待确认]'
+        - 'FavorApi.md#4 del-old: __lib=topic_favor&__act=topic_favor&raw=3&action=del&tidarray=&page=；Kotlin 已标记 @Deprecated'
+        - 'FavorApi.md#5 del-v2: __lib=topic_favor_v2&__act=del&__output=3&tidarray=&folder=&page=；Kotlin 额外 action=del、无 page [次要]/[待确认]'
+        - 'FavorApi.md#6 folderList: __lib=topic_favor_v2&__act=list_folder&__output=3&page=&uid=；读取用途'
+        - 'FavorApi.md#7 folderModify: __lib=topic_favor_v2&__act=modify_folder&raw=3&name=&opt=&folder=；opt 位掩码 JS 1|2 vs Kotlin 0/1 [待确认]'
+        - 'FavorApi.md#8 del_folder: __lib=topic_favor_v2&__act=del_folder&raw=3&folder=；[权威]，写操作未实测'
+        - 'FollowApi.md#1 dynamics: __lib=follow_v2&__act=get_push_list&__output=3(JS)|8(Kotlin)&page=；读取用途'
+        - 'FollowApi.md#2/#3/#4 post + follow + unfollow: __lib=follow_v2&__act=follow&raw=3&id=&type=位掩码；type 1 关注用户、8 取消关注用户，另外 2/4/16/32/64/128 见文档'
+        - 'FollowApi.md#5 list: __lib=follow_v2&__act=get_follow&__output=3&page=；读取用途'
+        - 'FollowApi.md#6 get_push: __lib=follow&__act=get_push&raw=3&start=；[权威] 但 UI 入口被 return 空串禁用，有效性 [待确认]'
+        - 'ForumApi.md#3 blockSubForumAdd: __lib=user_option&__act=set&raw=3&add=&fid=&type=1&info=add_to_block_tids；写操作未实测'
+        - 'ForumApi.md#4 blockSubForumDel: __lib=user_option&__act=set&raw=3&del=&fid=&type=1&info=add_to_block_tids；写操作未实测'
+        - 'ForumApi.md#6/#7 favorAdd + favorDel: __lib=forum_favor2&__act=forum_favor&__output=3&action=add|del；合集写法 fid=t<stid> 与 stid=<stid> 并存，Kotlin 独立 stid [待确认]'
+        - 'ForumApi.md#8 favorSync: __lib=forum_favor2&__act=forum_favor&__output=3&action=sync；写操作未实测'
+        - 'ForumApi.md#9 getModifyInfo: __lib=modify_forum&__act=get_modify_info&fid=&__output=3；读取用途'
+        - 'ItemApi.md#1 info: func=item&act=info&raw=3|1；形态A types=<TYPE>,<SUB_TYPE>，形态B type=&sub_type=；Kotlin __output=8&types= 为 [次要]，分隔符 [待确认]'
+        - 'ItemApi.md#2 store: func=item&act=store&raw=3&type=&sub_type=&page=&actDscp=buy；Kotlin __output=8 且不传 actDscp [次要]'
+        - 'ItemApi.md#3 inventory: func=item&act=list&raw=3&page=&type=&sub_type=&uid=&actDscp=list；Kotlin __output=8 且仅 page [次要]'
+        - 'ItemApi.md#4 buy: func=item&act=buy&raw=3&id=&count=；JS count 缺省补 1，写操作未实测'
+        - 'ItemApi.md#5/#15 use + buyAndUse: func=item&act=use|buy_and_use&raw=3&id=&arg=；arg 格式 [待确认]，写操作未实测'
+        - 'ItemApi.md#6 storeList: func=item&act=store_list&raw=3&page=&actDscp=buy；[权威]，读取用途'
+        - 'ItemApi.md#7 create: func=item&act=new&raw=3&type=&sub_type=&uid=&count=&price=；写操作未实测'
+        - 'ItemApi.md#8 code: func=item&act=code&raw=3&code=|id=&use=&arg=&multi=&count=；多形态，写操作未实测'
+        - 'ItemApi.md#9 storeSell: func=item&act=store_sell&raw=3&id=&price=&use_repu=；写操作未实测'
+        - 'ItemApi.md#10 listType: func=item&act=list_type&raw=3&a=1；a=1 语义 [待确认]'
+        - 'ItemApi.md#11 setCount: func=item&act=set_count&raw=3&id=&count=；JS 将 count 钳制为至少 1，写操作未实测'
+        - 'ItemApi.md#12 stack: func=item&act=stack&raw=3&id=&count=；count=0 用于堆叠，写操作未实测'
+        - 'ItemApi.md#13 sell: func=item&act=sell&raw=3&id=&price=；写操作未实测'
+        - 'ItemApi.md#14 give: func=item&act=give&raw=3&id=&uid=；写操作未实测'
+        - 'ItemApi.md#16 unlock: func=item&act=unlock&raw=3&uid=；写操作未实测'
+        - 'MessageApi.md#3 new: __lib=message&__act=message&act=new&raw=3&subject=&content=&to=&asuid=&isolate=；写操作未实测'
+        - 'MessageApi.md#4 reply: __lib=message&__act=message&act=reply&raw=3&mid=&subject=&content=&asuid=；写操作未实测'
+        - 'MessageApi.md#5 add: __lib=message&__act=message&act=add&raw=3&mid=&to=&asuid=；写操作未实测'
+        - 'MessageApi.md#6 kick/leave_topic: __lib=message&__act=message&act=leave_topic&raw=3&mid=&luid=&asuid=；写操作未实测'
+        - 'MessageApi.md#8 blockAdd: __lib=message&__act=message&act=add_block&raw=3&buids=&asuid=；写操作未实测'
+        - 'MessageApi.md#9 blockDel: __lib=message&__act=message&act=del_block&raw=3&buids=&asuid=；写操作未实测'
+        - 'MessageApi.md#10 del_topic: __lib=message&__act=message&act=del_topic&raw=3&mid=&asuid=；[权威]，Kotlin 未覆盖，写操作未实测'
+        - 'MissionApi.md#2 check: __lib=mission&__act=checkin_count_add&mid=&no_complete=；[次要]/[待确认]，写操作未实测'
+        - 'NoticeApi.md#3 clear: __lib=noti&__act=del&raw=3；写操作未实测'
+        - 'NoticeApi.md#4 enable: __lib=noti&__act=set_post_tag&__output=3&no_hint=&tid=&pid=；写操作未实测'
+        - 'PostApi.md#4 attachDel: __lib=del_attach&__act=del_attach&__output=3&opt=&aid=&tid=&pid=；Kotlin func=delattach 冲突写法 [次要]/[待确认]'
+        - 'PostApi.md#6 getRecentAttach: __lib=attachment&__act=get_recent_attach&__output=3&tid=；[权威]，读取用途'
+        - 'PostApi.md#7 phpRawurlencode: __lib=misc&__act=php_rawurlencode&raw=3&text=；[权威]，读取用途'
+        - 'PostApi.md#9 perCheck: __lib=post&__act=per_check&raw=3&opt=&per_check_code=；[待确认] 来自被注释代码，不作已确认官方接口'
+        - 'ResourceApi.md#8 urlConvBili: __lib=url_conv&__act=bili_from_btv&__output=3&id=；[权威]'
+        - 'ResourceApi.md#9 + UserApi.md#13 authYs4funGameInfo/getGameInfo: __lib=auth_ys4fun&__act=get_game_info&__output=3&uid=&key=&game_id=128；同一端点，跨文档合并'
+        - 'TopicReadApi.md#8 report: __lib=log_post&__act=report + body tid=&pid=&info=&__output=3；写操作未实测'
+        - 'TopicReadApi.md#9/#10 agree + disagree: body __lib=topic_recommend&__act=add&value=1|-1&tid=&pid=&raw=3；同一端点，写操作未实测'
+        - 'TopicReadApi.md#11 vote: body __lib=vote&__act=vote&tid=&voteid=逗号串&raw=3；写操作未实测'
+        - 'TopicReadApi.md#12 editHistory: body __lib=edit_history&__act=edit_history&__output=3&tid=&pid=&page=；Kotlin GET+__output=8 [次要]/[待确认]，读取用途'
+        - 'TopicReadApi.md#14 get_report_predef: __lib=log_post&__act=get_report_predef&fid=&stid=&__output=3；总览标 GET，实际 doRequest2 走 POST 表单 [待确认]'
+        - 'TopicReadApi.md#15 recommend: __lib=log_post&__act=recommend&tid=&pid=&raw=3；写操作未实测'
+        - 'TopicReadApi.md#16 settle: body __lib=vote&__act=settle&tid=&winid=逗号串&raw=3；写操作未实测'
+        - 'UserApi.md#5 oldName: __lib=ucp&__act=oldname&__output=3&uid=；[权威] POST 表单，Kotlin GET [次要]/[待确认]'
+        - 'UserApi.md#7 getAvatar: body __lib=set_avatar&__act=get&uid=&raw=3；[权威]，读取用途'
+        - 'UserApi.md#8 setAvatar: body __lib=set_avatar&__act=set&uid=&avatar=&disable=&raw=3；写操作未实测'
+        - 'UserApi.md#9 userReputationGet: body __lib=user_reputation&__act=get&uid=&user=&raw=3；[权威]，读取用途'
+        - 'UserApi.md#11 remarkAdd: body __lib=user_remark&__act=add&uid=&remark=&pub=；写操作未实测'
+        - 'UserApi.md#12 remarkDel: body __lib=user_remark&__act=del&uid=&rid=；写操作未实测'
+        - 'UserApi.md#14 userForumCreate: __output=3 + body __lib=user_forum&__act=create；写操作未实测，data[0] 为 JS 函数定义字符串'
+        - 'UserApi.md#15 userLogRecent: body __lib=admin_log_search&__act=user_log_recent&uid=&raw=3；管理权限，读取用途'
+      parameters:
+        - $ref: '#/components/parameters/Output'
+        - $ref: '#/components/parameters/Inchst'
+        - $ref: '#/components/parameters/Lib'
+        - $ref: '#/components/parameters/Act'
+        - $ref: '#/components/parameters/Func'
+        - $ref: '#/components/parameters/ActionParam'
+        - $ref: '#/components/parameters/Raw'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Fid'
+        - $ref: '#/components/parameters/Tid'
+        - $ref: '#/components/parameters/Pid'
+        - $ref: '#/components/parameters/Uid'
+        - $ref: '#/components/parameters/Stid'
+      requestBody:
+        required: false
+        description: |-
+          官方 JS 的 POST 表单字段全集；全部可选，实际组合由 x-variants 决定。Kotlin 变体常将同名字段放 query，服务端是否同时接受两种位置 [待确认]。
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/NukeFormBody'
+      responses:
+        '200':
+          $ref: '#/components/responses/NgaMultiModeResponse'
+        '403':
+          description: 部分输出取值在实测中出现 403 空 body，按端点而异，非全局错误码
+      security:
+        - ngaCookie: []
+
+  /thread.php:
+    get:
+      tags:
+        - FavorApi
+        - TopicListApi
+        - UserApi
+      summary: 主题列表端点（多查询形态合并）
+      description: |-
+        GET /thread.php 的全部已知列表/搜索变体合并于此。fid/stid/key/author/authorid/searchpost/favor/content/recommend 等组合区分业务场景；变体专有参数均标为可选。
+
+        [权威] 官方列表由 loaderRead 加载完整 HTML，也接受 JSON 输出；__output 官方链接/表单未显式传，Kotlin 补 11 为客户端行为。
+        [待确认] author= 与 authorid= 能否互换；searchpost=1 是否必须带 fid；content 完整 bit 位（仅观察到 36 与 1/8 等）；order_by 在 stid 场景是否生效；官方表单部分分支设置 method=post 但参数在 action 查询串，服务端是否接受两种位置。
+        本合并 operation 不声明 __output 默认值；响应形态按 components.responses.NgaDataTimeResponse 等理解，标 [待确认]。
+      operationId: threadGet
+      x-verification: static
+      x-response-components:
+        - NgaDataTimeResponse
+        - NgaCodeResultResponse
+        - ScriptWrappedResponse
+        - XmlResponse
+        - HtmlResponse
+      x-evidence:
+        - 权威
+        - 次要
+        - 待确认
+      x-doc-ref:
+        - FavorApi.md#1-收藏夹内容-list
+        - TopicListApi.md#1-forumlist-查询版面主题列表
+        - TopicListApi.md#2-forumrecommend-查询版面精华主题
+        - TopicListApi.md#3-forumsearch-搜索版面主题
+        - TopicListApi.md#4-collist-查询合集内主题列表
+        - TopicListApi.md#5-colsearch-搜索合集主题
+        - TopicListApi.md#6-thread-通用主题列表参数聚合
+        - TopicListApi.md#8-搜索用户发布的主题
+        - TopicListApi.md#9-搜索用户回复
+        - TopicListApi.md#10-我的主题
+        - TopicListApi.md#11-合集精华区
+        - UserApi.md#1-用户发布的主题-listtopic
+        - UserApi.md#2-用户发布的回复-listreply
+      x-variants:
+        - 'FavorApi.md#1 list: favor=&page=；[权威] 仅链接证据，Kotlin 默认 favor=1 不写为服务端默认值'
+        - 'TopicListApi.md#1 forumList: fid=&page=&order_by=；[权威] 路径/参数，Kotlin __output=11 为客户端行为'
+        - 'TopicListApi.md#2 forumRecommend: recommend=1&fid=&order_by=postdatedesc&admin=1&page=；[权威] 官方额外 admin=1，语义 [待确认]'
+        - 'TopicListApi.md#3 forumSearch: key=&fid=逗号串(最多5个)&page=&content=&recommend=；[权威]，服务端是否接受 POST 位置 [待确认]'
+        - 'TopicListApi.md#4 colList: stid=&page=&order_by=；[权威] 路径/参数，order_by 在合集下是否生效 [待确认]'
+        - 'TopicListApi.md#5 colSearch: key=&stid=&page=&content=36&recommend=；[权威]，36 位义 [待确认]'
+        - 'TopicListApi.md#6 thread: fid=&stid=&key=&page=&order_by=&content=&recommend= 全部可选；[次要] 聚合能力，官方无同时传全部参数的调用点'
+        - 'TopicListApi.md#8 author: author=<用户名或UID>&__inchst=UTF8；[权威]，数字用户名需前缀反斜杠'
+        - 'TopicListApi.md#9 searchpost=1&authorid=&fid=&page=；[权威]，fid 是否必需 [待确认]'
+        - 'TopicListApi.md#10 authorid=&page=；[权威] 我的主题'
+        - 'TopicListApi.md#11 key=(空串)&content=36&stid=&page=；[权威] 合集精华区'
+        - 'UserApi.md#1 listTopic: authorid=&fid=&page=&recommend=；[权威] 仅链接证据'
+        - 'UserApi.md#2 listReply: searchpost=1&authorid=&fid=&page=；[权威] 仅链接证据'
+      parameters:
+        - $ref: '#/components/parameters/Output'
+        - $ref: '#/components/parameters/Inchst'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Fid'
+        - $ref: '#/components/parameters/Tid'
+        - $ref: '#/components/parameters/Uid'
+        - $ref: '#/components/parameters/Stid'
+        - name: key
+          in: query
+          required: false
+          schema:
+            type: string
+          description: URL 编码的检索词；合集精华区官方传空串
+        - name: favor
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 收藏夹 ID；Kotlin 默认 1 表示自己的默认收藏夹，非服务端默认值
+        - name: order_by
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 官方观察值 postdatedesc、lastpostdesc；完整枚举与在 stid 场景的适用性 [待确认]
+        - name: content
+          in: query
+          required: false
+          schema:
+            oneOf:
+              - type: integer
+              - type: string
+          description: 搜索范围 bit 累加；仅确认合集精华区 36 与 Kotlin 的 1/8，完整位义 [待确认]
+        - name: recommend
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 仅精华主题，官方观察值 1
+        - name: admin
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 官方版面精华链接带 1，权限含义与是否必需 [待确认]
+        - name: author
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 按用户名或 UID 搜索其发布的主题；数字用户名需前缀反斜杠
+        - name: authorid
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 用户 ID，用于我的主题/我的回复；与 author 是否可互换 [待确认]
+        - name: searchpost
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 官方观察值 1，表示搜索回复而非主题；是否必须带 fid [待确认]
+      responses:
+        '200':
+          $ref: '#/components/responses/NgaMultiModeResponse'
+      security:
+        - ngaCookie: []
+
+  /read.php:
+    get:
+      tags:
+        - TopicReadApi
+      summary: 主题阅读与回复列表端点（多查询形态合并）
+      description: |-
+        GET /read.php 的全部已知读取变体合并于此，以 pid/tid/view_edit_bakup/lite/to 区分单回复、主题回复列表、历史版本、快速浏览与跳转定位。
+
+        [权威] 官方页面链接带 tid/pid/page/authorid/to/lite=js；[次要] Kotlin 以 __output=8 或 HTML_MODE 标记表达。
+        [待确认] HTML_MODE 是否为服务端参数（QS.kt 注明非实际参数名）；read.php 上 __output=8 是否为官方契约；page=e（最新一页）仅见 Kotlin 注释；view_edit_bakup 查询主楼时 tid/pid 的确切必填组合；toReply 是否必须同时传 tid。
+        官方 JS 在 __output=1/3/8 的响应中含未转义制表符，解析前需转义（[实测]），这是解析注意项而非服务端契约。
+        跳转定位变体响应见 components.responses.RedirectResponse；其余按多形态响应，标 [待确认]。
+      operationId: readGet
+      x-verification: static
+      x-response-components:
+        - NgaDataTimeResponse
+        - ScriptWrappedResponse
+        - XmlResponse
+        - HtmlResponse
+        - EmptyResponse
+        - RedirectResponse
+      x-evidence:
+        - 权威
+        - 次要
+        - 待确认
+      x-doc-ref:
+        - TopicReadApi.md#1-readreply-查询单个回复
+        - TopicReadApi.md#2-readreplyhtml-查询单个回复html模式
+        - TopicReadApi.md#3-readhistory-按备份id查询回复历史版本
+        - TopicReadApi.md#4-readhistoryhtml-按备份id查询回复历史版本html模式
+        - TopicReadApi.md#5-readtopic-查询主题回复列表
+        - TopicReadApi.md#6-readtopichtml-查询主题回复列表html模式
+        - TopicReadApi.md#7-toreply-由回复id定位到主题内位置
+        - TopicReadApi.md#13-快速浏览主题回复litejs
+      x-variants:
+        - 'TopicReadApi.md#1 readReply: pid=；[权威] 路径/参数，Kotlin __output=8 [次要]/[待确认]'
+        - 'TopicReadApi.md#2 readReplyHtml: pid=&HTML_MODE=；[次要]/[待确认]'
+        - 'TopicReadApi.md#3 readHistory: view_edit_bakup=&tid=&pid=；[权威] 参数组合来自页面链接，__output=8 [次要]'
+        - 'TopicReadApi.md#4 readHistoryHtml: view_edit_bakup=&tid=&pid=&HTML_MODE=；[次要]/[待确认]'
+        - 'TopicReadApi.md#5 readTopic: tid=&page=&authorid=&opt=；[权威] 路径/参数，page=e 仅 [次要]/[待确认]'
+        - 'TopicReadApi.md#6 readTopicHtml: tid=&page=&authorid=&HTML_MODE=；[次要]/[待确认]'
+        - 'TopicReadApi.md#7 toReply: pid=&to=1[&tid=]；[权威] 两种写法并存，响应为跳转，状态码/头 [待确认]'
+        - 'TopicReadApi.md#13 lite=js: lite=js&tid=&pid=&opt=；[权威]，Kotlin 无对应方法，opt bit 含义 [待确认]'
+      parameters:
+        - $ref: '#/components/parameters/Output'
+        - $ref: '#/components/parameters/Inchst'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Tid'
+        - $ref: '#/components/parameters/Pid'
+        - $ref: '#/components/parameters/Uid'
+        - $ref: '#/components/parameters/HTMLMode'
+        - name: view_edit_bakup
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 编辑历史备份 ID；查询主楼时 tid/pid 必填组合 [待确认]
+        - name: lite
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 官方观察值 js，轻量脚本输出
+        - name: to
+          in: query
+          required: false
+          schema:
+            oneOf:
+              - type: string
+              - type: integer
+          description: 跳转定位标记，官方同时存在空值写法与 1
+        - name: authorid
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 只看该用户的回复
+        - name: opt
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: 快速浏览模式 bit 标志，官方示例由 more/pid 推导；完整语义 [待确认]
+      responses:
+        '200':
+          $ref: '#/components/responses/NgaMultiModeResponse'
+        '302':
+          $ref: '#/components/responses/RedirectResponse'
+      security:
+        - ngaCookie: []
+
+  /post.php:
+    post:
+      tags:
+        - PostApi
+      summary: 发帖准备与正式发帖（两形态合并）
+      description: |-
+        POST /post.php 合并 prepare 与 sendPost 两个变体，以 step 与 action/post_subject/post_content 等字段区分。
+
+        prepare：[权威] common.js:341 显式 __output=3，[次要] Kotlin 用 8，冲突已记录，8 是否服务端支持 [待确认]；响应 data 含 subject/content/attachs/auth/attach_url/warning/__F/__ST 等，需解包 window.script_muti_get_var_store。
+        sendPost：[权威] 官方 JS 未传 __output，始终带 nojump=1、lite=htmljs、step=2；[次要] Kotlin 固定 step=2 与 __output=8。
+        两者均为写相关操作且未执行实测；成功响应 data.__MESSAGE 为静态推导，顶层 message 是 Kotlin 归一化字段，不是服务端原始契约。
+      operationId: postPost
+      x-verification: static
+      x-response-components:
+        - NgaDataTimeResponse
+        - NgaCodeResultResponse
+        - ScriptWrappedResponse
+      x-evidence:
+        - 权威
+        - 次要
+        - 待确认
+      x-doc-ref:
+        - PostApi.md#1-发帖准备-prepare
+        - PostApi.md#2-正式发帖-sendpost
+      x-variants:
+        - 'PostApi.md#1 prepare: action=new|reply|quote|modify&fid=&stid=&tid=&pid=&comment=&__output=3(JS)|8(Kotlin)；[权威]+[次要]，输出冲突 [待确认]'
+        - 'PostApi.md#2 sendPost: action=&fid=&stid=&tid=&pid=&comment=&step=2&nojump=1&lite=htmljs&post_subject=&post_content=&attachments= 等；[权威] 未传 __output，写操作未实测'
+      parameters:
+        - $ref: '#/components/parameters/Output'
+        - $ref: '#/components/parameters/Inchst'
+        - $ref: '#/components/parameters/ActionParam'
+        - $ref: '#/components/parameters/Fid'
+        - $ref: '#/components/parameters/Stid'
+        - $ref: '#/components/parameters/Tid'
+        - $ref: '#/components/parameters/Pid'
+        - $ref: '#/components/parameters/Page'
+      requestBody:
+        required: false
+        description: 官方 JS 表单字段；全部可选，具体组合由 x-variants 决定。参数位置 query/body 差异 [待确认]。
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PostFormBody'
+      responses:
+        '200':
+          $ref: '#/components/responses/NgaMultiModeResponse'
+      security:
+        - ngaCookie: []
+
+  /attach.php:
+    post:
+      tags:
+        - PostApi
+      summary: 附件上传
+      description: |-
+        实际地址为动态 <attach_url>：通常为 //<__ATTACH_BASE_UPLOAD_SEC>/attach.php，准备响应 attach_url 可覆盖；示例域名 img4.nga.cn 为静态推导，未实测。
+        [权威] post.js:934 固定 __output=1，JS eval 响应后读取 window.script_muti_get_var_store 下的 data.attachments/attachments_check/url/isImg/thumb 与 time；Kotlin 未显式传 __output，[待确认]。
+        写操作未执行实测；error_code 映射 1/2/3/4/5/6/7/8/9/10/13/100 来自官方 JS（[权威]），不作为本契约编造的错误码表，只在该变体描述中引用。
+      operationId: attachUpload
+      x-verification: static
+      x-response-components:
+        - ScriptWrappedResponse
+      x-evidence:
+        - 权威
+        - 次要
+      x-doc-ref:
+        - PostApi.md#3-附件上传-attachupload
+      x-variants:
+        - 'PostApi.md#3 attachUpload: POST <attach_url>，multipart/form-data，func=upload&v2=1&auth=&fid=&__output=1&attachment_file1=...；Kotlin 用 attachment_file0 [次要]/[待确认]'
+      parameters:
+        - $ref: '#/components/parameters/Inchst'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AttachFormBody'
+      responses:
+        '200':
+          $ref: '#/components/responses/ScriptWrappedResponse'
+      security:
+        - ngaCookie: []
+
+  /forum.php:
+    get:
+      tags:
+        - ForumApi
+      summary: 版面搜索
+      description: |-
+        [权威] commonSpec.js:1251-1255 搜索表单 action=/forum.php?，字段名 key；[次要] Kotlin 另有 page 参数，官方搜索表单未确认，[待确认]。
+        JS 与 Kotlin 均未传 __output；服务端响应字段与输出模式集合 [待确认]，按多形态响应理解。
+      operationId: forumSearchGet
+      x-verification: static
+      x-response-components:
+        - NgaDataTimeResponse
+        - HtmlResponse
+      x-evidence:
+        - 权威
+        - 次要
+        - 待确认
+      x-doc-ref:
+        - ForumApi.md#1-版面搜索-search
+      x-variants:
+        - 'ForumApi.md#1 search: key=&page=(仅Kotlin)；__output 未传 [待确认]'
+      parameters:
+        - $ref: '#/components/parameters/Output'
+        - $ref: '#/components/parameters/Inchst'
+        - $ref: '#/components/parameters/Page'
+        - name: key
+          in: query
+          required: true
+          schema:
+            type: string
+          description: 由搜索表单输入的关键词，[权威]
+      responses:
+        '200':
+          $ref: '#/components/responses/NgaMultiModeResponse'
+      security:
+        - ngaCookie: []
+
+  /proxy/cache_attach/bbs_index_data.js:
+    get:
+      tags:
+        - ResourceApi
+      summary: 首页版面入口静态脚本
+      description: |-
+        [权威] commonSpec.js:356-359、1893-1904；实际 Host 为 img4.nga.cn，故本 operation 覆盖默认 server。
+        静态 JS 资源不使用 __output；JS 缓存戳为 Math.floor(__NOW/7200) 拼在 7 后（2 小时桶），是否必需 [待确认]。
+        Kotlin 的 JsResponseInterceptor 剥离 window.script_muti_get_var_store= 前缀属客户端行为。响应脚本形态，字段全集 [待确认]。
+      operationId: indexForumsGet
+      x-verification: static
+      x-evidence:
+        - 权威
+        - 次要
+      x-doc-ref:
+        - ResourceApi.md#1-首页版面入口-indexforums
+      x-variants:
+        - 'ResourceApi.md#1 indexForums: GET https://img4.nga.cn/proxy/cache_attach/bbs_index_data.js?7<time>；Kotlin 无 query'
+      servers:
+        - url: https://img4.nga.cn
+      parameters:
+        - name: cache
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 占位名，实际为直接拼接在路径后的 7<time> 缓存戳，2 小时桶；[权威]，是否必需 [待确认]
+      responses:
+        '200':
+          $ref: '#/components/responses/JsResourceResponse'
+      security: []
+
+  /common_res/js_bbscode_core.js:
+    get:
+      tags:
+        - ResourceApi
+      summary: BBCode 核心资源脚本
+      description: |-
+        [权威] scripts.json:6 给出版本 query 1342409（快照值，是否随线上变化 [待确认]）；实际 Host 为 img4.nga.cn。
+        静态 JS 无 __output、无标准错误信封；脚本变量 ubbcode.fonts/fontSize/fontColor/smiles 见 bbscode.js:1-59。Kotlin 的 BbsCodeBody 转换为客户端行为。
+      operationId: bbsCodeGet
+      x-verification: static
+      x-evidence:
+        - 权威
+        - 次要
+      x-doc-ref:
+        - ResourceApi.md#2-bbcode核心资源-bbscode
+      x-variants:
+        - 'ResourceApi.md#2 bbsCode: GET https://img4.nga.cn/common_res/js_bbscode_core.js?1342409；版本 query 为快照'
+      servers:
+        - url: https://img4.nga.cn
+      parameters:
+        - $ref: '#/components/parameters/ResourceVersion'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsResourceResponse'
+      security: []
+
+  /common_res/js_commonui.js:
+    get:
+      tags:
+        - ResourceApi
+      summary: UI 资源脚本
+      description: |-
+        [权威] scripts.json:3 给出版本 query 5871374（快照值，[待确认]）；实际 Host 为 img4.nga.cn。
+        脚本变量 __AVATAR_LIST 见 common.js:3905-3953；Kotlin 的头像 URL 组装规则为客户端行为。静态 JS 无 __output 与标准错误信封，加载失败形态 [待确认]。
+      operationId: uiResourceGet
+      x-verification: static
+      x-evidence:
+        - 权威
+        - 次要
+      x-doc-ref:
+        - ResourceApi.md#3-ui资源-ui
+      x-variants:
+        - 'ResourceApi.md#3 ui: GET https://img4.nga.cn/common_res/js_commonui.js?5871374'
+      servers:
+        - url: https://img4.nga.cn
+      parameters:
+        - $ref: '#/components/parameters/ResourceVersion'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsResourceResponse'
+      security: []
+
+  /ngabbs/nga_classic/js_bbscode_smiles.js:
+    get:
+      tags:
+        - ResourceApi
+      summary: 表情包脚本
+      description: |-
+        [权威] scripts.json:7 给出版本 query 2966394（快照值，[待确认]）；实际 Host 为 img4.nga.cn。
+        bbscodeSpec.js:547 将 ubbcode.smiles 赋给 bbscodesmiles；是否覆盖核心资源中的表情表 [待确认]。静态 JS 无 __output。
+      operationId: bbscodeSpecGet
+      x-verification: static
+      x-evidence:
+        - 权威
+      x-doc-ref:
+        - ResourceApi.md#4-表情包脚本-bbscodespec
+      x-variants:
+        - 'ResourceApi.md#4 bbscodeSpec: GET https://img4.nga.cn/ngabbs/nga_classic/js_bbscode_smiles.js?2966394；Kotlin 未覆盖'
+      servers:
+        - url: https://img4.nga.cn
+      parameters:
+        - $ref: '#/components/parameters/ResourceVersion'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsResourceResponse'
+      security: []
+
+  /common_res/js_bbscode_md.js:
+    get:
+      tags:
+        - ResourceApi
+      summary: BBCode Markdown 脚本
+      description: |-
+        [权威] scripts.json:29 给出版本 query 120439（快照值，[待确认]）；实际 Host 为 img4.nga.cn。
+        脚本内容未在调用点消费，变量/导出形态 [待确认]；静态 JS 无 __output。
+      operationId: bbscodeMdGet
+      x-verification: static
+      x-evidence:
+        - 权威
+      x-doc-ref:
+        - ResourceApi.md#5-bbcode-markdown-脚本-bbscodemd
+      x-variants:
+        - 'ResourceApi.md#5 bbscodeMd: GET https://img4.nga.cn/common_res/js_bbscode_md.js?120439；Kotlin 未覆盖'
+      servers:
+        - url: https://img4.nga.cn
+      parameters:
+        - $ref: '#/components/parameters/ResourceVersion'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsResourceResponse'
+      security: []
+
+  /proxy/cache_attach/js_combine_data.js:
+    get:
+      tags:
+        - ResourceApi
+      summary: 合并数据脚本
+      description: |-
+        [权威] scripts.json:13 给出 URL；实际 Host 为 img4.nga.cn。README.md:36 观察到 300 秒缓存戳，但 scripts.json 快照未保留具体 query，故缓存规则 [待确认]。
+        combine.js 定义 __UICON_BASE、__UFIMG_BASE 等路径常量；完整数据变量 [待确认]。静态 JS 无 __output。
+      operationId: combineGet
+      x-verification: static
+      x-evidence:
+        - 权威
+        - 待确认
+      x-doc-ref:
+        - ResourceApi.md#6-合并数据脚本-combine
+      x-variants:
+        - 'ResourceApi.md#6 combine: GET https://img4.nga.cn/proxy/cache_attach/js_combine_data.js；缓存参数 [待确认]'
+      servers:
+        - url: https://img4.nga.cn
+      parameters:
+        - name: cache
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 缓存戳占位，README.md 观察到 300 秒桶但快照未保留具体参数名，[待确认]
+      responses:
+        '200':
+          $ref: '#/components/responses/JsResourceResponse'
+      security: []
+
+  /js_service.js:
+    get:
+      tags:
+        - ResourceApi
+      summary: Service Worker 注册脚本
+      description: |-
+        [权威] scripts.json:30 给出版本 query 778549（快照值，[待确认]）；Host 为 bbs.nga.cn，使用默认 server。
+        service.js:1-38 定义 __VERSION、__ACTION_HANDLER 并监听 install/activate/message。这不是数据接口，无 __output 与标准错误信封。
+      operationId: serviceWorkerGet
+      x-verification: static
+      x-evidence:
+        - 权威
+      x-doc-ref:
+        - ResourceApi.md#7-service-worker-脚本-service
+      x-variants:
+        - 'ResourceApi.md#7 service: GET https://bbs.nga.cn/js_service.js?778549；非数据 API，Kotlin 未覆盖'
+      parameters:
+        - $ref: '#/components/parameters/ResourceVersion'
+      responses:
+        '200':
+          $ref: '#/components/responses/JsResourceResponse'
+      security: []
+
+  /data/bbscache/bbs_topic_key/{fid}.js:
+    get:
+      tags:
+        - PostApi
+      summary: 主题分类缓存脚本（候选地址）
+      description: |-
+        [权威] common.js:157-160 与 post.js:3151-3177 给出两个候选地址，doRequest 实际使用 nuke.php 变体（见 POST /nuke.php 的 topicKey）。
+        本 path 仅记录缓存脚本候选形态；缓存桶参数见 time（小时桶），拼接在 .js 后，本契约以 query 占位表达，[待确认]。
+      operationId: topicKeyCacheGet
+      x-verification: static
+      x-evidence:
+        - 权威
+        - 待确认
+      x-doc-ref:
+        - PostApi.md#5-主题分类-topickey
+      x-variants:
+        - 'PostApi.md#5 topicKey 候选: /data/bbscache/bbs_topic_key/<fid>.js?<time>；未作为 doRequest 实际地址'
+      parameters:
+        - name: fid
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: 版面 ID
+        - name: time
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: Math.floor(__NOW/3600) 小时桶，防缓存
+      responses:
+        '200':
+          $ref: '#/components/responses/JsResourceResponse'
+      security: []
+
+  /{uploadPath}:
+    post:
+      tags:
+        - ResourceApi
+      summary: 用户图片上传/列表/删除（动态 uploadbase）
+      description: |-
+        <uploadbase> 为动态地址，来自 setAvatarGet/setSignGetEdit 的 data[2]，JS 会先移除其中的 checksum=...& 段再自行补 checksum；本 path 以模板占位，实际 host/路径可能不是 bbs.nga.cn，未实测。
+        以 func 区分 upload（头像上传）、uupload（签名/用户图片上传）、uget（列表）与删除分支（uupload 配合 opt=16 与 del）。
+        [权威] uupload/uget/删除分支 __output=1；upload 分支未传 __output，[待确认]。
+        上传与删除为写操作，未执行实测；d.data.thumbs/base 与 d.msg/error 均为静态推导，不为成功凭据。
+      operationId: userImagePost
+      x-verification: static
+      x-response-components:
+        - UserImageResponse
+        - ScriptWrappedResponse
+      x-evidence:
+        - 权威
+        - 待确认
+      x-doc-ref:
+        - ResourceApi.md#12-用户图片上传列表删除-userimage
+      x-variants:
+        - 'ResourceApi.md#12 upload: func=upload&uid=&checksum=&avatar=1&lite=js&n<uid>_<title>=KEEP|data-url；__output 未传 [待确认]'
+        - 'ResourceApi.md#12 uupload/uget: func=uupload|uget&uid=&checksum=&opt=&upload_file_base64_1=&__output=1；写操作未实测'
+        - 'ResourceApi.md#12 delete: func=uupload&opt=16&del=<文件名>&uid=&checksum=&__output=1；写操作未实测'
+      parameters:
+        - $ref: '#/components/parameters/UploadPath'
+        - $ref: '#/components/parameters/Output'
+      requestBody:
+        required: true
+        description: 官方 JS 以表单字段拼接 uploadbase；全部可选，组合由 x-variants 决定。
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserImageFormBody'
+      responses:
+        '200':
+          $ref: '#/components/responses/UserImageResponse'
+      security:
+        - ngaCookie: []
+
+components:
+  securitySchemes:
+    ngaCookie:
+      type: apiKey
+      in: header
+      name: Cookie
+      description: |-
+        占位鉴权：Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>
+        字段名来源 [次要] NgaCookie.kt:30-41,130-132；官方 JS 由浏览器自动携带。禁止填入真实 Cookie 值。
+
+  parameters:
+    Output:
+      name: __output
+      in: query
+      required: false
+      schema:
+        type: string
+      description: |-
+        输出模式。00-conventions.md 在 thread.php/read.php/nuke.php 上实测 1..14 均返回 HTTP 200 或 403，支持集合与响应形态依端点而异。
+        本契约不设默认值、不声明枚举；官方未传时不补值。Kotlin 未显式传时自动补 11 属客户端行为（QueryParameterInterceptor.kt:20-23），不作为服务端契约。
+    Inchst:
+      name: __inchst
+      in: query
+      required: false
+      schema:
+        type: string
+      description: |-
+        输入字符集声明；官方 JS 在 UTF-8 页面补 UTF-8（[权威] lib.js:1195-1200），Kotlin 固定 UTF8（[次要]）。两种写法是否完全等价 [待确认]。
+    Lib:
+      name: __lib
+      in: query
+      required: false
+      schema:
+        type: string
+      description: nuke.php 模块分发参数；取值按 operation 的 x-variants，完整集合 [待确认]
+    Act:
+      name: __act
+      in: query
+      required: false
+      schema:
+        type: string
+      description: nuke.php 动作参数；取值按 operation 的 x-variants，完整集合 [待确认]
+    Func:
+      name: func
+      in: query
+      required: false
+      schema:
+        type: string
+      description: 旧式功能分发参数，已知 item、ucp、delattach 等；完整集合 [待确认]
+    ActionParam:
+      name: action
+      in: query
+      required: false
+      schema:
+        type: string
+      description: 子动作参数；位置与取值按 x-variants，完整集合 [待确认]
+    Raw:
+      name: raw
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: 官方 JS 旧式输出控制参数，观察到 1 与 3；raw 与 __output 的等价关系未确认，不建立映射
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: 页码；未发现统一 pageSize，不补每页条数
+    Fid:
+      name: fid
+      in: query
+      required: false
+      schema:
+        oneOf:
+          - type: integer
+          - type: string
+      description: 版面 ID；搜索场景可逗号连接多个（官方截取前 5 个，服务端硬上限 [待确认]）；负数含义未在通用层确认
+    Stid:
+      name: stid
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: 合集或特殊版面 ID；thread.php?stid= 可用为 [实测]，forum_favor2 合集写法与 fid=t<stid> 并存 [待确认]
+    Tid:
+      name: tid
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: 主题 ID
+    Pid:
+      name: pid
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: 回复 ID；主楼常见填 0 或留空，确切语义 [待确认]
+    Uid:
+      name: uid
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: 用户 ID
+    HTMLMode:
+      name: HTML_MODE
+      in: query
+      required: false
+      schema:
+        type: string
+      description: |-
+        Kotlin 内部伪参数（QS.kt 注明非实际参数名），用于切换客户端 HTML 解析；服务端是否识别 [待确认]。不作为服务端契约要求。
+    ResourceVersion:
+      name: v
+      in: query
+      required: false
+      schema:
+        type: string
+      description: |-
+        静态资源版本 query 的占位名；scripts.json 快照值见各 operation 描述，是否随线上变化 [待确认]。实际拼接为 ?<数字>。
+    UploadPath:
+      name: uploadPath
+      in: path
+      required: true
+      schema:
+        type: string
+      description: 动态 uploadbase 占位；实际 URL 由编辑信息响应 data[2] 提供，可能不是默认 host，未实测
+
+  schemas:
+    NgaDataTime:
+      type: object
+      description: '__output=11 等 JSON 信封：data + time，错误时可选 error（[实测] + [权威]）'
+      properties:
+        data:
+          description: 服务端数据体；结构按接口变体定义，可为 object、array-like object 或文本；字段全集 [待确认]
+          oneOf:
+            - type: object
+            - type: array
+            - type: string
+        time:
+          type: integer
+          description: 实测为秒级 unix 时间戳（[实测]）
+        error:
+          description: 可选；官方 JS 先取 error[1]，否则回退 error[0]（[权威] lib.js:367-399）；完整形态 [待确认]
+          oneOf:
+            - type: array
+            - type: string
+            - type: object
+      additionalProperties: true
+    NgaCodeResult:
+      type: object
+      description: '__output=12/14 信封：code + result；实测 code=0（[实测]），完整取值集合 [待确认]'
+      properties:
+        code:
+          type: integer
+          description: 实测 0；取值集合 [待确认]
+        result:
+          description: 结果体；结构 [待确认]
+          oneOf:
+            - type: object
+            - type: array
+            - type: string
+      additionalProperties: true
+    NukeFormBody:
+      type: object
+      description: |-
+        POST /nuke.php 多变体表字段全集。全部可选；仅按 x-variants 中的组合发送。
+        官方 JS 把参数放 body，Kotlin 常放 query；服务端是否同时接受 [待确认]。不在此声明必填组合、枚举或默认值。
+      properties:
+        __lib: {type: string, description: 模块名，取值见 x-variants}
+        __act: {type: string, description: 动作名，取值见 x-variants}
+        __output: {type: string, description: 仅部分变体显式传；不设默认值}
+        raw: {type: integer, description: JS 旧式输出参数，观察值 1/3；与 __output 关系 [待确认]}
+        func: {type: string, description: 旧式功能分发，已知 item/delattach/ucp}
+        act: {type: string, description: func=item 的动作名，如 info/store/list/buy/use/code/new}
+        action: {type: string, description: 子动作，取值见 x-variants}
+        uid: {type: integer, description: 用户 ID}
+        fid: {type: integer, description: 版面 ID；合集场景另有 fid=t<stid> 写法}
+        stid: {type: integer, description: 合集 ID；官方 JS 独立 stid 仅在部分组合出现}
+        tid: {type: integer, description: 主题 ID}
+        pid: {type: integer, description: 回复 ID}
+        mid: {type: integer, description: 私信会话 ID}
+        page: {type: integer, description: 页码；不声明默认值}
+        id: {type: string, description: 道具/目标/视频等 ID，语义依变体}
+        type: {type: integer, description: 类型或位掩码，语义依变体，[待确认]}
+        sub_type: {type: integer, description: 子类型 ID}
+        types: {type: string, description: 道具类型对串，官方 JS 以逗号连接；Kotlin @Join 分隔符 [待确认]}
+        count: {type: integer, description: 数量；JS 侧钳制/补值属客户端行为}
+        price: {type: integer, description: 价格；单位未确认}
+        arg: {type: string, description: 道具使用参数或兑换参数；格式 [待确认]}
+        code: {type: string, description: 兑换码}
+        use: {type: integer, description: 兑换码使用标记，观察值 1}
+        multi: {type: integer, description: 兑换码批量标记，语义 [待确认]}
+        use_repu: {type: string, description: 挂售声望标记，真值传 1 否则空串，语义 [待确认]}
+        a: {type: integer, description: list_type 固定传 1，语义 [待确认]}
+        name: {type: string, description: 收藏夹名称；未修改时 JS 传空串}
+        opt: {type: integer, description: 选项位掩码或槽位；JS 1|2 与 Kotlin 0/1 差异 [待确认]}
+        add: {type: integer, description: 添加子版面屏蔽的镜像帖 ID}
+        del: {type: string, description: 删除标识；语义依变体}
+        info: {type: string, description: 举报理由或屏蔽项标识，语义依变体}
+        subject: {type: string, description: 私信标题}
+        content: {type: string, description: 私信正文或文本}
+        to: {type: string, description: 逗号分隔 UID 或用户名}
+        luid: {type: integer, description: 被移除用户 ID}
+        buids: {type: string, description: 黑名单用户 ID 或逗号列表}
+        folder: {type: string, description: 收藏夹 ID；JS 未匹配时可传空串，Kotlin 必填 Long，空值语义 [待确认]}
+        tidarray: {type: string, description: 主题 tid 或 tid_pid 的逗号串}
+        bgid: {type: string, description: 个人版面背景 ID；空串表示不使用背景图}
+        data: {type: string, description: 屏蔽配置三行文本，第一行固定 1 的含义 [待确认]}
+        sign: {type: string, description: 签名正文}
+        disable: {type: string, description: 语义 [待确认]}
+        no_complete: {type: integer, description: 任务完成控制，观察值 1；默认行为 [待确认]}
+        no_hint: {type: integer, description: 回复提醒开关，官方 JS 用 0 开启、1 关闭}
+        start: {type: integer, description: 旧版关注推送游标，单位/递增规则 [待确认]}
+        value: {type: integer, description: 赞踩值，官方 JS 用 1/-1}
+        voteid: {type: string, description: 投票选项 ID 逗号串}
+        winid: {type: string, description: 投票结算胜出选项 ID 逗号串}
+        aid: {type: string, description: 附件标识}
+        text: {type: string, description: 待 rawurlencode 的文本}
+        key: {type: string, description: 游戏标识或用户输入的 key，取值 [待确认]}
+        game_id: {type: integer, description: 游戏 ID，快照值 128；其他取值 [待确认]}
+        event: {type: integer, description: 任务事件，Kotlin 注释值 [待确认]}
+        user: {type: string, description: 声望查询输入，与 uid 关系 [待确认]}
+        remark: {type: string, description: 用户备注文本}
+        pub: {type: string, description: 备注公开标记，真值传 1 否则空串}
+        rid: {type: integer, description: 备注 ID；官方 JS 参数名为 id}
+        avatar: {type: string, description: 头像值}
+        isolate: {type: integer, description: 私信隔离标记，观察值 1}
+      additionalProperties: true
+    PostFormBody:
+      type: object
+      description: post.php 的 prepare/sendPost 表单字段；全部可选，必填组合依 action 与变体，[待确认]
+      properties:
+        action: {type: string, description: new/reply/quote/modify；JS 将 replyblank 归一为 reply}
+        fid: {type: integer, description: 版面 ID；发布新主题时必填}
+        stid: {type: integer, description: 合集 ID}
+        tid: {type: integer, description: 主题 ID；非新主题时条件必填}
+        pid: {type: integer, description: 回复 ID；主楼为 0 或留空}
+        comment: {type: integer, description: 贴条/评论标记，观察值 1}
+        step: {type: integer, description: 正式提交步骤，官方 JS 与 Kotlin 均为 2}
+        nojump: {type: integer, description: 官方 JS 固定 1；Kotlin 未传}
+        lite: {type: string, description: 官方 JS 固定 htmljs}
+        post_subject: {type: string, description: 新主题标题；前端校验 1 字符以上}
+        post_content: {type: string, description: 正文；前端校验至少 3 字符，贴条上限 420}
+        attachments: {type: string, description: tab 分隔附件串，来自上传响应}
+        attachments_check: {type: string, description: tab 分隔附件校验串}
+        mention: {type: string, description: tab 分隔用户名}
+        hidden: {type: integer, description: 仅版主可见标记}
+        self_reply: {type: integer, description: 仅作者/版主可回复标记}
+        modify_append: {type: integer, description: 编辑超时追加标记，观察值 1}
+        content_not_modify: {type: integer, description: 编辑未修改标记，观察值 1}
+        subject_not_modify: {type: integer, description: 编辑未修改标记，观察值 1}
+        from_device: {type: string, description: 由 JS deviceDetect 产生}
+        from_client: {type: string, description: 由 JS deviceDetect 产生}
+        newvote: {type: string, description: 投票标题}
+        newvote_type: {type: integer, description: 官方 JS 注释 0 投票/1 投注铜币/2 评分；4 见 post.js:84-86}
+        newvote_max: {type: integer, description: 投票最大值}
+        newvote_end: {type: integer, description: 投票时长，单位小时}
+        newvote_betmax: {type: integer, description: 投注上限}
+        newvote_betmin: {type: integer, description: 投注下限}
+        newvote_limit: {type: integer, description: 投票限制}
+        anony: {type: integer, description: 匿名标记，真值归一为 1}
+        live: {type: integer, description: 直播标记，真值归一为 1}
+        reply_anony: {type: integer, description: 回复匿名标记，真值归一为 1}
+        topic_vote: {type: string, description: 评分值}
+        tpic_misc_bit1: {type: string, description: 主题 bit；注意 JS 字段名为 tpic_ 而非 topic_}
+        per_check_code: {type: string, description: 验证码或 1；获取流程代码已被注释，[待确认]}
+        post_opt: {type: integer, description: 选项 bit 或；Kotlin 用 PostOption 列表按位或}
+        __inchst: {type: string, description: 输入字符集；JS UTF-8，Kotlin UTF8}
+      additionalProperties: true
+    AttachFormBody:
+      type: object
+      description: 附件上传 multipart 字段；全部可选/条件必填，未实测
+      properties:
+        func: {type: string, description: 固定 upload}
+        v2: {type: integer, description: 官方 JS 与 Kotlin 均传 1}
+        origin_domain: {type: string, description: JS 用 location.hostname，Kotlin 固定 bbs.nga.cn}
+        auth: {type: string, description: 来自准备响应的上传校验码}
+        fid: {type: integer, description: 版面 ID}
+        __output: {type: integer, description: 官方 JS 固定 1}
+        attachment_file1: {type: string, format: binary, description: JS 老式/XHR 上传文件字段}
+        attachment_file0: {type: string, format: binary, description: Kotlin 上传文件字段；与 attachment_file1 是否等价 [待确认]}
+        attachment_file1_url_utf8_name: {type: string, description: rawUrlEncode 后的文件名}
+        attachment_base64_file1: {type: string, description: data URL 上传分支}
+        attachment_file1_dscp: {type: string, description: 文件说明}
+        attachment_file1_dscp_phprawurlencode: {type: string, description: 非 UTF-8 页面 rawurlencode 后改名的文件说明}
+        attachment_file1_img: {type: integer, description: 图片处理标记}
+        attachment_file1_auto_size: {type: integer, description: 观察值 0/1/5/8}
+        attachment_file1_watermark: {type: integer, description: 水印位置；完整取值 [待确认]}
+        debug: {type: integer, description: 仅 window.__DEBUG 时传 1}
+      additionalProperties: true
+    UserImageFormBody:
+      type: object
+      description: 动态 uploadbase 的表单字段；全部可选，组合由 x-variants 决定，未实测
+      properties:
+        func: {type: string, description: upload/uupload/uget}
+        uid: {type: integer, description: 用户 ID}
+        checksum: {type: string, description: 来自编辑信息接口 data[1]}
+        avatar: {type: integer, description: 头像上传分支，观察值 1}
+        lite: {type: string, description: 头像上传分支，观察值 js}
+        n_uid_title: {type: string, description: 占位名，实际为 n<uid>_<title>；值 KEEP 或图片 data URL}
+        upload_file_base64_1: {type: string, description: data URL 图片内容；JS 限制 15360 KB}
+        opt: {type: integer, description: 图片槽位/类型；删除分支为 16}
+        del: {type: string, description: 去掉 [img] 与 .t.jpg 后的文件名}
+        __output: {type: integer, description: uupload/uget/删除分支为 1；upload 分支未传}
+      additionalProperties: true
+
+  responses:
+    NgaDataTimeResponse:
+      description: |-
+        JSON 信封 data + time，错误时可选 error。[实测] thread.php/read.php/nuke.php 的 __output=11；8 亦观察到（部分端点含 encode）。
+        具体 data 结构按接口变体定义，未实测的写操作响应为静态推导，不得视为成功凭据。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NgaDataTime'
+    NgaCodeResultResponse:
+      description: '__output=12/14 的 code + result 信封；实测 code=0，仅部分端点支持，完整取值 [待确认]'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NgaCodeResult'
+    ScriptWrappedResponse:
+      description: |-
+        __output=1 为纯脚本变量赋值，__output=3 为 HTML + JS 变量包裹；需定位 window.script_muti_get_var_store 后解析 JSON（[权威] + [实测]）。
+        read.php 在 1/3/8 下存在未转义制表符，解析前需替换，属于解析注意项（[实测]）。
+      content:
+        text/plain:
+          schema:
+            type: string
+        text/html:
+          schema:
+            type: string
+    XmlResponse:
+      description: '__output=9 或部分端点的 10，XML 声明 GB18030，根节点 root（[实测]）；按 XML 解析，不按 JSON 解析'
+      content:
+        application/xml:
+          schema:
+            type: string
+    HtmlResponse:
+      description: 完整 HTML 页面或渲染态输出；__output=5 在实测端点为完整 HTML（[实测]），其他场景 [待确认]
+      content:
+        text/html:
+          schema:
+            type: string
+    EmptyResponse:
+      description: HTTP 200 空 body；实测中 2/4/6/7/10/13 等取值按端点出现（[实测]），不上升为全局无效
+    JsResourceResponse:
+      description: 静态 JavaScript 资源；无 __output、无标准 error 信封，加载失败形态 [待确认]
+      content:
+        application/javascript:
+          schema:
+            type: string
+    RedirectResponse:
+      description: |-
+        跳转定位响应；Kotlin 声明 NgaLocation 且不跟随 302 属客户端行为（[次要]），官方 JS 行为 [待确认]。
+        状态码、Location 头与 body 结构未在文档中确认。
+    UserImageResponse:
+      description: |-
+        用户图片上传/列表/删除响应：[权威] 上传/列表读取 data.thumbs（tab 分隔）与 data.base，头像 upload 读取 data[0]，删除读取 msg/error。
+        __output=1 为脚本包裹形态；响应字段全集与成功结构 [待确认]，写操作未执行实测。
+      content:
+        text/plain:
+          schema:
+            type: string
+        text/html:
+          schema:
+            type: string
+    NgaMultiModeResponse:
+      description: |-
+        多形态响应：同一 operation 覆盖多个变体，响应随 __output/raw、端点与变体而变。
+        已定义形态见 components.responses.NgaDataTimeResponse、NgaCodeResultResponse、ScriptWrappedResponse、XmlResponse、HtmlResponse、EmptyResponse。
+        具体哪个变体对应哪个形态、支持集合与错误分支均 [待确认]；本契约不编造默认形态或错误码。
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/NgaDataTime'
+              - $ref: '#/components/schemas/NgaCodeResult'
+        text/plain:
+          schema:
+            type: string
+        text/html:
+          schema:
+            type: string
+        application/xml:
+          schema:
+            type: string

@@ -1,0 +1,464 @@
+# UserApi（用户信息）
+
+> 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/UserApi.kt`（`UserApi.kt:28-130`）
+> 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:192-204,283-291`；`NGA-OFFICIAL-JS/data/ucp.js:163-169,342-344,398-409,426-427,438-467,586-600`；`NGA-OFFICIAL-JS/data/bbscodeSpec.js:238-345`；`NGA-OFFICIAL-JS/data/bbscode.js:829,833,842`；`NGA-OFFICIAL-JS/data/notification.js:79`；`NGA-OFFICIAL-JS/scripts.json:3,6,27`。已检查 `armory.js`、`aipi.js`、`scripts.json` 所列其余脚本，未发现本组其它 NGA PHP 接口（`armory.js` 主要访问外部游戏 API）。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+> 公共鉴权、Cookie 占位符与错误形态见 `00-conventions.md:31-44,149-176,173-176`；`doRequestIfErr` 规则见 `lib.js:367-399`。
+
+## 接口清单
+
+| # | 接口 | 方法 | 路径 | 来源 | 契约状态 |
+|---:|---|---|---|---|---|
+| 1 | 用户发布的主题 `listTopic` | GET | `/thread.php` | `[权威]`（仅链接）+ `[次要]` | 请求行为未在 JS 中直接发起 |
+| 2 | 用户发布的回复 `listReply` | GET | `/thread.php` | `[权威]`（仅链接）+ `[次要]` | 请求行为未在 JS 中直接发起 |
+| 3 | 用户信息 `info` | GET | `/nuke.php` | `[权威]` + `[次要]` | `lite`/`__output` 差异待确认 |
+| 4 | 用户信息（HTML 模式）`infoHtml` | GET | `/nuke.php` | `[次要]`（`[权威]` 仅链接） | 解析依赖 Kotlin 拦截器 |
+| 5 | 曾用名 `oldName` | POST | `/nuke.php` | `[权威]` + `[次要]` | 方法差异待确认 |
+| 6 | 最近主题 `recentTopic` | GET | `/nuke.php` | `[次要]` / `[待确认]` | JS 证据在注释块中 |
+| 7 | 获取头像 `getAvatar` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
+| 8 | 设置头像 `setAvatar` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 9 | 用户声望查询 `userReputationGet` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
+| 10 | 获取用户备注 `remarkGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
+| 11 | 添加用户备注 `remarkAdd` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 12 | 删除用户备注 `remarkDel` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 13 | 游戏资料 `getGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
+| 14 | 创建个人版面 `userForumCreate` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 15 | 最近访问记录 `userLogRecent` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 管理权限，静态推导 |
+
+---
+
+## 1. 用户发布的主题 `listTopic` `[次要]`（`[权威]` 仅链接证据）
+
+**来源**：`[次要]` `UserApi.kt:38-44`（`@GET(thread.php)`，`authorid/fid/page/recommend`）；`[权威]` `ucp.js:426` 生成链接 `/thread.php?authorid=<UID>`，未发现官方 JS 用脚本直接请求。
+**请求**：`GET /thread.php?authorid=<UID>[&fid=<FID>][&page=<PAGE>][&recommend=<0|1>]`。
+**`__output`**：官方 JS 链接未带；Kotlin 拦截器补 `11` 仅为客户端行为（`QueryParameterInterceptor.kt:20-23`）。官方契约值待确认，不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `authorid` | long | 是 | query | 用户 ID | — | 作者筛选 | `[权威]` `ucp.js:426`；`[次要]` `UserApi.kt:40` | 静态推导 |
+| `fid` | long | 否 | query | 版面 ID；负数含义未确认 | — | Kotlin 可空 | `[次要]` `UserApi.kt:41` | 待确认 |
+| `page` | int | 否 | query | 正整数 | 页 | 未观察到 `pageSize` | `[次要]` `UserApi.kt:42` | 待确认 |
+| `recommend` | int | 否 | query | Kotlin 注释称“只包括精华帖”，具体取值未确认 | — | 官方 JS 链接未传 | `[次要]` `UserApi.kt:35,43` | 待确认 |
+| `__output` | string/int | 否 | query | 未确认 | — | Kotlin 补 `11` 非服务端契约 | `[次要]` `QueryParameterInterceptor.kt:20-23` | 待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/thread.php?authorid=<UID>'
+```
+**响应结构示意（静态推导，未实测）**：`NgaResponse<TopicListBody>`（`UserApi.kt:44`）；`TopicListBody.kt:18-44` 列出 `__CU`、`__F`、`__ROWS`、`__T__ROWS_PAGE`、`__T`，`TopicInfoSimple.kt:18-59` 列出 `tid/fid/subject/type/authorid/postdate/quote_from`。`thread.php` 顶层 `data/time` 见 `00-conventions.md:113-141`。
+**错误**：按 `lib.js:367-399`；本接口无 JS 直接请求分支。
+
+---
+
+## 2. 用户发布的回复 `listReply` `[次要]`（`[权威]` 仅链接证据）
+
+**来源**：`[次要]` `UserApi.kt:53-59`（`@GET(thread.php)` + `searchpost=1`，`authorid/fid/page`）；`[权威]` `ucp.js:427` 生成链接 `/thread.php?searchpost=1&authorid=<UID>`。
+**请求**：`GET /thread.php?searchpost=1&authorid=<UID>[&fid=<FID>][&page=<PAGE>]`。
+**`__output`**：待确认；Kotlin 补 `11` 仅为客户端行为。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `searchpost` | int | 是 | query | `1` | — | 切换为回复搜索 | `[权威]` `ucp.js:427`；`[次要]` `UserApi.kt:54` | 静态推导 |
+| `authorid` | long | 是 | query | 用户 ID | — | 作者筛选 | `[权威]` `ucp.js:427`；`[次要]` `UserApi.kt:56` | 静态推导 |
+| `fid` | long | 否 | query | 版面 ID | — | Kotlin 可空 | `[次要]` `UserApi.kt:57` | 待确认 |
+| `page` | int | 否 | query | 正整数 | 页 | Kotlin 可空 | `[次要]` `UserApi.kt:58` | 待确认 |
+| `__output` | string/int | 否 | query | 未确认 | — | Kotlin 补 `11` 非服务端契约 | `[次要]` `QueryParameterInterceptor.kt:20-23` | 待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/thread.php?searchpost=1&authorid=<UID>'
+```
+**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<TopicListBody>`（`UserApi.kt:59`），但 `searchpost=1` 时 `data` 中回复相关键（如 `__R`）的具体结构未在 Kotlin 模型中展开，待确认。
+**错误**：按 `lib.js:367-399`；本接口无 JS 直接请求分支。
+
+---
+
+## 3. 用户信息 `info` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:201-204`（`__API.userInfo`：`/nuke.php?__lib=ucp&__act=get&lite=js` + `uid`/`username`）；`[次要]` `UserApi.kt:68-79`（`__lib=ucp&__act=get&__output=8`，`uid`/`username`）。
+**请求**：`GET /nuke.php?__lib=ucp&__act=get&lite=js[&uid=<UID>][&username=<NAME>]`（JS）；Kotlin 版本为 `GET /nuke.php?__lib=ucp&__act=get&__output=8[&uid=...][&username=...]`。
+**`__output`**：`[权威]` JS 未传 `__output`，传 `lite=js`；`[次要]` Kotlin 固定 `8`。官方契约值待确认，不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `ucp` | — | 模块名 | `[权威]` `common.js:204`；`[次要]` `UserApi.kt:72` | 静态推导 |
+| `__act` | string | 是 | query | `get` | — | 动作名 | `[权威]` `common.js:204`；`[次要]` `UserApi.kt:73` | 静态推导 |
+| `lite` | string | 否（仅 JS） | query | `js` | — | Kotlin 未传；是否影响响应形态待确认 | `[权威]` `common.js:204` | 待确认 |
+| `__output` | string/int | 否（仅 Kotlin 显式） | query | `8`（Kotlin） | — | 与 JS 的 `lite=js` 关系待确认 | `[次要]` `UserApi.kt:71` | 待确认 |
+| `uid` | long | 否（二选一） | query | 用户 ID | — | 与 `username` 二选一；均非空时 Kotlin 注释称以 `uid` 为准 | `[权威]` `common.js:202,204`；`[次要]` `UserApi.kt:63,77` | 静态推导 |
+| `username` | string | 否（二选一） | query | 用户名 | — | JS 以 `&username=` 拼接，未显式编码 | `[权威]` `common.js:203-204`；`[次要]` `UserApi.kt:78` | 编码方式待确认 |
+
+**请求示例（静态推导，未执行实测；官方 JS 形态）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=ucp&__act=get&lite=js&uid=<UID>'
+```
+**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<SingleData<UserDetail>>`（`UserApi.kt:79`），`SingleData.kt:10-11` 取 `data["0"]`；`UserDetail.kt:17-87` 与 `BaseUserInfo.kt:24-99` 给出字段别名（如 `group/follow/ipLoc/more_info/userForum/usernameChanged/email/reputation/ucpbg`、`gid/memberid/honor/money/medal/regdate/posts/rvrc/sign/bit/remark`）。这些别名均为 `[次要]` 解析约定。
+**错误**：按 `lib.js:367-399`；`data.__MESSAGE` 提升为顶层 `message` 是 Kotlin 行为（`00-conventions.md:149-157`）。
+
+---
+
+## 4. 用户信息（HTML 模式）`infoHtml` `[次要]`（`[权威]` 仅链接证据）
+
+**来源**：`[次要]` `UserApi.kt:87-97`（`@GET(nuke.php)` + `StaticQuery(func=ucp)`、`StaticQuery(HTML_MODE,"")`）；`QS.kt:18-21` 明确 `HTML_MODE` 是“非实际参数名”；`QueryParameterInterceptor.kt:20-23` 在存在 `HTML_MODE` 时不补 `__output`；`UserInfoResponseInterceptor.kt:24-41` 从 HTML 中用 `__UCPUSER =({...})` 提取 JSON。官方 JS 使用 `/nuke.php?func=ucp&uid=...` 作为页面链接（`bbscode.js:829,833,842`、`notification.js:79`），未发现脚本直接请求该 HTML 模式。
+**请求**：`GET /nuke.php?func=ucp[&uid=<UID>][&username=<NAME>]`；Kotlin 侧另带内部标记 `HTML_MODE`（非服务端契约参数）。
+**`__output`**：待确认；Kotlin 故意不补 `11`，服务端按 HTML 模式返回。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `func` | string | 是 | query | `ucp` | — | 旧式功能分发 | `[权威]` 链接 `bbscode.js:842`；`[次要]` `UserApi.kt:90` | 静态推导 |
+| `HTML_MODE` | string | 否 | query（Kotlin 内部标记） | `""` | — | QS 注释称非实际参数名 | `[次要]` `QS.kt:18-21`、`UserApi.kt:91` | 待确认 |
+| `uid` | long | 否（二选一） | query | 用户 ID | — | 与 `username` 二选一 | `[权威]` 链接 `bbscode.js:829,842`；`[次要]` `UserApi.kt:95` | 静态推导 |
+| `username` | string | 否（二选一） | query | 用户名 | — | JS 用户链接使用 `encodeURIComponent` | `[权威]` `bbscode.js:842`；`[次要]` `UserApi.kt:96` | 静态推导 |
+| `__output` | string/int | 否 | query | 未确认 | — | Kotlin 拦截器 suppressing 默认值 | `[次要]` `QueryParameterInterceptor.kt:20-23` | 待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?func=ucp&uid=<UID>'
+```
+**响应结构示意（静态推导，未实测）**：服务端返回 HTML；Kotlin 捕获 `__UCPUSER ={...}` 并包装为 `{"data":{"0":{...}},"time":<unix_seconds>}`（`UserInfoResponseInterceptor.kt:26-34`），再按 `SingleData<UserDetail>` 解析。原 HTML 与 JSON 字段未经官方 JS 请求验证。
+**错误**：按 `lib.js:367-399`；HTML 模式解析失败时 Kotlin 注入 `"null"`（`UserInfoResponseInterceptor.kt:26`），这不是服务端响应。
+
+---
+
+## 5. 曾用名 `oldName` `[权威]` `[次要]`
+
+**来源**：`[权威]` `ucp.js:163-169`（`__NUKE.doRequest2('u',__API._base+'__lib=ucp&__act=oldname&__output=3','uid',_U.uid)`）；`[次要]` `UserApi.kt:104-113`（`@GET(nuke.php)`，`__lib=ucp&__act=oldname`，`uid` query）。
+**请求**：`[权威]` 官方 JS 经 `doRequest2` 生成 POST 表单（`common.js:55-68`、`lib.js:1235-1251`）：URL 含 `__lib=ucp&__act=oldname&__output=3`，`uid` 在表单；`[次要]` Kotlin 为 GET，全部在 query。
+**`__output`**：`[权威]` JS 显式 `3`；Kotlin 未指定，拦截器补 `11` 仅为客户端行为。官方契约以 `3` 为准。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query（URL） | `ucp` | — | 模块名 | `[权威]` `ucp.js:167`；`[次要]` `UserApi.kt:107` | 静态推导 |
+| `__act` | string | 是 | query（URL） | `oldname` | — | 动作名 | `[权威]` `ucp.js:167`；`[次要]` `UserApi.kt:108` | 静态推导 |
+| `__output` | string/int | 是（JS） | query（URL） | `3` | — | JS 显式指定 | `[权威]` `ucp.js:167` | 静态推导 |
+| `uid` | long | 是 | body（JS）/query（Kotlin） | 用户 ID | — | 方法位置差异待确认 | `[权威]` `ucp.js:168`；`[次要]` `UserApi.kt:112` | 静态推导 |
+
+**请求示例（静态推导，未执行实测；官方 JS 形态）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'uid=<UID>' \
+  'https://bbs.nga.cn/nuke.php?__lib=ucp&__act=oldname&__output=3'
+```
+**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<List<List<OldName>>>`（`UserApi.kt:113`）；`OldName.kt:15-23` 的别名为 `time`（截止时间）、`username`。JS 回调仅把整个响应传给 `commonui.alert(d,'',12)`（`ucp.js:164-166`），未逐字段读取。
+**错误**：`error[0]` 由 `lib.js:367-377` 处理；JS 未做额外分支。
+
+---
+
+## 6. 最近主题 `recentTopic` `[次要]` / `[待确认]`
+
+**来源**：`[次要]` `UserApi.kt:120-129`（`@GET(nuke.php)`，`__lib=load_topic&__act=load_topic_by_uid&uid`）；`[权威]` 证据位于注释块 `ucp.js:438-467`，其中 URL 为 `/nuke.php?__lib=load_topic&__act=load_topic_by_uid&uid=<UID>&raw=1` 且读取 `d.data[0]`；因整体被 `/* ... */` 注释，不能视为当前生效的官方契约。
+**请求**：`GET /nuke.php?__lib=load_topic&__act=load_topic_by_uid&uid=<UID>&raw=1`（注释代码）；Kotlin 未带 `raw`。
+**`__output`**：待确认；JS 注释代码传 `raw=1`，Kotlin 未指定，拦截器补 `11` 仅为客户端行为。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `load_topic` | — | 模块名 | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:123` | 待确认 |
+| `__act` | string | 是 | query | `load_topic_by_uid` | — | 动作名 | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:124` | 待确认 |
+| `uid` | long | 是 | query | 用户 ID | — | — | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:128` | 待确认 |
+| `raw` | int | 否 | query | `1`（仅注释代码） | — | 旧式输出参数 | `[权威]` 注释 `ucp.js:443` | 待确认 |
+| `__output` | string/int | 否 | query | 未确认 | — | Kotlin 补 `11` 非服务端契约 | `[次要]` `QueryParameterInterceptor.kt:20-23` | 待确认 |
+
+**请求示例（Kotlin 形态，静态推导，未执行实测）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=load_topic&__act=load_topic_by_uid&uid=<UID>'
+```
+**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<List<LinkedHashMap<Int, TopicInfoSimple>>>`（`UserApi.kt:129`）；注释代码遍历 `d.data[0]` 并读取 `tid`、`subject`、`postdate`、`quote_from`（`ucp.js:451-457`），与 `TopicInfoSimple.kt:18-59` 的别名一致。
+**错误**：注释代码直接检查 `d.error`（`ucp.js:447-450`），与 `lib.js:367-377` 一致；当前版本是否仍调用待确认。
+
+---
+
+## 7. 获取头像 `getAvatar` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `common.js:283-287`（`__API.getAvatar`：`{u:this._base,a:{__lib:'set_avatar',__act:'get',uid,raw:3}}`）；`u` 为字符串 + `a` 对象时走 POST 表单（`lib.js:1182,1235-1251`）。
+**请求**：`POST /nuke.php?`，表单字段 `__lib=set_avatar`、`__act=get`、`uid`、`raw=3`。
+**`__output`**：未传；`raw=3` 不能视为 `__output` 契约。官方契约值待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | body | `set_avatar` | — | 模块名 | `[权威]` `common.js:285` | 静态推导 |
+| `__act` | string | 是 | body | `get` | — | 动作名 | `[权威]` `common.js:285` | 静态推导 |
+| `uid` | long | 是 | body | 用户 ID | — | — | `[权威]` `common.js:283,285` | 静态推导 |
+| `raw` | int | 否 | body | `3` | — | 旧式输出参数 | `[权威]` `common.js:285` | 待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=set_avatar' \
+  --data-urlencode '__act=get' \
+  --data-urlencode 'uid=<UID>' \
+  --data-urlencode 'raw=3' \
+  'https://bbs.nga.cn/nuke.php'
+```
+**响应结构示意（静态推导，未实测）**：官方 JS 未解析字段；头像地址可见于用户信息的 `avatar` 字段（`SimpleUserInfo.kt:14-39`，`[次要]`），该接口的具体 `data` 结构待确认。
+**错误**：按 `lib.js:367-399`。
+
+---
+
+## 8. 设置头像 `setAvatar` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `common.js:288-291`（`__lib=set_avatar&__act=set&uid&avatar&disable&raw=3`）。
+**请求**：`POST /nuke.php?`，表单字段同上。
+**`__output`**：未传；`raw=3` 不等于已确认的 `__output`。
+**未执行实测**：写操作，未发起请求。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | body | `set_avatar` | — | 模块名 | `[权威]` `common.js:290` | 静态推导 |
+| `__act` | string | 是 | body | `set` | — | 动作名 | `[权威]` `common.js:290` | 静态推导 |
+| `uid` | long | 是 | body | 用户 ID | — | — | `[权威]` `common.js:288,290` | 静态推导 |
+| `avatar` | string | 是 | body | 头像值 | — | JS 参数名为 `a` | `[权威]` `common.js:288,290` | 静态推导 |
+| `disable` | string | 否 | body | 假值转 `''` | — | 语义待确认 | `[权威]` `common.js:288,290` | 待确认 |
+| `raw` | int | 否 | body | `3` | — | 旧式输出参数 | `[权威]` `common.js:290` | 待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=set_avatar' \
+  --data-urlencode '__act=set' \
+  --data-urlencode 'uid=<UID>' \
+  --data-urlencode 'avatar=<AVATAR_VALUE>' \
+  --data-urlencode 'raw=3' \
+  'https://bbs.nga.cn/nuke.php'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：官方 JS 未读取返回字段。
+**错误**：按 `lib.js:367-399`。
+
+---
+
+## 9. 用户声望查询 `userReputationGet` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `ucp.js:342-344`（`doRequest2` 传 `__lib=user_reputation&__act=get&uid=<UID>&user=<INPUT>&raw=3`）；回调读取 `d.data[0]`，错误时读 `d.error[0]`。
+**请求**：`POST /nuke.php?`，表单字段 `__lib/user_reputation`、`__act=get`、`uid`、`user`、`raw=3`。
+**`__output`**：未传；官方契约值待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | body | `user_reputation` | — | 模块名 | `[权威]` `ucp.js:344` | 静态推导 |
+| `__act` | string | 是 | body | `get` | — | 动作名 | `[权威]` `ucp.js:344` | 静态推导 |
+| `uid` | long | 是 | body | 用户 ID | — | 查询对象 | `[权威]` `ucp.js:344` | 静态推导 |
+| `user` | string | 是 | body | 用户名或用户 ID | — | 输入框内容；与 `uid` 的关系（查询对象/来源）待确认 | `[权威]` `ucp.js:339,344` | 待确认 |
+| `raw` | int | 否 | body | `3` | — | 旧式输出参数 | `[权威]` `ucp.js:344` | 待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=user_reputation' \
+  --data-urlencode '__act=get' \
+  --data-urlencode 'uid=<UID>' \
+  --data-urlencode 'user=<USER_NAME_OR_ID>' \
+  --data-urlencode 'raw=3' \
+  'https://bbs.nga.cn/nuke.php'
+```
+**响应结构示意（静态推导，未实测）**：`d.data[0]` 为可展示的声望数据（`ucp.js:343`），具体类型未确认；Kotlin 的 `Reputation.kt`、`ReputationMap.kt` 是用户信息解析模型，不能直接当作本接口响应契约。
+**错误**：`d.error[0]` 优先展示（`ucp.js:343`），与 `lib.js:367-377` 一致。
+
+---
+
+## 10. 获取用户备注 `remarkGet` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `common.js:198-200`（`__API.remarkGet`：`/nuke.php?__lib=user_remark&__act=get&raw=1&uid=<UID>`，`u` 为字符串 → GET 脚本请求）。
+**请求**：`GET /nuke.php?__lib=user_remark&__act=get&raw=1&uid=<UID>`。
+**`__output`**：未传；`raw=1` 不能视为 `__output` 契约。官方契约值待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `user_remark` | — | 模块名 | `[权威]` `common.js:199` | 静态推导 |
+| `__act` | string | 是 | query | `get` | — | 动作名 | `[权威]` `common.js:199` | 静态推导 |
+| `raw` | int | 否 | query | `1` | — | 旧式输出参数 | `[权威]` `common.js:199` | 待确认 |
+| `uid` | long | 是 | query | 用户 ID | — | 被备注用户 | `[权威]` `common.js:198,199` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=user_remark&__act=get&raw=1&uid=<UID>'
+```
+**响应结构示意（静态推导，未实测）**：官方 JS 未逐字段解析；Kotlin 的 `UserRemarkDeserializer.kt` / `UserRemark.kt` 用于用户信息内的 `remark` 字段解析，不能确认是本接口结构。
+**错误**：按 `lib.js:367-399`。
+
+---
+
+## 11. 添加用户备注 `remarkAdd` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `common.js:192-193`（`__API.remarkAdd`：`u:this._base`，`a:{__lib:'user_remark',__act:'add',uid,remark,pub}`）。
+**请求**：`POST /nuke.php?`，表单字段同上。
+**`__output`**：未传；官方契约值待确认。
+**未执行实测**：写操作，未发起请求。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | body | `user_remark` | — | 模块名 | `[权威]` `common.js:193` | 静态推导 |
+| `__act` | string | 是 | body | `add` | — | 动作名 | `[权威]` `common.js:193` | 静态推导 |
+| `uid` | long | 是 | body | 用户 ID | — | 被备注用户 | `[权威]` `common.js:192,193` | 静态推导 |
+| `remark` | string | 是 | body | 备注文本 | — | — | `[权威]` `common.js:193` | 静态推导 |
+| `pub` | int/string | 否 | body | 真值传 `1`，否则 `''` | — | JS 用 `pub?1:''` | `[权威]` `common.js:192,193` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=user_remark' \
+  --data-urlencode '__act=add' \
+  --data-urlencode 'uid=<UID>' \
+  --data-urlencode 'remark=<REMARK_TEXT>' \
+  --data-urlencode 'pub=1' \
+  'https://bbs.nga.cn/nuke.php'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：官方 JS 未解析返回字段；成功结构未确认。
+**错误**：按 `lib.js:367-399`。
+
+---
+
+## 12. 删除用户备注 `remarkDel` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `common.js:195-196`（`__API.remarkDel`：`__lib=user_remark&__act=del&uid&rid`）。
+**请求**：`POST /nuke.php?`，表单字段同上。
+**`__output`**：未传；官方契约值待确认。
+**未执行实测**：写操作，未发起请求。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | body | `user_remark` | — | 模块名 | `[权威]` `common.js:196` | 静态推导 |
+| `__act` | string | 是 | body | `del` | — | 动作名 | `[权威]` `common.js:196` | 静态推导 |
+| `uid` | long | 是 | body | 用户 ID | — | 被备注用户 | `[权威]` `common.js:195,196` | 静态推导 |
+| `rid` | long | 是 | body | 备注 ID | — | JS 参数名为 `id` | `[权威]` `common.js:195,196` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=user_remark' \
+  --data-urlencode '__act=del' \
+  --data-urlencode 'uid=<UID>' \
+  --data-urlencode 'rid=<REMARK_ID>' \
+  'https://bbs.nga.cn/nuke.php'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：官方 JS 未解析返回字段；成功结构未确认。
+**错误**：按 `lib.js:367-399`。
+
+---
+
+## 13. 游戏资料 `getGameInfo` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `bbscodeSpec.js:230-245,341-345`（`ubbcode.skzyArmory.get`：`__NUKE.doRequest2('u','nuke.php?__lib=auth_ys4fun&__act=get_game_info&__output=3','uid',uid,'key',key,'game_id',128)`）；回调取 `d.data[0]` 中的 `current_hero_info_list`。
+**请求**：`POST /nuke.php?__lib=auth_ys4fun&__act=get_game_info&__output=3`，表单字段 `uid`、`key`、`game_id`。
+**`__output`**：`[权威]` 显式 `3`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query（URL） | `auth_ys4fun` | — | 模块名 | `[权威]` `bbscodeSpec.js:341` | 静态推导 |
+| `__act` | string | 是 | query（URL） | `get_game_info` | — | 动作名 | `[权威]` `bbscodeSpec.js:341` | 静态推导 |
+| `__output` | string/int | 是 | body（doRequest2 参数） | `3` | — | JS 显式指定 | `[权威]` `bbscodeSpec.js:341` | 静态推导 |
+| `uid` | long | 是 | body | 用户 ID | — | JS 先做 `uid|0`，为 0 时不发请求 | `[权威]` `bbscodeSpec.js:232-234,342` | 静态推导 |
+| `key` | string | 是 | body | 调用方传入的 key | — | 为空时不发请求 | `[权威]` `bbscodeSpec.js:233-234,343` | 待确认 |
+| `game_id` | int | 是 | body | `128` | — | JS 固定值；其它取值待确认 | `[权威]` `bbscodeSpec.js:344` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__output=3' \
+  --data-urlencode 'uid=<UID>' \
+  --data-urlencode 'key=<KEY>' \
+  --data-urlencode 'game_id=128' \
+  'https://bbs.nga.cn/nuke.php?__lib=auth_ys4fun&__act=get_game_info'
+```
+**响应结构示意（静态推导，未实测）**：`data[0]` 为资料对象，包含 `current_hero_info_list`（`bbscodeSpec.js:242-250`）；列表元素字段未完整展开，待确认。
+**错误**：JS 用 `try/catch` 包住 `d.data[0]` 读取并 `console.log`（`bbscodeSpec.js:239-246`），未显式调用 `doRequestIfErr`；通用 `error` 形态仍按 `lib.js:367-377`。
+
+---
+
+## 14. 创建个人版面 `userForumCreate` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `ucp.js:398-409`（`__NUKE.doRequest({u:{u:__API._base+'__output=3',a:{__lib:'user_forum',__act:'create'}},...})`）。
+**请求**：`POST /nuke.php?__output=3`，表单字段 `__lib=user_forum`、`__act=create`。
+**`__output`**：`[权威]` URL 中显式 `3`。
+**未执行实测**：写操作，未发起请求。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | body | `user_forum` | — | 模块名 | `[权威]` `ucp.js:402` | 静态推导 |
+| `__act` | string | 是 | body | `create` | — | 动作名 | `[权威]` `ucp.js:402` | 静态推导 |
+| `__output` | string/int | 是 | query（URL） | `3` | — | JS 显式指定 | `[权威]` `ucp.js:402` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=user_forum' \
+  --data-urlencode '__act=create' \
+  'https://bbs.nga.cn/nuke.php?__output=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：`data[0]` 是 JS 函数定义字符串，前端 `eval` 后调用（`ucp.js:403-407`）；不应把该字符串当作普通 JSON 对象。
+**错误**：`d.error[0]` 直接告警（`ucp.js:408-409`），与 `lib.js:367-377` 一致。
+
+---
+
+## 15. 最近访问记录 `userLogRecent` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `ucp.js:586-600`（`__lib=admin_log_search&__act=user_log_recent&uid&raw=3`）；前端 `doRequestIfErr` 后 `eval('var y = '+d.data[0])`，再以 `y(uid,d.data[1])` 渲染。
+**请求**：`POST /nuke.php?`，表单字段同上。界面条件 `ifS` 表明需要相应权限（`ucp.js:585-586`）。
+**`__output`**：未传；`raw=3` 不等于已确认的 `__output`。官方契约值待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | body | `admin_log_search` | — | 模块名 | `[权威]` `ucp.js:588` | 静态推导 |
+| `__act` | string | 是 | body | `user_log_recent` | — | 动作名 | `[权威]` `ucp.js:589` | 静态推导 |
+| `uid` | long | 是 | body | 用户 ID | — | 查询对象 | `[权威]` `ucp.js:590` | 静态推导 |
+| `raw` | int | 否 | body | `3` | — | 旧式输出参数 | `[权威]` `ucp.js:591` | 待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=admin_log_search' \
+  --data-urlencode '__act=user_log_recent' \
+  --data-urlencode 'uid=<UID>' \
+  --data-urlencode 'raw=3' \
+  'https://bbs.nga.cn/nuke.php'
+```
+**响应结构示意（静态推导，未实测）**：`data[0]` 为 JS 代码字符串，`data[1]` 为渲染参数（`ucp.js:597-598`）；普通 JSON 字段未确认。
+**错误**：`doRequestIfErr` 处理（`ucp.js:593-596` → `lib.js:367-399`）。
+
+---
+
+## 待确认项
+
+1. `listTopic`/`listReply` 在官方 JS 中仅为页面链接，未作为脚本请求；`recommend`、`fid`、`page` 的实际语义与分页边界未确认。
+2. `info` 中 JS 使用 `lite=js`、Kotlin 使用 `__output=8`；`lite` 是否影响响应结构以及 `__output=8` 是否为官方契约待确认。
+3. `infoHtml` 的 `HTML_MODE` 是 Kotlin 内部标记（`QS.kt:18-21`），服务端是否接受该参数、以及 `__UCPUSER` HTML 结构待确认。
+4. `oldName` 官方 JS 经 `doRequest2` 走 POST 表单，Kotlin 为 GET；服务端是否同时支持两种方法待确认。
+5. `recentTopic` 的官方 JS 证据位于注释块（`ucp.js:438-467`），当前是否仍可用待确认；`raw=1` 与 `__output` 关系未定义。
+6. `user`/`key`/`user_reputation` 等字段在官方 JS 中来自输入框或调用方，取值范围与编码方式未确认。
+7. 多个官方 JS 接口使用 `raw=1/3` 而非 `__output`；本文未把 `raw` 推导为 `__output` 值。
+8. 所有写操作（头像、备注、个人版面）均未执行实测；成功响应、业务错误码和权限边界未验证。
+9. `ucp.js` 中的登录/绑定/解绑等 `login` 模块请求（`ucp.js:719-918`）属于认证模块，未纳入本文件。

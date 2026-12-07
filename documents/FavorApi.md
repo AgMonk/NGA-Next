@@ -1,0 +1,260 @@
+# FavorApi（收藏）
+
+> 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/FavorApi.kt`（`FavorApi.kt:27-139`）
+> 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:186-190,5907-5956,5990-6018,6048-6093,6144-6160`；`scripts.json` 中 `common` 脚本入口。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+
+## 接口清单
+
+| # | 接口 | 方法 | 路径 | 来源 | 契约状态 |
+|---:|---|---|---|---|---|
+| 1 | 收藏夹内容 `list` | GET | `/thread.php` | `[次要]` + `[权威]`（仅链接） | 请求行为未在 JS 中直接发起 |
+| 2 | 旧版收藏主题 `favorTopic` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 未执行实测 |
+| 3 | 添加到收藏夹 `add` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
+| 4 | 旧版批量删除收藏 `del`（旧） | POST | `/nuke.php` | `[权威]` + `[次要]` | Kotlin 标记废弃；未执行实测 |
+| 5 | 批量删除收藏 `del`（v2） | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
+| 6 | 收藏夹列表 `folderList` | POST | `/nuke.php` | `[权威]` + `[次要]` | `__output=3` 已确认 |
+| 7 | 修改收藏夹 `folderModify` | POST | `/nuke.php` | `[权威]` + `[次要]` | `opt` 取值两来源不同；未执行实测 |
+| 8 | 删除收藏夹 `del_folder` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 未执行实测 |
+
+公共鉴权：占位 Cookie 见 `00-conventions.md:31-44,173-176`。
+错误形态：`doRequestIfErr` 先取 `error[1]`，否则 `error[0]`，无 `data` 返回 `no data`（`lib.js:367-399`）；`common.js:5907-5911,6053-6058` 在错误时调用 `commonui.alert(e)`。
+
+---
+
+## 1. 收藏夹内容 `list` `[次要]`（`[权威]` 仅链接证据）
+
+**来源**：`[次要]` `FavorApi.kt:34-38`（`@GET(thread.php)`，`favor`、`page`）；`[权威]` `common.js:5927` 生成链接 `/thread.php?favor='+v.id`，未发现官方 JS 用脚本直接请求该接口。
+**请求**：`GET /thread.php?favor=<FAVOR_ID>&page=<PAGE>`。
+**`__output`**：官方 JS 链接未带 `__output`；Kotlin 拦截器补 `11`（客户端行为）。官方契约值待确认；不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `favor` | long | 是 | query | 收藏夹 ID；Kotlin 默认 `1` 表示自己的默认收藏夹 | — | 也可是他人公开收藏夹 ID | `[次要]` `FavorApi.kt:36,30`；`[权威]` 链接 `common.js:5927` | 静态推导；默认值仅 Kotlin 确认 |
+| `page` | int | 否 | query | 正整数 | 页 | Kotlin 可空；JS 链接未含 page | `[次要]` `FavorApi.kt:37` | 待确认 |
+| `__output` | string/int | 否 | query | 未确认 | — | Kotlin 补 `11`，非官方契约 | `[次要]` `FavorApi.kt:34` | 待确认 |
+
+**请求示例（Kotlin 形态，静态推导，未执行实测）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/thread.php?favor=1'
+```
+**响应结构示意（静态推导，未实测）**：Kotlin 以 `TopicListBody` 解析（`FavorApi.kt:38`）；具体字段不在本文件内容中确认。
+**错误**：官方 JS 无直接请求分支；错误形态待确认。
+
+---
+
+## 2. 旧版收藏主题 `favorTopic` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `common.js:186-187`（`__API.favorTopic`）、`common.js:6121-6135`（`commonui.favor1` 调用）。Kotlin `FavorApi.kt` 仅覆盖旧版删除，未覆盖旧版添加。
+**请求**：`POST /nuke.php?__lib=topic_favor&__act=topic_favor&action=add|addopen_g&raw=3&tid=<TID>[&pid=<PID>]`。
+**`__output`**：JS 未传（`raw=3`）；官方契约值待确认；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `topic_favor` | — | 旧版模块名 | `[权威]` `common.js:187` | 静态推导 |
+| `__act` | string | 是 | query | `topic_favor` | — | 动作名 | `[权威]` `common.js:187` | 静态推导 |
+| `action` | string | 是 | query | `add`（个人收藏）、`addopen_g`（公开收藏） | — | JS 第三参数 `act` 为真时取 `addopen_g` | `[权威]` `common.js:187,6130` | 静态推导 |
+| `raw` | int | 否 | query | `3` | — | JS 旧式输出参数 | `[权威]` `common.js:187` | 静态推导 |
+| `tid` | long | 是 | query | 主题 ID | — | 被收藏主题 | `[权威]` `common.js:187` | 静态推导 |
+| `pid` | long | 否 | query | 回复 ID；主楼不传 | — | 收藏具体回复时传 | `[权威]` `common.js:187` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=topic_favor&__act=topic_favor&action=add&raw=3&tid=<TID>&pid=0'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：JS 仅用 `f` 回调确认完成（`common.js:6121-6126`），未解析字段。
+**错误**：`__NUKE.doPost` 走默认回调；`error` 优先展示（`lib.js:1131-1149`）。
+
+---
+
+## 3. 添加到收藏夹 `add` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:6084`（`__lib=topic_favor_v2&__act=add&__output=3`、`folder/tid/pid`）；`[次要]` `FavorApi.kt:47-59`（`__lib=topic_favor_v2&__act=add&action=add`）。
+**请求**：`POST /nuke.php?__lib=topic_favor_v2&__act=add`；Kotlin 额外固定 `action=add`，官方 JS 未传 `action`。
+**`__output`**：`[权威]` JS 显式 `3`；Kotlin 拦截器补 `11`。官方契约值以 JS 的 `3` 为准；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `topic_favor_v2` | — | 模块分发 | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:50` | 静态推导 |
+| `__act` | string | 是 | query | `add` | — | 动作名 | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:51` | 静态推导 |
+| `action` | string | 否 | query | `add`（仅 Kotlin） | — | JS 未传；差异待确认 | `[次要]` `FavorApi.kt:52` | 待确认 |
+| `__output` | string/int | 否 | query | `3`（JS） | — | JS 显式指定 | `[权威]` `common.js:6084` | 静态推导 |
+| `folder` | long | 是 | body（JS）/query（Kotlin） | 收藏夹 ID；JS 新建收藏夹传 `-1` | — | JS 从单选框 `_id` 读取并 `|0` | `[权威]` `common.js:6073,6084`；`[次要]` `FavorApi.kt:56` | 静态推导 |
+| `tid` | long | 是 | body（JS）/query（Kotlin） | 主题 ID | — | JS `tid|0` | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:57` | 静态推导 |
+| `pid` | long | 否 | body（JS）/query（Kotlin） | 回复 ID；主楼 JS 传 `0` | — | Kotlin 可空 | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:58` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'folder=<FOLDER_ID>' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'pid=0' \
+  'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=add&__output=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`FavorApi.kt:59`）；JS 未读取字段。
+**错误**：`error` / 空 `data` 按 `lib.js:367-399`。
+
+---
+
+## 4. 旧版批量删除收藏 `del`（旧）`[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:189-190`（`__API.favorTopicDel`）；`[次要]` `FavorApi.kt:67-79`（`@Deprecated`，`topic_favor` + `action=del`）。
+**请求**：`POST /nuke.php?__lib=topic_favor&__act=topic_favor&raw=3`；`action/tidarray/page` 走 POST 表单（Kotlin 均放 query）。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `topic_favor` | — | 旧版模块名 | `[权威]` `common.js:190`；`[次要]` `FavorApi.kt:70` | 静态推导 |
+| `__act` | string | 是 | query | `topic_favor` | — | 动作名 | `[权威]` `common.js:190`；`[次要]` `FavorApi.kt:71` | 静态推导 |
+| `raw` | int | 否 | query | `3` | — | JS 旧式输出参数 | `[权威]` `common.js:190` | 静态推导 |
+| `action` | string | 是 | body（JS）/query（Kotlin） | `del` | — | 子动作 | `[权威]` `common.js:190`；`[次要]` `FavorApi.kt:72` | 静态推导 |
+| `tidarray` | string/list | 是 | body（JS）/query（Kotlin） | 主题 `tid` 或 `{tid}_{pid}` 的逗号串 | — | JS 注释 `tid=tid,tid_pid,...` | `[权威]` `common.js:189-190`；`[次要]` `FavorApi.kt:64,77` | 静态推导 |
+| `page` | int | 是 | body（JS）/query（Kotlin） | 正整数 | 页 | Kotlin 必填；JS 由调用方传入 | `[权威]` `common.js:190`；`[次要]` `FavorApi.kt:78` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'action=del' \
+  --data-urlencode 'tidarray=<TID_OR_TID_PID_LIST>' \
+  --data-urlencode 'page=1' \
+  'https://bbs.nga.cn/nuke.php?__lib=topic_favor&__act=topic_favor&raw=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`FavorApi.kt:79`）。
+**错误**：按 `lib.js:367-399`；Kotlin 已标记废弃，服务端是否仍支持待确认。
+
+---
+
+## 5. 批量删除收藏 `del`（v2）`[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:6154-6160`（`__lib=topic_favor_v2&__act=del&__output=3`，`tidarray/folder/page`）；`[次要]` `FavorApi.kt:87-98`。
+**请求**：`POST /nuke.php?__lib=topic_favor_v2&__act=del`；Kotlin 额外固定 `action=del`，JS 传 `page`，Kotlin 未传 `page`。
+**`__output`**：`[权威]` JS 显式 `3`；Kotlin 拦截器补 `11`。官方契约值以 JS 的 `3` 为准；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `topic_favor_v2` | — | 模块分发 | `[权威]` `common.js:6156`；`[次要]` `FavorApi.kt:90` | 静态推导 |
+| `__act` | string | 是 | query | `del` | — | 动作名 | `[权威]` `common.js:6156`；`[次要]` `FavorApi.kt:91` | 静态推导 |
+| `action` | string | 否 | query | `del`（仅 Kotlin） | — | JS 未传；差异待确认 | `[次要]` `FavorApi.kt:92` | 待确认 |
+| `__output` | string/int | 否 | query | `3`（JS） | — | JS 显式指定 | `[权威]` `common.js:6156` | 静态推导 |
+| `tidarray` | string/list | 是 | body（JS）/query（Kotlin） | 主题 `tid` 或 `{tid}_{pid}` 列表 | — | JS 来自勾选框集合 | `[权威]` `common.js:6145,6157`；`[次要]` `FavorApi.kt:84,97` | 静态推导 |
+| `folder` | long/string | 否 | body（JS）/query（Kotlin） | 收藏夹 ID；JS 未匹配到时传 `''` | — | Kotlin 必填 | `[权威]` `common.js:6147-6151,6158`；`[次要]` `FavorApi.kt:96` | 静态推导 |
+| `page` | int | 否 | body | 正整数 | 页 | JS 从 URL 读取；Kotlin 未声明 | `[权威]` `common.js:6145-6146,6159` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'tidarray=<TID_OR_TID_PID_LIST>' \
+  --data-urlencode 'folder=<FOLDER_ID>' \
+  --data-urlencode 'page=1' \
+  'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=del&__output=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`FavorApi.kt:98`）。
+**错误**：按 `lib.js:367-399`。
+
+---
+
+## 6. 收藏夹列表 `folderList` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:5956`（`__lib=topic_favor_v2&__act=list_folder&__output=3&page=1&uid=`，`genFav`）、`common.js:6093`（`__output=3`，`commonui.favor` 弹窗前拉取）；`[次要]` `FavorApi.kt:107-117`。
+**请求**：`POST /nuke.php?__lib=topic_favor_v2&__act=list_folder`；官方 JS 参数进入 POST 表单。
+**`__output`**：`[权威]` JS 显式 `3`；Kotlin 拦截器补 `11`。官方契约值以 JS 的 `3` 为准；不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `topic_favor_v2` | — | 模块分发 | `[权威]` `common.js:5956,6093`；`[次要]` `FavorApi.kt:110` | 静态推导 |
+| `__act` | string | 是 | query | `list_folder` | — | 动作名 | `[权威]` `common.js:5956,6093`；`[次要]` `FavorApi.kt:111` | 静态推导 |
+| `__output` | string/int | 否 | query | `3` | — | JS 显式指定 | `[权威]` `common.js:5956,6093` | 静态推导 |
+| `page` | int | 否 | body | `1`（`genFav` 固定）；`commonui.favor` 未传 | 页 | Kotlin 可空 | `[权威]` `common.js:5956`；`[次要]` `FavorApi.kt:115` | 静态推导 |
+| `uid` | long | 否 | body | 用户 ID | — | 查询指定用户收藏夹；Kotlin 可空 | `[权威]` `common.js:5956,5930`；`[次要]` `FavorApi.kt:116` | 静态推导 |
+
+**请求示例（静态推导）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__output=3' \
+  --data-urlencode 'page=1' \
+  --data-urlencode 'uid=<UID>' \
+  'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=list_folder'
+```
+**响应结构示意（静态推导，未实测）**：JS 读取 `d.data[0]` 为收藏夹数组，使用 `id`、`name`、`default`、`type`（`common.js:5912-5930`）；`d.data[1]` 表示更多页（`common.js:5939-5945`）。Kotlin `FavorFolderBody` 取 `treeNode[0]` 为文件夹列表（`[次要]` `FavorFolderDeserializer.kt:16-21`）。
+**错误**：`error` / 空 `data` 时 `commonui.alert(e)` 或不渲染（`common.js:5909-5912`）。
+
+---
+
+## 7. 修改收藏夹 `folderModify` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:5990-6007`（`__lib=topic_favor_v2&__act=modify_folder&raw=3`，`name/opt/folder`）；`[次要]` `FavorApi.kt:126-137`。
+**请求**：`POST /nuke.php?__lib=topic_favor_v2&__act=modify_folder&raw=3`；JS 参数进入 POST 表单，Kotlin `@Query` 放 query。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `topic_favor_v2` | — | 模块分发 | `[权威]` `common.js:6002`；`[次要]` `FavorApi.kt:129` | 静态推导 |
+| `__act` | string | 是 | query | `modify_folder` | — | 动作名 | `[权威]` `common.js:6002`；`[次要]` `FavorApi.kt:130` | 静态推导 |
+| `raw` | int | 否 | query | `3` | — | JS 旧式输出参数 | `[权威]` `common.js:6002` | 静态推导 |
+| `name` | string | 否 | body（JS）/query（Kotlin） | 未修改时 JS 传 `''` | 字符 | 收藏夹名称 | `[权威]` `common.js:6003`；`[次要]` `FavorApi.kt:134` | 静态推导 |
+| `opt` | int | 是 | body（JS）/query（Kotlin） | JS 位掩码：`1` 公开、`2` 默认，可组合；Kotlin 注释仅 `1` 公开 / `0` 不公开 | — | 两来源取值不同，按 JS 位掩码优先；Kotlin 注释不完整 | `[权威]` `common.js:5997-5998,6004`；`[次要]` `FavorApi.kt:122,135`；`[次要]` `FavorFolderType.kt:12-27` | 静态推导；差异待确认 |
+| `folder` | long | 是 | body（JS）/query（Kotlin） | 收藏夹 ID | — | 目标收藏夹 | `[权威]` `common.js:6005`；`[次要]` `FavorApi.kt:136` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'name=<FOLDER_NAME>' \
+  --data-urlencode 'opt=1' \
+  --data-urlencode 'folder=<FOLDER_ID>' \
+  'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=modify_folder&raw=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`FavorApi.kt:137`）。JS 未读取字段。
+**错误**：按 `lib.js:367-399`。
+
+---
+
+## 8. 删除收藏夹 `del_folder` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `common.js:6015-6018`（`__lib=topic_favor_v2&__act=del_folder&raw=3&folder=`）。Kotlin `FavorApi.kt` 无对应方法。
+**请求**：`POST /nuke.php?__lib=topic_favor_v2&__act=del_folder&raw=3`。
+**`__output`**：JS 未传（`raw=3`）；官方契约值待确认；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `topic_favor_v2` | — | 模块分发 | `[权威]` `common.js:6016` | 静态推导 |
+| `__act` | string | 是 | query | `del_folder` | — | 动作名 | `[权威]` `common.js:6016` | 静态推导 |
+| `raw` | int | 否 | query | `3` | — | JS 旧式输出参数 | `[权威]` `common.js:6016` | 静态推导 |
+| `folder` | long | 是 | body | 收藏夹 ID | — | JS 从“修改收藏夹”窗口传入 `lid` | `[权威]` `common.js:6017,5990` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'folder=<FOLDER_ID>' \
+  'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=del_folder&raw=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：JS 未解析 `data`；成功响应字段未确认。
+**错误**：按 `lib.js:367-399`；JS 在点击确认后直接发请求，无额外业务分支（`common.js:6011-6019`）。
+
+---
+
+## 待确认项
+
+1. `thread.php?favor=` 在官方 JS 中仅作为链接出现，未作为脚本请求证据；Kotlin 的 `page` 参数与 `__output=11` 均为次要行为。
+2. `topic_favor_v2` 的 `add`/`del` 在 Kotlin 中固定 `action=add/del`，官方 JS 未传；该参数是否为服务端必需待确认。
+3. `folderModify` 的 `opt`：JS 使用位掩码（`1` 公开、`2` 默认），Kotlin 注释仅 `0/1`；完整取值集合待确认。
+4. `del`（v2）中 JS 传 `page`、Kotlin 不传；`folder` 在 JS 可为 `''`，Kotlin 必填 `Long`，空值语义待确认。
+5. 所有收藏写操作（旧版/新版添加、删除、修改与删除收藏夹）均未执行实测，成功响应与业务错误码未验证。
+6. `forum_favor2` 相关接口（`common.js:8235,8352`）属于版面收藏，未纳入本文件，待 `ForumApi.md` 处理。

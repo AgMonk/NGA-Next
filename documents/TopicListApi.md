@@ -1,0 +1,365 @@
+# TopicListApi（主题列表）
+
+> **对应 Kotlin 文件**：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/TopicListApi.kt`
+> **主要官方 JS 来源**：`NGA-OFFICIAL-JS/data/forum.js`、`common.js`、`commonSpec.js`、`loaderRead.js`、`bbscode.js`、`dsList.js`、`iframeRead2.js`、`read.js`、`scripts.json`
+> 来源标记沿用 `00-conventions.md`：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行网络请求，所有响应示例均为**静态推导**。
+> Cookie 示例只使用占位符：`<UID>`、`<URLENCODED_NAME>`、`<CID>`。
+
+## 0. 公共说明
+
+| 项 | 约定 | 来源 |
+|---|---|---|
+| Host | `https://bbs.nga.cn` | `[权威]` `scripts.json:30` |
+| PHP 路径常量 | `thread.php`、`nuke.php` | `[次要]` `NgaPhpApi.kt:13,23`；官方 JS 使用同名相对路径 |
+| 列表加载 | 官方 `loaderRead` 对 `go.url` 直接 `HTTP.open('GET', ugo)` 并解析完整 HTML | `[权威]` `loaderRead.js:697-747` |
+| `__output` | Kotlin 未显式指定时自动补 `11`；官方列表链接/表单未显式传 `__output` | `[次要]` `QueryParameterInterceptor.kt:20-23`；`[权威]` `commonSpec.js:1210-1249` |
+| `__inchst` | Kotlin 补 `UTF8`；官方 UTF-8 页面补 `UTF-8` | `[次要]` `QueryParameterInterceptor.kt:17-18`；`[权威]` `lib.js:1195-1200` |
+| `fid` 多值 | 官方以逗号连接，最多取前 5 个；Kotlin 用 `List<Long>` + `@Join` | `[权威]` `commonSpec.js:1215,1349`；`[次要]` `TopicListApi.kt:62` |
+| `order_by` | 官方观察值 `postdatedesc`、`lastpostdesc` | `[权威]` `forum.js:166-185`；`[次要]` `OrderByParam.kt:13-18` |
+| `content` | Kotlin 枚举 `1`（主楼正文）、`8`（回复正文）；官方是 bit 累加 `sop`，完整位义未确认 | `[次要]` `SearchContent.kt:14-19`；`[权威]` `commonSpec.js:1228-1249` |
+
+### 0.1 官方错误形态
+
+- `thread.php` 列表页由 `loaderRead` 加载；HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时进入错误处理；`[权威]` `loaderRead.js:705-706`。
+- `<!--msgcodestart-->15<!--msgcodeend-->` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:706-715`。
+- `<!--msginfostart-->...<!--msginfoend-->` 内容会作为错误消息展示；`[权威]` `loaderRead.js:716-731`。
+- 未发现统一数字错误码表；`15` 仅是加载器观察到的重试条件，不外推为全局错误码。
+- JSON 风格响应仍按 `error[0]` / `error[1]` 与 `no data` 处理；`[权威]` `lib.js:367-391`。
+
+### 0.2 接口总览
+
+| # | 接口 | 方法 | 路径 | 状态 | 主要来源 |
+|---:|---|---|---|---|---|
+| 1 | `forumList` | GET | `/thread.php` | `[权威]` 路径/参数 + `[次要]` 输出 | `TopicListApi.kt:30-35`；`bbscode.js:3176` |
+| 2 | `forumRecommend` | GET | `/thread.php` | `[权威]` 组合（官方另有 `admin`/`order_by`） | `TopicListApi.kt:43-48`；`common.js:166-169` |
+| 3 | `forumSearch` | GET | `/thread.php` | `[权威]` 参数 + 方法细节有差异 | `TopicListApi.kt:59-66`；`commonSpec.js:1213-1249` |
+| 4 | `colList` | GET | `/thread.php` | `[权威]` 路径/参数 + `[次要]` 输出 | `TopicListApi.kt:75-80`；`common.js:4756` |
+| 5 | `colSearch` | GET | `/thread.php` | `[权威]` 参数 + `[次要]` 枚举 | `TopicListApi.kt:92-99`；`common.js:166-168` |
+| 6 | `thread`（通用） | GET | `/thread.php` | `[次要]` 聚合方法 + `[权威]` 参数名 | `TopicListApi.kt:112-121`；`commonSpec.js:1213-1249` |
+| 7 | `privilege` | GET | `/nuke.php` | `[权威]` | `TopicListApi.kt:128-137`；`common.js:171-172` |
+| 8 | 搜索用户发布的主题 | GET | `/thread.php` | `[权威]`，Kotlin 无对应方法 | `commonSpec.js:1205-1213` |
+| 9 | 搜索用户回复 | GET | `/thread.php` | `[权威]`，Kotlin 无对应方法 | `commonSpec.js:1665`、`read.js:3092` |
+| 10 | 我的主题 | GET | `/thread.php` | `[权威]`，Kotlin 无对应方法 | `commonSpec.js:1613` |
+| 11 | 合集精华区 | GET | `/thread.php` | `[权威]`，Kotlin 枚举未覆盖 `content=36` | `common.js:166-168` |
+
+---
+
+## 1. `forumList` — 查询版面主题列表
+
+- Kotlin：`@GET(thread.php)` + `fid` 必填、`page`/`order_by` 可选；`TopicListApi.kt:30-35`。
+- 官方 JS：`/thread.php?fid=<FID>` 链接；`bbscode.js:3176`、`dsList.js:590`、`commonSpec.js:2313`。分页 `&page=<PAGE>`；`common.js:4758`。排序 `&order_by=`；`forum.js:166-185`。
+- 结论：路径和参数名 `[权威]`；Kotlin 的默认 `__output=11` 为 `[次要]`，官方未显式传。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `fid` | integer / long | 是 | query | 版面 ID | — | 官方链接常见形式 | `[权威]` `bbscode.js:3176` | 静态推导 |
+| `page` | integer | 否 | query | 页码 | 页 | 官方分页链接 | `[权威]` `common.js:4758` | 已确认 |
+| `order_by` | string | 否 | query | `postdatedesc`、`lastpostdesc` | — | 按发布时间/最后回复降序 | `[权威]` `forum.js:169-185`；`[次要]` `OrderByParam.kt:13-18` | 已确认 |
+| `__output` | string | 否 | query | Kotlin 自动补 `11` | — | 官方链接未显式传 | `[次要]` `QueryParameterInterceptor.kt:20-23` | 待确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/thread.php?fid=<FID>&page=<PAGE>&order_by=<ORDER_BY>&__output=11&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**；`TopicListBody.kt:14-50`、`TopicInfoSimple.kt:14-61`、`TopicInfo.kt:26-100`）：
+
+```text
+{
+  "data": {
+    "__CU": { ... },
+    "__F": { ... },
+    "__ROWS": <TOTAL>,
+    "__T__ROWS_PAGE": <PAGE_SIZE>,
+    "__T": [ { "tid": <TID>, "fid": <FID>, "subject": "<...>", "authorid": "<UID>", "replies": <N> } ]
+  },
+  "time": <unix_seconds>
+}
+```
+
+错误：按 0.1 节；本接口官方加载器错误形态见 `loaderRead.js:705-732`。
+
+---
+
+## 2. `forumRecommend` — 查询版面精华主题
+
+- Kotlin：`@GET(thread.php)` + 固定 `recommend=1`，`fid`、`page`；`TopicListApi.kt:43-48`。
+- 官方 JS：`__API.digest(fid, stid)` 对版面返回 `/thread.php?&recommend=1&order_by=postdatedesc&admin=1&fid=<FID>`；`common.js:166-169`。菜单链接亦见 `/thread.php?recommend=1`；`commonSpec.js:1611`。
+- **差异**：官方还带 `order_by=postdatedesc` 与 `admin=1`，Kotlin 未覆盖。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `fid` | integer / long | 是 | query | 版面 ID | — | — | `[权威]` `common.js:169` | 静态推导 |
+| `page` | integer | 否 | query | 页码 | 页 | Kotlin 声明；官方通用分页见 `common.js:4758` | `[次要]` `TopicListApi.kt:47` + `[权威]` 分页参数 | 待确认该接口分页 |
+| `recommend` | integer | 是 | query | `1` | — | 只看精华 | `[权威]` `common.js:169`、`commonSpec.js:1245` | 已确认 |
+| `order_by` | string | 否 | query | 官方 `postdatedesc` | — | Kotlin 未声明 | `[权威]` `common.js:169` | 已确认官方值 |
+| `admin` | integer | 否 | query | 官方 `1` | — | Kotlin 未声明 | `[权威]` `common.js:169` | 含义待确认 |
+
+请求示例（按官方 JS 形态，静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?recommend=1&order_by=postdatedesc&admin=1&fid=<FID>&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #1 的 `TopicListBody` 结构；`__T` 为精华主题数组。
+
+---
+
+## 3. `forumSearch` — 搜索版面主题
+
+- Kotlin：`@GET(thread.php)` + `key` 必填，`fid: List<Long>?`、`page`、`content`、`recommend` 可选；`TopicListApi.kt:59-66`。
+- 官方 JS：搜索表单把参数拼入 `/thread.php?key=...&fid=...&content=...&recommend=1`；`commonSpec.js:1213-1249`。分类链接也见 `/thread.php?key=<ENC>&fid=<FID>`；`forum.js:234`。
+- **方法差异**：官方 `st/stc/au/sr` 分支设置 `fo.method='post'`，但可见参数位于 `fo.action` 查询串；`commonSpec.js:1201-1213`。Kotlin 为 GET。服务端是否接受两种位置 `[待确认]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `key` | string | 是 | query（官方 action） | URL 编码关键词；`all` 分支另有 `:select:` 语法 | — | 主题标题/内容检索 | `[权威]` `commonSpec.js:1213`、`forum.js:234` | 已确认 |
+| `fid` | list / string | 否 | query（官方 action） | 多个版面 ID 逗号连接，最多 5 个 | — | 勾选版面时 | `[权威]` `commonSpec.js:1215`；`[次要]` `TopicListApi.kt:62` | 已确认拼接方式 |
+| `page` | integer | 否 | query | 页码 | 页 | 通用分页参数 | `[权威]` `common.js:4758` | 已确认通用形式 |
+| `content` | integer / string | 否 | query（官方 action） | Kotlin: `1`/`8`；官方 bit 累加 `sop` | — | 搜索范围位标志 | `[次要]` `SearchContent.kt:14-19`；`[权威]` `commonSpec.js:1228-1249` | 完整位义待确认 |
+| `recommend` | integer | 否 | query（官方 action） | `1` | — | 仅精华主题 | `[权威]` `commonSpec.js:1244-1246` | 已确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?key=<URLENCODED_KEYWORD>&fid=<FID_1>,<FID_2>&page=<PAGE>&content=<CONTENT_BITS>&recommend=1&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #1；`__T` 中可能出现 `__P` 简单回复信息（当搜索命中回复时）；`TopicInfo.kt:96-100`。
+
+---
+
+## 4. `colList` — 查询合集内主题列表
+
+- Kotlin：`@GET(thread.php)` + `stid` 必填、`page`/`order_by` 可选；`TopicListApi.kt:75-80`。
+- 官方 JS：`/thread.php?stid=<STID>`；`bbscode.js:3176`、`commonSpec.js:2313`。分页 `&page=`；`common.js:4756`。
+- 结论：路径和参数 `[权威]`；排序参数在同页面通用逻辑中出现 `forum.js:166-185`，合集下是否同样生效 `[待确认]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `stid` | integer / long | 是 | query | 合集 ID | — | 合集/特殊版面入口 | `[权威]` `bbscode.js:3176` | 静态推导 |
+| `page` | integer | 否 | query | 页码 | 页 | 官方合集分页 | `[权威]` `common.js:4756` | 已确认 |
+| `order_by` | string | 否 | query | `postdatedesc`、`lastpostdesc` | — | 官方同页面通用排序；合集适用性待确认 | `[权威]` `forum.js:166-185`；`[次要]` `TopicListApi.kt:79` | 待确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?stid=<STID>&page=<PAGE>&order_by=<ORDER_BY>&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #1；`TopicInfo.kt:59-63` 中 `parent` 字段可能带合集信息。
+
+---
+
+## 5. `colSearch` — 搜索合集主题
+
+- Kotlin：`@GET(thread.php)` + `key`、`stid` 必填，`page`/`content`/`recommend` 可选；`TopicListApi.kt:92-99`。
+- 官方 JS：`__API.digest` 在 `stid` 非空时返回 `/thread.php?key=&content=36&stid=<STID>`；`common.js:166-168`。搜索表单合集分支为 `&stid=<STID>`；`commonSpec.js:1218-1219`。
+- 结论：`key`/`stid`/`content`/`recommend` 参数名 `[权威]`；Kotlin 的 `SearchContent` 枚举未覆盖官方 `36`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `key` | string | 是 | query | URL 编码关键词；官方精华区传空串 | — | 搜索关键词 | `[权威]` `common.js:168`、`commonSpec.js:1213` | 已确认 |
+| `stid` | integer / long | 是 | query | 合集 ID | — | 限定合集 | `[权威]` `common.js:168`、`commonSpec.js:1219` | 静态推导 |
+| `page` | integer | 否 | query | 页码 | 页 | 通用分页参数 | `[权威]` `common.js:4756` | 已确认通用形式 |
+| `content` | integer / string | 否 | query | 官方 `36`；Kotlin 枚举仅 `1`/`8` | — | 合集精华区官方值 `36` | `[权威]` `common.js:168`；`[次要]` `SearchContent.kt:14-19` | `36` 位义待确认 |
+| `recommend` | integer | 否 | query | `1` | — | 仅精华主题 | `[权威]` `commonSpec.js:1244-1246` | 已确认 |
+
+请求示例（官方合集精华区形态，静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?key=&content=36&stid=<STID>&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #1；`__T` 为该合集内命中的主题。
+
+---
+
+## 6. `thread` — 通用主题列表参数聚合
+
+- Kotlin：`@GET(thread.php)`，`fid`、`stid`、`key`、`page`、`order_by`、`content`、`recommend` 全部可选；`TopicListApi.kt:112-121`。Kotlin 注释说明“能自己正确填写参数时可用”。
+- 官方 JS：所有同名参数均已在前述搜索/分页/排序路径中观察到，但没有一个官方调用点同时传全部参数。
+- 状态：方法本身 `[次要]`；单个参数名 `[权威]`；组合语义 `[待确认]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `fid` | list / string | 否 | query | 多值逗号连接 | — | 版面范围 | `[权威]` `commonSpec.js:1215` | 已确认拼接 |
+| `stid` | integer / long | 否 | query | 合集 ID | — | 合集范围 | `[权威]` `commonSpec.js:1219` | 已确认 |
+| `key` | string | 否 | query | URL 编码关键词 | — | 检索词 | `[权威]` `commonSpec.js:1213` | 已确认 |
+| `page` | integer | 否 | query | 页码 | 页 | — | `[权威]` `common.js:4756,4758` | 已确认 |
+| `order_by` | string | 否 | query | `postdatedesc`、`lastpostdesc` | — | — | `[权威]` `forum.js:169-185` | 已确认 |
+| `content` | integer / string | 否 | query | 官方 bit 累加；Kotlin `1`/`8` | — | 搜索范围 | `[权威]` `commonSpec.js:1228-1249`；`[次要]` `SearchContent.kt:14-19` | 完整位义待确认 |
+| `recommend` | integer | 否 | query | `1` | — | 仅精华 | `[权威]` `commonSpec.js:1245` | 已确认 |
+
+请求示例（静态推导，仅为 Kotlin 聚合能力示意）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?fid=<FID>&stid=<STID>&key=<URLENCODED_KEYWORD>&page=<PAGE>&order_by=<ORDER_BY>&content=<CONTENT_BITS>&recommend=1&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #1；`__CU`/`__F`/`__ROWS`/`__T` 是否在所有组合下都存在 `[待确认]`。
+
+---
+
+## 7. `privilege` — 查询版面权限信息
+
+- Kotlin：`@GET(nuke.php)` + 静态 query `__lib=view_privilege`、`__act=view`、`fid`；`TopicListApi.kt:128-137`。
+- 官方 JS：`__API.viewFPg(fid)` 返回 `this._base + '__lib=view_privilege&__act=view&fid=' + fid`，`this._base='/nuke.php?'`；`common.js:171-172,527`。版面功能按钮引用该方法；`forum.js:951`。
+- 结论：路径和参数 `[权威]`。Kotlin 注释称响应含 HTML 标签代码；官方 JS 以链接形式使用。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `view_privilege` | — | 模块 | `[权威]` `common.js:172`；`[次要]` `QS.kt:12` | 已确认 |
+| `__act` | string | 是 | query | `view` | — | 动作 | `[权威]` `common.js:172`；`[次要]` `QS.kt:13` | 已确认 |
+| `fid` | integer / long | 是 | query | 版面 ID | — | — | `[权威]` `common.js:172` | 静态推导 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/nuke.php?__lib=view_privilege&__act=view&fid=<FID>&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**；`TopicListApi.kt:126` 注释称含 HTML 标签）：
+
+```text
+{
+  "data": [ "<含 HTML 标签的权限说明>" ],
+  "time": <unix_seconds>
+}
+```
+
+错误：按 0.1 节及 `lib.js:367-391`；未发现接口专用错误码。
+
+---
+
+## 8. 搜索用户发布的主题 `[权威]`（Kotlin 无对应方法）
+
+- 官方 JS：搜索分支 `au` 生成 `/thread.php?__inchst=UTF8&author=<encodeURIComponent(k.value)>`；`commonSpec.js:1205-1211`。
+- 注意参数名是 **`author`**，不是 `authorid`；数字用户名需前置 `\`；`commonSpec.js:1321`。
+- Kotlin `TopicListApi.kt` 无 `author` 参数。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `author` | string | 是 | query（官方 action） | URL 编码的用户名或 UID；数字用户名前缀 `\` | — | 用户发布的主题 | `[权威]` `commonSpec.js:1210,1321` | 已确认 |
+| `__inchst` | string | 否 | query | `UTF8` | — | 官方该分支显式写入 | `[权威]` `commonSpec.js:1210` | 已确认 |
+| `fid` / `stid` / `content` / `recommend` | 见 #3 | 否 | query | 同搜索表单拼接规则 | — | 可继续追加 | `[权威]` `commonSpec.js:1214-1249` | 同 #3 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?__inchst=UTF8&author=<URLENCODED_NAME_OR_UID>&__output=11'
+```
+
+响应示例（**静态推导，非实测**）：同 #1。
+
+---
+
+## 9. 搜索用户回复 `[权威]`（Kotlin 无对应方法）
+
+- 官方 JS：菜单“我的回复”链接 `/thread.php?searchpost=1&authorid=<UID>`；`commonSpec.js:1665`。只读主题页菜单也见 `/thread.php?searchpost=1&authorid={pAid}&fid={fid}`；`read.js:3092`。
+- Kotlin `TopicListApi.kt` 无 `searchpost` 参数。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `searchpost` | integer | 是 | query | `1` | — | 搜索回复而非主题 | `[权威]` `commonSpec.js:1665` | 已确认 |
+| `authorid` | integer / long | 是 | query | 用户 ID | — | 目标用户 | `[权威]` `commonSpec.js:1665` | 已确认 |
+| `fid` | integer / long | 否 | query | 版面 ID | — | 版内回复过滤；只读页菜单带该值 | `[权威]` `read.js:3092` | 是否必需待确认 |
+| `page` | integer | 否 | query | 页码 | 页 | 通用分页参数 | `[权威]` `common.js:4758` | 已确认通用形式 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?searchpost=1&authorid=<UID>&fid=<FID>&page=<PAGE>&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**；`TopicInfo.kt:96-100` 注释称 `__P` 出现在搜索用户回复接口）：
+
+```text
+{
+  "data": {
+    "__ROWS": <TOTAL>,
+    "__T": [ { "tid": <TID>, "subject": "<...>", "__P": { "pid": <PID>, "authorid": "<UID>", "content": "<...>" } } ]
+  },
+  "time": <unix_seconds>
+}
+```
+
+---
+
+## 10. 我的主题 `[权威]`（Kotlin 无对应方法）
+
+- 官方 JS：菜单链接 `/thread.php?authorid=<UID>`；`commonSpec.js:1613`。
+- Kotlin `TopicListApi.kt` 无 `authorid` 参数。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `authorid` | integer / long | 是 | query | 用户 ID | — | 只看该用户主题 | `[权威]` `commonSpec.js:1613` | 已确认 |
+| `page` | integer | 否 | query | 页码 | 页 | 通用分页参数 | `[权威]` `common.js:4758` | 已确认通用形式 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?authorid=<UID>&page=<PAGE>&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #1。
+
+---
+
+## 11. 合集精华区 `[权威]`（Kotlin 枚举未覆盖 `content=36`）
+
+- 官方 JS：`__API.digest(fid, stid)` 在 `stid` 非空时返回 `/thread.php?key=&content=36&stid=<STID>`；`common.js:166-168`。
+- Kotlin 的 `colSearch` 可表达 `key`/`stid`/`content`，但 `SearchContent` 枚举仅 `1`/`8`，不能直接表达 `36`；`SearchContent.kt:14-19`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `key` | string | 是（官方传空串） | query | 空串 | — | 合集精华区固定写法 | `[权威]` `common.js:168` | 已确认 |
+| `content` | integer | 是 | query | `36` | — | 合集精华区 bit 组合 | `[权威]` `common.js:168` | 位义待确认 |
+| `stid` | integer / long | 是 | query | 合集 ID | — | — | `[权威]` `common.js:168` | 静态推导 |
+| `page` | integer | 否 | query | 页码 | 页 | 通用分页参数 | `[权威]` `common.js:4756` | 已确认通用形式 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/thread.php?key=&content=36&stid=<STID>&page=<PAGE>&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #1；`__T` 为合集精华主题。
+
+---
+
+## 待确认项
+
+1. 官方列表链接/表单未显式传 `__output`；Kotlin 默认补 `11` 是否与服务端缺省输出一致未验证。
+2. 官方搜索表单部分分支设置 `fo.method='post'`，但参数位于 `fo.action` 查询串；Kotlin 一律 GET，服务端是否两种位置都接受未验证。
+3. `content` 的完整 bit 定义。官方 `sop` 可见 `1/2/4/8/32/16384/32768` 及合集 `36` 写法；Kotlin 仅定义 `1`/`8`。
+4. `order_by` 在 `stid` 合集列表/搜索场景下是否生效；官方仅在同页面通用排序逻辑中观察到。
+5. `forumRecommend` 官方额外携带 `admin=1`，其权限含义和是否必需未确认。
+6. `author=` 与 `authorid=` 两个用户过滤参数能否互换；官方分别用于“搜索用户主题”和“我的主题/我的回复”，未确认服务端别名关系。
+7. `searchpost=1` 是否需要 `fid`，以及返回 `data.__T[].__P` 的稳定字段集合。
+8. `fid` 多值上限：官方勾选版面分支截取前 5 个，但服务端硬上限未确认。
+9. 本文未做网络请求；所有“已确认”均指本地源码证据，不代表线上实测。

@@ -1,0 +1,319 @@
+# PostApi（发帖/回复/附件）
+
+> 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/PostApi.kt`（`PostApi.kt:30-198`）
+> 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:157-160,336-349,415-460,462-465,526-528`、`post.js:63-69,819-1000,2261-2263,2794-2870,2980-3041,3134-3190,3224-3309,3366-3441,3527-3542,3631-3766`、`bbscode.js:4852-4854`；`scripts.json:8` 给出 `post` 脚本入口。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**，不提供成功响应凭据。
+
+## 接口清单
+
+| # | 接口 | 方法 | 路径 | 来源 | 契约状态 |
+|---:|---|---|---|---|---|
+| 1 | 发帖准备 `prepare` | POST | `/post.php` | `[权威]` + `[次要]` | JS `__output=3`、Kotlin `__output=8`；冲突已记录 |
+| 2 | 正式发帖 `sendPost` | POST | `/post.php` | `[权威]` + `[次要]` | JS 未传 `__output`，Kotlin 传 `8`；未执行实测 |
+| 3 | 附件上传 `attachUpload` | POST | `<attach_url>`（`attach.php` 或准备响应 `attach_url`） | `[权威]` + `[次要]` | `__output=1`；未执行实测 |
+| 4 | 附件删除 `attachDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | JS 与 Kotlin 的模块/动作参数冲突；未执行实测 |
+| 5 | 主题分类 `topicKey` | GET | `/nuke.php` 或缓存 JS | `[权威]` + `[次要]` | JS 用 `raw=1`，Kotlin 用 `__output=8` |
+| 6 | 最近附件 `getRecentAttach` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
+| 7 | PHP rawurlencode `phpRawurlencode` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=3` |
+| 8 | 发帖提示 `getPostHint` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=1` |
+| 9 | 发帖验证码 `perCheck` | POST | `/nuke.php` | `[待确认]`（JS 代码被注释） | 不作官方契约 |
+
+公共鉴权：浏览器由 Cookie 自动携带；示例统一使用占位符 `ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>`（`00-conventions.md:31-44,173-176`）。`__inchst` 在 UTF-8 页面由 JS 自动补 `UTF-8`（`[权威]` `lib.js:1195-1200`），Kotlin 固定 `UTF8`（`[次要]` `QueryParameterInterceptor.kt:18`）。
+
+错误形态：官方 JS 先检查 `error[1]`，再回退 `error[0]`；无 `data` 显示 `no data` / `ERROR NO DATA`；加载失败显示 `ERROR REQUEST` / `SERVER_RETURN_<status>`（`[权威]` `lib.js:367-399,1121-1153`）。发帖准备另有 `data.__MESSAGE[1]` 分支（`post.js:2800-2804`）；正式发帖用 `data.__MESSAGE` 承载成功提示与跳转地址（`post.js:3690-3725`）。Kotlin 的顶层 `message` 是客户端归一化字段，不是服务端原始契约（`[次要]` `ResponseInterceptor.kt:68-91`）。
+
+---
+
+## 1. 发帖准备 `prepare` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:336-349`（`__API.postGet`）、`post.js:2794-2870,3003-3041,3463-3482`；`[次要]` `PostApi.kt:41-50,77-128`。
+**请求**：`POST /post.php`；Kotlin 为 `@POST(post.php)`，参数走 `@Query`。JS 通过 `doRequest` 的 `{u,a}` 形式提交表单（`lib.js:1093-1109,1192-1231`）。
+**`__output`**：`[权威]` `common.js:341` 明确 `__output:3`；`[次要]` Kotlin 用 `__output=8`（`PostApi.kt:42,61,80,100,120,146`）。官方契约值记为 `3`；`8` 为 Kotlin 侧行为，不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `action` | string | 是 | query | `new` / `reply` / `quote` / `modify`；JS 另把 `replyblank` 归一为 `reply` | — | 发帖动作 | `[权威]` `post.js:63-67,2794-2795,3281-3282`；`[次要]` `PostApi.kt:44`、`PostAction.kt:12-35` | 静态推导 |
+| `fid` | long | 条件必填 | query | 版面 ID；发布新主题时必填 | — | JS `postGet` 总是传（空则空串） | `[权威]` `common.js:343`、`post.js:3306-3307`；`[次要]` `PostApi.kt:45,66` | 静态推导 |
+| `stid` | long | 否 | query | 合集 ID | — | JS `postGet` 支持 | `[权威]` `common.js:346`、`post.js:3027-3028`；`[次要]` `PostApi.kt:46,67` | 静态推导 |
+| `tid` | long | 条件必填 | query | 主题 ID；非新主题时必填 | — | JS `postGet` 支持 | `[权威]` `common.js:344`、`post.js:3309-3310`；`[次要]` `PostApi.kt:47,85,105,125` | 静态推导 |
+| `pid` | long | 否 | query | 回复 ID；主楼填 `0` 或留空 | — | JS `postGet` 支持 | `[权威]` `common.js:345`；`[次要]` `PostApi.kt:48,86,106,126` | 静态推导 |
+| `comment` | int | 否 | query | `1`=贴条/评论 | — | JS `postGet` 第 6 参 | `[权威]` `common.js:347`；`[次要]` `PostApi.kt:49,107,127` | 静态推导 |
+| `__output` | int | 否 | query | `3`（JS）/ `8`（Kotlin） | — | 见上 | `[权威]` `common.js:341`；`[次要]` `PostApi.kt:42` | 静态推导 |
+
+**请求示例（静态推导）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/post.php' \
+  --data-urlencode '__output=3' \
+  --data-urlencode 'action=reply' \
+  --data-urlencode 'fid=<FID>' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'pid=0'
+```
+**响应结构示意（静态推导，未实测）**：`data` 含 `subject`、`content`、`attachs`、`auth`、`attach_url`、`warning`、`__F`（版面）、`__ST`（合集）、`__T` / `__P` 的 `post_misc_var` 等（`[权威]` `post.js:2807-2840`；`[次要]` `PrepareBody.kt:25-181`）。`__output=3` 需先解包 `window.script_muti_get_var_store`（`00-conventions.md:143-147`）。
+**错误**：`error` 按公共规则；`data.__MESSAGE` 出现时 JS 直接弹 `data.__MESSAGE[1]`（`post.js:2800-2804`）。
+
+---
+
+## 2. 正式发帖 `sendPost` `[权威]` `[次要]`（写操作，未执行实测）
+
+**来源**：`[权威]` `common.js:415-460`（`__API.post` 字段顺序）、`post.js:3224-3309,3631-3688`；`[次要]` `PostApi.kt:142-158`、`PostParamBuilder.kt:38-78`。
+**请求**：`POST /post.php`；JS 在 `argmap` 中丢弃空串/`0`/`undefined`/`null`，始终带 `nojump=1`、`lite=htmljs`、`step=2`（`post.js:3666-3676`）。Kotlin 用 `@FormUrlEncoded` 传 `postParam`，并用 `@StaticQuery` 固定 `step=2`、`__output=8`（`PostApi.kt:144-149`）。
+**`__output`**：`[权威]` JS 未传；`[次要]` Kotlin `8`。官方契约值待确认；不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `action` | string | 是 | query（Kotlin）/body（JS） | `new` / `reply` / `quote` / `modify` | — | 发帖动作 | `[权威]` `post.js:3631`；`[次要]` `PostApi.kt:151` | 静态推导 |
+| `fid` | long | 是 | query（Kotlin）/body（JS） | 版面 ID | — | JS 前端强校验 `!fid` | `[权威]` `post.js:3306-3307,3632`；`[次要]` `PostApi.kt:152` | 静态推导 |
+| `stid` | long | 否 | query（Kotlin）/body（JS） | 合集 ID | — | — | `[权威]` `common.js:420`、`post.js:3635`；`[次要]` `PostApi.kt:153` | 静态推导 |
+| `tid` | long | 条件必填 | query（Kotlin）/body（JS） | 主题 ID | — | 回复/引用/编辑时与 `pid` 至少其一 | `[权威]` `post.js:3309-3310,3633`；`[次要]` `PostApi.kt:154` | 静态推导 |
+| `pid` | long | 否 | query（Kotlin）/body（JS） | 回复 ID；主楼为 `0` | — | — | `[权威]` `common.js:419`、`post.js:3634`；`[次要]` `PostApi.kt:155` | 静态推导 |
+| `comment` | int | 否 | query（Kotlin）/body（JS） | `1`=贴条 | — | JS 将真值归一为 `1` | `[权威]` `post.js:3295,3659`；`[次要]` `PostApi.kt:156` | 静态推导 |
+| `step` | int | 是 | body（JS）/query（Kotlin） | `2` | — | 正式提交步骤 | `[权威]` `post.js:3670`；`[次要]` `PostApi.kt:147` | 静态推导 |
+| `nojump` | int | 是 | body | `1` | — | JS 固定；Kotlin 未传 | `[权威]` `post.js:3666`；`[次要]` `PostParamBuilder.kt` 未含 | 静态推导 |
+| `lite` | string | 是 | body | `htmljs` | — | JS 固定；Kotlin 未传 | `[权威]` `post.js:3668` | 静态推导 |
+| `post_subject` | string | 条件必填 | body | 新主题至少 1 字符 | 字符 | JS 前端校验 | `[权威]` `common.js:421`、`post.js:3347-3348,3636`；`[次要]` `PostParamBuilder.kt:41-43` | 静态推导 |
+| `post_content` | string | 是 | body | 至少 3 字符；贴条上限 420 | 字符 | JS 前端校验；Kotlin 会补 `[b][/b]` 并对非 GBK 字符编码 | `[权威]` `post.js:3340-3344,3637`；`[次要]` `PostParamBuilder.kt:45-51` | 静态推导 |
+| `attachments` / `attachments_check` | string | 否 | body | `tab` 分隔的附件串 | — | 来自上传响应 | `[权威]` `common.js:426-427`、`post.js:3641-3642`；`[次要]` `PostParamBuilder.kt:70-73` | 静态推导 |
+| `mention` | string | 否 | body | `tab` 分隔用户名 | — | JS/Kotlin 从 `[@xxx]` 提取 | `[权威]` `post.js:3638`；`[次要]` `PostParamBuilder.kt:59-67` | 静态推导 |
+| `hidden` | int | 否 | body | 仅版主可见 | — | 隐藏帖子 | `[权威]` `common.js:424`、`post.js:3639` | 静态推导 |
+| `self_reply` | int | 否 | body | 仅作者/版主可回复 | — | — | `[权威]` `common.js:425`、`post.js:3640` | 静态推导 |
+| `modify_append` | int | 否 | body | `1` | — | 编辑超时时追加到末尾 | `[权威]` `post.js:3294,3658`；`[次要]` `PostParamBuilder.kt:53` | 静态推导 |
+| `content_not_modify` / `subject_not_modify` | int | 否 | body | `1` | — | 编辑时未修改标记 | `[权威]` `post.js:3610-3614,3647-3648` | 静态推导 |
+| `from_device` / `from_client` | string | 否 | body | 由 `deviceDetect()` 产生 | — | JS 依据用户设置补 | `[权威]` `post.js:3622-3629,3649-3650` | 静态推导 |
+| `newvote` / `newvote_type` / `newvote_max` / `newvote_end` / `newvote_betmax` / `newvote_betmin` / `newvote_limit` | string/int | 否 | body | `newvote_type`：`0`投票、`1`投注铜币、`2`评分；`4` 见 `post.js:84-86` | 小时（`newvote_end`） | 投票参数 | `[权威]` `common.js:436-442`、`post.js:3651-3657` | 静态推导 |
+| `anony` / `live` / `reply_anony` | int | 否 | body | 真值归一为 `1` | — | 匿名/直播/回复匿名 | `[权威]` `post.js:3296-3298,3660-3662` | 静态推导 |
+| `topic_vote` / `tpic_misc_bit1` | string/int | 否 | body | 评分值 / 主题 bit | — | 注意 JS 字段名为 `tpic_misc_bit1`（非 `topic_`） | `[权威]` `post.js:3663-3664`；`[次要]` `PostParamBuilder.kt:56` | 静态推导 |
+| `per_check_code` | string | 否 | body | 验证码或 `1` | — | 新用户验证码分支当前在 JS 中被注释 | `[权威]` `post.js:3665`；`[待确认]` `post.js:3366-3441` | 待确认 |
+| `post_opt` | int | 否 | body | 选项 bit 或 | — | Kotlin 用 `PostOption` 列表按位或 | `[权威]` `post.js:3667`；`[次要]` `PostParamBuilder.kt:57` | 静态推导 |
+| `__inchst` | string | 否 | body | `UTF-8`（JS 在 UTF-8 页面补） | — | Kotlin 侧为 `UTF8` | `[权威]` `post.js:3678-3683`；`[次要]` `QueryParameterInterceptor.kt:18` | 静态推导 |
+
+**请求示例（静态推导，未执行实测；不代表成功）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/post.php' \
+  --data-urlencode 'action=new' \
+  --data-urlencode 'fid=<FID>' \
+  --data-urlencode 'step=2' \
+  --data-urlencode 'nojump=1' \
+  --data-urlencode 'lite=htmljs' \
+  --data-urlencode 'post_subject=<SUBJECT>' \
+  --data-urlencode 'post_content=<CONTENT>'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：成功时 JS 读取 `data.__MESSAGE`：`__MESSAGE[0]` 为空，`__MESSAGE[1]` 为提示文案，`__MESSAGE[5]` / `__MESSAGE[6]` 参与倒计时与跳转链接（`post.js:3692-3725`）。Kotlin 将返回声明为 `NgaResponse<Nothing>`（`[次要]` `PostApi.kt:158`）。
+**错误**：`error` 按公共规则；网络失败时 JS 构造 `{data:{__MESSAGE:['POST ERROR 网络错误 可尝试再次提交']}}`（`post.js:3692-3693`）；`data.__MESSAGE[0]` 非空时进入其他分支（`post.js:3694`）。
+
+---
+
+## 3. 附件上传 `attachUpload` `[权威]` `[次要]`（写操作，未执行实测）
+
+**来源**：`[权威]` `post.js:69,688,819-835,856-1000,2316-2325,2839-2840`；`[次要]` `PostApi.kt:166-167`、`UploadBodyBuilder.kt:43-63`、`UploadBody.kt:11-42`。
+**请求**：`POST <attach_url>`（通常是 `//<__ATTACH_BASE_UPLOAD_SEC>/attach.php`，准备响应可返回 `attach_url` 覆盖），`multipart/form-data`。
+**`__output`**：`[权威]` `post.js:934` 明确 `__output=1`；Kotlin 未显式传，待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `func` | string | 是 | body | `upload` | — | 上传动作 | `[权威]` `post.js:826,931`；`[次要]` `UploadBodyBuilder.kt:46` | 静态推导 |
+| `v2` | int | 是 | body | `1` | — | JS/Kotlin 均传 | `[权威]` `post.js:827,932`；`[次要]` `UploadBodyBuilder.kt:45` | 静态推导 |
+| `origin_domain` | string | 否 | body | JS 用 `location.hostname`；Kotlin 固定 `bbs.nga.cn` | — | 域名来源 | `[权威]` `post.js:933`；`[次要]` `UploadBodyBuilder.kt:47` | 静态推导 |
+| `auth` | string | 是 | body | 来自准备响应 `auth` | — | 上传校验码 | `[权威]` `post.js:828,937`；`[次要]` `PostApi.kt:167`、`UploadBodyBuilder.kt:48` | 静态推导 |
+| `fid` | long | 是 | body | 版面 ID | — | — | `[权威]` `post.js:829,938`；`[次要]` `UploadBodyBuilder.kt:49` | 静态推导 |
+| `attachment_file1` / `attachment_file0` | file | 是 | body | 文件二进制 | — | JS 老式传 `attachment_file1`、XHR 传重命名的 `attachment_file1`；Kotlin 用 `attachment_file0` | `[权威]` `post.js:887-889,948`；`[次要]` `UploadBodyBuilder.kt:52,67` | 静态推导 |
+| `attachment_file1_url_utf8_name` | string | 是 | body | `rawUrlEncode` 后文件名 | — | 文件名编码 | `[权威]` `post.js:825,944,947`；`[次要]` `UploadBodyBuilder.kt:51` | 静态推导 |
+| `attachment_base64_file1` | string | 否 | body | `data:image/(png\|jpeg);base64,...` | — | data URL 上传分支 | `[权威]` `post.js:940-944` | 静态推导 |
+| `attachment_file1_dscp` / `attachment_file1_dscp_phprawurlencode` | string | 否 | body | 文件说明；非 UTF-8 页面经 rawurlencode 后改名 | — | — | `[权威]` `post.js:906-923`；`[次要]` `UploadBodyBuilder.kt:55-57` | 静态推导 |
+| `attachment_file1_img` / `attachment_file1_auto_size` / `attachment_file1_watermark` | int/string | 否 | body | `auto_size`：`0`/`1`/`5`/`8`；水印位置见 `WatermarkPosition` | — | 图片处理参数 | `[权威]` `post.js:1118,1182-1198,1244`；`[次要]` `UploadBodyBuilder.kt:50,53,59-61` | 静态推导 |
+| `debug` | int | 否 | body | `1` | — | JS 仅 `window.__DEBUG` 时传 | `[权威]` `post.js:935-936` | 静态推导 |
+| `__output` | int | 否 | body | `1` | — | JS 固定 | `[权威]` `post.js:934` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  -F 'func=upload' -F 'v2=1' -F 'origin_domain=bbs.nga.cn' \
+  -F 'auth=<AUTH>' -F 'fid=<FID>' -F '__output=1' \
+  -F 'attachment_file1=@/path/to/file' \
+  -F 'attachment_file1_url_utf8_name=<URLENCODED_NAME>' \
+  'https://img4.nga.cn/attach.php'
+```
+`<attach_url>` 以准备响应为准；示例中的域名为 `postfunc._ATTACH_UPLOAD` 常见形态的静态推导（`post.js:69`），未实测。
+**响应结构示意（静态推导，未实测；不代表成功）**：JS `eval` 响应后读取 `window.script_muti_get_var_store`，成功时取 `data.attachments`、`data.attachments_check`、`data.url`、`data.isImg`、`data.thumb`、`time`（`post.js:958-982`）。`error_code` 映射表见错误段。Kotlin 用 `UploadBody` 解析同名字段（`UploadBody.kt:11-42`）。
+**错误**：`error_code`：`1`附件上传关闭、`2`版面错误、`3`验证超时、`4`文件错误、`5`无上传文件、`6`类型错误、`7`名称过长、`8`说明过长、`9`文件过大、`10`临时文件失败、`13`发帖数不足 5、`100`未知错误；`error` 字段存在时直接展示（`[权威]` `post.js:960-979`）。
+
+---
+
+## 4. 附件删除 `attachDel` `[权威]` `[次要]`（写操作，未执行实测；参数冲突）
+
+**来源**：`[权威]` `bbscode.js:4852-4854`（删除/移到首位两个入口）；`[次要]` `PostApi.kt:176-182`（`func=delattach`）。
+**请求**：官方 JS 为 `POST /nuke.php?__lib=del_attach&__act=del_attach&__output=3`，`doRequest2` 把后续成对参数放入 POST body；`opt=1` 表示“移到首位”，不带 `opt` 为删除。Kotlin 为 `POST /nuke.php?func=delattach&aid=&tid=&pid=`，与 JS 不一致，**不得写成已确认的官方契约**。
+**`__output`**：`[权威]` `3`；Kotlin 未指定，待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `del_attach`（JS）/ `func=delattach`（Kotlin） | — | 模块分发冲突 | `[权威]` `bbscode.js:4853-4854`；`[次要]` `PostApi.kt:177` | 静态推导 |
+| `__act` | string | 是 | query | `del_attach`（JS） | — | JS 动作；Kotlin 未传 | `[权威]` `bbscode.js:4853-4854` | 静态推导 |
+| `opt` | int | 否 | query | `1`=移到首位；省略=删除 | — | JS 两个入口差异 | `[权威]` `bbscode.js:4853-4854` | 静态推导 |
+| `aid` | string | 是 | body（JS）/query（Kotlin） | 附件 `name` 或 `aid` | — | 附件标识 | `[权威]` `bbscode.js:4853-4854`；`[次要]` `PostApi.kt:179` | 静态推导 |
+| `tid` | long | 是 | body（JS）/query（Kotlin） | 主题 ID | — | — | `[权威]` `bbscode.js:4853-4854`；`[次要]` `PostApi.kt:180` | 静态推导 |
+| `pid` | long | 是 | body（JS）/query（Kotlin） | 回复 ID；主楼为 `0` | — | JS 用 `(pid\|0)` 保证有值 | `[权威]` `bbscode.js:4853-4854`；`[次要]` `PostApi.kt:181` | 静态推导 |
+| `__output` | int | 否 | query | `3` | — | JS 固定 | `[权威]` `bbscode.js:4853-4854` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=del_attach&__act=del_attach&__output=3' \
+  --data-urlencode 'aid=<ATTACH_AID>' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'pid=0'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`，JS 删除入口未读取响应内容，仅弹确认框（`[次要]` `PostApi.kt:182`；`[权威]` `bbscode.js:4854`）。
+**错误**：按公共 `error` / 空 `data` 规则处理；未执行实测。
+
+---
+
+## 5. 主题分类 `topicKey` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:157-160`（`__API.topic_key`）、`post.js:3151-3177,3443-3482`；`[次要]` `PostApi.kt:189-197`、`TopicKey.kt:11-31`。
+**请求**：JS 返回两个候选地址：缓存脚本 `/data/bbscache/bbs_topic_key/<fid>.js?<time>` 与 `/nuke.php?__lib=topic_key&__act=get&raw=1&fid=<fid>&time=<time>`；`doRequest` 使用后者。Kotlin 固定 `GET /nuke.php?__lib=topic_key&__act=get&__output=8&fid=`。
+**`__output`**：`[权威]` JS 使用 `raw=1`，未传 `__output`；`[次要]` Kotlin `8`。官方 `__output` 契约值待确认；不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `topic_key` | — | 模块分发 | `[权威]` `common.js:159`；`[次要]` `PostApi.kt:193` | 静态推导 |
+| `__act` | string | 是 | query | `get` | — | 动作 | `[权威]` `common.js:159`；`[次要]` `PostApi.kt:194` | 静态推导 |
+| `fid` | long | 是 | query | 版面 ID | — | — | `[权威]` `common.js:159`、`post.js:3152,3466`；`[次要]` `PostApi.kt:197` | 静态推导 |
+| `raw` | int | 否 | query | `1`（JS） | — | JS 旧式输出参数；与 `__output` 的关系待确认 | `[权威]` `common.js:159` | 待确认 |
+| `time` | int | 否 | query | `Math.floor(__NOW/3600)` | 小时桶 | 防缓存 | `[权威]` `common.js:159` | 静态推导 |
+| `__output` | int | 否 | query | `8`（仅 Kotlin） | — | 官方 JS 未传 | `[次要]` `PostApi.kt:192` | 待确认 |
+
+**请求示例（静态推导）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=topic_key&__act=get&raw=1&fid=<FID>&time=<TIME_BUCKET>'
+```
+**响应结构示意（静态推导，未实测）**：JS 将 `d.data[0][0]` 为对象时提升为 `d.data`，再遍历 `r[k][0]` 作为分类名、`r[k][1]` 控制灰底（`post.js:3156-3168`）。Kotlin 以 `SingleData<LinkedHashMap<Int, TopicKey>>` 解析，`TopicKey` 别名 `"0"`~`"4"` 分别为标签名、锁定标记等（`TopicKey.kt:11-31`）。
+**错误**：`doRequestIfErr(d,3600)` 检查 `error`、空 `data` 与超时（`post.js:3154-3157`）。
+
+---
+
+## 6. 最近附件 `getRecentAttach` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `post.js:2261-2263`。
+**请求**：`POST /nuke.php?__lib=attachment&__act=get_recent_attach&__output=3`，`tid` 由 `doRequest2` 放入 POST body（`common.js:55-68`）。
+**`__output`**：`[权威]` `3`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `attachment` | — | 模块分发 | `[权威]` `post.js:2261` | 静态推导 |
+| `__act` | string | 是 | query | `get_recent_attach` | — | 动作 | `[权威]` `post.js:2261` | 静态推导 |
+| `__output` | int | 是 | query | `3` | — | JS 固定 | `[权威]` `post.js:2261` | 静态推导 |
+| `tid` | long | 是 | body | 主题 ID | — | `doRequest2` 成对参数 | `[权威]` `post.js:2262` | 静态推导 |
+
+**请求示例（静态推导）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=attachment&__act=get_recent_attach&__output=3' \
+  --data-urlencode 'tid=<TID>'
+```
+**响应结构示意（静态推导，未实测）**：JS 将每项交给 `ubbcode.attach.check(i, attachurl)`，并取 `type == 'img'` 的项展示（`post.js:2245-2257`）；具体字段集合待确认。Kotlin 无对应模型。
+**错误**：按公共 `error` / 空 `data` 规则处理。
+
+---
+
+## 7. PHP rawurlencode `phpRawurlencode` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `common.js:462-465`、`post.js:906-923`。
+**请求**：`POST /nuke.php?__lib=misc&__act=php_rawurlencode&raw=3`，`text` 放 POST body。
+**`__output`**：`[权威]` JS 使用 `raw=3`，未传 `__output`；官方契约值待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `misc` | — | 模块分发 | `[权威]` `common.js:463-464` | 静态推导 |
+| `__act` | string | 是 | query | `php_rawurlencode` | — | 动作 | `[权威]` `common.js:464` | 静态推导 |
+| `raw` | int | 否 | query | `3` | — | JS 旧式输出参数 | `[权威]` `common.js:464` | 静态推导 |
+| `text` | string | 是 | body | 待编码文本 | — | 用于非 UTF-8 页面的附件说明 | `[权威]` `common.js:464`、`post.js:915` | 静态推导 |
+
+**请求示例（静态推导）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=misc&__act=php_rawurlencode&raw=3' \
+  --data-urlencode 'text=<TEXT>'
+```
+**响应结构示意（静态推导，未实测）**：JS 取 `d.data[0]` 覆盖附件说明值（`post.js:916-919`）。
+**错误**：按公共 `error` / 空 `data` 规则处理。
+
+---
+
+## 8. 发帖提示 `getPostHint` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `post.js:3487-3542`。
+**请求**：`GET /nuke.php?__lib=log_post&__act=get_post_hint&raw=1&fid=<fid>`。
+**`__output`**：`[权威]` JS 使用 `raw=1`，未传 `__output`；待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `log_post` | — | 模块分发 | `[权威]` `post.js:3530` | 静态推导 |
+| `__act` | string | 是 | query | `get_post_hint` | — | 动作 | `[权威]` `post.js:3530` | 静态推导 |
+| `raw` | int | 否 | query | `1` | — | JS 旧式输出参数 | `[权威]` `post.js:3530` | 静态推导 |
+| `fid` | long | 是 | query | 版面 ID | — | 版面 bit 含 `if_hint` 时才请求 | `[权威]` `post.js:3488,3530` | 静态推导 |
+
+**请求示例（静态推导）**：
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=log_post&__act=get_post_hint&raw=1&fid=<FID>'
+```
+**响应结构示意（静态推导，未实测）**：JS 取 `d.data[0]` 作为提示文本；无 `data` 时置空字符串（`post.js:3531-3535`）。
+**错误**：该调用未显式调用 `doRequestIfErr`，无 `data` 时按空提示处理。
+
+---
+
+## 9. 发帖验证码 `perCheck` `[待确认]`
+
+**来源**：`[待确认]` `post.js:3366-3441`（整段被 `/* ... */` 注释，非当前生效调用）；Kotlin 无对应接口。
+**请求**：注释代码中为 `POST /nuke.php?__lib=post&__act=per_check&raw=3`，发送验证码时 body 带 `opt=1`。
+**`__output`**：注释代码用 `raw=3`，未传 `__output`；待确认。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `post` | — | 注释代码 | `[待确认]` `post.js:3375` | 待确认 |
+| `__act` | string | 是 | query | `per_check` | — | 注释代码 | `[待确认]` `post.js:3375` | 待确认 |
+| `raw` | int | 否 | query | `3` | — | 注释代码 | `[待确认]` `post.js:3375` | 待确认 |
+| `opt` | int | 否 | body | `1`=发送短信验证码 | — | 仅在第二次请求出现 | `[待确认]` `post.js:3395` | 待确认 |
+| `per_check_code` | string | 否 | body | 用户输入的验证码 | — | 正式发帖字段仍在生效（`post.js:3665`）；获取流程待确认 | `[权威]` `post.js:3665` | 待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/nuke.php?__lib=post&__act=per_check&raw=3'
+```
+**响应结构示意（静态推导，未实测）**：注释代码读取 `d.data[0]`（验证码图片 base64 或 `'NEED SEND SMS CODE'`）与 `d.data[1]`（手机号尾号）；`[待确认]` `post.js:3377-3427`。
+**错误**：注释代码按 `d.error ? d.error[0] : 'no data'` 处理；不作官方契约。
+
+---
+
+## 待确认项
+
+- `prepare`：JS `__output=3` 与 Kotlin `8` 冲突；`8` 是否服务端支持未确认。
+- `sendPost`：JS 未传 `__output`；Kotlin `8` 是否影响响应未确认；`per_check_code` 的获取流程代码已被注释。
+- `attachUpload`：`<attach_url>` 的 host/路径来自页面常量或准备响应，未在本文档固定；`attachment_file0`（Kotlin）与 `attachment_file1`（JS）是否等价待确认。
+- `attachDel`：JS `__lib=del_attach&__act=del_attach` 与 Kotlin `func=delattach` 冲突；两种写法的服务端行为待确认。
+- `topicKey`：`raw=1` 与 `__output=8` 的响应形态差异待确认；缓存脚本路径是否可直接消费待确认。
+- `getRecentAttach`、`phpRawurlencode`、`getPostHint`、`perCheck`：响应字段仅从 JS 使用方式反推，字段全集待确认；`perCheck` 当前为注释代码，不作为已确认官方接口。
+- 所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）**未执行实测**；`post.php` 的输出模式集合未验证。

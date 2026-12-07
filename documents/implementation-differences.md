@@ -1,0 +1,121 @@
+# 实现差异与待确认清单
+
+> 状态：初版汇总完成（全局差异 + 4 组接口差异 + 待确认项）
+> 证据标记：`[权威]` 官方 JS；`[次要]` Kotlin 参考实现；`[实测]` 本地只读请求；`[待确认]` 需开发或线上进一步确认。
+
+## 1. 全局差异（已确认）
+
+| 编号 | 主题 | 官方 JS 观察 | Kotlin 参考实现 | 处理结论 | 来源 |
+|---|---|---|---|---|---|
+| D1 | `__output` 默认值 | 大量请求显式使用 `3`；`1`、`2` 也有使用 | 未指定输出模式时自动补 `11` | 不设全局默认值；每个接口分篇记录自身支持值 | `[权威]` `common.js:357,1210`；`[次要]` `QueryParameterInterceptor.kt:20-23`；`[实测]` |
+| D2 | `__output=1/3` 解析 | `window.script_muti_get_var_store` 变量包裹；`3` 多一层 HTML | `JsResponseInterceptor` 仅用于资源 JS，不用于 PHP API | 文档要求解包后再解析；制表符需转义 | `[权威]` `lib.js:1106,1123-1124`；`[次要]` `JsResponseInterceptor.kt:20-29` |
+| D3 | `__output=1/3/8` 制表符 | `read.php` 响应含未转义制表符 | Kotlin 侧已有 `\t` → `\\t` 处理 | 记录为解析注意项，不改变参考项目代码 | `[实测]`；`[次要]` `ResponseInterceptor.kt:40`、`ReadResponseInterceptor.kt:25` |
+| D4 | `__inchst` 取值 | 自动补 `UTF-8` | 固定 `UTF8` | 两种写法均未观察到解析失败；示例用 `UTF8`，是否完全等价 `[待确认]` | `[权威]` `lib.js:1195-1200`；`[次要]` `QueryParameterInterceptor.kt:18` |
+| D5 | `User-Agent` | 浏览器默认 UA | 固定 `NGA_WP_JW` | 视为 Kotlin 客户端行为，不上升为官方契约 | `[次要]` `HeaderInterceptor.kt:21` |
+| D6 | 重定向 | 官方 JS 行为 `[待确认]` | `followRedirects(false)`，保留 302 | 文档中单独标注，不推断服务端意图 | `[次要]` `NgaApi.kt:47` |
+| D7 | Cookie 字段 | 浏览器自动携带，未见显式拼接 | 解析 `ngaPassportUid` / `ngaPassportUrlencodedUname` / `ngaPassportCid`，用户名按 GB18030 URL 编码 | Cookie 字段名记为 `[次要]`；文档中只写占位符 | `[次要]` `NgaCookie.kt:30-41,130-132` |
+| D8 | 错误信息提升 | 官方 JS 读 `data.__MESSAGE[1]` | Kotlin 提升到顶层 `message` 并清空 `data` | 明确区分"服务端原始字段"和"客户端归一化字段" | `[权威]` `common.js:6713-6714`；`[次要]` `ResponseInterceptor.kt:68-91` |
+| D9 | 响应信封 | `3` 脚本包裹、`11` `data`/`time` | Kotlin 模型按 `NgaResponse` 解析 | `12/14` 的 `code`/`result` 信封只按实测记录，不套用 `NgaResponse` | `[实测]`；`[次要]` `NgaResponse.kt:13-20` |
+| D10 | 分页 | 观察到 `page`，`__ROWS_PAGE` 等返回字段 | Kotlin 分页模型按接口定义 | 未发现统一 `pageSize`，禁止补默认值 | `[权威]` `common.js:5956` |
+
+## 2. 分组差异
+
+### 2.1 消息 / 通知 / 关注 / 收藏（已汇总）
+
+| 编号 | 文档 | 差异 | 处理结论 |
+|---|---|---|---|
+| S1 | `MessageApi.md` | 官方 JS 有 `del_topic`，Kotlin 未覆盖 | 写入 `MessageApi.md` 第 10 节，标记 `[权威]`（Kotlin 未覆盖） |
+| S2 | `NoticeApi.md` | Kotlin 有 `__act=if`，官方 JS 未见明确证据 | 写入第 2 节，标记 `[次要]`/`[待确认]`，不作为已确认官方契约 |
+| S3 | `FollowApi.md` | 官方 JS 有旧版 `get_push`，Kotlin 未覆盖 | 写入第 6 节，标记 `[权威]`（Kotlin 未覆盖），有效性待确认 |
+| S4 | `FavorApi.md` | 官方 JS 有旧版 `favorTopic`、`del_folder`，Kotlin 未覆盖 | 分别写入第 2、8 节，标记 `[权威]`（Kotlin 未覆盖） |
+| S5 | `FavorApi.md` | 收藏 `opt` 位掩码：官方 JS 用 `1|2`，Kotlin 用 `0/1` | 保留双方取值，标记为差异项；不擅自统一 |
+| S6 | `FavorApi.md` | `topic_favor_v2` 的 `action`、`page` 参数在 JS 与 Kotlin 间存在差异 | 在接口分篇中并列记录，标 `[待确认]` |
+
+### 2.2 发帖 / 版面 / 资源（已汇总）
+
+| 编号 | 文档 | 差异 | 处理结论 |
+|---|---|---|---|
+| P1 | `PostApi.md` | `prepare` 官方 JS 用 `__output=3`，Kotlin 用 `8` | 并列记录，标记差异，不统一 |
+| P2 | `PostApi.md` | `sendPost` 官方 JS 未传 `__output` | 按 `[权威]` 记录，不补默认值 |
+| P3 | `PostApi.md` | `attachDel` 官方 JS 用 `__lib=del_attach&__act=del_attach`，Kotlin 用 `func=delattach` | 两种形态并列，Kotlin 形态标 `[次要]`/`[待确认]` |
+| P4 | `ForumApi.md` | 合集参数官方 JS 同时出现 `fid=t<stid>` 与 `stid=<stid>`，Kotlin 独立 `stid` 未被 JS 确认 | 在 `favorAdd`/`favorDel` 中并列记录 |
+| P5 | `ForumApi.md` | `blockSubForumList`、`favorList` 仅 Kotlin 有 | 标 `[次要]`/`[待确认]`，不作为已确认官方契约 |
+| P6 | `ResourceApi.md` | 静态资源版本 query 为 `scripts.json` 快照；`userImage` 的 `<uploadbase>` 需动态取得 | 记为动态项，`upload` 分支 `__output` 待确认 |
+| P7 | `PostApi.md` | `perCheck` 官方 JS 代码被注释 | 仅记 `[待确认]`，不上升为有效接口 |
+
+### 2.3 阅读 / 主题列表（已汇总）
+
+| 编号 | 文档 | 差异 | 处理结论 |
+|---|---|---|---|
+| T1 | `TopicReadApi.md` | 官方 JS 有 `read.php?lite=js`、`get_report_predef`、`log_post/recommend`、`vote/settle`，Kotlin 未覆盖 | 写入分篇，标记 `[权威]`（Kotlin 未覆盖） |
+| T2 | `TopicListApi.md` | 官方 JS 有 `author=`、`searchpost=1&authorid=`、`authorid=`、`content=36` 四类查询，Kotlin 未覆盖 | 写入分篇，标记 `[权威]`（Kotlin 未覆盖） |
+| T3 | `TopicReadApi.md` | Kotlin `@Query` 参数位置与官方 POST body 不同；`editHistory` Kotlin 用 GET、官方 JS 用 POST | 并列记录，标 `[待确认]` |
+| T4 | `TopicReadApi.md` | `raw=3` 与 `__output=3/11` 是否等价未确认 | 标 `[待确认]`，不合并参数 |
+| T5 | `TopicListApi.md` | `content` bit 位完整语义未确认（含 `36`） | 只记录观察到的 `36`，不推导其他位 |
+
+### 2.4 账号 / 用户 / 道具 / 任务（已汇总）
+
+| 编号 | 文档 | 差异 | 处理结论 |
+|---|---|---|---|
+| A1 | `ItemApi.md` | 官方 JS 独有 `new`、`code`、`store_sell`、`list_type`、`set_count`、`stack`、`sell`、`give`、`buy_and_use`、`unlock` 等 10 个道具操作 | 写入分篇，标记 `[权威]`（Kotlin 未覆盖） |
+| A2 | `UserApi.md` | `info` 官方 JS 有 `lite=js`，Kotlin 用 `__output=8` | 并列记录，标 `[待确认]` |
+| A3 | `AccountApi.md` | 屏蔽配置查询/修改官方 JS 用 `__output=3`，Kotlin 用 `8` | 并列记录，标 `[待确认]` |
+| A4 | `AccountApi.md` / `UserApi.md` / `ItemApi.md` | 多处 Kotlin 用 GET/query，官方 JS 走 POST 表单 | 按实现分别记录请求方法，标 `[待确认]` |
+| A5 | `UserApi.md` | `recentTopic` 仅有注释块证据 | 标 `[待确认]`，不作为已确认官方契约 |
+| A6 | `MissionApi.md` | 任务用户侧接口与 `check_in` 均无官方 JS 确认 | 标 `[次要]`/`[待确认]` |
+| A7 | `ItemApi.md` | Kotlin `@Join` 分隔符与 `ItemUseArg` 格式未独立验证 | 标 `[次要]`/`[待确认]` |
+
+## 3. 待确认项汇总
+
+### 3.1 消息 / 通知 / 关注 / 收藏
+
+- `raw=1/3` 与 `__output` 的等价关系。
+- Kotlin 默认补 `__output=11` 与官方 JS 显式 `3/8` 的差异。
+- `noti` 的 `__act=if` 缺少官方 JS 证据。
+- `time_limit` 单位与 `lastgettime` 语义。
+- 关注旧版 `get_push` 是否仍有效。
+- 收藏 `opt` 位掩码（JS `1|2` vs Kotlin `0/1`）。
+- `topic_favor_v2` 的 `action`、`page` 差异。
+
+### 3.2 发帖 / 版面 / 资源
+
+- `prepare` 的 `__output=3`（JS）与 `8`（Kotlin）何者为准。
+- `sendPost` 是否需要显式 `__output`。
+- `attachDel` 的 `func=delattach` 是否仍有效。
+- 合集参数 `fid=t<stid>` 与独立 `stid` 的等价关系。
+- `blockSubForumList`、`favorList` 的官方 JS 调用入口。
+- 静态资源版本 query 的时效性；`userImage` 的 `<uploadbase>` 获取方式与 `upload` 分支 `__output`。
+- `perCheck` 是否为当前有效接口。
+
+### 3.3 阅读 / 主题列表
+
+- `raw=3` 与 `__output=3/11` 是否等价。
+- `HTML_MODE` 是否为服务端参数。
+- Kotlin `@Query` 与官方 POST body 参数位置差异；`editHistory` 的 GET/POST 差异。
+- `read.php` 上 `__output=8` 是否为官方契约。
+- `page='e'` 的语义。
+- `view_edit_bakup` 在主楼时 `tid/pid` 的必填组合。
+- `content` 完整 bit 位语义（含 `36`）。
+- `author=` 与 `authorid=` 是否可互换。
+- `searchpost=1` 是否必须带 `fid`。
+
+### 3.4 账号 / 用户 / 道具 / 任务
+
+- `raw=1/3` 与 `__output` 的关系。
+- 多处 Kotlin GET/query 与官方 JS POST 表单的差异。
+- `info` 的 `lite=js` 与 Kotlin `__output=8`；屏蔽配置 `3` vs `8`。
+- `recentTopic` 仅注释块证据。
+- 任务用户侧接口与 `check_in` 缺少官方 JS 确认。
+- Kotlin `@Join` 分隔符与 `ItemUseArg` 格式。
+
+## 4. 汇总统计
+
+| 分组 | 文档 | 接口数 |
+|---|---|---:|
+| 阅读 / 主题列表 | `TopicReadApi.md`、`TopicListApi.md` | 27 |
+| 发帖 / 版面 / 资源 | `PostApi.md`、`ForumApi.md`、`ResourceApi.md` | 30 |
+| 消息 / 通知 / 关注 / 收藏 | `MessageApi.md`、`NoticeApi.md`、`FollowApi.md`、`FavorApi.md` | 28 |
+| 账号 / 用户 / 道具 / 任务 | `AccountApi.md`、`UserApi.md`、`ItemApi.md`、`MissionApi.md` | 45 |
+| **合计** | 13 份接口文档 | **130** |
+
+> 统计来自各子代理回报；所有接口均为静态源码证据，不代表线上实测结果。

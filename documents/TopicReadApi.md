@@ -1,0 +1,627 @@
+# TopicReadApi（主题阅读/回复列表）
+
+> **对应 Kotlin 文件**：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/TopicReadApi.kt`
+> **主要官方 JS 来源**：`NGA-OFFICIAL-JS/data/read.js`、`common.js`、`lib.js`、`bbscode.js`、`loaderRead.js`、`iframeRead2.js`、`dsList.js`、`quoteTo.js`、`scripts.json`
+> 来源标记沿用 `00-conventions.md`：`[权威]` 官方 JS；`[次要]` Kotlin 实现；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行网络请求，所有响应示例均为**静态推导**。
+> Cookie 示例只使用占位符：`<UID>`、`<URLENCODED_NAME>`、`<CID>`。
+
+## 0. 公共说明
+
+| 项 | 约定 | 来源 |
+|---|---|---|
+| Host | `https://bbs.nga.cn` | `[权威]` `scripts.json:30` |
+| PHP 路径常量 | `read.php`、`nuke.php` | `[次要]` `NgaPhpApi.kt:18,23`；官方 JS 使用同名相对路径 |
+| 请求语义 | `__NUKE.doRequest` 传字符串 URL 时用 `<script>` 发起 GET 风格请求；传 `{u,a}` 对象时以表单/XHR 发起 POST | `[权威]` `lib.js:1093-1109,1182-1231` |
+| `__inchst` | Kotlin 拦截器自动补 `UTF8`；官方 JS 在 UTF-8 页面补 `UTF-8` | `[次要]` `QueryParameterInterceptor.kt:17-18`；`[权威]` `lib.js:1195-1200` |
+| `__output` | Kotlin 未显式指定时自动补 `11`；`HTML_MODE` 存在时不补 | `[次要]` `QueryParameterInterceptor.kt:20-23`、`QS.kt:21` |
+| `raw` | 官方 `nuke.php` 调用常用 `raw:3`；本文不把它直接等同于 `__output=3` | `[权威]` `common.js:262,266,7099,7132`；等价性 `[待确认]` |
+| HTML 模式 | Kotlin 以伪参数 `HTML_MODE` 标记，并由 `ReadResponseInterceptor` 改走 HTML 解析；不是官方 JS 已确认参数 | `[次要]` `ReadResponseInterceptor.kt:23-44`；`[待确认]` |
+
+### 0.1 官方错误形态（适用于本文所有接口）
+
+- 业务错误：检查 `error`，有 `error[1]` 时保留完整 `error`，否则返回 `error[0]`；`[权威]` `lib.js:367-377`。
+- 空数据：无 `data` 或 `data` 为空数组/空对象时返回 `no data`；`[权威]` `lib.js:378-391`。
+- 数据过期：`time` 与当前时间差超过 `tt` 或 `timeout` 时返回 `true`；`[权威]` `lib.js:392-401`。
+- 请求失败：默认回调输出 `ERROR NO DATA` / `ERROR REQUEST`；XHR 异常输出 `SERVER_RETURN_<status>`；`[权威]` `lib.js:1131-1153,1209-1210`。
+- `data.__MESSAGE` 在官方 JS 中直接读取 `data.__MESSAGE[1]`；Kotlin 将其提升为顶层 `message`，不可写成服务端原始字段；`[权威]` `common.js:6713-6714` + `[次要]` `NgaResponse.kt:17`。
+- **未发现统一数字错误码表**，本文不编造全局错误码。
+
+### 0.2 接口总览
+
+| # | 接口 | 方法 | 路径 | 状态 | 主要来源 |
+|---:|---|---|---|---|---|
+| 1 | `readReply` | GET | `/read.php` | `[权威]` 路径 + `[次要]` `__output` | `TopicReadApi.kt:39-41`；`read.js:1581,1589` |
+| 2 | `readReplyHtml` | GET | `/read.php` | `[次要]` / `[待确认]` | `TopicReadApi.kt:48-50`；`read.js:1581` |
+| 3 | `readHistory` | GET | `/read.php` | `[权威]` 参数 + `[次要]` `__output` | `TopicReadApi.kt:59-65`；`read.js:3146` |
+| 4 | `readHistoryHtml` | GET | `/read.php` | `[次要]` / `[待确认]` | `TopicReadApi.kt:74-80` |
+| 5 | `readTopic` | GET | `/read.php` | `[权威]` 路径/参数 + `[次要]` `__output` | `TopicReadApi.kt:89-95`；`common.js:4415,4751-4753` |
+| 6 | `readTopicHtml` | GET | `/read.php` | `[次要]` / `[待确认]` | `TopicReadApi.kt:105-111` |
+| 7 | `toReply` | GET | `/read.php` | `[权威]` | `TopicReadApi.kt:119-121`；`common.js:3714` |
+| 8 | `report` | POST | `/nuke.php` | `[权威]` 组合 + 参数位置有差异 | `TopicReadApi.kt:131-142`；`common.js:7096-7102` |
+| 9 | `agree` | POST | `/nuke.php` | `[权威]` 组合 + 参数位置有差异 | `TopicReadApi.kt:150-161`；`read.js:1082-1084` |
+| 10 | `disagree` | POST | `/nuke.php` | `[权威]` 组合 + 参数位置有差异 | `TopicReadApi.kt:169-180`；`read.js:1081,1083` |
+| 11 | `vote` | POST | `/nuke.php` | `[权威]` | `TopicReadApi.kt:188-198`；`common.js:260-263`、`read.js:2738` |
+| 12 | `editHistory` | GET（Kotlin）/ POST（官方） | `/nuke.php` | `[权威]` POST + `[次要]` GET | `TopicReadApi.kt:207-219`；`read.js:3135-3136` |
+| 13 | 快速浏览 `lite=js` | GET | `/read.php` | `[权威]`，Kotlin 无对应方法 | `bbscode.js:3211-3217` |
+| 14 | 举报理由预定义 | GET | `/nuke.php` | `[权威]`，Kotlin 无对应方法 | `common.js:7107-7117` |
+| 15 | 推荐此帖给工作人员 | POST | `/nuke.php` | `[权威]`，Kotlin 无对应方法 | `common.js:7129-7133` |
+| 16 | 投票结算 | POST | `/nuke.php` | `[权威]`，Kotlin 无对应方法 | `common.js:265-268`、`read.js:2692` |
+
+---
+
+## 1. `readReply` — 查询单个回复
+
+- Kotlin：`@GET(read.php)`、`@StaticQuery(__output, "8")`、`@Query(pid)`；`TopicReadApi.kt:39-41`。
+- 官方 JS：`/read.php?pid=<PID>` 链接；`read.js:1581,1589`、`bbscode.js:3191`、`quoteTo.js:335`。**未观察到官方显式传 `__output=8`**。
+- 结论：路径和 `pid` `[权威]`；`__output=8` 为 `[次要]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `pid` | integer / long | 是 | query | 回复 ID | — | 仅按回复 ID 定位 | `[权威]` `read.js:1581` | 静态推导 |
+| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方未确认该值 | `[次要]` `TopicReadApi.kt:40` | 待确认 |
+| `__inchst` | string | 否 | query | `UTF8` / `UTF-8` | — | 客户端编码声明，示例统一写 `UTF8` | `[次要]` + `[权威]` 公共说明 | 已确认客户端行为 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  'https://bbs.nga.cn/read.php?pid=<PID>&__output=8&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**；结构来自 `ReplyListBody.kt:18-69`、`ReplyInfoSimple.kt:29-61`）：
+
+```text
+{
+  "data": {
+    "__R": [ { "pid": <PID>, "tid": <TID>, "content": "<...>", "authorid": "<UID>" } ],
+    "__U": { "<UID>": { ... } }
+  },
+  "time": <unix_seconds>
+}
+```
+
+错误：按 0.1 节处理；本接口官方侧仅见页面链接，未见专用错误码。
+
+---
+
+## 2. `readReplyHtml` — 查询单个回复（HTML 模式）
+
+- Kotlin：`@GET(read.php)` + 伪参数 `HTML_MODE`；`TopicReadApi.kt:48-50`、`QS.kt:21`、`ReadResponseInterceptor.kt:34-44`。
+- 官方 JS：普通页面导航 `/read.php?pid=`；`read.js:1581`、`bbscode.js:3191`。**未发现 `HTML_MODE` 参数**。
+- 结论：页面路径 `[权威]`；`HTML_MODE` 为 Kotlin 客户端标记 `[次要]` / `[待确认]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `pid` | integer / long | 是 | query | 回复 ID | — | 仅按回复 ID 定位 | `[权威]` `read.js:1581` | 静态推导 |
+| `HTML_MODE` | string | 否 | query | Kotlin 传空串 | — | 伪参数，服务端是否识别待确认 | `[次要]` `TopicReadApi.kt:49` | 待确认 |
+| `__inchst` | string | 否 | query | `UTF8` / `UTF-8` | — | 见公共说明 | `[次要]` + `[权威]` | 已确认客户端行为 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/read.php?pid=<PID>&HTML_MODE=&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**；Kotlin 把 HTML 解析为 `data`，`ReadResponseInterceptor.kt:36-44`）：
+
+```text
+{
+  "data": { "__R": [ { "pid": <PID>, ... } ], "__U": { ... } },
+  "time": <unix_seconds>
+}
+```
+
+---
+
+## 3. `readHistory` — 按备份 ID 查询回复历史版本
+
+- Kotlin：`@GET(read.php)`、`__output=8`、`view_edit_bakup` 必填，`tid`/`pid` 可选；`TopicReadApi.kt:59-65`。
+- 官方 JS：`./read.php?tid=<TID>&pid=<PID>&view_edit_bakup=<BACKUP_ID>`；`read.js:3146`。这是页面链接，未显式带 `__output`。
+- 结论：`view_edit_bakup`/`tid`/`pid` 组合 `[权威]`；`__output=8` `[次要]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `view_edit_bakup` | integer / long | 是 | query | 来自 `EditHistory.backupId` | — | 官方链接中与该版本对应 | `[权威]` `read.js:3146`；`[次要]` `EditHistory.kt:16-17` | 静态推导 |
+| `tid` | integer / long | 条件必填 | query | 主题 ID | — | Kotlin 注：查询主楼时必填 | `[次要]` `TopicReadApi.kt:55,63`；`[权威]` `read.js:3146` | 待确认条件 |
+| `pid` | integer / long | 条件必填 | query | 回复 ID | — | Kotlin 注：主楼留空或 0，否则必填 | `[次要]` `TopicReadApi.kt:56,64`；`[权威]` `read.js:3146` | 待确认条件 |
+| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方链接未确认 | `[次要]` `TopicReadApi.kt:60` | 待确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/read.php?tid=<TID>&pid=<PID>&view_edit_bakup=<BACKUP_ID>&__output=8&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：
+
+```text
+{
+  "data": {
+    "__R": [ { "pid": <PID>, "tid": <TID>, "content": "<历史版本正文>", ... } ],
+    "__U": { ... }
+  },
+  "time": <unix_seconds>
+}
+```
+
+---
+
+## 4. `readHistoryHtml` — 按备份 ID 查询回复历史版本（HTML 模式）
+
+- Kotlin：`@GET(read.php)` + `HTML_MODE` + `view_edit_bakup`/`tid`/`pid`；`TopicReadApi.kt:74-80`。
+- 官方 JS 仅确认同参数页面链接 `read.js:3146`，未确认 `HTML_MODE`。
+- 状态：整体 `[次要]` / `[待确认]`；参数名 `view_edit_bakup` 本身 `[权威]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `view_edit_bakup` | integer / long | 是 | query | 备份 ID | — | 同 #3 | `[权威]` `read.js:3146` | 静态推导 |
+| `tid` | integer / long | 条件必填 | query | 主题 ID | — | 同 #3 | `[次要]` `TopicReadApi.kt:78` | 待确认 |
+| `pid` | integer / long | 条件必填 | query | 回复 ID | — | 同 #3 | `[次要]` `TopicReadApi.kt:79` | 待确认 |
+| `HTML_MODE` | string | 否 | query | Kotlin 传空串 | — | 非官方已确认参数 | `[次要]` `TopicReadApi.kt:75` | 待确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/read.php?tid=<TID>&pid=<PID>&view_edit_bakup=<BACKUP_ID>&HTML_MODE=&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #3，Kotlin 将 HTML 解析为 `data`（`ReadResponseInterceptor.kt:36-44`）。
+
+---
+
+## 5. `readTopic` — 查询主题回复列表
+
+- Kotlin：`@GET(read.php)`、`__output=8`、`tid` 必填、`page`/`authorid` 可选；`TopicReadApi.kt:89-95`。
+- 官方 JS：`/read.php?tid=<TID>`、`&page=<PAGE>`、`&authorid=<UID>`；`common.js:4415`、`common.js:4751-4753`、`read.js:3094`。`common.js:4415` 还出现 `opt`，Kotlin 未覆盖。
+- 结论：路径与 `tid`/`page`/`authorid` `[权威]`；`__output=8` `[次要]`；`page='e'` 仅 Kotlin 注释 `[次要]` / `[待确认]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `tid` | integer / long | 是 | query | 主题 ID | — | 主题主 ID | `[权威]` `read.js:1579`、`common.js:4751` | 静态推导 |
+| `page` | integer / string | 否 | query | 数字；Kotlin 注释称可为 `e` | 页 | `e` 表示最新一页仅 Kotlin 注释 | `[权威]` `common.js:4753`；`[次要]` `TopicReadApi.kt:85,93` | 数字形式已确认；`e` 待确认 |
+| `authorid` | integer / long | 否 | query | 用户 ID | — | “只看 TA” / 只看作者 | `[权威]` `read.js:3094`；`[次要]` `TopicReadApi.kt:94` | 静态推导 |
+| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方页面链接未显式带该值 | `[次要]` `TopicReadApi.kt:90` | 待确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/read.php?tid=<TID>&page=<PAGE>&authorid=<AUTHOR_UID>&__output=8&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**；`ReplyListBody.kt:18-69`）：
+
+```text
+{
+  "data": {
+    "__T": { "tid": <TID>, "subject": "<...>" },
+    "__R": [ { "pid": <PID>, "lou": <FLOOR>, "content": "<...>", "authorid": "<UID>" } ],
+    "__U": { "<UID>": { ... } },
+    "__PAGE": <PAGE>,
+    "__R__ROWS_PAGE": <SIZE>
+  },
+  "time": <unix_seconds>
+}
+```
+
+错误：官方读取页面加载器在 HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时解析 `<!--msginfostart-->...<!--msginfoend-->` 展示；`msgcodestart=15` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:705-732`。
+
+---
+
+## 6. `readTopicHtml` — 查询主题回复列表（HTML 模式）
+
+- Kotlin：`@GET(read.php)` + `HTML_MODE` + `tid`/`page`/`authorid`；`TopicReadApi.kt:105-111`。
+- 官方 JS：普通页面加载由 `loaderRead.js:697-747` 发起 GET 并解析 HTML；未确认 `HTML_MODE`。
+- 状态：页面行为 `[权威]`；Kotlin 方法 `[次要]` / `[待确认]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `tid` | integer / long | 是 | query | 主题 ID | — | 同 #5 | `[权威]` `common.js:4751` | 静态推导 |
+| `page` | integer / string | 否 | query | 数字；`e` 待确认 | 页 | 同 #5 | `[权威]` `common.js:4753`；`[次要]` `TopicReadApi.kt:109` | 部分待确认 |
+| `authorid` | integer / long | 否 | query | 用户 ID | — | 同 #5 | `[权威]` `read.js:3094` | 静态推导 |
+| `HTML_MODE` | string | 否 | query | Kotlin 传空串 | — | 非官方已确认参数 | `[次要]` `TopicReadApi.kt:106` | 待确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/read.php?tid=<TID>&page=<PAGE>&HTML_MODE=&__inchst=UTF8'
+```
+
+响应示例（**静态推导，非实测**）：同 #5；Kotlin 用 `ReplyListBodyParser.parse` 生成 `data`，`ReadResponseInterceptor.kt:34-44`。
+
+---
+
+## 7. `toReply` — 由回复 ID 定位到主题内位置
+
+- Kotlin：`@GET(read.php)` + 固定 `to=1` + `pid`；`TopicReadApi.kt:119-121`。
+- 官方 JS：`/read.php?pid={pid}&to`、`/read.php?tid=<TID>&pid=<PID>&to=1`；`read.js:2884`、`common.js:3714`、`bbscode.js:3185`、`commonSpec.js:2147`。
+- 结论：`to`/`to=1` 与 `pid` `[权威]`；是否同时传 `tid` 官方两种写法均存在，`[待确认]`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `pid` | integer / long | 是 | query | 回复 ID | — | 目标回复 | `[权威]` `read.js:2884` | 静态推导 |
+| `tid` | integer / long | 否 | query | 主题 ID | — | 官方部分链接带该值 | `[权威]` `common.js:3714` | 是否必需待确认 |
+| `to` | string | 是 | query | `1`；官方亦见空值写法 `to` | — | 跳转定位标记 | `[权威]` `common.js:3714`、`read.js:2884` | 已确认两种写法 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS -D - -o /dev/null \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/read.php?tid=<TID>&pid=<PID>&to=1&__inchst=UTF8'
+```
+
+响应示例（**静态推导的结构示意**）：该接口返回跳转响应，Kotlin 声明为 `NgaLocation`（`TopicReadApi.kt:121`）；官方 JS 以链接形式使用（`common.js:3714`），响应头/状态码细节 `[待确认]`。
+
+---
+
+## 8. `report` — 举报主题或回复
+
+- Kotlin：`@POST(nuke.php)`，`__lib=log_post`、`__act=report` 为静态 query；`tid`/`pid`/`info` 用 `@Query`；`TopicReadApi.kt:131-142`。
+- 官方 JS：`__API._base + '__lib=log_post&__act=report'` 作为 URL，`{tid,pid,info,__output:3}` 作为 POST 字段；`common.js:7096-7102`。
+- **差异**：Kotlin 把 `tid/pid/info` 放在 query；官方 JS 放在 body。两者方法均为 POST。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `log_post` | — | 模块分发 | `[权威]` `common.js:7098`；`[次要]` `TopicReadApi.kt:134` | 已确认 |
+| `__act` | string | 是 | query | `report` | — | 动作分发 | `[权威]` `common.js:7098`；`[次要]` `TopicReadApi.kt:135` | 已确认 |
+| `tid` | integer / long | 是 | Kotlin: query；官方: body | 主题 ID | — | 官方 body 字段 | `[权威]` `common.js:7099` | 静态推导 |
+| `pid` | integer / long | 否 | Kotlin: query；官方: body | 回复 ID；主楼 Kotlin 注为 0 或留空 | — | 官方总是传调用处值 | `[权威]` `common.js:7099`；`[次要]` `TopicReadApi.kt:140` | 主楼取值待确认 |
+| `info` | string | 否 | Kotlin: query；官方: body | 举报理由；官方空串兜底 | — | 用户输入 | `[权威]` `common.js:7099` | 静态推导 |
+| `__output` | string | 否 | body（官方） | `3` | — | Kotlin 未显式传，拦截器补 `11` | `[权威]` `common.js:7099`；`[次要]` `QueryParameterInterceptor.kt:20-23` | 已确认官方值 |
+
+请求示例（按官方 JS 形态，静态推导）：
+
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'pid=<PID>' \
+  --data-urlencode 'info=<REASON>' \
+  --data-urlencode '__output=3' \
+  --data-urlencode '__inchst=UTF8' \
+  'https://bbs.nga.cn/nuke.php?__lib=log_post&__act=report'
+```
+
+响应示例（**静态推导，非实测**；`NgaResponse.kt:13-20`）：
+
+```text
+{
+  "data": [ "<提示文本>", ... ],
+  "time": <unix_seconds>
+}
+```
+
+错误：使用 `doRequestIfErr`；例见 `common.js:7096-7102` 的默认回调与 `lib.js:367-401`。
+
+---
+
+## 9. `agree` — 点赞
+
+- Kotlin：`@POST(nuke.php)` 静态 query `__lib=topic_recommend`、`__act=add`、`value=1`；`tid`/`pid` 为 `@Query`；`TopicReadApi.kt:150-161`。
+- 官方 JS：`{__lib:'topic_recommend',__act:'add',tid,pid,value:1,raw:3}` 作为 POST 字段，`u:__API._base`；`read.js:1081-1084`。
+- **差异**：Kotlin 把全部参数放 query 且无 `raw`；官方把参数放 body 且用 `raw:3`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | Kotlin: query；官方: body | `topic_recommend` | — | 模块 | `[权威]` `read.js:1083`；`[次要]` `QS.kt:36` | 已确认 |
+| `__act` | string | 是 | Kotlin: query；官方: body | `add` | — | 动作 | `[权威]` `read.js:1083`；`[次要]` `QS.kt:35` | 已确认 |
+| `value` | integer | 是 | Kotlin: query；官方: body | `1` | — | 赞 | `[权威]` `read.js:1081,1083` | 已确认 |
+| `tid` | integer / long | 是 | Kotlin: query；官方: body | 主题 ID | — | 同 Kotlin 声明 | `[权威]` `read.js:1083` | 静态推导 |
+| `pid` | integer / long | 否 | Kotlin: query；官方: body | 回复 ID；主楼 Kotlin 注为 0 或留空 | — | 官方传调用处 `a.pid` | `[权威]` `read.js:1083`；`[次要]` `TopicReadApi.kt:160` | 待确认 |
+| `raw` | integer | 否 | body（官方） | `3` | — | 官方输出控制；不等同 `__output` | `[权威]` `read.js:1083` | 等价性待确认 |
+
+请求示例（按官方 JS 形态，静态推导）：
+
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=topic_recommend' \
+  --data-urlencode '__act=add' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'pid=<PID>' \
+  --data-urlencode 'value=1' \
+  --data-urlencode 'raw=3' \
+  --data-urlencode '__inchst=UTF8' \
+  'https://bbs.nga.cn/nuke.php'
+```
+
+响应示例（**静态推导，非实测**；`read.js:1091` 读取 `d.data[0]`、`d.data[1]`、`d.data[2]`）：
+
+```text
+{
+  "data": [ "<提示文本>", <变化值>, <标志位> ],
+  "time": <unix_seconds>
+}
+```
+
+错误：`doRequestIfErr`，`read.js:1087`。
+
+---
+
+## 10. `disagree` — 点踩
+
+- Kotlin：同 #9，但 `value=-1`；`TopicReadApi.kt:169-180`。
+- 官方 JS：同一调用点用 `badgood ? -1 : 1`；`read.js:1081,1083`。
+- 参数位置差异同 #9。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | Kotlin: query；官方: body | `topic_recommend` | — | 同 #9 | `[权威]` `read.js:1083` | 已确认 |
+| `__act` | string | 是 | Kotlin: query；官方: body | `add` | — | 同 #9 | `[权威]` `read.js:1083` | 已确认 |
+| `value` | integer | 是 | Kotlin: query；官方: body | `-1` | — | 踩 | `[权威]` `read.js:1081,1083`；`[次要]` `TopicReadApi.kt:174` | 已确认 |
+| `tid` | integer / long | 是 | Kotlin: query；官方: body | 主题 ID | — | 同 #9 | `[权威]` `read.js:1083` | 静态推导 |
+| `pid` | integer / long | 否 | Kotlin: query；官方: body | 回复 ID | — | 同 #9 | `[权威]` `read.js:1083` | 待确认 |
+| `raw` | integer | 否 | body（官方） | `3` | — | 同 #9 | `[权威]` `read.js:1083` | 等价性待确认 |
+
+请求示例（静态推导）：同 #9，将 `value=1` 改为 `value=-1`。
+
+响应示例（**静态推导，非实测**）：同 #9。错误：同 #9。
+
+---
+
+## 11. `vote` — 投票
+
+- Kotlin：`@POST(nuke.php)` 静态 query `__lib=vote`、`__act=vote`；`tid`、`voteid: List<Int>` 用 `@Join`；`TopicReadApi.kt:188-198`。
+- 官方 JS：`__API.vote(tid, y.join(','))` 生成 `{__lib:'vote',__act:'vote',tid,voteid,raw:3}`，随后 `doRequest`；`common.js:260-263`、`read.js:2738`。
+- 结论：路径、方法、参数名和多值逗号拼接 `[权威]`；Kotlin 的 query 位置为 `[次要]` 差异。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | Kotlin: query；官方: body | `vote` | — | 模块 | `[权威]` `common.js:262`；`[次要]` `QS.kt:40` | 已确认 |
+| `__act` | string | 是 | Kotlin: query；官方: body | `vote` | — | 动作 | `[权威]` `common.js:262` | 已确认 |
+| `tid` | integer / long | 是 | Kotlin: query；官方: body | 主题 ID | — | 投票所属主题 | `[权威]` `common.js:262` | 静态推导 |
+| `voteid` | string / list | 是 | Kotlin: query（`@Join`）；官方: body | 多个选项 ID 以逗号连接 | — | 官方 `y.join(',')` | `[权威]` `read.js:2732,2738`；`[次要]` `TopicReadApi.kt:197` | 已确认拼接方式 |
+| `raw` | integer | 否 | body（官方） | `3` | — | 官方输出控制 | `[权威]` `common.js:262` | 等价性待确认 |
+
+请求示例（按官方 JS 形态，静态推导）：
+
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=vote' \
+  --data-urlencode '__act=vote' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'voteid=<VOTE_ID_1>,<VOTE_ID_2>' \
+  --data-urlencode 'raw=3' \
+  --data-urlencode '__inchst=UTF8' \
+  'https://bbs.nga.cn/nuke.php'
+```
+
+响应示例（**静态推导，非实测**；`read.js:2744` 读取 `x.data[0]`）：
+
+```text
+{
+  "data": [ "<提示文本>" ],
+  "time": <unix_seconds>
+}
+```
+
+错误：`doRequestIfErr`，`read.js:2740`。
+
+---
+
+## 12. `editHistory` — 查询回复编辑历史列表
+
+- Kotlin：`@GET(nuke.php)`，`__output=8`、`__lib=edit_history`、`__act=edit_history`，`tid` 必填、`pid`/`page` 可选；`TopicReadApi.kt:207-219`。
+- 官方 JS：`__NUKE.doRequest({u:{u:__API._base,a:{__lib:'edit_history',__act:'edit_history',__output:3,tid,pid,page}}})`；`read.js:3135-3136`。`doRequest` 传对象即 POST；`lib.js:1099,1192-1231`。
+- **差异**：官方为 POST + `__output=3`；Kotlin 为 GET + `__output=8`。路径组合参数名 `[权威]`，方法与输出值冲突已登记。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | Kotlin: query；官方: body | `edit_history` | — | 模块 | `[权威]` `read.js:3136`；`[次要]` `QS.kt:41` | 已确认 |
+| `__act` | string | 是 | Kotlin: query；官方: body | `edit_history` | — | 动作 | `[权威]` `read.js:3136` | 已确认 |
+| `tid` | integer / long | 是 | Kotlin: query；官方: body | 主题 ID | — | — | `[权威]` `read.js:3136` | 静态推导 |
+| `pid` | integer / long | 否 | Kotlin: query；官方: body | 回复 ID；主楼留空或 0 | — | Kotlin 注释 | `[权威]` `read.js:3136`；`[次要]` `TopicReadApi.kt:217` | 待确认 |
+| `page` | integer | 否 | Kotlin: query；官方: body | 页码，官方从 1 递增 | 页 | 官方“下一页”调用 `pg+1` | `[权威]` `read.js:3136,3150` | 已确认 |
+| `__output` | string | 是（官方） | body（官方） / query（Kotlin） | 官方 `3`；Kotlin `8` | — | 两者不同 | `[权威]` `read.js:3136`；`[次要]` `TopicReadApi.kt:210` | 冲突待确认 |
+
+请求示例（按官方 JS 形态，静态推导）：
+
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__lib=edit_history' \
+  --data-urlencode '__act=edit_history' \
+  --data-urlencode '__output=3' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'pid=<PID>' \
+  --data-urlencode 'page=<PAGE>' \
+  --data-urlencode '__inchst=UTF8' \
+  'https://bbs.nga.cn/nuke.php'
+```
+
+响应示例（**静态推导，非实测**；`read.js:3141-3146` 读取 `x.data[0]`，`EditHistory.kt:12-31` 定义数字键别名）：
+
+```text
+{
+  "data": [
+    {
+      "0": <BACKUP_ID>,
+      "1": <unix_seconds>,
+      "2": "<版本 URL>"
+    }
+  ],
+  "time": <unix_seconds>
+}
+```
+
+Kotlin 侧把 `data` 再包一层 `SingleData`，键 `"0"` 对应历史记录数组；`SingleData.kt:9-12`。错误：`doRequestIfErr`，`read.js:3138`。
+
+---
+
+## 13. 快速浏览主题/回复（`lite=js`）`[权威]`（Kotlin 无对应方法）
+
+- 官方 JS：`ubbcode.fastViewPost` 用 `__NUKE.doRequest({u:'/read.php?lite=js&tid='+tid+'&pid='+(pid?pid:0)+(opt?'&opt='+opt:'')})`；`bbscode.js:3211-3217`。字符串 URL 走 GET 风格脚本加载（`lib.js:1184-1189`）。
+- Kotlin `TopicReadApi.kt` 无 `lite` 参数对应方法。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `lite` | string | 是 | query | `js` | — | 轻量 JS 输出 | `[权威]` `bbscode.js:3213` | 已确认 |
+| `tid` | integer / long | 是（官方拼接） | query | 主题 ID | — | 官方总拼接该值 | `[权威]` `bbscode.js:3213` | 静态推导 |
+| `pid` | integer / long | 是（官方拼接） | query | 回复 ID；官方无值时拼 `0` | — | 用于定位回复 | `[权威]` `bbscode.js:3213` | 已确认 |
+| `opt` | integer | 否 | query | 调用方 bit 标志；示例由 `((more?16:0)|(pid?0:2))` 生成 | — | 控制浏览模式 | `[权威]` `bbscode.js:3206,3213` | 枚举含义待确认 |
+| `__output` | — | — | — | 官方未传 | — | 不默认补 `11` | `[权威]` `bbscode.js:3213` | 已确认未传 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  'https://bbs.nga.cn/read.php?lite=js&tid=<TID>&pid=<PID>&opt=<OPT>&__inchst=UTF8'
+```
+
+响应示例（**静态推导，来自官方 JS 字段读取，非实测**；`bbscode.js:3217-3244`）：
+
+```text
+{
+  "data": {
+    "__R__ROWS": <COUNT>,
+    "__R": [ { "tid": <TID>, "pid": <PID>, "authorid": "<UID>", "content": "<...>", "type": <BIT> } ],
+    "__U": { "<UID>": { "username": "<...>" } }
+  },
+  "time": <unix_seconds>
+}
+```
+
+错误：`doRequestIfErr`，`bbscode.js:3215`。
+
+---
+
+## 14. 举报理由预定义 `[权威]`（Kotlin 无对应方法）
+
+- 官方 JS：`doRequest2('u', __API._base+'__lib=log_post&__act=get_report_predef&fid=...&stid=...', '__output', 3)`；`common.js:7107-7117`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `log_post` | — | 模块 | `[权威]` `common.js:7115` | 已确认 |
+| `__act` | string | 是 | query | `get_report_predef` | — | 动作 | `[权威]` `common.js:7115` | 已确认 |
+| `fid` | integer / long | 是（官方拼接） | query | 版面 ID；官方 `fid|0` | — | 无值时为 `0` | `[权威]` `common.js:7115` | 静态推导 |
+| `stid` | integer / long | 是（官方拼接） | query | 合集 ID；官方 `stid|0` | — | 无值时为 `0` | `[权威]` `common.js:7115` | 静态推导 |
+| `__output` | string | 是 | query/POST 参数 | `3` | — | `doRequest2` 的 `u` 之后参数进 POST 参数对象 | `[权威]` `common.js:7116`、`common.js:46-68` | 已确认 |
+
+请求示例（官方 JS 形态，静态推导）：
+
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  --data-urlencode '__output=3' \
+  --data-urlencode '__inchst=UTF8' \
+  'https://bbs.nga.cn/nuke.php?__lib=log_post&__act=get_report_predef&fid=<FID>&stid=<STID>'
+```
+
+响应示例（**静态推导，来自官方 JS 字段读取，非实测**；`common.js:7109-7112`）：
+
+```text
+{
+  "data": [ { "<分类名>": "<以制表符分隔的理由>" } ],
+  "time": <unix_seconds>
+}
+```
+
+---
+
+## 15. 推荐此帖给工作人员 `[权威]`（Kotlin 无对应方法）
+
+- 官方 JS：`__API._base+'__lib=log_post&__act=recommend'`，POST 字段 `{tid,pid,raw:3}`；`common.js:7129-7133`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `log_post` | — | 模块 | `[权威]` `common.js:7131` | 已确认 |
+| `__act` | string | 是 | query | `recommend` | — | 动作 | `[权威]` `common.js:7131` | 已确认 |
+| `tid` | integer / long | 是 | body | 主题 ID | — | — | `[权威]` `common.js:7132` | 静态推导 |
+| `pid` | integer / long | 是 | body | 回复 ID | — | 官方直接传调用处 `pid` | `[权威]` `common.js:7132` | 主楼取值待确认 |
+| `raw` | integer | 否 | body | `3` | — | 官方输出控制 | `[权威]` `common.js:7132` | 等价性待确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'pid=<PID>' \
+  --data-urlencode 'raw=3' \
+  --data-urlencode '__inchst=UTF8' \
+  'https://bbs.nga.cn/nuke.php?__lib=log_post&__act=recommend'
+```
+
+响应示例（**静态推导，非实测**）：
+
+```text
+{
+  "data": [ "<提示文本>" ],
+  "time": <unix_seconds>
+}
+```
+
+错误：官方调用未显式写 `doRequestIfErr`，按 0.1 节默认回调处理（`lib.js:1131-1153`）。
+
+---
+
+## 16. 投票结算 `[权威]`（Kotlin 无对应方法）
+
+- 官方 JS：`__API.voteSettle(tid, y.join(','))` 生成 `{__lib:'vote',__act:'settle',tid,winid:y.join(','),raw:3}`；`common.js:265-268`、`read.js:2692`。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | body | `vote` | — | 模块 | `[权威]` `common.js:266` | 已确认 |
+| `__act` | string | 是 | body | `settle` | — | 动作 | `[权威]` `common.js:266` | 已确认 |
+| `tid` | integer / long | 是 | body | 主题 ID | — | — | `[权威]` `common.js:266` | 静态推导 |
+| `winid` | string / list | 是 | body | 胜出选项 ID，逗号连接 | — | 官方 `y.join(',')` | `[权威]` `read.js:2685-2692` | 已确认拼接方式 |
+| `raw` | integer | 否 | body | `3` | — | 官方输出控制 | `[权威]` `common.js:266` | 等价性待确认 |
+
+请求示例（静态推导）：
+
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  --data-urlencode '__lib=vote' \
+  --data-urlencode '__act=settle' \
+  --data-urlencode 'tid=<TID>' \
+  --data-urlencode 'winid=<WIN_ID_1>,<WIN_ID_2>' \
+  --data-urlencode 'raw=3' \
+  --data-urlencode '__inchst=UTF8' \
+  'https://bbs.nga.cn/nuke.php'
+```
+
+响应示例（**静态推导，非实测**；`read.js:2698` 读取 `x.data[0]`）：
+
+```text
+{
+  "data": [ "<提示文本>" ],
+  "time": <unix_seconds>
+}
+```
+
+错误：`doRequestIfErr`，`read.js:2694`。
+
+---
+
+## 待确认项
+
+1. `raw=3` 与 `__output=3` / Kotlin 默认 `__output=11` 是否等价；官方 JS 与 Kotlin 在不同接口上分别使用，未建立映射。
+2. `HTML_MODE` 是否是服务端参数，还是仅 Kotlin 客户端标记；官方 JS 未出现该参数。
+3. `read.php` 上 `__output=8` 是否为官方契约；当前仅 Kotlin 显式设置（`TopicReadApi.kt:40,60,90`）。
+4. Kotlin 对 `report`/`agree`/`disagree`/`vote`/`editHistory` 使用 `@Query`，而官方 JS 把多数业务字段放进 POST body；服务端是否同时接受两种位置未验证。
+5. `editHistory` 官方为 POST、Kotlin 为 GET；两者是否可互换未验证。
+6. `page='e'`（最新一页）仅见 Kotlin 注释 `TopicReadApi.kt:85,101`，官方 JS 未确认。
+7. `readHistory` 查询主楼时 `tid`/`pid` 的确切必填组合；官方链接总是同时带二者。
+8. `toReply` 是否必须同时传 `tid`；官方存在 `read.php?pid=&to` 与 `read.php?tid=&pid=&to=1` 两种写法。
+9. `readReply` / `readTopic` 的 `pid=0`、主楼语义及 `opt` bit 取值含义。
+10. 官方-only 接口 #13–#16 的完整响应字段、权限分支与错误形态；仅按官方 JS 读取到的字段做了静态推导。
+11. 本文未做网络请求，所有“已确认”均指本地源码证据，不代表线上实测。

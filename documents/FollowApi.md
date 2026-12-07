@@ -1,0 +1,190 @@
+# FollowApi（关注）
+
+> 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/FollowApi.kt`（`FollowApi.kt:25-101`）
+> 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:3675-3694`、`ucp.js:956-1096`、`commonSpec.js:2069-2114`；`scripts.json` 中 `ucp`、`commonSpec` 脚本入口。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。本文未执行任何网络请求，全部为静态推导；写操作**未执行实测**。
+
+## 接口清单
+
+| # | 接口 | 方法 | 路径 | 来源 | 契约状态 |
+|---:|---|---|---|---|---|
+| 1 | 关注动态 `dynamics` | POST | `/nuke.php` | `[权威]` + `[次要]` | 路径已确认；`__output` 两来源不同 |
+| 2 | 关注操作（通用）`post` | POST | `/nuke.php` | `[权威]` + `[次要]` | `type` 位掩码已确认；未执行实测 |
+| 3 | 关注用户 `follow` | POST | `/nuke.php` | `[权威]` + `[次要]` | `type=1` 已确认；未执行实测 |
+| 4 | 取消关注用户 `unfollow` | POST | `/nuke.php` | `[权威]` + `[次要]` | `type=8` 已确认；未执行实测 |
+| 5 | 关注列表 `list` | POST | `/nuke.php` | `[权威]` + `[次要]` | `__output=3` 已确认 |
+| 6 | 旧版关注推送 `get_push` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 官方 JS 中存在但 UI 路径疑似停用 |
+
+公共鉴权：占位 Cookie 见 `00-conventions.md:31-44,173-176`。
+错误形态：`ucp.js:965-967,1017-1019` 使用 `__NUKE.doRequestIfErr`，按 `error[1]` → `error[0]` → `no data` 顺序处理（`lib.js:367-399`）。
+
+---
+
+## 1. 关注动态 `dynamics` `[权威]` `[次要]`
+
+**来源**：`[权威]` `ucp.js:1009-1091`（`__lib=follow_v2&__act=get_push_list&page=`，`__output=3`）；`[次要]` `FollowApi.kt:30-38`。
+**请求**：`POST /nuke.php?__lib=follow_v2&__act=get_push_list&page=<PAGE>`；官方 JS 将 `__output=3` 作为 POST 表单字段（`ucp.js:1089-1090`），Kotlin 用 `@StaticQuery` 指定 `__output=8`（`FollowApi.kt:33`）。
+**`__output`**：`[权威]` JS 显式 `3`；`[次要]` Kotlin 显式 `8`。官方契约值以 JS 的 `3` 为准，`8` 为次要差异；不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `follow_v2` | — | 模块分发 | `[权威]` `ucp.js:1089`；`[次要]` `FollowApi.kt:34` | 静态推导 |
+| `__act` | string | 是 | query | `get_push_list` | — | 动作名 | `[权威]` `ucp.js:1089`；`[次要]` `FollowApi.kt:35` | 静态推导 |
+| `page` | int | 否 | query | 正整数 | 页 | JS 默认 `1`；Kotlin 可空 | `[权威]` `ucp.js:1014,1089`；`[次要]` `FollowApi.kt:38` | 静态推导 |
+| `__output` | string/int | 否 | query/body | `3`（JS）；`8`（Kotlin） | — | 两来源不同 | `[权威]` `ucp.js:1090`；`[次要]` `FollowApi.kt:33` | 静态推导；差异待确认 |
+
+**请求示例（静态推导）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__output=3' \
+  'https://bbs.nga.cn/nuke.php?__lib=follow_v2&__act=get_push_list&page=1'
+```
+**响应结构示意（静态推导，未实测）**：JS 读取 `d.data[0..4]`：动态数组、用户表、总页数、当前页、主题表（`ucp.js:1023-1042`）。Kotlin `FollowStatusData` 以别名 `0`–`4` 对应这些字段（`[次要]` `FollowStatusData.kt:13-47`）。
+**错误**：`error` / 空 `data` 时 `alert(e)`；无更多页时 JS 提示“没有更多页了”（`ucp.js:1017-1019,1072-1074`）。
+
+---
+
+## 2. 关注操作（通用）`post` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:3675-3694`（`commonui.follow(x,id)`，`__lib=follow_v2&__act=follow&type=x`）；`[次要]` `FollowApi.kt:46-56`。
+**请求**：`POST /nuke.php?__lib=follow_v2&__act=follow`；官方 JS 参数走 POST 表单，Kotlin `@Query` 放 query。
+**`__output`**：JS 传 `raw=3`，未传 `__output`；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `follow_v2` | — | 模块分发 | `[权威]` `common.js:3691`；`[次要]` `FollowApi.kt:49` | 静态推导 |
+| `__act` | string | 是 | query | `follow` | — | 动作名 | `[权威]` `common.js:3691`；`[次要]` `FollowApi.kt:50` | 静态推导 |
+| `raw` | int | 否 | query | `3` | — | JS 旧式输出参数 | `[权威]` `common.js:3691` | 静态推导 |
+| `id` | long | 是 | body（JS）/query（Kotlin） | 用户/主题/回复 ID，取决于 `type` | — | 操作目标 | `[权威]` `common.js:3691`；`[次要]` `FollowApi.kt:54` | 静态推导 |
+| `type` | int | 是 | body（JS）/query（Kotlin） | `1` 关注用户、`2` 关注主题、`4` 关注回复、`8` 取消关注用户、`16` 取消关注主题、`32` 取消关注回复、`64` 关注用户回复、`128` 取消关注用户回复 | — | 位掩码；JS 注释与 Kotlin `FollowType` 一致 | `[权威]` `common.js:3675-3683,3691`；`[次要]` `FollowType.kt:12-54` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'id=<TARGET_ID>' \
+  --data-urlencode 'type=2' \
+  'https://bbs.nga.cn/nuke.php?__lib=follow_v2&__act=follow&raw=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本；Kotlin 声明 `NgaResponse<List<String>>`（`FollowApi.kt:56`）。JS 使用默认 `doRequest` 回调展示 `data` 或 `error`（`lib.js:1131-1150`）。
+**错误**：`error` / 无 `data` 按 `lib.js:367-399,1131-1150`；未登录时 JS 先 `alert('你没有登录')`（`common.js:3685-3686`）。
+
+---
+
+## 3. 关注用户 `follow` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:3675-3694` 中 `x=1` 分支、`ucp.js:159`；`[次要]` `FollowApi.kt:63-71`（`type=1` 固化）。
+**请求**：`POST /nuke.php?__lib=follow_v2&__act=follow&type=1`。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `follow_v2` | — | 模块分发 | `[权威]` `common.js:3691`；`[次要]` `FollowApi.kt:66` | 静态推导 |
+| `__act` | string | 是 | query | `follow` | — | 动作名 | `[权威]` `common.js:3691`；`[次要]` `FollowApi.kt:67` | 静态推导 |
+| `raw` | int | 否 | query | `3` | — | JS 旧式输出参数 | `[权威]` `common.js:3691` | 静态推导 |
+| `id` | long | 是 | body（JS）/query（Kotlin） | 用户 ID | — | 被关注用户 | `[权威]` `common.js:3691`；`[次要]` `FollowApi.kt:71` | 静态推导 |
+| `type` | int | 是 | query | `1` | — | 关注用户；JS 由 `commonui.follow(1,uid)` 传入 | `[权威]` `common.js:3676,3691`；`[次要]` `FollowApi.kt:68` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'id=<TARGET_UID>' \
+  'https://bbs.nga.cn/nuke.php?__lib=follow_v2&__act=follow&type=1&raw=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本（`FollowApi.kt:71`）。
+**错误**：同通用 `post`；取消关注由 `ucp.js:159` 调用 `commonui.follow(8, uid)`。
+
+---
+
+## 4. 取消关注用户 `unfollow` `[权威]` `[次要]`
+
+**来源**：`[权威]` `common.js:3679,3691`（`x=8`）、`ucp.js:159,977-979`（调用 `commonui.follow(8, uid)`）；`[次要]` `FollowApi.kt:78-86`。注意 `ucp.js:1094-1096` 的 `commonui.myfollow.unfollow` 是空实现，仅记录日志，不是实际请求。
+**请求**：`POST /nuke.php?__lib=follow_v2&__act=follow&type=8`。
+**`__output`**：JS 未传（`raw=3`）；Kotlin 拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `follow_v2` | — | 模块分发 | `[权威]` `common.js:3691`；`[次要]` `FollowApi.kt:81` | 静态推导 |
+| `__act` | string | 是 | query | `follow` | — | 动作名 | `[权威]` `common.js:3691`；`[次要]` `FollowApi.kt:82` | 静态推导 |
+| `raw` | int | 否 | query | `3` | — | JS 旧式输出参数 | `[权威]` `common.js:3691` | 静态推导 |
+| `id` | long | 是 | body（JS）/query（Kotlin） | 用户 ID | — | 被取消关注用户 | `[权威]` `ucp.js:159,979`；`[次要]` `FollowApi.kt:86` | 静态推导 |
+| `type` | int | 是 | query | `8` | — | 取消关注用户 | `[权威]` `common.js:3679`；`[次要]` `FollowApi.kt:83` | 静态推导 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'id=<TARGET_UID>' \
+  'https://bbs.nga.cn/nuke.php?__lib=follow_v2&__act=follow&type=8&raw=3'
+```
+**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本（`FollowApi.kt:86`）。
+**错误**：同通用 `post`。
+
+---
+
+## 5. 关注列表 `list` `[权威]` `[次要]`
+
+**来源**：`[权威]` `ucp.js:958-1004`（`__lib=follow_v2&__act=get_follow&page=`，`__output=3`）；`[次要]` `FollowApi.kt:93-100`。
+**请求**：`POST /nuke.php?__lib=follow_v2&__act=get_follow&page=<PAGE>`；`__output=3` 为 POST 表单字段。
+**`__output`**：`[权威]` JS 显式 `3`；Kotlin 未显式传，拦截器补 `11`。官方契约值以 JS 的 `3` 为准；不默认 11。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `follow_v2` | — | 模块分发 | `[权威]` `ucp.js:1001`；`[次要]` `FollowApi.kt:96` | 静态推导 |
+| `__act` | string | 是 | query | `get_follow` | — | 动作名 | `[权威]` `ucp.js:1001`；`[次要]` `FollowApi.kt:97` | 静态推导 |
+| `page` | int | 否 | query | 正整数 | 页 | JS 默认 `1`；Kotlin 可空 | `[权威]` `ucp.js:962,1001`；`[次要]` `FollowApi.kt:100` | 静态推导 |
+| `__output` | string/int | 否 | query/body | `3` | — | JS 显式指定；Kotlin 未指定 | `[权威]` `ucp.js:1002` | 静态推导 |
+
+**请求示例（静态推导）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode '__output=3' \
+  'https://bbs.nga.cn/nuke.php?__lib=follow_v2&__act=get_follow&page=1'
+```
+**响应结构示意（静态推导，未实测）**：JS 读取 `d.data[0]` 为已关注用户数组，每项含 `uid`、`username`（`ucp.js:971-975`）。Kotlin 声明 `List<List<FollowedUser>>`（`FollowApi.kt:100`）。
+**错误**：`error` / 空数据 `alert(e)`；无更多页时提示“没有更多页了”（`ucp.js:965-967,984-986`）。
+
+---
+
+## 6. 旧版关注推送 `get_push` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` `commonSpec.js:2079-2114`（`__API._base+"__lib=follow&__act=get_push&raw=3"`，`a:{raw:3,start:...}`）。`commonSpec.js:2069-2070` 的 `followBlock` 直接 `return ''`，该 UI 入口疑似停用；Kotlin `FollowApi.kt` 无对应方法。
+**请求**：`POST /nuke.php?__lib=follow&__act=get_push&raw=3`。
+**`__output`**：JS 未传（使用 `raw=3` 与 POST 字段 `raw=3`）；官方契约值待确认；不默认 11。本文未实测该接口是否仍可用。
+
+| 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|---|---|
+| `__lib` | string | 是 | query | `follow` | — | 旧版模块名，不同于 `follow_v2` | `[权威]` `commonSpec.js:2103` | 静态推导 |
+| `__act` | string | 是 | query | `get_push` | — | 动作名 | `[权威]` `commonSpec.js:2103` | 静态推导 |
+| `raw` | int | 否 | query/body | `3` | — | URL 与 POST 表单均出现 | `[权威]` `commonSpec.js:2103` | 静态推导 |
+| `start` | int | 否 | body | `0` 或游标 | `[待确认]` | JS 传 `st?st:0`；游标含义待确认 | `[权威]` `commonSpec.js:2103` | 静态推导；单位待确认 |
+
+**请求示例（静态推导，未执行实测）**：
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'raw=3' \
+  --data-urlencode 'start=0' \
+  'https://bbs.nga.cn/nuke.php?__lib=follow&__act=get_push&raw=3'
+```
+**响应结构示意（静态推导，未实测）**：JS 读取 `x.data[0][1]` 等嵌套数组（`commonSpec.js:2113-2114`），完整字段未在可读片段中确认。
+**错误**：`__NUKE.doRequestIfErr` 处理 `error` / 无 `data`（`commonSpec.js:2104-2111`）。
+
+---
+
+## 待确认项
+
+1. `follow_v2` 动态/列表接口在官方 JS 中为 `__output=3`，Kotlin `dynamics` 为 `8`、`list` 为默认补 `11`；服务端支持集合未实测。
+2. `commonui.myfollow.unfollow`（`ucp.js:1094-1096`）为空实现，实际取消关注走 `commonui.follow(8, uid)`；该空实现是否为遗留代码待确认。
+3. `commonSpec.js` 的 `__lib=follow&__act=get_push` 所在 UI 入口被 `return ''` 禁用，是否仍对服务端有效待确认。
+4. `get_push` 的 `start` 游标单位/递增规则未从 JS 片段确认。
+5. 所有关注/取关写操作未执行实测，成功响应与业务错误码未验证。
