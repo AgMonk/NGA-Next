@@ -3,7 +3,7 @@
 > 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约）
 > 文档版本：v1.0
 > 快照日期：2026-12-07
-> 代码基线：`NGA-Next` main @ `e496bba`；接口分篇提交基线 `web-api` @ `e95b005`
+> 代码基线：`NGA-Next` main @ `add70ad`
 
 ## 1. 目标与范围
 
@@ -13,7 +13,7 @@
 
 ## 2. 来源优先级
 
-1. **权威参考**：`../NGA-OFFICIAL-JS/data/*.js` 及 `../NGA-OFFICIAL-JS/scripts.json`
+1. **权威参考**：`../../NGA-OFFICIAL-JS/data/*.js` 及 `../../NGA-OFFICIAL-JS/scripts.json`
    - 以官方前端脚本中的实际请求路径、参数拼接和响应处理为准。
 2. **次要参考**：`D:/work/source/kotlin/nga-web-api`
    - 用于补全字段类型、响应模型、枚举语义和接口分组；与官方 JS 冲突时，不作为最终依据。
@@ -64,7 +64,7 @@
 | 主题 ID | `37938704` |
 | 回复 ID | 从主题 `37938704` 的响应中选择，不预先固定 |
 
-Cookie 来源：主仓库根目录下的 `cookies.txt`（从本 worktree 看为 `../NGA-Next/cookies.txt`）。
+Cookie 来源：仓库根目录下的 `cookies.txt`（从本文件看为 `../../cookies.txt`）。
 
 > `cookies.txt` 仅用于本地只读测试，已通过本地 Git exclude 排除，不纳入版本控制；禁止将其中内容复制到任何文档、示例、提交或日志中。
 
