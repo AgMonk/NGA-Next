@@ -89,3 +89,47 @@ export function titleStyleFromBit1(bit1?: number): TitleStyle {
   if (bit1 & (FONT_B | FONT_I | FONT_U)) st.bold = true
   return st
 }
+
+/* ==================== type 字段状态位 ====================
+ * 来源：Kotlin enums/status/ReplyStatus.kt（"主题和回复的状态"，type 字段 position 位）
+ * 仅展示用户关注的状态子集：
+ *   1=隐藏 5=被举报 6=不再提示 7=编辑(时间不受限) 9/14=审核中
+ *   10=锁定 15=合集入口 21=版面镜像
+ */
+export interface TypeBadge {
+  key: string
+  label: string
+  kind: 'warn' | 'info' | 'mute'
+}
+
+const TYPE_BADGES: { pos: number; key: string; label: string; kind: TypeBadge['kind'] }[] = [
+  { pos: 10, key: 'locked', label: '锁定', kind: 'warn' },
+  { pos: 1, key: 'hidden', label: '隐藏', kind: 'warn' },
+  { pos: 9, key: 'verifying', label: '审核', kind: 'warn' },
+  { pos: 14, key: 'verifying2', label: '审核', kind: 'warn' },
+  { pos: 7, key: 'freeedit', label: '编辑', kind: 'info' },
+  { pos: 6, key: 'nohint', label: '不提示', kind: 'mute' },
+  { pos: 5, key: 'reported', label: '举报', kind: 'warn' },
+  { pos: 15, key: 'isset', label: '合集入口', kind: 'info' },
+  { pos: 21, key: 'isforum', label: '版面入口', kind: 'info' },
+]
+
+/** 从 type 字段解析状态徽章（去重，保序） */
+export function typeBadges(type?: number | string | null): TypeBadge[] {
+  const t = Number(type)
+  if (!Number.isFinite(t) || t <= 0) return []
+  const out: TypeBadge[] = []
+  for (const b of TYPE_BADGES) {
+    if (t & (1 << b.pos) && !out.some((x) => x.label === b.label)) {
+      out.push({ key: b.key, label: b.label, kind: b.kind })
+    }
+  }
+  return out
+}
+
+/** 主题行是否为版面/合集入口行（非普通主题，type 位 15/21） */
+export function isEntryRow(type?: number | string | null): boolean {
+  const t = Number(type)
+  if (!Number.isFinite(t) || t <= 0) return false
+  return !!(t & (1 << 15)) || !!(t & (1 << 21))
+}

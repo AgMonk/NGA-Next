@@ -3,9 +3,8 @@
  * 版面图标
  *
  * 契约来源：NGA-OFFICIAL-JS commonSpec.js:1839-1869 forumIcon + 内置 f 映射表。
- * URL 前缀（实测）：img4.nga.cn/ngabbs/nga_classic/f/，app 客户端取 f/app/<fid>.png；
- * img4 域有 Referer/UA 校验，经同源代理 /nga-img/（vite dev / nginx 均注入 UA=NGA_WP_JW
- * 与 Referer=https://bbs.nga.cn）。
+ * URL 前缀（部署 nginx 形态）：/static/res/ → img4.nga.cn（Referer=img4，UA 注入）；
+ * app 客户端取 f/app/<fid>.png。
  * 解析规则（官方 g 函数）：f 表为成对数组 [fid, value?]；
  *   - fid 在表中且后继为字符串 → 用映射名
  *   - 否则 → icon 名即 fid 本身
@@ -47,8 +46,8 @@ watch(
 function src(stage: 0 | 1 | 2, fid: string | number): string {
   const name = iconFile(fid)
   return stage === 0
-    ? `/nga-img/ngabbs/nga_classic/f/app/${name}.png`
-    : `/nga-img/ngabbs/nga_classic/f/${name}.png`
+    ? `/static/res/ngabbs/nga_classic/f/app/${name}.png`
+    : `/static/res/ngabbs/nga_classic/f/${name}.png`
 }
 
 function onErr() {

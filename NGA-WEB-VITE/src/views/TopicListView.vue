@@ -4,13 +4,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { fetchForumList, type ForumListData, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
-import { fmtRelative, fmtUnixTime } from '@/utils/format'
+import { fmtRelative } from '@/utils/format'
 import ForumIcon from '@/components/ForumIcon.vue'
-import { titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
+import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
+import { useForumNamesStore } from '@/stores/forumNames'
 
 const route = useRoute()
 const router = useRouter()
 const accounts = useAccountsStore()
+const forumNames = useForumNamesStore()
 
 const fid = computed(() => String(route.params.fid ?? ''))
 const forumName = ref('')
@@ -19,6 +21,8 @@ const total = ref(0)
 // 官方默认按最后回复降序展示（thread.php 不带 order_by 的自然序）
 const page = ref(Number(route.query.page ?? 1) || 1)
 const orderBy = ref<OrderBy>((route.query.order_by as OrderBy) || 'lastpostdesc')
+// 精华区模式（thread.php?recommend=1）
+const recommend = ref(route.query.recommend === '1')
 const loading = ref(false)
 const errorText = ref('')
 
@@ -33,7 +37,9 @@ async function load() {
   loading.value = true
   errorText.value = ''
   try {
-    const data: ForumListData = await fetchForumList(fid.value, page.value, orderBy.value)
+    const data: ForumListData = recommend.value
+      ? await fetchForumList(fid.value, page.value, orderBy.value, true)
+      : await fetchForumList(fid.value, page.value, orderBy.value)
     topics.value = data.__T ?? []
     total.value = data.__ROWS ?? 0
     forumName.value = data.__F?.name ?? `fid ${fid.value}`
@@ -48,9 +54,23 @@ async function load() {
 
 function syncQuery() {
   router.replace({
-    query: { page: String(page.value), order_by: orderBy.value },
+    query: {
+      page: String(page.value),
+      order_by: orderBy.value,
+      ...(recommend.value ? { recommend: '1' } : {}),
+    },
   })
 }
+
+function toggleRecommend() {
+  recommend.value = !recommend.value
+  page.value = 1
+  syncQuery()
+  load()
+}
+
+// 合集名映射（indexForums stid→name）预加载
+forumNames.ensureLoaded()
 
 /** 标题样式：官方 topic_misc _BIT1 位 → 颜色/加粗（common.js:7487-7498 渲染规则） */
 function titleClass(row: { topic_misc?: string | number }): string {
@@ -58,7 +78,7 @@ function titleClass(row: { topic_misc?: string | number }): string {
   return [st.color ?? '', st.bold ? 't-bold' : ''].join(' ').trim()
 }
 
-/** 所属合集名：jdata（app 客户端附加 JSON）优先，回退 topic_misc._STID 标记 */
+/** 所属合集名：jdata（app 附加 JSON）→ indexForums stid 映射 → topic_misc._STID 兜底标记 */
 function collectionName(row: { jdata?: unknown; topic_misc?: string | number }): string {
   if (row.jdata) {
     try {
@@ -70,7 +90,24 @@ function collectionName(row: { jdata?: unknown; topic_misc?: string | number }):
       // 非 JSON 形态忽略
     }
   }
-  return unpackTopicMisc(row.topic_misc).stid ? '合集' : ''
+  const stid = unpackTopicMisc(row.topic_misc).stid
+  if (!stid) return ''
+  return forumNames.stidName(stid) ?? '合集'
+}
+
+/** 主题状态徽章（type 位：锁定/隐藏/审核/编辑/不提示/举报） */
+function badges(row: { type?: number | string }) {
+  return typeBadges(row.type)
+}
+
+/** 行是否为版面/合集入口（type 位 15/21） */
+function entryRow(row: { type?: number | string }): boolean {
+  return isEntryRow(row.type)
+}
+
+/** 入口行样式（版面镜像/合集入口） */
+function rowClass({ row }: { row: { type?: number | string } }): string {
+  return entryRow(row) ? 'entry-row' : ''
 }
 
 watch([page, orderBy], () => {
@@ -94,7 +131,10 @@ onMounted(load)
         </el-breadcrumb-item>
       </el-breadcrumb>
       <div class="spacer" />
-      <el-radio-group v-model="orderBy" size="small">
+      <el-button size="small" :type="recommend ? 'primary' : 'default'" @click="toggleRecommend">
+        {{ recommend ? '返回全部' : '精华区' }}
+      </el-button>
+      <el-radio-group v-model="orderBy" size="small" style="margin-left: 12px">
         <el-radio-button value="postdatedesc">发帖时间</el-radio-button>
         <el-radio-button value="lastpostdesc">最后回复</el-radio-button>
       </el-radio-group>
@@ -102,23 +142,33 @@ onMounted(load)
 
     <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" />
 
-    <el-table v-else :data="topics" stripe style="width: 100%">
+    <el-table v-else :data="topics" stripe style="width: 100%" :row-class-name="rowClass">
       <el-table-column label="回复" width="80" prop="replies" align="center" />
       <el-table-column label="主题" min-width="55%">
         <template #default="{ row }">
           <div class="subj-row">
-            <span class="subject nga-link" :class="titleClass(row)">{{ row.subject }}</span>
+            <span class="subject nga-link" :class="titleClass(row)">
+              {{ row.subject }}
+              <span v-if="row.recommend" class="nga-highlight tag">精</span>
+            </span>
+            <span v-if="badges(row).length" class="status-badges">
+              <span
+                v-for="b in badges(row)"
+                :key="b.key"
+                class="st-badge"
+                :class="b.kind"
+              >{{ b.label }}</span>
+            </span>
             <span v-if="collectionName(row)" class="collection-name">
               {{ collectionName(row) }}
             </span>
-            <span v-if="row.recommend" class="nga-highlight tag">精</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="作者" width="130">
+      <el-table-column label="作者" width="140">
         <template #default="{ row }">
           <span class="author">{{ row.author }}</span>
-          <div class="muted time">{{ fmtUnixTime(row.postdate) }}</div>
+          <div class="muted time">{{ fmtRelative(row.postdate) }}</div>
         </template>
       </el-table-column>
       <el-table-column label="最后回复" width="150">
@@ -190,9 +240,42 @@ onMounted(load)
 .subject {
   flex-shrink: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.5;
+}
+.status-badges {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.st-badge {
+  font-size: 11px;
+  border-radius: 3px;
+  padding: 0 4px;
+  border: 1px solid;
   white-space: nowrap;
+}
+.st-badge.warn {
+  color: var(--nga-color-danger);
+  border-color: var(--nga-color-danger);
+}
+.st-badge.info {
+  color: var(--nga-color-primary);
+  border-color: var(--nga-color-primary);
+}
+.st-badge.mute {
+  color: var(--nga-txt2);
+  border-color: var(--nga-txt2);
+}
+/* 版面/合集入口行：左缘高亮 + 弱化底色 */
+:deep(.el-table .entry-row) {
+  --el-table-tr-bg-color: var(--nga-bg2);
+  background: var(--nga-bg2);
+}
+:deep(.el-table .entry-row .subject) {
+  color: var(--nga-color-link);
+  font-weight: 600;
 }
 .collection-name {
   margin-left: auto;

@@ -42,6 +42,13 @@ export async function fetchForumList(
   fid: string | number,
   page = 1,
   orderBy?: OrderBy,
+  recommend = false,
 ): Promise<ForumListData> {
-  return threadRequest<ForumListData>({ fid, page, order_by: orderBy })
+  // 精华区：recommend=1（TopicListApi.md §2，Kotlin 形态实测有效，响应结构同 forumList）
+  return threadRequest<ForumListData>({
+    fid,
+    page,
+    order_by: orderBy,
+    ...(recommend ? { recommend: 1 } : {}),
+  })
 }

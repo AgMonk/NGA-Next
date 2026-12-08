@@ -19,29 +19,17 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      // 版面/表情等静态图片代理：img4 域有 Referer/UA 校验且部分网络不可直连
-      '/nga-img/': {
-        target: process.env.VITE_NGA_IMG_TARGET ?? 'https://img4.nga.cn',
+      // 部署形态对齐（nginx nga-web.conf）：
+      // /api-1/ → 远程转发端点（上游 bbs.nga.cn）；/static/res/ → img4.nga.cn；
+      // /static/attach/ → img.nga.cn（头像/附件）
+      '/api-1/': {
+        target: process.env.VITE_NGA_PROXY_TARGET ?? 'http://47.120.45.174:9081',
         changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/nga-img\//, '/'),
+        rewrite: (p) => p.replace(/^\/api-1\//, '/api-1/'),
         headers: {
           'User-Agent': 'NGA_WP_JW',
           Referer: 'https://bbs.nga.cn',
         },
-      },
-      // 本地开发代理：与 nginx 反代行为对齐（见 nginx/nginx.conf.example）
-      // 可用环境变量覆盖上游：VITE_NGA_PROXY_TARGET（地址）、VITE_NGA_PROXY_PREFIX（路径前缀，
-      // 如转发服务 /api-1/ 场景设为 '/api-1/'）
-      '/nga/': {
-        target: process.env.VITE_NGA_PROXY_TARGET ?? 'https://bbs.nga.cn',
-        changeOrigin: true,
-        rewrite: (p) =>
-          p.replace(/^\/nga\//, process.env.VITE_NGA_PROXY_PREFIX ?? '/'),
-        headers: {
-          'User-Agent': 'NGA_WP_JW',
-          Referer: 'https://bbs.nga.cn',
-        },
-        // 与 nginx njs 等价：X-Nga-Account（JSON）→ 上游 Cookie，且不透传该 header
         configure: (proxy) => {
           proxy.on('proxyReq', (proxyReq, req) => {
             const raw = req.headers['x-nga-account']
@@ -58,6 +46,24 @@ export default defineConfig({
             }
             proxyReq.removeHeader('x-nga-account')
           })
+        },
+      },
+      '/static/res/': {
+        target: process.env.VITE_NGA_IMG_TARGET ?? 'https://img4.nga.cn',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/static\/res\//, '/'),
+        headers: {
+          'User-Agent': 'NGA_WP_JW',
+          Referer: 'https://img4.nga.cn',
+        },
+      },
+      '/static/attach/': {
+        target: process.env.VITE_NGA_ATTACH_TARGET ?? 'https://img.nga.cn',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/static\/attach\//, '/'),
+        headers: {
+          'User-Agent': 'NGA_WP_JW',
+          Referer: 'https://img.nga.cn',
         },
       },
     },

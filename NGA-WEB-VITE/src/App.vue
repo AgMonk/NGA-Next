@@ -11,6 +11,7 @@ import AccountSwitcher from '@/components/AccountSwitcher.vue'
       </div>
       <nav class="main-nav">
         <router-link to="/favor-forums" class="nav-item">收藏版面</router-link>
+        <router-link to="/forums-index" class="nav-item">全部版面</router-link>
         <router-link to="/forum-search" class="nav-item">版面搜索</router-link>
       </nav>
       <div class="spacer" />
@@ -67,7 +68,6 @@ import AccountSwitcher from '@/components/AccountSwitcher.vue'
   flex: 1;
 }
 .app-main {
-  max-width: 1100px;
   margin: 0 auto;
   width: 100%;
 }

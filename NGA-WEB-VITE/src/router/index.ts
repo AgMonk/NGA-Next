@@ -11,6 +11,12 @@ const router = createRouter({
       meta: { title: '收藏版面' },
     },
     {
+      path: '/forums-index',
+      name: 'forums-index',
+      component: () => import('@/views/ForumsIndexView.vue'),
+      meta: { title: '全部版面' },
+    },
+    {
       path: '/forum-search',
       name: 'forum-search',
       component: () => import('@/views/ForumSearchView.vue'),

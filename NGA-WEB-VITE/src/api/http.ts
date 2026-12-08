@@ -13,7 +13,13 @@
  */
 import { useAccountsStore } from '@/stores/accounts'
 
-const BASE = '/nga'
+/**
+ * 部署路径形态（与部署用 nginx nga-web.conf 对齐）：
+ * - API：`/api-1/...` → nginx 二级转发至远程转发端点（上游 bbs.nga.cn）
+ * - 静态资源：`/static/res/...` → img4.nga.cn（Referer=img4，UA 注入）
+ * - 头像/附件：`/static/attach/...` → img.nga.cn
+ */
+const BASE = '/api-1'
 
 export class NgaApiError extends Error {
   /** NGA 错误码（error.code 或信封 code） */
@@ -75,14 +81,43 @@ async function rawRequest(
   if (resp.status === 503) throw new NgaRateLimitError()
   if (!resp.ok) throw new NgaApiError(`HTTP ${resp.status}`)
 
-  const text = await resp.text()
-  if (!text.trim()) throw new NgaApiError('空响应（可能为该端点不支持的输出模式）')
+  const buf = await resp.arrayBuffer()
+  if (buf.byteLength === 0) throw new NgaApiError('空响应（可能为该端点不支持的输出模式）')
 
+  // NGA 部分端点（__output=8 的 ucp 系等）返回 GBK 编码：UTF-8 解出 U+FFFD 时回退 GBK
+  let text = decodeBuffer(buf, 'utf-8')
+  let payload: unknown
   try {
-    return JSON.parse(text) as unknown
+    payload = JSON.parse(stripJsVarStore(text))
   } catch {
-    throw new NgaApiError(`非 JSON 响应（前 120 字符）：${text.slice(0, 120)}`)
+    try {
+      text = decodeBuffer(buf, 'gbk')
+      payload = JSON.parse(stripJsVarStore(text))
+    } catch {
+      throw new NgaApiError(`非 JSON 响应（前 120 字符）：${text.slice(0, 120)}`)
+    }
   }
+  return payload
+}
+
+/** UTF-8 解码含替换符时回退指定编码 */
+function decodeBuffer(buf: ArrayBuffer, enc: string): string {
+  const t = new TextDecoder(enc).decode(buf)
+  if (enc === 'utf-8' && t.includes('\uFFFD')) {
+    try {
+      const g = new TextDecoder('gbk').decode(buf)
+      if (!g.includes('\uFFFD')) return g
+    } catch {
+      // 环境无 GBK 解码器时保持 utf-8 结果
+    }
+  }
+  return t
+}
+
+/** 剥离官方 JS 变量包裹形态：window.script_muti_get_var_store= 前缀与尾分号 */
+function stripJsVarStore(text: string): string {
+  const m = text.match(/window\.script_muti_get_var_store\s*=\s*([\s\S]*?);?\s*$/)
+  return m ? m[1] : text.trim()
 }
 
 /**
