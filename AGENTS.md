@@ -39,6 +39,7 @@ git worktree remove ../official-js
 | NGA-BBSCODE-TO-JSON | `../bbscode-to-json` | `bbscode-to-json` | `bbscode-to-json:` |
 | NGA-BBSCODE-SMILES | `../bbscode-smiles` | `bbscode-smiles` | `bbscode-smiles:` |
 | NGA-WEB-API | `../web-api` | `web-api` | `web-api:` |
+| NGA-WEB-VITE | `../web-vite` | `web-vite` | `web-vite:` |
 | NGA-ANDROID-JPC | `../android-jpc` | `android-jpc` | `android-jpc:` |
 
 ## Commit Message 格式
@@ -64,6 +65,7 @@ android-jpc: 实现首页帖子列表
 | NGA-BBSCODE-TO-JSON | bbscode-to-json |
 | NGA-BBSCODE-SMILES | bbscode-smiles |
 | NGA-WEB-API | web-api |
+| NGA-WEB-VITE | web-vite |
 | NGA-ANDROID-JPC | android-jpc |
 
 ## 临时文件规则

@@ -10,4 +10,5 @@
 | **NGA-BBSCODE-FROM-MD** | 将标准 Markdown 转换为 NGA BBCode 的实现，包含映射文档和 Kotlin、TypeScript 实现 |
 | **NGA-BBSCODE-SMILES** | 表情/笑脸解析模块，包含文档、解析方法、解析结果 JSON、code 与图片对照 |
 | **NGA-WEB-API** | Web API 封装，包含文档和 Kotlin 实现 |
+| **NGA-WEB-VITE** | Web 第三方客户端，使用 Vite + Vue3 + Element Plus 实现，覆盖 NGA-WEB-API 全部接口（版务除外），支持多账号切换，部署于 Nginx |
 | **NGA-ANDROID-JPC** | Android APP，使用 Kotlin + Jetpack Compose 实现，调用前面的 API 模块，参考旧 APP 实现 |
