@@ -1,4 +1,4 @@
-/**
+﻿/**
  * NGA Web API 请求内核
  *
  * 约定来源：NGA-WEB-API/documents/00-conventions.md
@@ -84,21 +84,24 @@ async function rawRequest(
   const buf = await resp.arrayBuffer()
   if (buf.byteLength === 0) throw new NgaApiError('空响应（可能为该端点不支持的输出模式）')
 
-  // 按 Content-Type charset 解码（与 Kotlin okhttp body.string() 行为一致）：
-  // 实测 thread.php(11)=charset=UTF-8；ucp(8)/nga_index(1)=charset=GBK。
-  // 不做 U+FFFD 启发式回退——GBK 字节混入 UTF-8 响应会导致整包误判乱码。
+  // 解码策略（实测定论）：
+  // - Content-Type 声明 UTF-8 → utf-8（如 thread.php __output=11、nuke 11 的 favorList）
+  // - 声明 GB/GBK 或无声明（__output=8 无 Content-Type）→ gb18030（NGA 服务端字节直出）
+  // 与 Kotlin okhttp body.string() 行为一致（无声明时 okhttp 默认 UTF-8，此处实测 8 必须按 GB18030）。
+  // JSON.parse 前做制表符替换（Kotlin ResponseInterceptor 同款：真实 \t → 字面 \\t）。
   const ct = resp.headers.get('content-type') ?? ''
-  const charset = /charset=([\w-]+)/i.exec(ct)?.[1]?.toLowerCase() ?? 'utf-8'
-  let text = decodeBuffer(buf, charset)
+  const cs = /charset=([\w-]+)/i.exec(ct)?.[1]?.toLowerCase() ?? ''
+  const enc = cs.includes('utf') ? 'utf-8' : 'gb18030'
+  let text = decodeBuffer(buf, enc)
   let payload: unknown
   try {
-    payload = JSON.parse(stripJsVarStore(text))
+    payload = JSON.parse(stripJsVarStore(sanitizeForParse(text)))
   } catch {
     // charset 未声明或声明不可信时尝试另一编码
-    const alt = text.includes('\uFFFD') || charset.includes('gbk') ? 'utf-8' : 'gbk'
+    const alt = enc === 'utf-8' ? 'gb18030' : 'utf-8'
     try {
       text = decodeBuffer(buf, alt)
-      payload = JSON.parse(stripJsVarStore(text))
+      payload = JSON.parse(stripJsVarStore(sanitizeForParse(text)))
     } catch {
       throw new NgaApiError(`非 JSON 响应（前 120 字符）：${text.slice(0, 120)}`)
     }
@@ -106,12 +109,12 @@ async function rawRequest(
   return payload
 }
 
-/** 按 charset 解码；失败回退另一编码 */
+/** 按 charset 解码；失败回退 utf-8 */
 function decodeBuffer(buf: ArrayBuffer, enc: string): string {
   try {
     return new TextDecoder(enc).decode(buf)
   } catch {
-    // 环境无该解码器（如部分环境无 gk）时回退 utf-8
+    // 环境无该解码器时回退 utf-8
     return new TextDecoder('utf-8').decode(buf)
   }
 }
@@ -120,6 +123,11 @@ function decodeBuffer(buf: ArrayBuffer, enc: string): string {
 function stripJsVarStore(text: string): string {
   const m = text.match(/window\.script_muti_get_var_store\s*=\s*([\s\S]*?);?\s*$/)
   return m ? m[1] : text.trim()
+}
+
+/** JSON.parse 前处理：真实制表符 → 字面 \t（裸 tab 在严格 JSON 中非法；Kotlin ResponseInterceptor 同款） */
+function sanitizeForParse(text: string): string {
+  return text.replace(/\t/g, '\\t')
 }
 
 /**
@@ -160,12 +168,16 @@ export async function nukeRequest<T = unknown>(
   return parseEnvelope<T>(payload)
 }
 
-/** thread.php/forum.php 系请求：__output=11（实测有效，data+time；不传则返回完整 HTML 页面） */
+/** thread.php/forum.php 系请求：__output=8（GBK 字节直出，配合 GB18030 解码修正乱码；forum.php 保持 11） */
 export async function phpRequest<T = unknown>(
   path: 'thread.php' | 'forum.php',
   params: Record<string, string | number | undefined>,
 ): Promise<T> {
-  const payload = await rawRequest(path, { __output: 11, __inchst: 'UTF8', ...params })
+  // 实测（.tmp/probe-gb18030.mjs）：thread.php __output=11 服务端把 GBK 字节错转 UTF-8（mojibake），
+  // 1/3/8/9 均为 GBK 字节直出；__output=8 + GB18030 解码可还原正确中文（对齐 Kotlin ResponseInterceptor
+  // 的制表符替换 + okhttp 按 Content-Type/GBK 解码行为）。forum.php 11 转义正常，保持不变。
+  const output = path === 'thread.php' ? 8 : 11
+  const payload = await rawRequest(path, { __output: output, __inchst: 'UTF8', ...params })
   return parseEnvelope<T>(payload)
 }
 

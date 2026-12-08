@@ -40,7 +40,10 @@ async function load() {
     const data: ForumListData = recommend.value
       ? await fetchForumList(fid.value, page.value, orderBy.value, true)
       : await fetchForumList(fid.value, page.value, orderBy.value)
-    topics.value = dedupByTid(data.__T ?? [])
+    // __output=8 的 __T 可能是对象键形态（{"0":row,...}），归一为数组
+    const rawT = data.__T
+    const rows: TopicRow[] = Array.isArray(rawT) ? rawT : (Object.values(rawT ?? {}) as TopicRow[])
+    topics.value = dedupByTid(rows)
     total.value = data.__ROWS ?? 0
     forumName.value = data.__F?.name ?? `fid ${fid.value}`
     // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
