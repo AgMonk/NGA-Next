@@ -1,0 +1,332 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { fetchForumList, type ForumListData, type OrderBy, type TopicRow } from '@/api/topicList'
+import { NgaApiError, NgaRateLimitError } from '@/api/http'
+import { useAccountsStore } from '@/stores/accounts'
+import { fmtRelative, fmtUnixTime } from '@/utils/format'
+import ForumIcon from '@/components/ForumIcon.vue'
+import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
+import { useForumNamesStore } from '@/stores/forumNames'
+
+const route = useRoute()
+const router = useRouter()
+const accounts = useAccountsStore()
+const forumNames = useForumNamesStore()
+
+const fid = computed(() => String(route.params.fid ?? ''))
+const forumName = ref('')
+const topics = ref<TopicRow[]>([])
+const total = ref(0)
+// 官方默认按最后回复降序展示（thread.php 不带 order_by 的自然序）
+const page = ref(Number(route.query.page ?? 1) || 1)
+const orderBy = ref<OrderBy>((route.query.order_by as OrderBy) || 'lastpostdesc')
+// 精华区模式（thread.php?recommend=1）
+const recommend = ref(route.query.recommend === '1')
+const loading = ref(false)
+const errorText = ref('')
+
+const PAGE_SIZE = 35
+
+async function load() {
+  if (!fid.value) return
+  if (!accounts.active) {
+    errorText.value = '请先在右上角导入账号 Cookie'
+    return
+  }
+  loading.value = true
+  errorText.value = ''
+  try {
+    const data: ForumListData = recommend.value
+      ? await fetchForumList(fid.value, page.value, orderBy.value, true)
+      : await fetchForumList(fid.value, page.value, orderBy.value)
+    topics.value = data.__T ?? []
+    total.value = data.__ROWS ?? 0
+    forumName.value = data.__F?.name ?? `fid ${fid.value}`
+  } catch (e) {
+    if (e instanceof NgaRateLimitError) errorText.value = e.message
+    else if (e instanceof NgaApiError) errorText.value = `加载失败：${e.message}`
+    else errorText.value = `加载失败：${String(e)}`
+  } finally {
+    loading.value = false
+  }
+}
+
+function syncQuery() {
+  router.replace({
+    query: {
+      page: String(page.value),
+      order_by: orderBy.value,
+      ...(recommend.value ? { recommend: '1' } : {}),
+    },
+  })
+}
+
+function toggleRecommend() {
+  recommend.value = !recommend.value
+  page.value = 1
+  syncQuery()
+  load()
+}
+
+// 合集名映射（indexForums stid→name）预加载
+forumNames.ensureLoaded()
+
+/** 标题样式：官方 topic_misc _BIT1 位 → 颜色/加粗（common.js:7487-7498 渲染规则） */
+function titleClass(row: { topic_misc?: string | number }): string {
+  const st = titleStyleFromBit1(unpackTopicMisc(row.topic_misc).bit1)
+  return [st.color ?? '', st.bold ? 't-bold' : ''].join(' ').trim()
+}
+
+/** 所属合集名：jdata（app 附加 JSON）→ indexForums stid 映射 → topic_misc._STID 兜底标记 */
+function collectionName(row: { jdata?: unknown; topic_misc?: string | number }): string {
+  if (row.jdata) {
+    try {
+      const j = typeof row.jdata === 'string' ? JSON.parse(row.jdata) : row.jdata
+      const name = (j as { name?: string; subject?: string })?.name
+        ?? (j as { subject?: string })?.subject
+      if (name) return name
+    } catch {
+      // 非 JSON 形态忽略
+    }
+  }
+  const stid = unpackTopicMisc(row.topic_misc).stid
+  if (!stid) return ''
+  return forumNames.stidName(stid) ?? '合集'
+}
+
+/** 主题状态徽章（type 位：锁定/隐藏/审核/编辑/不提示/举报） */
+function badges(row: { type?: number | string }) {
+  return typeBadges(row.type)
+}
+
+/** 行是否为版面/合集入口（type 位 15/21） */
+function entryRow(row: { type?: number | string }): boolean {
+  return isEntryRow(row.type)
+}
+
+/** 入口行样式（版面镜像/合集入口） */
+function rowClass({ row }: { row: { type?: number | string } }): string {
+  return entryRow(row) ? 'entry-row' : ''
+}
+
+watch([page, orderBy], () => {
+  syncQuery()
+  load()
+})
+watch(fid, load)
+onMounted(load)
+</script>
+
+<template>
+  <div v-loading="loading" class="topic-list">
+    <div class="toolbar">
+      <el-breadcrumb separator="/">
+        <el-breadcrumb-item :to="{ name: 'favor-forums' }">收藏版面</el-breadcrumb-item>
+        <el-breadcrumb-item>
+          <span class="crumb-forum">
+            <ForumIcon :fid="fid" />
+            {{ forumName }}
+          </span>
+        </el-breadcrumb-item>
+      </el-breadcrumb>
+      <div class="spacer" />
+      <el-button size="small" :type="recommend ? 'primary' : 'default'" @click="toggleRecommend">
+        {{ recommend ? '返回全部' : '精华区' }}
+      </el-button>
+      <el-radio-group v-model="orderBy" size="small" style="margin-left: 12px">
+        <el-radio-button value="postdatedesc">发帖时间</el-radio-button>
+        <el-radio-button value="lastpostdesc">最后回复</el-radio-button>
+      </el-radio-group>
+    </div>
+
+    <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" />
+
+    <el-table v-else :data="topics" stripe style="width: 100%" :row-class-name="rowClass">
+      <el-table-column label="回复" width="80" prop="replies" align="center" />
+      <el-table-column label="主题" min-width="55%">
+        <template #default="{ row }">
+          <div class="subj-row">
+            <span class="subject nga-link" :class="titleClass(row)">
+              {{ row.subject }}
+              <span v-if="row.recommend && !recommend" class="nga-highlight tag">精</span>
+            </span>
+            <span v-if="badges(row).length" class="status-badges">
+              <span
+                v-for="b in badges(row)"
+                :key="b.key"
+                class="st-badge"
+                :class="b.kind"
+              >{{ b.label }}</span>
+            </span>
+            <span v-if="collectionName(row)" class="collection-name">
+              {{ collectionName(row) }}
+            </span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="作者" width="140">
+        <template #default="{ row }">
+          <span class="author" :title="`发布：${fmtUnixTime(row.postdate)}`">{{ row.author }}</span>
+          <div class="muted time" :title="`发布：${fmtUnixTime(row.postdate)}`">
+            {{ fmtRelative(row.postdate) }}
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="最后回复" width="150">
+        <template #default="{ row }">
+          <span class="muted" :title="`最后回复：${fmtUnixTime(row.lastpost)}`">
+            {{ row.lastposter || '—' }}
+          </span>
+          <div class="muted time" :title="`最后回复：${fmtUnixTime(row.lastpost)}`">
+            {{ fmtRelative(row.lastpost) }}
+          </div>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="page"
+        :page-size="PAGE_SIZE"
+        :total="total"
+        layout="prev, pager, next, total"
+        background
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.topic-list {
+  min-height: 200px;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.spacer {
+  flex: 1;
+}
+.crumb-forum {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.subject {
+  font-size: 14px;
+  cursor: pointer;
+}
+/* 官方标题颜色语义（topic_misc _BIT1） */
+.subject.red {
+  color: #c58080;
+}
+.subject.blue {
+  color: #8080c5;
+}
+.subject.green {
+  color: #80c080;
+}
+.subject.orange {
+  color: #ffd280;
+}
+.subject.silver {
+  color: #b6b9c7;
+}
+.subject.t-bold {
+  font-weight: 700;
+}
+.subj-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.subject {
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.5;
+}
+.status-badges {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.st-badge {
+  font-size: 11px;
+  border-radius: 3px;
+  padding: 0 4px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.st-badge.warn {
+  color: var(--nga-color-danger);
+  border-color: var(--nga-color-danger);
+}
+.st-badge.info {
+  color: var(--nga-color-primary);
+  border-color: var(--nga-color-primary);
+}
+.st-badge.mute {
+  color: var(--nga-txt2);
+  border-color: var(--nga-txt2);
+}
+/* 版面/合集入口行：左缘高亮 + 弱化底色 */
+:deep(.el-table .entry-row) {
+  --el-table-tr-bg-color: var(--nga-bg2);
+  background: var(--nga-bg2);
+}
+:deep(.el-table .entry-row .subject) {
+  color: var(--nga-color-link);
+  font-weight: 600;
+}
+.collection-name {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--nga-color-primary);
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag {
+  margin-left: 6px;
+  font-size: 12px;
+  border: 1px solid var(--nga-color-highlight);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.tag-collection {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--nga-color-primary);
+  border: 1px solid var(--nga-color-primary);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.author {
+  color: var(--nga-txt1);
+}
+.muted {
+  color: var(--nga-txt2);
+  font-size: 12px;
+}
+.muted.time {
+  margin-top: 2px;
+}
+.pager {
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+}
+@media (max-width: 768px) {
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+</style>

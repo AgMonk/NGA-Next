@@ -1,0 +1,102 @@
+# NGA-WEB-VITE Nginx 部署配置
+#
+# 形态与 pixiv-nginx/conf/nga-web.conf 对齐：
+# - /api-1/            → 远程转发端点 47.120.45.174:9081（上游 bbs.nga.cn，Cookie/UA/Referer 注入）
+# - /static/res/       → img4.nga.cn（版面 icon/静态资源，Referer=img4）
+# - /static/attach/    → img.nga.cn（头像/附件，Referer=img）
+# - /upload            → img8.nga.cn（附件上传，P1）
+# - SPA 静态托管 + history fallback
+#
+# 前端请求路径约定（src/api/http.ts BASE）：
+#   API = /api-1/...        静态资源 = /static/res/...        附件 = /static/attach/...
+# 多账号：前端 X-Nga-Account header（JSON uid/uname/cid）→ 此处组装上游 Cookie
+
+# http 块：load_module modules/ngx_http_js_module.so;（njs 组装 Cookie）
+# js_path /etc/nginx/njs/;
+# js_import nga from nga_account.js;
+# （nga_account.js 内容见文件末尾）
+
+server {
+    listen       11451;
+    access_log   logs/access-nga-web.log;
+    error_log    logs/error-nga-web.log;
+
+    root /var/www/nga-web-vite/dist;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # API 二级转发（X-Nga-Account → Cookie 由 njs 完成）
+    location ~ /api-(.*)/(.+) {
+        proxy_pass http://47.120.45.174:9081/api-$1/$2?$args;
+
+        proxy_set_header host bbs.nga.cn;
+        proxy_set_header Referer https://bbs.nga.cn/;
+        proxy_set_header User-Agent NGA_WP_JW;
+        proxy_set_header Cookie $nga_cookie;
+        proxy_hide_header Set-Cookie;   # 凭据不落浏览器
+
+        proxy_intercept_errors on;
+        error_page 302 =200 /handle_302;
+    }
+
+    location /handle_302 {
+        internal;
+        default_type application/json;
+        return 200 '{"redirect": true, "location": "$upstream_http_location"}';
+    }
+
+    # 静态资源（版面 icon：/static/res/ngabbs/nga_classic/f/...）
+    location ^~ /static/res/ {
+        proxy_pass https://img4.nga.cn/;
+        proxy_set_header Referer https://img4.nga.cn;
+        proxy_set_header User-Agent NGA_WP_JW;
+        proxy_cache_valid 200 1d;
+        expires 1d;
+    }
+
+    # 头像/附件
+    location ^~ /static/attach/ {
+        proxy_pass https://img.nga.cn/;
+        proxy_set_header Host $proxy_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Referer https://img.nga.cn;
+        proxy_set_header User-Agent NGA_WP_JW;
+    }
+
+    # 上传附件（P1 发帖链路使用）
+    location ^~ /upload {
+        proxy_pass https://img8.nga.cn/attach.php;
+        proxy_set_header origin https://bbs.nga.cn;
+        proxy_set_header User-Agent NGA_WP_JW;
+    }
+}
+
+# ---------------- njs: /etc/nginx/njs/nga_account.js ----------------
+#
+# function cookie(r) {
+#     var raw = r.headersIn['X-Nga-Account'];
+#     if (!raw) return '';
+#     try {
+#         var a = JSON.parse(raw);
+#         var parts = ['ngaPassportUid=' + a.uid];
+#         if (a.uname) parts.push('ngaPassportUrlencodedUname=' + a.uname);
+#         parts.push('ngaPassportCid=' + a.cid);
+#         return parts.join('; ');
+#     } catch (e) {
+#         return '';
+#     }
+# }
+#
+# export default { cookie };
+#
+# server 块需加：js_set $nga_cookie nga.cookie;
+#
+# ---------------- 降级说明（无 njs） ----------------
+# 单账号可写死 Cookie 于 proxy_set_header；多账号需 njs 或轻量中间层。
