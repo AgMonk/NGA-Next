@@ -482,6 +482,22 @@ curl -sS \
 | **buy_and_use 成功形态（9.11.4 仅售罄形态）** | `buy_and_use id=1794818(3_11 变咕哒术, price=1000077, stock=5056)&arg=<bot uid>` → `"操作成功 少前涩图bot 的头像被变成咕哒子 持续三天"`；**道具直接消耗不入库**（inventory 前后均无 3_11）——`buy_and_use` 绕过「只买不用」禁令的完整语义确认；bot 侧 `noti get_all` 出现 `"0":11,"2":"#SYSTEM#"` 系统消息（时间戳与请求精确吻合） |
 | 商店价格基线 | store 全列表 146 项：type=5 系列（对贴动作类）最低 ≈10.25；type=3 对人系最低 3_11 ≈1000.08（price 单位：显示值 = price/1000） |
 
+### 9.13 第十四轮：批次 B 实测（私信三方闭环 + give + remark，UA=`NGA_WP_JW`，2026-12-08）
+
+> 经中转代理执行（同 9.12）。账号：主 39841854、bot 63137267、版主 hjg719（uid **993945**，组 gid=66 "Old God"）。快照 `.tmp/b*.{js,txt}`。B6 `setAvatar` 已在 9.11 实测闭环（跳过）；B8 `userForumCreate` 经用户确认跳过（创建不可逆）。
+
+| 项 | 结果 |
+| --- | --- |
+| **MessageApi `new`（#3）** | 调用形态正确（POST body `subject/content/to`）；返回业务限制 **`"你每天只能发起1个新对话"`**——普通账号每日 1 个新对话配额（失败运行曾创建会话占用配额），**成功形态次日补测** |
+| **MessageApi `reply`（#4）** | **成功**：bot 对会话 mid=5847788 回复 `"操作成功"`；主账号 `read`（`act=read&mid&page&__output=8`）读回内容验证一致 ✅ |
+| **MessageApi `add`（#5）** | 受同一每日限制：主账号对已有会话添加版主也返回 `"你每天只能发起1个新对话"`（对被添加者即新对话） |
+| **MessageApi `leave_topic`（#6）** | 版主对**未参与**的会话执行也返回 `"操作成功"`——**宽松语义**，是否真校验参与状态待确认 |
+| **MessageApi `del_topic`（#10）** | **权限不够**：对 bit=0 普通会话（mid=5847788），**发送方与接收方均被拒**——普通账号无法通过 API 删除会话，测试会话残留需网页端手动清理；接口标记受限 |
+| **MessageApi `list`（#1）结构** | `data["0"]` 页对象（数字键会话 + `currentPage`/`rowsPerPage`）；会话字段 `mid/last_modify/bit/subject/from/posts/all_user/from_username` 等确认。**`all_user` 值内含未转义真实制表符**（`read.php` 同病，JSON 解析需先转义 `\t`） |
+| **ItemApi `give`（#14）** | `"不可赠与用户"`：**主→bot、主→版主、版主→主 三个组合均被拒**——目标用户服务端限制（bot 系统账号与 Old God 版主组均不可作为目标）；双方库存确认无变化；成功形态需其他可赠目标 |
+| **UserApi remark（#10–#12）** | **版主（Old God 组）也不够**：`remarkGet` 返回 JSON `{"error":{"0":"权限不够"}}`；`remarkAdd` 返回站点 HTML 框架页（两种错误形态不同）——remark 权限层级高于版主组（疑似超管），当前持有账号均无法闭环 |
+| 版主账号信息 | hjg719 实际 uid=**993945**（与个人版面 fid=-993945 对应），gid=66 "Old God"——**修正此前"版主账号"语义**：该账号为 Old God 组而非普通版主组 |
+
 ## 10. 来源索引
 
 - `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`

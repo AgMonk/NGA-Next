@@ -48,7 +48,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=message&__act=message&act=list&__output=3&page=1'
 ```
-**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功（约 11KB），`data["0"]` 为**数字键会话对象**（非数组），每项实测字段 `mid/last_modify/bit/subject/from/time/posts/sbit/from_username/last_from_username` 等（含系统消息如「你完成了任务 每日签到得N币」）——Kotlin `PriMessageList` 解析约定与实测吻合（`[次要]` `PriMessageList.kt:13-29`、`PriMessageListDeserializer.kt:20-33`）。`__output=3` 形态需先解包 `window.script_muti_get_var_store`（`00-conventions.md:143-147`）。
+**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功（约 11KB），`data["0"]` 为**页对象**（数字键会话 + `currentPage`/`rowsPerPage`，9.13 节确认双层结构），每项实测字段 `mid/last_modify/bit/subject/from/time/posts/sbit/from_username/last_from_username/all_user` 等——**`all_user` 值内含未转义真实制表符**（`uid\t用户名\t...`，与 `read.php` 已知问题一致，JSON 解析前需转义 `\t`，9.13 节）——Kotlin `PriMessageList` 解析约定与实测吻合（`[次要]` `PriMessageList.kt:13-29`、`PriMessageListDeserializer.kt:20-33`）。`__output=3` 形态需先解包 `window.script_muti_get_var_store`（`00-conventions.md:143-147`）。
 **错误**：`error` 出现时按公共规则处理；`data` 为空时 JS 显示“无数据”（`message.js:612-614`）。
 
 ---
@@ -86,7 +86,7 @@ curl -sS \
 
 **来源**：`[权威]` `common.js:209-213`、`message.js:241-261`；`[次要]` `MessageApi.kt:73-85`。
 **请求**：`POST /nuke.php?__lib=message&__act=message&act=new&raw=3`；官方 JS 将 `subject/content/to` 放 POST 表单，Kotlin `@POST` 用 `@Query` 放在 query（`MessageApi.kt:82-84`）。
-**`__output`**：`[权威]` JS 未传，使用 `raw=3`；Kotlin 未显式传，拦截器补 `11`。官方契约值待确认；不默认 11。**未执行实测**。
+**`__output`**：`[权威]` JS 未传，使用 `raw=3`；Kotlin 未显式传，拦截器补 `11`。官方契约值待确认；不默认 11。**`[实测]`（2026-12-08，9.13 节）**：调用形态正确（POST body `subject/content/to`），返回业务限制 **`"你每天只能发起1个新对话"`**——普通账号每日 1 个新对话配额；成功形态次日补测。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -142,7 +142,7 @@ curl -sS -X POST \
   --data-urlencode 'subject=<SUBJECT>' \
   --data-urlencode 'content=<CONTENT>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本；JS 成功后刷新会话（`message.js:271-276`）。
+**响应结构示意（`[实测]` 2026-12-08，9.13 节：成功）**：`data[0]="操作成功"`；主账号 `read`（`act=read&mid&page&__output=8`）读回 bot 回复内容验证一致（闭环）。JS 成功后刷新会话（`message.js:271-276`）。
 **错误**：同 `new`，按 `error` / 空 `data` 分支处理。
 
 ---
@@ -172,7 +172,7 @@ curl -sS -X POST \
   --data-urlencode 'mid=<MID>' \
   --data-urlencode 'to=<TO_UID_OR_NAME>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本（`message.js:289-294`）。
+**响应结构示意（`[实测]` 2026-12-08，9.13 节）**：主账号对已有会话添加版主返回 **`"你每天只能发起1个新对话"`**——添加参与者对被添加者即新对话，受同一每日配额限制（`message.js:289-294`）。
 **错误**：同 `new`。
 
 ---
@@ -202,7 +202,7 @@ curl -sS -X POST \
   --data-urlencode 'mid=<MID>' \
   --data-urlencode 'luid=<TARGET_UID>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本（`message.js:724-726`）。
+**响应结构示意（`[实测]` 2026-12-08，9.13 节）**：版主对**未参与**的会话执行 `leave_topic` 也返回 `"操作成功"`——**宽松语义**，是否真校验参与状态待确认（`message.js:724-726`）。
 **错误**：同 `new`。
 
 ---
@@ -294,7 +294,7 @@ curl -sS -X POST \
 
 **来源**：`[权威]` `common.js:233-237`、`message.js:731-740`（`_delTopic`）。`MessageApi.kt` 未声明该方法。
 **请求**：`POST /nuke.php?__lib=message&__act=message&act=del_topic&raw=3`。
-**`__output`**：JS 未传（`raw=3`）；官方契约值待确认；不默认 11。**未执行实测**。
+**`__output`**：JS 未传（`raw=3`）；官方契约值待确认；不默认 11。**`[实测]`（2026-12-08，9.13 节）**：对 bit=0 普通会话，发送方与接收方均返回 `"权限不够"`——接口对普通账号受限。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -313,7 +313,7 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?__lib=message&__act=message&act=del_topic&raw=3' \
   --data-urlencode 'mid=<MID>'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：`data` 为提示文本（`message.js:736-738`）。
+**响应结构示意（`[实测]` 2026-12-08，9.13 节）**：`{"data":{"0":"权限不够"}}`——对 bit=0 普通会话，**发送方与接收方均被拒**（调用形态与官方 JS `messageDel` 一致）——普通账号无法通过 API 删除会话，接口标记受限（`message.js:736-738`）。
 **错误**：同 `new`。
 
 ---
@@ -323,5 +323,5 @@ curl -sS -X POST \
 1. `raw=1`/`raw=3` 与 `__output` 的精确等价关系；本文只记录 JS 实际拼接值，不把它们改写成 `__output=11`。
 2. `list`/`read`/`list_block` 的 Kotlin 显式 `__output=8`/默认补 `11` 与官方 JS `raw=1`/`__output=3` 的差异；服务端支持集合未实测。
 3. `asuid`、`isolate`、`rand` 是否属于官方长期契约，还是前端兼容参数；`asuid` 的含义未在 JS 注释中明确。
-4. ~~所有写操作（新建/回复/添加/移除/黑名单增删/删除会话）均未执行实测~~。`[实测]`（9.8 节）黑名单 `add_block`/`del_block` 已闭环实测（均"操作成功"，`list_block` 即时反映）；新建/回复/添加/移除参与者/删除会话仍未实测。
+4. ~~所有写操作（新建/回复/添加/移除/黑名单增删/删除会话）均未执行实测~~。`[实测]` 黑名单 `add_block`/`del_block` 已闭环（9.8 节）；**`reply` 成功闭环（9.13 节：bot 回复 + 主账号读回一致）**；`new`/`add` 实测遇 **`"你每天只能发起1个新对话"`** 每日配额限制（9.13 节，成功形态次日补测）；`leave_topic` 宽松语义（对未参与会话也"操作成功"）；**`del_topic` 对普通账号返回"权限不够"（发送方/接收方均被拒，接口受限）**。
 5. `message.js:910-927` 的 `tmp_message` 调试函数包含硬编码 UID/文案，仅证明 `act=new` 调用形态，不作为示例数据来源。
