@@ -183,7 +183,7 @@ curl -sS -X POST \
 
 ## 待确认项
 
-1. `follow_v2` 动态/列表接口在官方 JS 中为 `__output=3`，Kotlin `dynamics` 为 `8`、`list` 为默认补 `11`；服务端支持集合未实测。
+1. ~~`follow_v2` 动态/列表接口在官方 JS 中为 `__output=3`，Kotlin `dynamics` 为 `8`、`list` 为默认补 `11`；服务端支持集合未实测。~~ **`[实测]`（9.15 节，2026-12-08）**：`dynamics`（`get_push_list`）`__output=8` 有效；**`list`（`get_follow`）的 `__output=11` 返回 `["请求错误"]` 无效**——服务端支持 `3`/`8`/缺省，**`11` 需避开**；Kotlin 默认补 11 的拦截器行为在 `list` 上不可用（客户端形态缺陷）。
 2. `commonui.myfollow.unfollow`（`ucp.js:1094-1096`）为空实现，实际取消关注走 `commonui.follow(8, uid)`；该空实现是否为遗留代码待确认。
 3. ~~`commonSpec.js` 的 `__lib=follow&__act=get_push` 所在 UI 入口被 `return ''` 禁用，是否仍对服务端有效待确认。~~ `[实测]`（9.7 节）服务端返回 `UPDATING ...`，证实停用——可结项。
 4. `get_push` 的 `start` 游标单位/递增规则未从 JS 片段确认。

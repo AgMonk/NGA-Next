@@ -510,7 +510,7 @@ curl -sS -X POST \
 
 ## 待确认项
 
-1. 官方 JS 统一使用 `raw=3`（或 `raw=1`）而非 `__output`；`raw` 与 `__output` 的对应关系未定义，本文未据此推导 `__output`。
+1. 官方 JS 统一使用 `raw=3`（或 `raw=1`）而非 `__output`；~~`raw` 与 `__output` 的对应关系未定义，本文未据此推导 `__output`~~。**`[实测]`（9.15 节，2026-12-08）**：Kotlin 默认形态 `__output=11` 对 `act=info` **有效**；且 `info` 响应为 **`/*$js$*/{…}` 前缀的 JS 对象字面量**（非 `script_muti_get_var_store` 包裹）——解析器需按 `/*$js$*/` 前缀识别（新形态类型）。
 2. 官方 JS 的 `func=item` 请求由 `u` 字符串 + `a` 表单对象构造（`userItem.js:768`、`lib.js:1235-1251`），Kotlin 多把参数放 query；服务端是否接受两种位置待确认。
 3. `info` 的 `types` 在官方 JS 中是逗号串、Kotlin 是 `@Join` 列表； `@Join` 的分隔符实现位于 Kotlin 依赖库，未在参考源码中确认。
 4. `store`/`inventory`/`storeList` 中 `actDscp=buy|list` 仅官方 JS 传入，语义及是否必需待确认。

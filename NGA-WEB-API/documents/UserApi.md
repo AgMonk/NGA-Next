@@ -485,7 +485,7 @@ curl -sS -X POST \
 ## 待确认项
 
 1. `listTopic`/`listReply` 在官方 JS 中仅为页面链接，未作为脚本请求；`recommend`、`fid`、`page` 的实际语义与分页边界未确认。
-2. `info` 中 JS 使用 `lite=js`、Kotlin 使用 `__output=8`；~~`lite` 是否影响响应结构以及 `__output=8` 是否为官方契约待确认~~。`[实测]`（2026-12-07）两种形态均可用且数据相同，可叠加；见 #3 UA 对照实验。
+2. `info` 中 JS 使用 `lite=js`、Kotlin 使用 `__output=8`；~~`lite` 是否影响响应结构以及 `__output=8` 是否为官方契约待确认~~。`[实测]`（2026-12-07）两种形态均可用且数据相同，可叠加；见 #3 UA 对照实验。**9.15 节补充**：`__output=11`（Kotlin 拦截器默认）亦有效。
 3. `infoHtml` 的 `HTML_MODE` 是 Kotlin 内部标记（`QS.kt:18-21`），服务端是否接受该参数、以及 `__UCPUSER` HTML 结构待确认。
 4. `oldName` 官方 JS 经 `doRequest2` 走 POST 表单，Kotlin 为 GET；服务端是否同时支持两种方法待确认。
 5. `recentTopic` 的官方 JS 证据位于注释块（`ucp.js:438-467`），当前是否仍可用待确认；`raw=1` 与 `__output` 关系未定义。

@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/PostApi.kt`（`PostApi.kt:30-198`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:157-160,336-349,415-460,462-465,526-528`、`post.js:63-69,819-1000,2261-2263,2794-2870,2980-3041,3134-3190,3224-3309,3366-3441,3527-3542,3631-3766`、`bbscode.js:4852-4854`；`scripts.json:8` 给出 `post` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测 `prepare`（reply/modify 双动作、`__output=3/8` 双形态）、`sendPost`（reply/modify 均成功）、`attachUpload`（上传成功）与 `attachDel`（时限/清理两种错误形态）**，在用户授权的主题 `tid=【已抹除】` 中执行；`topicKey`/`getRecentAttach` 等辅助接口未实测。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测 `prepare`（reply/modify 双动作、`__output=3/8` 双形态）、`sendPost`（reply/modify 均成功）、`attachUpload`（上传成功）与 `attachDel`（时限/清理两种错误形态）**，在用户授权的主题 `tid=【已抹除】` 中执行；**2026-12-08（9.14/9.15 节）已实测 `prepare` 的 `action=new`/`action=quote` 双动作、`sendPost action=new` 成功形态（error.__MESSAGE + tid[2]）与 `topicKey`（`__output=8` 有效）**；`getRecentAttach` 等辅助接口未实测。
 
 ## 接口清单
 
@@ -52,7 +52,7 @@ curl -sS -X POST \
   --data-urlencode 'tid=<TID>' \
   --data-urlencode 'pid=0'
 ```
-**响应结构示意（`[实测]` 2026-12-07，reply 与 modify 双动作实测；`__output=3` 与 `__output=8` 均有效，响应结构相同，均为 script 包裹 JSON）**：
+**响应结构示意（`[实测]` 2026-12-07，reply 与 modify 双动作实测；`__output=3` 与 `__output=8` 均有效，响应结构相同，均为 script 包裹 JSON。`action=new` 成功响应形态**不同**：走 `error` 信封 `{"__MESSAGE":{"0":":发贴完毕 ...","1":"","2":<新tid>}}`——新 tid 在 `__MESSAGE[2]`（9.14 节）。发新主题频率限制：`{"__MESSAGE":{"0":39,"1":"你在214秒后方可发布主题","3":200}}`（39: 前缀冷却，间隔实测 ≥214 秒）。`newvote_type=1` 投注帖需更高权限：Old God 组返回 `{"__MESSAGE":{"0":2048,"1":"你没有权限发布投注"}}`。**9.15 节补全**：`action=new`（K1）与 `action=quote`（K2）的 **prepare** 也已实测——`new`/`quote` 的 prepare 响应结构与 reply/modify 一致（quote 的 `content` 为空串，引用渲染由前端完成），#1 的 action 枚举 4 值 prepare 全部实测覆盖）**：
 
 ```text
 {
@@ -111,7 +111,7 @@ curl -sS -X POST \
 | `modify_append` | int | 否 | body | `1` | — | 编辑超时时追加到末尾 | `[权威]` `post.js:3294,3658`；`[次要]` `PostParamBuilder.kt:53` | 静态推导 |
 | `content_not_modify` / `subject_not_modify` | int | 否 | body | `1` | — | 编辑时未修改标记 | `[权威]` `post.js:3610-3614,3647-3648` | 静态推导 |
 | `from_device` / `from_client` | string | 否 | body | 由 `deviceDetect()` 产生 | — | JS 依据用户设置补 | `[权威]` `post.js:3622-3629,3649-3650` | 静态推导 |
-| `newvote` / `newvote_type` / `newvote_max` / `newvote_end` / `newvote_betmax` / `newvote_betmin` / `newvote_limit` | string/int | 否 | body | `newvote_type`：`0`投票、`1`投注铜币、`2`评分；`4` 见 `post.js:84-86` | 小时（`newvote_end`） | 投票参数 | `[权威]` `common.js:436-442`、`post.js:3651-3657` | 静态推导 |
+| `newvote` / `newvote_type` / `newvote_max` / `newvote_end` / `newvote_betmax` / `newvote_betmin` / `newvote_limit` | string/int | 否 | body | `newvote_type`：`0`投票、`1`投注铜币、`2`评分；`4` 见 `post.js:84-86`；**`newvote` 为多行文本（每行一个选项，textarea 直传）**；`newvote_type=1` 投注帖创建需更高权限（Old God 组被拒 `"你没有权限发布投注"`） | 小时（`newvote_end`） | 投票参数；发帖后选项 id 由服务端分配，见主题 `vote` 字段流（9.14 节） | `[权威]` `common.js:436-442`、`post.js:3651-3657`；`[实测]` 9.14 | 投票帖创建已实测 |
 | `anony` / `live` / `reply_anony` | int | 否 | body | 真值归一为 `1` | — | 匿名/直播/回复匿名 | `[权威]` `post.js:3296-3298,3660-3662` | 静态推导 |
 | `topic_vote` / `tpic_misc_bit1` | string/int | 否 | body | 评分值 / 主题 bit | — | 注意 JS 字段名为 `tpic_misc_bit1`（非 `topic_`） | `[权威]` `post.js:3663-3664`；`[次要]` `PostParamBuilder.kt:56` | 静态推导 |
 | `per_check_code` | string | 否 | body | 验证码或 `1` | — | 新用户验证码分支当前在 JS 中被注释 | `[权威]` `post.js:3665`；`[待确认]` `post.js:3366-3441` | 待确认 |
@@ -255,7 +255,7 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=topic_key&__act=get&raw=1&fid=<FID>&time=<TIME_BUCKET>'
 ```
-**响应结构示意（静态推导，未实测）**：JS 将 `d.data[0][0]` 为对象时提升为 `d.data`，再遍历 `r[k][0]` 作为分类名、`r[k][1]` 控制灰底（`post.js:3156-3168`）。Kotlin 以 `SingleData<LinkedHashMap<Int, TopicKey>>` 解析，`TopicKey` 别名 `"0"`~`"4"` 分别为标签名、锁定标记等（`TopicKey.kt:11-31`）。
+**响应结构示意（**`[实测]` 2026-12-08，9.15 节：成功**）**：`__output=8&fid=650` 返回版面主题分类数组——`data["0"]` 为数字键对象，每项 `{0:"[同人创作]",1:1,2:4097,3:…,4:…}`（`0`=分类名、`1`=灰底标记、`2`=bit、`3`/`4`=附加 id），与 JS 遍历 `r[k][0]` 分类名、`r[k][1]` 灰底（`post.js:3156-3168`）及 Kotlin `TopicKey.kt:11-31` 别名吻合。Kotlin 形态（`__lib=topic_key&__act=get&__output=8&fid=`）**有效契约**。
 **错误**：`doRequestIfErr(d,3600)` 检查 `error`、空 `data` 与超时（`post.js:3154-3157`）。
 
 ---
@@ -371,7 +371,7 @@ curl -sS -X POST \
 - ~~`sendPost`：JS 未传 `__output`；Kotlin `8` 是否影响响应未确认~~。**已实测（部分解决）**：官方形态（不传 `__output`）发帖/编辑均成功；Kotlin `8` 形态未单独实测。
 - ~~`attachUpload`：~~ **`[实测]` 上传成功**：`attach_url` 来自 prepare 响应（`img8.nga.cn/attach.php`）、`attachment_file1`（JS 形态）有效；PNG 自动转 JPG。`attachment_file0`（Kotlin）未单独实测。
 - `attachDel`：JS `__lib=del_attach&__act=del_attach` 与 Kotlin `func=delattach` 冲突。`[实测]` JS 形态完整闭环可用；**`aid` 必须为上传响应 `name` 全名（短 `aid` 无效）**；游离附件受修改时限约束；Kotlin `func=delattach` 形态未测。
-- `topicKey`：`raw=1` 与 `__output=8` 的响应形态差异待确认；缓存脚本路径是否可直接消费待确认。
+- ~~`topicKey`：`raw=1` 与 `__output=8` 的响应形态差异待确认；缓存脚本路径是否可直接消费待确认。~~ **`[实测]`（9.15 节，2026-12-08）**：Kotlin 形态 `__lib=topic_key&__act=get&__output=8&fid=650` 有效，返回版面主题分类数组（结构见 #5）；`raw=1` 形态与缓存脚本路径仍未实测。
 - `getRecentAttach`、`phpRawurlencode`、`getPostHint`、`perCheck`：响应字段仅从 JS 使用方式反推，字段全集待确认；`perCheck` 当前为注释代码，不作为已确认官方接口。
 - ~~所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）未执行实测~~。`[实测]` **`sendPost` 的 reply 与 modify 已在授权主题中实测成功**；`attachUpload`/`attachDel`/`perCheck` 仍未实测。
 - `[实测]` 编辑备份产生条件（2026-12-07 两轮验证）：**发布后约 5 分钟内编辑不产生备份**（43 秒后编辑，0/45 秒复查均无备份）；**距发布/上次编辑超过约 5 分钟后编辑立即产生备份**（10 分钟后编辑，`edit_history` 即时返回新备份）。备份内容为**编辑前版本**，正文前缀 `[beforeeditby]<uid>` 标记编辑者（如 v1→v2 无备份、v2→v3 备份了 v2）。精确阈值未测。

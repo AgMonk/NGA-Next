@@ -41,7 +41,8 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=check_in&__act=get_stat'
 ```
-**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功，`data[0]` = 签到状态对象，实测字段 `uid/continued/sum/last_continued/last_continued_day/last_time/last_day/week/now_day/bak_continued`——与 Kotlin `CheckInStatus.kt:22-48` 别名**完全吻合**；`data[1]` = 签到信息（`uid/sum/money/money_n/have_common_exam`）；**`data[2]` = 每日随机文案**（两次请求分别 "银色黎明是守序中立阵营"/"Pikapi?"，9.8 节）。Kotlin 形态有效。
+**响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`；**9.15 节**：`__output=11`（Kotlin 默认形态）亦有效，data 结构相同**）：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功，`data[0]` = 签到状态对象，实测字段 `uid/continued/sum/last_continued/last_continued_day/last_time/last_day/week/now_day/bak_continued`——与 Kotlin `CheckInStatus.kt:22-48` 别名**完全吻合**；`data[1]` = 签到信息（`uid/sum/money/money_n/have_common_exam`）；**`data[2]` = 每日随机文案**（两次请求分别 "银色黎明是守序中立阵营"/"Pikapi?"，9.8 节）。Kotlin 形态有效。
+**`now_day` 语义（`[实测]` 2026-12-08，9.14 节）**：`now_day=20795` 为**天数纪元**（自 1970-01-01 起的天数），**非 yyyymmdd**；当日是否已签用 `now_day`（或 `last_continued_day`）与当天纪元天数比较（`Math.floor(Date.now()/86400000)`）。
 **错误**：按 `lib.js:367-399`；具体业务错误未确认。
 
 ---

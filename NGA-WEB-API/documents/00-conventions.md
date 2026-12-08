@@ -498,6 +498,38 @@ curl -sS \
 | **UserApi remark（#10–#12）** | **版主（Old God 组）也不够**：`remarkGet` 返回 JSON `{"error":{"0":"权限不够"}}`；`remarkAdd` 返回站点 HTML 框架页（两种错误形态不同）——remark 权限层级高于版主组（疑似超管），当前持有账号均无法闭环 |
 | 版主账号信息 | hjg719 实际 uid=**993945**（与个人版面 fid=-993945 对应），gid=66 "Old God"——**修正此前"版主账号"语义**：该账号为 Old God 组而非普通版主组 |
 
+### 9.14 第十五轮：批次 C 实测（投票/结算/举报/推荐 + 发帖形态，UA=`NGA_WP_JW`，2026-12-08）
+
+> **纪律（用户指令）**：发帖类操作禁止在版主自建版面（fid=-993945）以外进行；公开版面只允许非发帖类测试。快照 `.tmp/c*.{js,txt}`。
+
+| 项 | 结果 |
+| --- | --- |
+| **sendPost `action=new` 成功形态** | 版主在 fid=-993945 发投票帖成功：响应走 **`error` 信封（`__MESSAGE` 结构）`{"__MESSAGE":{"0":":发贴完毕 ...","1":"","2":<新tid>}}`——新 tid 在 `[2]`**，与 reply 的 `data` 信封不同；`newvote` 参数为**多行文本（每行一个选项）**，`newvote_type=0` 投票 / `1` 投注 / `2` 评分 |
+| **发帖频率限制** | 连续发新主题返回 `{"__MESSAGE":{"0":39,"1":"你在214秒后方可发布主题","3":200}}`——**`39:` 前缀冷却**，新主题间隔实测 ≥214 秒 |
+| **错误 51** | 新帖在审核期对他人返回 HTTP 403 `{"0":"51:帖子正等待审核","1":"…[查看所需的权限/条件]…"}`（附 `view_privilege` 链接）——fid=-993945 新帖主账号不可读 |
+| **TopicReadApi `vote`（#11）成功形态** | 版主对投票帖（tid=48062810，hidden）`vote voteid=<选项id>` → **`"操作成功 用力刷新查看结果"`**；读回统计 `_optid~人数,总投注额,1`（`1,0,1`=1 票 0 铜币）✅ |
+| **改票语义** | 间隔数秒立即改投另一选项返回 **`"操作过快 请稍后重试"`**——频率限制形态（非改票禁止）；真实改票/禁止改票语义仍未验证 |
+| **TopicReadApi `voteSettle`（#16）受限** | 版主对自建投票帖结算返回 `"权限不够"`（自建版面与公开版面投票帖均拒）。**官方 JS 显示条件**（`read.js:2670`）：`!atv（投票已截止）&& __GP.admincheck（管理认证）&& !done`——**双门槛**：Old God 组 admincheck 为空 + 进行中投票不可提前结算 |
+| **TopicReadApi `report`（#8）成功形态** | 主账号对 hidden 帖（tid=48062810）举报 `report tid&pid=0&info&__output=3` → **`"操作成功"`**——工单已产生（版务端处理结果未跟踪） |
+| **TopicReadApi `recommend`（#15）版面权限** | bot 与版主（Old God）在 fid=650 均返回 `"权限不够 你需要至少20威望并且可以在版面发布评论或是版面的版主"`——**版面级权限**（需版面评论权限或本版版主），非全站威望单项门槛 |
+| **投注帖创建权限** | 版主（Old God）发 `newvote_type=1` 投注帖返回 `{"__MESSAGE":{"0":2048,"1":"你没有权限发布投注"}}`——**投注发帖需更高权限**；现有进行中投注帖（全站搜「菠菜」两候选）均已结算过期，**vote 投注成功形态仍未获得** |
+| **AccountApi `now_day` 语义** | `checkInGet` 的 `now_day=20795` 为**天数纪元**（非 yyyymmdd）；当日已签（`continued=867`，money=82719），签到成功形态仍待次日 |
+
+### 9.15 第十六轮：批次 K 只读实测（Kotlin 形态对照，UA=`NGA_WP_JW`，2026-12-08）
+
+> 参考 `D:\work\source\kotlin\nga-web-api` 80 方法对账后执行（`prepareNew`/`prepareQuote`/`topicKey`/`__output=11` 对照/`dynamics` 8/`types @Join`）。快照 `.tmp/k*.js`。
+
+| 项 | 结果 |
+| --- | --- |
+| **prepare `action=new`（K1）** | `POST post.php?action=new&fid=-993945&__output=8` ✅ 响应结构与 reply/modify 一致（`action/__T/fid/auth/if_moderator/cost_info/tid/__CU`），`cost_info` 含「投票10银币 版主免费」——#1 的 action 枚举 4 值全部实测覆盖 |
+| **prepare `action=quote`（K2）** | `action=quote&tid&pid=0&__output=8` ✅ 结构一致，`content` 为空串（主楼 quote 未预填引用文本——引用渲染由前端完成） |
+| **`topicKey`（K3）** | `nuke.php?__lib=topic_key&__act=get&__output=8&fid=650` ✅ **有效契约**：返回版面主题分类数组（`[{0:"[同人创作]",1:1,2:4097,3:...,4:...},…]`）——PostApi 待确认项解决（`__output=8` 形态可用） |
+| **`__output=11` 对照（K6）** | `checkInGet`/`msg list`/`msg read`/`msg list_block`/`UserApi info` 五接口 **`__output=11` 均有效**（Kotlin 默认形态可用，data 结构与 8 相同） |
+| **⚠️ FollowApi `list` 的 11 形态无效（K6）** | `follow_v2&__act=get_follow&__output=11` 返回 **`["请求错误"]`**——Kotlin 默认补 11 的拦截器行为在 FollowApi list 上**实际不可用**（JS 用 `__output=3` 或缺省）；Kotlin 客户端该接口存在形态缺陷 |
+| **FollowApi `dynamics` 8 形态（K7）** | `get_push_list&__output=8` ✅ 有效（51KB）——FollowApi 待确认 #1 解决：`3`（JS）与 `8`（Kotlin）均支持，`11` 需避开 |
+| **ItemApi `info` 形态（K8）** | `func=item&act=info&types=3,11&__output=11` ✅ `@Join` 逗号分隔确认；**新响应形态**：返回 `/*$js$*/{ "3_11":{…} }` 前缀的 JS 对象字面量（非 `script_muti_get_var_store` 包裹）——解析器需按 `/*$js$*/` 前缀识别 |
+| **prepare 通用变体（K13）** | `prepareReply`（Kotlin 通用 prepare 的 reply 形态）✅ 与专用变体响应一致 |
+
 ## 10. 来源索引
 
 - `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`
