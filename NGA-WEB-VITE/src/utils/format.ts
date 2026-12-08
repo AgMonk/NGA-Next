@@ -22,3 +22,10 @@ export function fmtRelative(sec?: number | string | null): string {
   const yy = String(d.getFullYear()).slice(-2)
   return `${yy}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
+
+/** 日期是否久远（与当前相差超过 30 天，用于红色弱化提示） */
+export function isStaleDate(sec?: number | string | null): boolean {
+  const n = Number(sec)
+  if (!Number.isFinite(n) || n <= 0) return false
+  return Date.now() / 1000 - n >= 86400 * 30
+}

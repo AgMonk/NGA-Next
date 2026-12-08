@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { fetchForumList, type ForumListData, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
-import { fmtRelative, fmtUnixTime } from '@/utils/format'
+import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
 import { ElMessage } from 'element-plus'
 import ForumIcon from '@/components/ForumIcon.vue'
 import SubForumsDialog from '@/components/SubForumsDialog.vue'
@@ -226,6 +226,24 @@ function entryRow(row: { type?: number | string }): boolean {
 function rowClass({ row }: { row: { type?: number | string } }): string {
   return entryRow(row) ? 'entry-row' : ''
 }
+
+/** 分享：复制当前版面/合集的 BBCode 链接或纯网址 */
+async function onShare(kind: 'bbscode' | 'url') {
+  // 合集（stid 入口，fid 带 t 前缀/负数合集）与普通版面的分享链接形态
+  const link = fid.value.startsWith('t')
+    ? `https://bbs.nga.cn/thread.php?stid=${fid.value.replace(/^t/, '')}`
+    : `https://bbs.nga.cn/thread.php?fid=${fid.value}`
+  const text =
+    kind === 'bbscode'
+      ? `[url=${link}][b]${forumName.value}[/b][/url]`
+      : link
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(`已复制${kind === 'bbscode' ? ' BBCode 链接' : '网址'}`)
+  } catch {
+    ElMessage.error('复制失败（浏览器剪贴板权限）')
+  }
+}
 function rowStyle({ row }: { row: { type?: number | string } }): Record<string, string> {
   // EP striped 行背景为 td 级 var(--el-fill-color-lighter)：tr 级覆盖该变量（继承到 td）
   return entryRow(row) ? { '--el-fill-color-lighter': 'var(--nga-bg2)' } : {}
@@ -275,6 +293,15 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
         {{ recommend ? '返回全部' : '精华区' }}
       </el-button>
       <el-button size="small" @click="privDialogVisible = true">权限信息</el-button>
+      <el-dropdown trigger="click" @command="onShare">
+        <el-button size="small">分享</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="bbscode">复制 BBCode 链接</el-dropdown-item>
+            <el-dropdown-item command="url">复制网址</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <el-radio-group v-model="orderBy" size="small" style="margin-left: 12px">
         <el-radio-button value="postdatedesc">发帖时间</el-radio-button>
         <el-radio-button value="lastpostdesc">最后回复</el-radio-button>
@@ -319,9 +346,11 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
       <el-table-column label="作者" width="140">
         <template #default="{ row }">
           <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">
-            <span class="author">{{ row.author }}</span>
+            <span class="author u-link" @click="router.push({ name: 'user-center', params: { uid: String(row.authorid) } })">
+              {{ row.author }}
+            </span>
           </el-tooltip>
-          <div class="muted time">
+          <div class="muted time" :class="{ 'stale-date': isStaleDate(row.postdate) }">
             <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">
               <span>{{ fmtRelative(row.postdate) }}</span>
             </el-tooltip>
@@ -333,7 +362,7 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
           <el-tooltip :content="`最后回复：${fmtUnixTime(row.lastpost)}`" placement="top">
             <span class="muted">{{ row.lastposter || '—' }}</span>
           </el-tooltip>
-          <div class="muted time">
+          <div class="muted time" :class="{ 'stale-date': isStaleDate(row.lastpost) }">
             <el-tooltip :content="`最后回复：${fmtUnixTime(row.lastpost)}`" placement="top">
               <span>{{ fmtRelative(row.lastpost) }}</span>
             </el-tooltip>
@@ -487,6 +516,15 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
 }
 .author {
   color: var(--nga-txt1);
+}
+.u-link {
+  cursor: pointer;
+}
+.u-link:hover {
+  text-decoration: underline;
+}
+.stale-date {
+  color: var(--nga-color-danger);
 }
 .muted {
   color: var(--nga-txt2);

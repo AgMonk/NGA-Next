@@ -23,6 +23,12 @@ const router = createRouter({
       meta: { title: '版面搜索' },
     },
     {
+      path: '/user/:uid',
+      name: 'user-center',
+      component: () => import('@/views/UserCenterView.vue'),
+      meta: { title: '用户中心' },
+    },
+    {
       path: '/forum/:fid',
       name: 'topic-list',
       component: () => import('@/views/TopicListView.vue'),
