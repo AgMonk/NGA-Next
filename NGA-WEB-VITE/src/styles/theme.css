@@ -53,6 +53,10 @@
   --el-bg-color-overlay: var(--nga-bg2);
   --el-fill-color: var(--nga-bg2);
   --el-fill-color-light: var(--nga-bg3);
+  --el-fill-color-lighter: var(--nga-bg2);
+  --el-fill-color-extra-light: var(--nga-bg2);
+  --el-fill-color-dark: var(--nga-bg2);
+  --el-fill-color-darker: var(--nga-bg1);
   --el-fill-color-blank: var(--nga-bg1);
 
   --el-text-color-primary: var(--nga-txt0);

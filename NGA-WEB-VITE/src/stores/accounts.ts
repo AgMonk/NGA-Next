@@ -84,7 +84,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     } else {
       accounts.value.push({ ...acc, label })
     }
-    if (!activeUid.value) activeUid.value = acc.uid
+    // 导入/更新即切换为活跃账号，页面数据随之刷新
+    activeUid.value = acc.uid
     persist()
   }
 

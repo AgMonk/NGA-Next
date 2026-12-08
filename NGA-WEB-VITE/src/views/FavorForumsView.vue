@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchFavorForums, type FavorForum } from '@/api/forum'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
@@ -33,6 +33,14 @@ async function load() {
 function openForum(f: FavorForum) {
   router.push({ name: 'topic-list', params: { fid: String(f.stid ?? f.fid) } })
 }
+
+// 账号导入/切换后自动重新加载
+watch(
+  () => accounts.activeUid,
+  (uid, old) => {
+    if (uid && uid !== old) load()
+  },
+)
 
 onMounted(load)
 </script>
