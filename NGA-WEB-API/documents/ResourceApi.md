@@ -416,6 +416,8 @@ curl -sS -X POST 'https://img8.nga.cn/attach.php?opt=16&func=uupload&opt=16&uid=
 
 **响应字段与 JS 取值位置**：上传/列表分支读取 `d.data.thumbs`（`tab` 分隔）与 `d.data.base`（`imgEdit.js:1565-1567,1583-1586`）；头像 `upload` 分支读取 `d.data[0]`（`imgEdit.js:1402-1403`）；删除分支读取 `d.msg` / `d.error`（`imgEdit.js:1491-1495`）。
 
+**错误处理（JS 行为）**：头像分支 `alert(d.error_code + ' ' + (d.error || 'unknow error'))`（`imgEdit.js:1400`）；删除分支检查 `d.error` / `d.msg`（`imgEdit.js:1491-1494`）。
+
 ---
 
 ## 待确认项
