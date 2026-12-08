@@ -1,0 +1,102 @@
+# NGA-WEB-VITE Nginx 部署示例
+#
+# 职责分工（方案 A，已决策）：
+# - Nginx 托管构建产物（dist/），SPA history 路由 fallback
+# - /nga/ 反向代理至 bbs.nga.cn：
+#     1) 读取自定义 header X-Nga-Account（前端 JSON 串：uid/uname/cid），
+#        组装为上游 Cookie（ngaPassportUid / ngaPassportUrlencodedUname / ngaPassportCid）
+#     2) 注入 UA=NGA_WP_JW（__lib=ucp 系接口 UA 敏感，浏览器 UA 会被匿名化）
+#     3) 注入 Referer/Host
+#     4) 屏蔽上游返回的 Set-Cookie，避免账号凭据落入浏览器同域覆盖
+#
+# 依赖：nginx 模块 ngx_http_js_module（njs）实现 X-Nga-Account → Cookie 组装。
+# 无 njs 环境时的降级方案：见文件末尾「降级说明」。
+
+njs_load_module;  # http 块内加载：load_module modules/ngx_http_js_module.so;
+
+# ---------------- njs 脚本：X-Nga-Account → Cookie ----------------
+# js_path /etc/nginx/njs/;
+js_import nga from nga_account.js;
+
+server {
+    listen 80;
+    server_name nga-web.example.com;
+
+    # 上游：NGA Web 接口
+    upstream nga_upstream {
+        server bbs.nga.cn:443;
+        keepalive 16;
+    }
+
+    # ---------- 静态资源（SPA） ----------
+    root /var/www/nga-web-vite/dist;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # ---------- API 反代 ----------
+    location /nga/ {
+        rewrite ^/nga/(.*)$ /$1 break;
+
+        proxy_pass https://nga_upstream;
+        proxy_ssl_server_name on;
+        proxy_ssl_name bbs.nga.cn;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        # 1) 账号 Cookie：由 njs 从 X-Nga-Account JSON 组装
+        proxy_set_header Cookie $nga_cookie;
+
+        # 2) UA：NGA 部分接口强制客户端 UA（NGA_WP_JW），浏览器 UA 会被匿名化
+        proxy_set_header User-Agent "NGA_WP_JW";
+
+        # 3) Referer / Host
+        proxy_set_header Referer "https://bbs.nga.cn";
+        proxy_set_header Host "bbs.nga.cn";
+
+        # 4) 凭据安全：不落浏览器 Cookie，剥离上游 Set-Cookie
+        proxy_hide_header Set-Cookie;
+
+        # 超时：NGA 接口偶发慢响应
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 30s;
+    }
+}
+
+# ---------------- njs: /etc/nginx/njs/nga_account.js ----------------
+#
+# function cookie(r) {
+#     var raw = r.headersIn['X-Nga-Account'];
+#     if (!raw) return '';
+#     try {
+#         var a = JSON.parse(raw);
+#         var parts = ['ngaPassportUid=' + a.uid];
+#         if (a.uname) parts.push('ngaPassportUrlencodedUname=' + a.uname);
+#         parts.push('ngaPassportCid=' + a.cid);
+#         return parts.join('; ');
+#     } catch (e) {
+#         return '';
+#     }
+# }
+#
+# export default { cookie };
+#
+# server 块需加：js_set $nga_cookie nga.cookie;
+#
+# ---------------- 降级说明（无 njs） ----------------
+#
+# 单账号场景可将 Cookie 直接写死在 nginx 配置（map 或 proxy_set_header），
+# 多账号切换能力由前端 header 传递方案无法生效，仅作为临时过渡：
+#
+#   location /nga/ {
+#       proxy_set_header Cookie "ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<UNAME>; ngaPassportCid=<CID>";
+#       # ...其余同上
+#   }
+#
+# 多账号 + 无 njs 的替代：引入轻量后端（如 openresty / 一段 Node 中间层）完成
+# header → Cookie 组装；或改用决策方案 B（nginx 侧账号存储）。
