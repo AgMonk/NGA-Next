@@ -1,11 +1,13 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CaretBottom, User } from '@element-plus/icons-vue'
 import { nukeRequest } from '@/api/http'
 import { useAccountsStore, parseCookieText } from '@/stores/accounts'
+import { useFavorForumsStore } from '@/stores/favorForums'
 
 const store = useAccountsStore()
+const favorStore = useFavorForumsStore()
 const importVisible = ref(false)
 const cookieText = ref('')
 
@@ -42,6 +44,7 @@ function doImport() {
 async function doRemove(uid: string) {
   await ElMessageBox.confirm('确定删除该账号凭据？', '删除账号', { type: 'warning' })
   store.remove(uid)
+    favorStore.drop(uid)
 }
 </script>
 

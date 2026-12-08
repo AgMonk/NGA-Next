@@ -7,30 +7,26 @@
  *    按需查询并缓存（fetchStidName），见 TopicListView 行级调用
  */
 import { ref } from 'vue'
-import { flattenEntries, fetchIndexForums, type ForumEntry } from '@/api/resource'
+import { flattenEntries, type ForumEntry } from '@/api/resource'
 import { threadRequest } from '@/api/http'
+import { useForumsIndexStore } from '@/stores/forumsIndex'
 import { defineStore } from 'pinia'
 
 export const useForumNamesStore = defineStore('forumNames', () => {
   const stidNames = ref<Record<number, string>>({})
   const fidNames = ref<Record<string, string>>({})
   const pending = new Set<number>()
-  let loaded: Promise<void> | null = null
 
+  /** 复用全部版面缓存（forumsIndex store）构建 fid→name 映射 */
   async function ensureLoaded(): Promise<void> {
-    if (!loaded) {
-      loaded = fetchIndexForums()
-        .then((groups) => {
-          const entries: ForumEntry[] = flattenEntries(groups)
-          for (const e of entries) {
-            fidNames.value[`f${e.fid}`] = e.name
-          }
-        })
-        .catch(() => {
-          loaded = null // 失败允许重试
-        })
+    const index = useForumsIndexStore()
+    await index.fetch()
+    if (!fidNames.value || Object.keys(fidNames.value).length === 0) {
+      const entries: ForumEntry[] = flattenEntries(index.groups)
+      for (const e of entries) {
+        fidNames.value[`f${e.fid}`] = e.name
+      }
     }
-    return loaded
   }
 
   /** 合集名：缓存命中直接返回；未命中由调用方触发 fetchStidName */
