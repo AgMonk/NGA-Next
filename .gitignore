@@ -12,3 +12,9 @@ __pycache__/
 *.pyo
 .venv/
 venv/
+
+# 工具/编辑器目录
+.opencode/
+
+# 构建缓存
+.gradle/
