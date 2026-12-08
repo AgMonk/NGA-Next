@@ -84,14 +84,20 @@ async function rawRequest(
   const buf = await resp.arrayBuffer()
   if (buf.byteLength === 0) throw new NgaApiError('空响应（可能为该端点不支持的输出模式）')
 
-  // NGA 部分端点（__output=8 的 ucp 系等）返回 GBK 编码：UTF-8 解出 U+FFFD 时回退 GBK
-  let text = decodeBuffer(buf, 'utf-8')
+  // 按 Content-Type charset 解码（与 Kotlin okhttp body.string() 行为一致）：
+  // 实测 thread.php(11)=charset=UTF-8；ucp(8)/nga_index(1)=charset=GBK。
+  // 不做 U+FFFD 启发式回退——GBK 字节混入 UTF-8 响应会导致整包误判乱码。
+  const ct = resp.headers.get('content-type') ?? ''
+  const charset = /charset=([\w-]+)/i.exec(ct)?.[1]?.toLowerCase() ?? 'utf-8'
+  let text = decodeBuffer(buf, charset)
   let payload: unknown
   try {
     payload = JSON.parse(stripJsVarStore(text))
   } catch {
+    // charset 未声明或声明不可信时尝试另一编码
+    const alt = text.includes('\uFFFD') || charset.includes('gbk') ? 'utf-8' : 'gbk'
     try {
-      text = decodeBuffer(buf, 'gbk')
+      text = decodeBuffer(buf, alt)
       payload = JSON.parse(stripJsVarStore(text))
     } catch {
       throw new NgaApiError(`非 JSON 响应（前 120 字符）：${text.slice(0, 120)}`)
@@ -100,18 +106,14 @@ async function rawRequest(
   return payload
 }
 
-/** UTF-8 解码含替换符时回退指定编码 */
+/** 按 charset 解码；失败回退另一编码 */
 function decodeBuffer(buf: ArrayBuffer, enc: string): string {
-  const t = new TextDecoder(enc).decode(buf)
-  if (enc === 'utf-8' && t.includes('\uFFFD')) {
-    try {
-      const g = new TextDecoder('gbk').decode(buf)
-      if (!g.includes('\uFFFD')) return g
-    } catch {
-      // 环境无 GBK 解码器时保持 utf-8 结果
-    }
+  try {
+    return new TextDecoder(enc).decode(buf)
+  } catch {
+    // 环境无该解码器（如部分环境无 gk）时回退 utf-8
+    return new TextDecoder('utf-8').decode(buf)
   }
-  return t
 }
 
 /** 剥离官方 JS 变量包裹形态：window.script_muti_get_var_store= 前缀与尾分号 */

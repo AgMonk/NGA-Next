@@ -84,8 +84,31 @@ function titleClass(row: { topic_misc?: string | number }): string {
   return [st.color ?? '', st.bold ? 't-bold' : ''].join(' ').trim()
 }
 
-/** 所属合集名：jdata（app 附加 JSON）→ indexForums stid 映射 → topic_misc._STID 兜底标记 */
-function collectionName(row: { jdata?: unknown; topic_misc?: string | number }): string {
+/** 行内 stid：服务端解好的 topic_misc_var["2"] 优先，回退 unpack(topic_misc) 字段2（与 Kotlin TopicMiscVar 对齐） */
+function rowStid(row: {
+  topic_misc_var?: Record<string, number>
+  topic_misc?: string | number
+}): number | undefined {
+  const viaVar = row.topic_misc_var?.['2']
+  if (viaVar) return viaVar
+  return unpackTopicMisc(row.topic_misc).stid
+}
+
+/**
+ * 所属合集名（与 Kotlin TopicParent 对齐）：
+ * 1. 行内 parent[2]（服务端直接返回合集名，仅合集子主题行有）
+ * 2. jdata（app 附加 JSON）
+ * 3. stid → 按需缓存查询（thread.php?stid=X → __F.set_topic_subject），未命中"合集"占位
+ */
+function collectionName(row: {
+  jdata?: unknown
+  topic_misc?: string | number
+  topic_misc_var?: Record<string, number>
+  parent?: { '0'?: number; '1'?: number; '2'?: string } | number[]
+}): string {
+  const p = row.parent
+  const pName = Array.isArray(p) ? p[2] : p?.['2']
+  if (pName) return String(pName)
   if (row.jdata) {
     try {
       const j = typeof row.jdata === 'string' ? JSON.parse(row.jdata) : row.jdata
@@ -96,16 +119,17 @@ function collectionName(row: { jdata?: unknown; topic_misc?: string | number }):
       // 非 JSON 形态忽略
     }
   }
-  const stid = unpackTopicMisc(row.topic_misc).stid
+  const stid = rowStid(row)
   if (!stid) return ''
   return forumNames.stidName(stid) ?? '合集'
 }
 
-/** 行内出现的未缓存 stid：异步按需查询合集名（thread.php?stid=X 单查，去重限流） */
+/** 行内出现的未缓存 stid（无 parent 兜底行）：异步按需查询，去重限流 */
 function fetchMissingStidNames() {
   const stids = new Set<number>()
   for (const t of topics.value) {
-    const stid = unpackTopicMisc(t.topic_misc).stid
+    if (t.parent) continue // 服务端已返回合集名
+    const stid = rowStid(t)
     if (stid && !forumNames.stidName(stid)) stids.add(stid)
   }
   // 每次列表加载最多补查 5 个合集，避免请求风暴
