@@ -18,9 +18,9 @@
 | 7 | 获取头像 `getAvatar` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 8 | 设置头像 `setAvatar` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 9 | 用户声望查询 `userReputationGet` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
-| 10 | 获取用户备注 `remarkGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
-| 11 | 添加用户备注 `remarkAdd` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
-| 12 | 删除用户备注 `remarkDel` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 10 | 获取用户备注 `remarkGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导；版主专属（bot 返回权限不够） |
+| 11 | 添加用户备注 `remarkAdd` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 版主专属，bot 无权限 |
+| 12 | 删除用户备注 `remarkDel` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 版主专属，bot 无权限 |
 | 13 | 游戏资料 `getGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 14 | 创建个人版面 `userForumCreate` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 15 | 最近访问记录 `userLogRecent` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 管理权限，静态推导 |
@@ -295,6 +295,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `common.js:198-200`（`__API.remarkGet`：`/nuke.php?__lib=user_remark&__act=get&raw=1&uid=<UID>`，`u` 为字符串 → GET 脚本请求）。
 **请求**：`GET /nuke.php?__lib=user_remark&__act=get&raw=1&uid=<UID>`。
 **`__output`**：未传；`raw=1` 不能视为 `__output` 契约。官方契约值待确认。
+**实测受限（2026-12-08）**：`user_remark` 为**版主专属**能力；bot 普通账号返回 `{"error":{"0":"权限不够"}}`，普通账号无法闭环。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -320,7 +321,7 @@ curl -sS \
 **来源**：`[权威]` `common.js:192-193`（`__API.remarkAdd`：`u:this._base`，`a:{__lib:'user_remark',__act:'add',uid,remark,pub}`）。
 **请求**：`POST /nuke.php?`，表单字段同上。
 **`__output`**：未传；官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**实测受限（2026-12-08）**：版主专属；bot 普通账号返回 `{"error":{"0":"权限不够"}}`，未产生有效 add。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -352,7 +353,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `common.js:195-196`（`__API.remarkDel`：`__lib=user_remark&__act=del&uid&rid`）。
 **请求**：`POST /nuke.php?`，表单字段同上。
 **`__output`**：未传；官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**实测受限（2026-12-08）**：版主专属；`user_remark` 全族对普通账号返回 `{"error":{"0":"权限不够"}}`，未发起有效 del。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -473,6 +474,6 @@ curl -sS -X POST \
 5. `recentTopic` 的官方 JS 证据位于注释块（`ucp.js:438-467`），当前是否仍可用待确认；`raw=1` 与 `__output` 关系未定义。
 6. `user`/`key`/`user_reputation` 等字段在官方 JS 中来自输入框或调用方，取值范围与编码方式未确认。
 7. 多个官方 JS 接口使用 `raw=1/3` 而非 `__output`；本文未把 `raw` 推导为 `__output` 值。
-8. 所有写操作（头像、备注、个人版面）均未执行实测；成功响应、业务错误码和权限边界未验证。
+8. 写操作（头像、备注、个人版面）均未闭环：备注族（#10/#11/#12）已确认版主专属，普通账号返回 `权限不够`；头像与个人版面仍未实测，成功响应与业务错误码未验证。
 9. `ucp.js` 中的登录/绑定/解绑等 `login` 模块请求（`ucp.js:719-918`）属于认证模块，未纳入本文件。
 10. **`User-Agent` 硬依赖**（`[实测]` 2026-12-07）：`info` 接口浏览器 UA 下 `username` 匿名化为 `UID<uid>` 且响应缺字段，无 UA/curl 直接 503——**客户端必须使用 `NGA_WP_JW`**；其他接口（thread/read）未观察到 UA 依赖。另注意 `__lib=ucp` 有频率限制（约 8 次连续请求后 503，冷却约 90 秒）。

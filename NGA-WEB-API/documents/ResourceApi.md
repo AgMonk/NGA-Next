@@ -276,7 +276,7 @@ curl -sS \
 
 ---
 
-## 12. 用户图片上传/列表/删除 `userImage` `[权威]`（Kotlin 未覆盖，写操作未执行实测）
+## 12. 用户图片上传/列表/删除 `userImage` `[权威]`（Kotlin 未覆盖；`uupload` 已实测，删除未闭环）
 
 **来源**：`[权威]` `imgEdit.js:1388-1400,1488-1502,1560-1592`；`uploadbase` 来自接口 10/11 的 `data[2]`。
 **请求**：`POST <uploadbase>`，`uploadbase` 是动态地址，JS 会先移除其中的 `checksum=...&` 段再自行补 `checksum`。按 `func` 区分：`upload`（头像上传）、`uupload`（签名/用户图片上传）、`uget`（列表）、`uupload&del`（删除，配合 `opt=16`）。
@@ -295,7 +295,7 @@ curl -sS \
 | `del` | string | 否 | body | 去掉 `[img]` 与 `.t.jpg` 后的文件名 | — | 删除分支 | `[权威]` `imgEdit.js:1499` | 静态推导 |
 | `__output` | int | 否 | body | `1`（`uupload`/`uget`/删除） | — | `upload` 分支未传 | `[权威]` `imgEdit.js:1501,1575,1590` | 静态推导 |
 
-**请求示例（静态推导，未执行实测；不代表成功）**：
+**请求示例（`uupload` 分支已实测成功；`upload`/删除分支未实测）**：
 ```bash
 curl -sS -X POST \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
@@ -306,8 +306,18 @@ curl -sS -X POST \
   --data-urlencode 'opt=<OPT>'
 ```
 `<UPLOADBASE>` 必须由接口 10/11 动态取得，不可写死；示例中的 `&` 查询串直接来自 JS 拼接（`imgEdit.js:1571`）。
+
+**编码要求（`[实测]` 2026-12-08，重要修正）**：`uupload` 上传**必须**使用 `application/x-www-form-urlencoded`（即 `--data-urlencode`）；改用 `multipart/form-data`（`-F`）返回 `ec=6`。官方 JS 上传走 `FormData`（`imgEdit.js:1541-1547`），但当前服务端仅接受 urlencoded，与头像 `upload` 分支一致。`opt` 还须同时出现在 URL 与 body 中，仅放 body 返回 `ec=3`（校验码超时）。
+**`opt` 语义（`[实测]` 2026-12-08）**：
+
+| `opt` | 用途 | 实测结果 |
+|---|---|---|
+| `1` | `uupload` 上传（签名图/用户图片） | 成功 |
+| `16` | `delete` 删除专用 | 走上传报 `ec=6`；走删除进入删除分支 |
+| 任意 | `uget` 列表 | 不区分 `opt`，共用同一文件池 |
+
 **响应结构示意（静态推导，未实测；不代表成功）**：上传/列表分支读取 `d.data.thumbs`（`tab` 分隔）与 `d.data.base`（`imgEdit.js:1565-1567,1583-1586`）；头像 `upload` 分支读取 `d.data[0]`（`imgEdit.js:1402-1403`）；删除分支读取 `d.msg` / `d.error`（`imgEdit.js:1491-1495`）。
-**错误**：头像分支 `alert(d.error_code + ' ' + (d.error || 'unknow error'))`（`imgEdit.js:1400`）；删除分支检查 `d.error` / `d.msg`（`imgEdit.js:1491-1494`）。所有写操作**未执行实测**。
+**错误**：头像分支 `alert(d.error_code + ' ' + (d.error || 'unknow error'))`（`imgEdit.js:1400`）；删除分支检查 `d.error` / `d.msg`（`imgEdit.js:1491-1494`）。`uupload` 已实测成功；`upload`（头像）与删除分支仍未闭环。
 
 ---
 
@@ -317,5 +327,5 @@ curl -sS -X POST \
 - `bbscodeSpec` / `bbscodeMd` / `combine` / `service` 仅确认 URL 与脚本内容片段，完整导出变量和数据形态待确认。
 - `indexForums`、`bbsCode`、`ui` 的 Kotlin 解析模型是客户端转换结果；JS 侧原始信封与字段全集待确认。
 - `urlConvBili`、`authYs4funGameInfo`、`setAvatarGet`、`setSignGetEdit`、`userImage` 的响应字段仅从 JS 使用点反推，字段全集与 `opt` 枚举待确认。
-- `userImage` 的 `<uploadbase>` 为动态地址，`upload` 分支的 `__output` 未确认；所有写操作（`upload`/`uupload`/删除）**未执行实测**。
+- `userImage` 的 `<uploadbase>` 为动态地址，`upload` 分支的 `__output` 未确认；`uupload` 已实测成功（须 urlencoded + 双处 `opt`），`upload`/删除分支仍未实测。
 - 资源请求在 `img4.nga.cn` 与 `bbs.nga.cn` 之间的 Cookie/同源行为仅由浏览器策略推断，未实测。

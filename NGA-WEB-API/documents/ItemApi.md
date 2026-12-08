@@ -22,7 +22,7 @@
 | 11 | 设置堆叠数量 `setCount` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 12 | 堆叠/拆分 `stack` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 13 | 出售道具 `sell` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
-| 14 | 赠送道具 `give` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 14 | 赠送道具 `give` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | bot 库存为空，未发起 |
 | 15 | 购买并使用 `buyAndUse` | POST | `/nuke.php` | `[权威]`（Kotlin 以 `use`+`type` 覆盖） | 写操作，未执行实测 |
 | 16 | 解锁库存 `unlock` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 
@@ -428,7 +428,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `userItem.js:904-909`（`_get('give',{id,uid})`）。
 **请求**：`POST /nuke.php?func=item&act=give&raw=3`，表单 `id/uid`。
 **`__output`**：未传；官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**实测受限（2026-12-08）**：bot（uid 63137267）道具库存为空——`func=item&act=list` 仅返回 `{currentPage:1}`，无可用道具，故未发起 `give` 写请求；成功响应与业务错误码仍待有库存账号验证。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
