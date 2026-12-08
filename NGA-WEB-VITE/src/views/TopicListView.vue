@@ -222,9 +222,9 @@ function rowClass({ row }: { row: { type?: number | string } }): string {
   return entryRow(row) ? 'entry-row' : ''
 }
 function rowStyle({ row }: { row: { type?: number | string } }): Record<string, string> {
-  return entryRow(row)
-    ? { backgroundColor: 'var(--nga-bg2)', '--el-table-tr-bg-color': 'var(--nga-bg2)' }
-    : {}
+  // EP striped 行背景为 td 级 var(--el-fill-color-lighter)：在 tr 上覆盖该变量（继承到 td），
+  // 内联 backgroundColor 会被 td 自身背景遮挡，故不直接设 background
+  return entryRow(row) ? { '--el-fill-color-lighter': 'var(--nga-bg2)' } : {}
 }
 
 watch([page, orderBy], () => {
