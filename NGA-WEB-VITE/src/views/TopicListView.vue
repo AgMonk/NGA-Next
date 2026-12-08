@@ -232,7 +232,7 @@ function rowStyle({ row }: { row: { type?: number | string } }): Record<string, 
 }
 function cellStyle({ row }: { row: { type?: number | string } }): Record<string, string> {
   // 双保险：td 级内联背景（特异性最高，不依赖变量继承）
-  return entryRow(row) ? { background: 'var(--nga-bg2)' } : {}
+  return entryRow(row) ? { background: 'var(--nga-bg3)' } : {}
 }
 
 watch([page, orderBy], () => {
@@ -445,9 +445,12 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
 :deep(.el-table .entry-row td.el-table__cell),
 :deep(.el-table .el-table__body tr.el-table__row.entry-row td.el-table__cell),
 :deep(.el-table--striped .el-table__body tr.el-table__row.entry-row.el-table__row--striped td.el-table__cell) {
-  --el-table-tr-bg-color: var(--nga-bg2);
-  background: var(--nga-bg2) !important;
-  background-color: var(--nga-bg2) !important;
+  --el-table-tr-bg-color: var(--nga-bg3);
+  background: var(--nga-bg3) !important;
+  background-color: var(--nga-bg3) !important;
+}
+:deep(.el-table .entry-row) {
+  box-shadow: inset 3px 0 0 var(--nga-color-primary);
 }
 :deep(.el-table .entry-row .subject) {
   color: var(--nga-color-link);
