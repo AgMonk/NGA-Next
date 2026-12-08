@@ -72,9 +72,9 @@ function onErr() {
 
 <style scoped>
 .forum-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 3px;
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
   flex-shrink: 0;
   object-fit: cover;
 }

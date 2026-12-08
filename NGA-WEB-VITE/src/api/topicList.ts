@@ -11,6 +11,10 @@ export interface TopicRow {
   fid: number
   quote_from?: number
   topic_misc?: string | number
+  /** 服务端解好的杂项变量：{1:bit(ForumStatus), 2:stid, 3:entranceId}（仅部分行返回） */
+  topic_misc_var?: Record<string, number>
+  /** 合集内主题的上级信息（仅合集子主题行返回）：[0]=fid [1]=合集tid [2]=合集名（Kotlin TopicParent） */
+  parent?: { '0'?: number; '1'?: number; '2'?: string } | number[]
   author: string
   authorid: number
   subject: string
