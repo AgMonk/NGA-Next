@@ -17,7 +17,9 @@ export const useForumNamesStore = defineStore('forumNames', () => {
         .then((groups) => {
           const entries: ForumEntry[] = flattenEntries(groups)
           for (const e of entries) {
-            if (e.stid) nameMap.set(`s${e.stid}`, e.name)
+            // 合集条目（bit&16）：fid 即 stid，同时写入 s<stid> 键供合集名查询
+            if (e.bit && e.bit & 16) nameMap.set(`s${e.stid ?? e.fid}`, e.name)
+            else if (e.stid) nameMap.set(`s${e.stid}`, e.name)
             nameMap.set(`f${e.fid}`, e.name)
           }
         })

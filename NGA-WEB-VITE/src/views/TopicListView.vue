@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { fetchForumList, type ForumListData, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
-import { fmtRelative } from '@/utils/format'
+import { fmtRelative, fmtUnixTime } from '@/utils/format'
 import ForumIcon from '@/components/ForumIcon.vue'
 import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 import { useForumNamesStore } from '@/stores/forumNames'
@@ -149,7 +149,7 @@ onMounted(load)
           <div class="subj-row">
             <span class="subject nga-link" :class="titleClass(row)">
               {{ row.subject }}
-              <span v-if="row.recommend" class="nga-highlight tag">精</span>
+              <span v-if="row.recommend && !recommend" class="nga-highlight tag">精</span>
             </span>
             <span v-if="badges(row).length" class="status-badges">
               <span
@@ -167,14 +167,20 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="作者" width="140">
         <template #default="{ row }">
-          <span class="author">{{ row.author }}</span>
-          <div class="muted time">{{ fmtRelative(row.postdate) }}</div>
+          <span class="author" :title="`发布：${fmtUnixTime(row.postdate)}`">{{ row.author }}</span>
+          <div class="muted time" :title="`发布：${fmtUnixTime(row.postdate)}`">
+            {{ fmtRelative(row.postdate) }}
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="最后回复" width="150">
         <template #default="{ row }">
-          <span class="muted">{{ row.lastposter || '—' }}</span>
-          <div class="muted time">{{ fmtRelative(row.lastpost) }}</div>
+          <span class="muted" :title="`最后回复：${fmtUnixTime(row.lastpost)}`">
+            {{ row.lastposter || '—' }}
+          </span>
+          <div class="muted time" :title="`最后回复：${fmtUnixTime(row.lastpost)}`">
+            {{ fmtRelative(row.lastpost) }}
+          </div>
         </template>
       </el-table-column>
     </el-table>

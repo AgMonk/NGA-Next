@@ -1,14 +1,15 @@
 /**
  * ResourceApi — 首页版面入口 indexForums（ResourceApi.md §1）
  *
- * 契约（Kotlin ResourceApi.kt:21-22 + 实测 2026-12-07）：
- * - 数据源：`/static/res/proxy/cache_attach/bbs_index_data.js`（img4 域 proxy 路径，
- *   经部署 nginx 的 /static/res/ 代理；官方 JS 带 `?7<2小时桶>` 缓存戳，可省略）
- * - 响应形态：`window.script_muti_get_var_store=` 包裹的 JSON，data["0"].all 为
- *   分类分组（对象/数组双形态）：{id, name, content} → 子组 {name, content} →
- *   版面项 {fid, name, nameS, info, bit, ...}
- * - bit 位：16=合集（common.js f[4]&16）
+ * 数据源（实测 2026-12-08）：
+ * - 主：`nuke.php?__lib=nga_index&__act=get_all_forums&__output=1`（bbs 域，官方 JS
+ *   commonSpec.js:357 注释行保留的服务端接口，转发端点可达，约 42KB）
+ * - 降级：`/static/res/proxy/cache_attach/bbs_index_data.js`（img4 域静态文件）
+ * 响应形态：`window.script_muti_get_var_store=` 包裹 JSON，data["0"].all 为分类分组
+ * （对象/数组双形态）：{id, name, content} → 子组 {content}（实测无 name 键）→
+ * 版面项 {fid, name, info, nameS, bit}；bit&16=合集（合集条目 fid 即 stid）。
  */
+import { nukeRequest } from './http'
 
 export interface ForumEntry {
   fid: number
@@ -31,8 +32,6 @@ export interface ForumGroup {
   name: string
   subGroups: ForumSubGroup[]
 }
-
-const RES_BASE = '/static/res'
 
 function toList(v: unknown): unknown[] {
   if (Array.isArray(v)) return v
@@ -79,28 +78,45 @@ function parseGroup(raw: unknown): ForumGroup | null {
   return { id, name, subGroups }
 }
 
-/** 拉取并解析全部版面入口数据（含合集条目） */
-export async function fetchIndexForums(): Promise<ForumGroup[]> {
-  const resp = await fetch(`${RES_BASE}/proxy/cache_attach/bbs_index_data.js`, {
-    headers: accountSafeHeader(),
-  })
+function parseAll(raw: unknown): ForumGroup[] {
+  return toList(raw)
+    .map(parseGroup)
+    .filter((g): g is ForumGroup => g !== null)
+}
+
+async function fetchViaNuke(): Promise<ForumGroup[]> {
+  // parseEnvelope 剥一层 data 信封 → 返回 {"0": {all}}
+  const parsed = await nukeRequest<Record<string, unknown>>(
+    'nga_index',
+    'get_all_forums',
+    { __output: 1 },
+  )
+  const body = (parsed?.['0'] ?? {}) as Record<string, unknown>
+  const groups = parseAll(body.all)
+  if (!groups.length) throw new Error('版面数据为空')
+  return groups
+}
+
+async function fetchViaStatic(): Promise<ForumGroup[]> {
+  const resp = await fetch('/static/res/proxy/cache_attach/bbs_index_data.js')
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
   const text = await resp.text()
   const json = text.replace(/^[\s\S]*?window\.script_muti_get_var_store\s*=\s*/, '').replace(/;?\s*$/, '')
   const parsed = JSON.parse(json) as Record<string, unknown>
   const data = (parsed.data ?? {}) as Record<string, unknown>
   const body = (data['0'] ?? {}) as Record<string, unknown>
-  const groups = toList(body.all)
-    .map(parseGroup)
-    .filter((g): g is ForumGroup => g !== null)
+  const groups = parseAll(body.all)
   if (!groups.length) throw new Error('版面数据为空')
   return groups
 }
 
-function accountSafeHeader(): Record<string, string> {
-  // 动态导入避免循环依赖：accounts store → http → accounts
-  // bbs_index_data.js 为静态资源，通常无需账号 Cookie
-  return {}
+/** 拉取并解析全部版面入口数据（含合集条目）：nuke 接口优先，静态文件降级 */
+export async function fetchIndexForums(): Promise<ForumGroup[]> {
+  try {
+    return await fetchViaNuke()
+  } catch {
+    return fetchViaStatic()
+  }
 }
 
 /** 展平全部版面/合集条目（含 fid/stid → name 映射构建） */

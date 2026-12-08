@@ -43,11 +43,14 @@ watch(
   },
 )
 
+/**
+ * app 版图标（用户提供，优先）：f/app/<fid>.png 直接用 fid，不经 f 表映射；
+ * 降级：f/<映射名>.png（官方 g 函数）。
+ */
 function src(stage: 0 | 1 | 2, fid: string | number): string {
-  const name = iconFile(fid)
   return stage === 0
-    ? `/static/res/ngabbs/nga_classic/f/app/${name}.png`
-    : `/static/res/ngabbs/nga_classic/f/${name}.png`
+    ? `/static/res/ngabbs/nga_classic/f/app/${fid}.png`
+    : `/static/res/ngabbs/nga_classic/f/${iconFile(fid)}.png`
 }
 
 function onErr() {
