@@ -120,7 +120,7 @@ curl -sS \
 
 ## 待确认项
 
-1. 用户侧 `mission` 模块在官方 JS 中完全未出现；`list`/`check` 的 `__lib`、`__act`、`available=1`、`event/type/mid` 均仅有 `[次要]` Kotlin 证据。
+1. 用户侧 `mission` 模块在官方 JS 中完全未出现；`list`/`check` 的 `__lib`、`__act`、`available=1`、`event/type/mid` 均仅有 `[次要]` Kotlin 证据。**`[静态确认]`（9.16 节）维持**，且 Kotlin 注释补充语义指引：`event`=任务触发类型（`MissionEvent.id`，签到任务选 `SIGN_IN`）、`type`=任务类型位或（`MissionType.toBit`，签到选 `COUNTER`）——**后续实测应优先尝试 `event=<SIGN_IN_id>&type=<COUNTER_bit>` 组合**（9.7 的 `event=1&type=1` 组合为空可能即因组合错误）。
 2. `MissionEvent` 与 `MissionType` 的取值和位掩码语义来自 Kotlin 枚举（`MissionEvent.kt:17-32`、`MissionType.kt:9-66`）；服务端是否仍支持这些值、是否扩展待确认。
 3. `check` 的 `no_complete=1` 在 Kotlin 注释中称“不要自动提交”，服务端默认行为与返回值未确认。
 4. `MissionCheckBodyDeserializer.kt:26` 用 `"7"` 判定完成；该数字含义未确认。

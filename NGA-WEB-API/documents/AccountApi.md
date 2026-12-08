@@ -75,6 +75,7 @@ curl -sS -X POST \
 
 **来源**：`[次要]` `AccountApi.kt:57-68`（`__lib=set_sign&__act=set`、`@POST @FormUrlEncoded`、`uid` query、`sign` field）；`[权威]` `common.js:298-301` 使用同一 `__lib/__act` 组合，但 `uid/sign/disable/raw` 全部放进 `a` 对象，且带 `disable`、`raw=3`。
 **请求**：读（get）**GET** `/nuke.php?__lib=set_sign&__act=get&uid=<UID>&opt=<槽位>&__output=3`；写（set）**POST** `/nuke.php?__lib=set_sign&__act=set&uid=<UID>&raw=3` body `sign=<BBCode>`（9.11 实测成功）。
+**`[实测]`（9.17 节）**：**Kotlin 形态（uid 在 query + sign 在 field，无 raw）写入成功且即时生效**（bot 账号闭环，短测试文本读回 matches=true）——与 JS 全 body 形态双形态确认；无 `raw` 时响应为 HTML 框架页但写入仍执行（9.17 通用规律）。
 
 > 9.11 关键修正：此前文档误写 get 为 POST 且漏 `uid`/`opt`——正确形态为 **GET + `uid` + `opt` + `__output=3`**；`__output=3` 返回裸 JSON（无 script 包裹）。Kotlin 参考实现两者都用 GET（`AccountApi.kt:24-105`），但主账号已用 POST 写 + GET 读实测闭环成功。
 **`__output`**：官方 JS 未传 `__output`（传 `raw=3`），契约值待确认；Kotlin 未显式指定，拦截器补 `11` 仅为客户端行为。

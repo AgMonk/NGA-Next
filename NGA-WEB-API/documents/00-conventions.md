@@ -530,6 +530,32 @@ curl -sS \
 | **ItemApi `info` 形态（K8）** | `func=item&act=info&types=3,11&__output=11` ✅ `@Join` 逗号分隔确认；**新响应形态**：返回 `/*$js$*/{ "3_11":{…} }` 前缀的 JS 对象字面量（非 `script_muti_get_var_store` 包裹）——解析器需按 `/*$js$*/` 前缀识别 |
 | **prepare 通用变体（K13）** | `prepareReply`（Kotlin 通用 prepare 的 reply 形态）✅ 与专用变体响应一致 |
 
+### 9.16 第十七轮：批次 D 静态确认（纯源码证据核查，无请求，2026-12-08）
+
+> 对 D1–D4 四个「语义不明，先静态确认再决定」项做官方 JS + Kotlin 源码双向核查（grep 全库），不发任何请求。
+
+| 项 | 静态结论 |
+| --- | --- |
+| **D1 `favorSync`（ForumApi #8）** | 官方 JS **零调用**（`favorSync`/`favor_sync` 全库 grep 无结果）——Kotlin 独有接口且无任何 JS 调用上下文，"批量覆盖收藏"风险无法评估。**结论：静态封存不测**（P3 级），文档保留静态条目 |
+| **D2 `blockSubForumList`（ForumApi #2）** | 官方 JS **零读取调用**；`common.js:5940-5978` 的 `sub_forums` DOM 容器实为**收藏夹选择器**（数据源 `topic_favor_v2&__act=list_folder`），与子版面屏蔽无关——排除一个错误假设。`__act=get` 500 无效已证（9.7）。**结论：子版面屏蔽列表无独立 JSON 读取接口，数据仅可能内嵌 forum.php 页面；静态封存** |
+| **D3 NoticeApi `status`（`__act=if`）** | 官方 JS `notice` 模块**零调用**（实际在用的是 `noti` 模块）；Kotlin `status()` 标注 **`@Deprecated("不推荐使用, 直接使用list查询")`**——**官方 JS 零证据 + Kotlin 自身已废弃**，静态结项不测。**意外收获**：`time_limit` 语义确认——它是 `list` 的 **offset 偏移量参数**（`list(@Query("time_limit") offset: Long = 0)`），非 status 专属（NoticeApi 待确认 #2 部分解决） |
+| **D4 MissionApi `list`/`check`** | 用户侧 `__lib=mission` 官方 JS 零调用维持；管理侧入口确认（`mission_manage`/`mission_manage2&__act=ui_js`，仅 `__GP.ubStaff`，9.7 已实测普通账号裸文本「权限不够」）。**Kotlin 注释补充语义指引**：`list` 的 `event`=任务触发类型（`MissionEvent.id`，签到任务选 `SIGN_IN`）、`type`=任务类型位或（`MissionType.toBit`，签到选 `COUNTER`）——**后续实测应尝试 `event=<SIGN_IN_id>&type=<COUNTER_bit>` 组合**（9.7 的 `event=1&type=1` 组合为空可能即因组合错误）；`check` 的 `__act=checkin_count_add`（签到计数累加）+ `mid` + `no_complete=1` 维持静态 |
+
+### 9.17 第十八轮：批次 K 写操作实测（signatureSet 形态 + @Query 位置对照，UA=`NGA_WP_JW`，2026-12-08）
+
+> K4/K5 幂等写执行。K4 用 bot 账号闭环（避免主账号签名审核干扰）；K5 发现两次形态误判后精确重测（修正 raw 缺失与"自己帖子禁止赞踩"）。
+
+| 项 | 结果 |
+| --- | --- |
+| **K4 `signatureSet` Kotlin 形态 PASS** | bot 账号：`POST /nuke.php?__lib=set_sign&__act=set&uid=<query>` + body `sign` → **写入成功且即时生效**（getSign 读回 matches=true；bot 原签名为空，恢复空串闭环）✅——uid 在 query 的 Kotlin 形态与 JS 全 body 形态均可用 |
+| **通用规律：无 `raw/__output` 的 nuke.php 写请求** | 返回 **HTML 框架页（1900~1924B）**，但**操作可能已执行**（K4 signatureSet 写入成功、K5 agree 无 raw toggle 生效推论证实）——**响应 JSON 化必须带 `raw=3` 或 `__output`**；客户端不能以响应形态判断成败，须读回验证 |
+| **K5 `agree`/`disagree` `@Query`+raw 有效** | 版主对主账号帖 47928797：`topic_recommend&__act=add&value=1&tid&pid&raw=3`（全 query）→ `"你对这个帖子表示支持","1":1,"2":4` ✅ toggle 后 `"你取消了对这个帖子的支持","1":-1,"2":17`——**query 位置 + raw=3 完全有效**（与 body+raw 等价） |
+| **K5 纯 query 无 raw 的 agree** | 返回 HTML 但 **toggle 实际生效**（k5r-03 加赞 → k5r-04 无 raw 取消 → k5r-05 又加赞的链路推论证实）——Kotlin 原始形态（无 raw）**功能可用、响应不可解析** |
+| **⚠️ hidden 帖不能赞踩** | 主账号对 hidden 帖 48062810 agree → **`"不能支持或反对这个帖子"`**（新错误形态）——report 可对 hidden 帖执行但赞踩被禁 |
+| **⚠️ 改票禁止确认** | vote `query+raw=3` 对已投票主题改选 → **`"你已经投过了"`**（新错误形态）——服务端正确解析了 query 位置参数（9.14 的 `"操作过快"` 为频率限制，与改票禁止是两个不同形态）；vote 纯 query 无 raw 返回 HTML 且统计未变（未生效） |
+| **K5 `report` `@Query` 有效** | 主账号 query 形态重复举报 48062810 → `"操作成功"`——**重复举报不去重**（第二工单产生） |
+| **实测方法论教训** | ①nuke.php 赞踩**不能对自己帖子**（9.5 已录）且 hidden 帖全体禁赞踩——测 agree/disagree 需选非 self、非 hidden 的目标；②agree 状态读回不能靠 read 字段（`recommend` 不变化），真实证据只在写响应的 `data[1]`（变化量） |
+
 ## 10. 来源索引
 
 - `NGA-OFFICIAL-JS/data/common.js:46-68,118-128,357,473-481,526-528,6713-6714,1210`

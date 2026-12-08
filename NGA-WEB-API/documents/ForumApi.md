@@ -289,6 +289,6 @@ curl -sS -X POST \
 - ~~`favorList`：仅 Kotlin 有，`action=get` 待确认。~~ `[实测]` **`action=get` 是有效契约**，但必须带 `__output`（GET+`11` 与 POST+`3` 双形态均返回收藏分组数据）；缺 `__output` 时服务端回退首页 HTML。
 - `blockSubForumAdd` / `blockSubForumDel`：`add`/`del` 的值在 JS 中来自版面上下文（`tid`），Kotlin 记为 `mirrorId`；`[实测]`（2026-12-07）以主题 tid 作为 `add`/`del` 值在版主账号下均"操作成功"——tid 与 mirrorId 在该版面场景等效；mirrorId 与 tid 不同值时的行为未测。
 - `favorAdd` / `favorDel`：合集参数在官方 JS 中同时出现 `fid=t<stid>`（`forum.js:939`）与 `stid=<stid>`（`common.js:8237`）两种写法；Kotlin 的独立 `stid` 参数未被 JS 确认。`[实测]` 普通版面（纯 fid）add/del 闭环可用。
-- `favorSync`：响应字段未在官方 JS 中完整读取，结构待确认。（写操作未实测）
+- ~~`favorSync`：响应字段未在官方 JS 中完整读取，结构待确认。（写操作未实测）~~ **`[静态确认]`（9.16 节，2026-12-08）**：官方 JS **零调用**（`favorSync`/`favor_sync` 全库检索无结果）——Kotlin 独有接口且无任何 JS 调用上下文，语义无法评估，**静态封存不测**。
 - ~~`getModifyInfo`：响应字段未在官方 JS 中完整读取，结构待确认。~~ `[实测]`（9.1/9.3 两轮）普通账号"权限不够"；版主账号任意版面可用，`data[0]` 仅 `{fid, owner_id}`（自管版面 `owner_id`=版主 uid，非管版面 `owner_id=0`）——接口语义为「版面管理归属查询」；`owner_id` 之外的字段未出现。
 - 所有写操作（`blockSubForumAdd`、`blockSubForumDel`、`favorAdd`、`favorDel`、`favorSync`）**未执行实测**；`forum.php` 与上述 `nuke.php` 模块的输出模式集合未验证。

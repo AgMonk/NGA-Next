@@ -132,8 +132,8 @@ curl -sS -X POST \
 
 ## 待确认项
 
-1. `__act=if` 仅见 Kotlin，官方 JS 未发现；`status` 接口真实性、字段名与 `__output=8` 均待确认。
-2. `time_limit` 的单位与取值范围：JS 使用 `1` / `'lastgettime'`，Kotlin 使用 `Long` 且默认 `0`；二者是否兼容待确认。
+1. ~~`__act=if` 仅见 Kotlin，官方 JS 未发现；`status` 接口真实性、字段名与 `__output=8` 均待确认。~~ **`[静态确认]`（9.16 节，2026-12-08）**：官方 JS `notice` 模块**零调用**（实际在用的是 `noti` 模块），且 Kotlin `status()` 标注 `@Deprecated("不推荐使用, 直接使用list查询")`——官方 JS 零证据 + Kotlin 自身已废弃，**静态结项不测**。
+2. ~~`time_limit` 的单位与取值范围：JS 使用 `1` / `'lastgettime'`，Kotlin 使用 `Long` 且默认 `0`；二者是否兼容待确认。~~ **`[静态确认]`（9.16 节）**：Kotlin 中 `time_limit` 是 **`list` 的 offset 偏移量参数**（`list(@Query("time_limit") offset: Long = 0)`，翻页偏移语义），非 `status` 专属——`noti list` 的 `time_limit=0` 取最新，正值向后偏移。
 3. `raw=3` 与 `__output=3/8` 的服务端解析差异；本文不把 `raw=3` 等价为 `__output=11`。
-4. `clear`、`enable` 两个写操作未执行实测，成功响应与业务错误码未验证。
+4. ~~`clear`、`enable` 两个写操作未执行实测，成功响应与业务错误码未验证。~~ `[实测]`（9.8 节）`enable`（`set_post_tag` + `no_hint` toggle）已闭环成功；`clear` 维持 **P3 不测**（不可逆清空全部提醒）。
 5. Kotlin `NoticeApi.kt:57` 标记 `status` 为 `@Deprecated`，但官方 JS 无对应实现；废弃状态是否源自服务端变化待确认。
