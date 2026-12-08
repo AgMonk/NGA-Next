@@ -4,7 +4,7 @@
  * 契约：thread.php?fid=<FID>&page=<PAGE>&order_by=<postdatedesc|lastpostdesc>&__output=11
  * 响应 data：__ROWS 总数 / __T 主题行 / __T__ROWS_PAGE 每页 35 / __F 版面信息。
  */
-import { threadRequest } from './http'
+import { nukeRequest, threadRequest } from './http'
 
 export interface TopicRow {
   tid: number
@@ -55,4 +55,15 @@ export async function fetchForumList(
     order_by: orderBy,
     ...(recommend ? { recommend: 1 } : {}),
   })
+}
+
+/**
+ * 版面权限信息（TopicListApi.md §7，实测 2026-12-08）：
+ * nuke.php?__lib=view_privilege&__act=view&fid=<FID>&__output=11
+ * data 为 HTML 字符串数组（官方 h4.til 分段：版面层级/访问条件/回复条件等）。
+ */
+export async function fetchForumPrivilege(fid: string | number): Promise<string> {
+  const data = await nukeRequest<unknown>('view_privilege', 'view', { fid, __output: 11 })
+  const parts = Array.isArray(data) ? data : Object.values((data as Record<string, unknown>) ?? {})
+  return parts.map(String).join('<br/>')
 }

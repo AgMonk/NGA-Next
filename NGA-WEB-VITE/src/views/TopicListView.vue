@@ -7,6 +7,7 @@ import { useAccountsStore } from '@/stores/accounts'
 import { fmtRelative, fmtUnixTime } from '@/utils/format'
 import ForumIcon from '@/components/ForumIcon.vue'
 import SubForumsDialog from '@/components/SubForumsDialog.vue'
+import PrivilegeDialog from '@/components/PrivilegeDialog.vue'
 import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 import { useForumNamesStore } from '@/stores/forumNames'
 import { parseSubForums, type SubForumEntry } from '@/api/forum'
@@ -28,6 +29,8 @@ const recommend = ref(route.query.recommend === '1')
 // 子版面列表与弹窗（__F.sub_forums）
 const subForums = ref<SubForumEntry[]>([])
 const subDialogVisible = ref(false)
+// 权限信息弹窗
+const privDialogVisible = ref(false)
 const loading = ref(false)
 const errorText = ref('')
 
@@ -215,6 +218,7 @@ onMounted(load)
       <el-button size="small" :type="recommend ? 'primary' : 'default'" @click="toggleRecommend">
         {{ recommend ? '返回全部' : '精华区' }}
       </el-button>
+      <el-button size="small" @click="privDialogVisible = true">权限信息</el-button>
       <el-radio-group v-model="orderBy" size="small" style="margin-left: 12px">
         <el-radio-button value="postdatedesc">发帖时间</el-radio-button>
         <el-radio-button value="lastpostdesc">最后回复</el-radio-button>
@@ -283,6 +287,8 @@ onMounted(load)
       :sub-forums="subForums"
       @changed="load"
     />
+
+    <PrivilegeDialog v-model="privDialogVisible" :fid="fid" />
   </div>
 </template>
 
