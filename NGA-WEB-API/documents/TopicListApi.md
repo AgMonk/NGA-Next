@@ -1,3 +1,10 @@
+﻿# TopicListApi（主题列表）
+9. ~~本文未做网络请求~~。**`[实测]` 2026-12-07 已覆盖 #1/#2/#3/#4/#5/#7/#8/#9/#10/#11 的只读请求（含 `__output=11` 与官方形态对照）；#6 通用聚合方法未单独实测（无新增服务端契约）**。
+
+`[实测]` 2026-12-08 补充（vite 客户端，编码与行字段，详见 `00-conventions.md` 9.18）：
+- **`__output=8` 形态**：`__T` 为**对象键**（`{"0":{row},...}`，非数组）；响应**无 Content-Type 声明**，内容为 **GBK 字节直出**——按 GB18030 解码可修复 11 形态下的旧数据 mojibake（服务端在 11 路径把 GBK 字节错转为 `\uXXXX` 转义）。11 与 8 对比实测见 `00-conventions.md` 9.18.1。
+- **行字段补充**（11/8 均实测）：合集子主题行额外携带 `parent`（`{"0":fid,"1":colTid,"2":合集名}`，与 Kotlin `TopicParent` 吻合，`parent[2]` 为服务端直出的合集名）与 `topic_misc_var`（对象 `{"1":bit,"2":stid,"3":entranceId}`，与 Kotlin `TopicMiscVar` 吻合）；部分合集子主题行 **`subject` 为布尔 `false`**（服务端行为，客户端需以 `parent[2]` 回退）；**同一 tid 可能重复出现**（置顶区+列表区各返回一次）。
+- `topic_misc` 解包（vite 客户端 utils 复刻 Kotlin）：base64 变体（5 字节组 = 1 字节字段 id + 4 字节大端值）；字段 1=_BIT1（标题字体位：1红 2蓝 4绿 8橙 16银 32粗 64斜 128下划线）、2=stid、3=sfid；thread.php 的 bit 位语义为 Kotlin `ForumStatus`（1 联合版面、2 用户可选择、4/128/512 合并显示中、256/1024 已屏蔽、16 合集、32 版面镜像）。
 # TopicListApi（主题列表）
 
 > **对应 Kotlin 文件**：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/TopicListApi.kt`
@@ -250,6 +257,8 @@ curl -sS \
 
 ---
 
+
+`[实测]` 2026-12-08（vite 客户端）：`__output=11` 返回 `{"data":["<h4 class=til>版面层级</h4>...", ...]}`——**data 为 HTML 字符串数组**（UTF-8 转义正确），拼接后即为完整权限页；分段结构：`h4.til`（版面层级 / 满足以下条件可以访问 / 可以发布主题 / 可以发布回复 / 可以无限制发布评论），面包屑含各上级 FID。`__output=1/8` 为 GBK 字节直出（见 `00-conventions.md` 9.18）。客户端按 fid 懒加载缓存即可。
 ## 8. 搜索用户发布的主题 `[权威]`（Kotlin 无对应方法）
 
 - 官方 JS：搜索分支 `au` 生成 `/thread.php?__inchst=UTF8&author=<encodeURIComponent(k.value)>`；`commonSpec.js:1205-1211`。

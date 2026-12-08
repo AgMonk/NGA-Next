@@ -572,3 +572,47 @@ curl -sS \
 - `kotlin/nga-web-api/.../NgaCookie.kt:30-41,130-132`
 - `kotlin/nga-web-api/.../NgaDomain.kt:8-28`
 - `kotlin/nga-web-api/.../QS.kt:10-43`
+
+---
+
+## 9.18 vite 客户端实测：__output 编码行为差异与 GB18030 解码策略（2026-12-08）
+
+来源：NGA-WEB-VITE（Vite+Vue3 客户端）实现期间的实测与运行验证（浏览器 fetch + 转发端点 + 本地 nginx）。
+
+### 9.18.1 同一端点跨 __output 的编码行为不一致（thread.php 实测）
+
+以 thread.php fid=320 某含旧编码数据的行（tid=47854077，author 服务端库内为 GBK 字节）为样本：
+
+| __output | Content-Type | 字节形态 | 解码结果 |
+|---|---|---|---|
+| 11 | 	ext/json;charset=UTF-8 | **GBK 字节被服务端错转为 mojibake 字符的 \uXXXX 转义** | ❌ 乱码固化（数据在服务端已坏） |
+| 8 | **无 Content-Type** | GBK 字节直出 | ✅ 按 GB18030 解码还原正确中文（「暗月部落」） |
+| 1 / 3 | charset=GBK/GB（x-javascript/html） | GBK 字节直出 | ✅ 同上 |
+| 9 | pplication/xml | GBK 字节直出 | ✅ 同上 |
+
+**结论**：NGA 服务端仅 __output=11 路径存在「GBK 字节误按 UTF-8 转义」缺陷（mojibake 固化进转义序列，任何客户端均无法还原）；1/3/8/9 为原生字节直出。**涉及旧数据（用户版面/合集条目）的读取应避开 11，改用 8 + GB18030 解码**。
+
+### 9.18.2 各端点 Content-Type charset 实测汇总
+
+| 端点 | __output | Content-Type | 解码 |
+|---|---|---|---|
+| thread.php | 11 | 	ext/json;charset=UTF-8 | utf-8（正常数据行 OK；旧数据行见 9.18.1） |
+| thread.php | 8 | 无声明 | **gb18030** |
+| nuke.php（ucp __act=get） | 8 | 	ext/javascript; charset=GBK | gb18030 |
+| nuke.php（nga_index get_all_forums） | 1 | 	ext/javascript; charset=GBK | gb18030 |
+| nuke.php（forum_favor2 11） | 11 | 未记录 | 实测 \uXXXX 转义正确（utf-8 解码正常显示） |
+
+**客户端策略（与 Kotlin okhttp ody.string() 对齐）**：按 Content-Type charset 解码；无声明时**按 gb18030**（__output=8 实测必须）。不做 U+FFFD 启发式整包回退——GBK 字节混入 UTF-8 响应会触发误判反向乱码。
+
+### 9.18.3 形态差异补充（__output=8 vs 11）
+
+- thread.php __T：11 为数组；**8 为对象键形态** {"0":{row},...}（客户端需归一）
+- __F.sub_forums：11 值为数组 [id,name,?,mirrorId,bit]；**8 值为对象键** {"0":id,"1":name,"2":"","3":mirrorId,"4":bit}
+- JSON 内裸制表符：Kotlin ResponseInterceptor 在 parse 前统一 \t → \\t，客户端需同款处理
+
+### 9.18.4 请求链路经验（转发端点 + nginx 分域代理）
+
+- **API 二级转发**：/api-N/ → 47.120.45.174:9081（上游 bbs.nga.cn）——GET/POST 均**正确透传 Cookie**（POST 写操作 user_option set 实测成功）；UA/Referer 需注入
+- **img4/img 域**：转发端点仅代理 bbs 域（proxy/cache_attach/bbs_index_data.js、icon 图片 404）；静态资源需本地 nginx 直连 img4 并注入 Referer=https://img4.nga.cn + UA（浏览器跨域直连被 RST）
+- **新版面数据接口（vite 实测新增）**：
+uke.php?__lib=nga_index&__act=get_all_forums&__output=1（官方 JS commonSpec.js:357 注释行保留；约 42KB，data["0"].all 分类分组，条目 id/name/info/nameS/bit，bit&16=合集）——**img4 域 proxy/cache_attach/bbs_index_data.js 的等价服务端接口，bbs 域可达**
