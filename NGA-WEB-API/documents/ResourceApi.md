@@ -282,6 +282,8 @@ curl -sS \
 **请求**：`POST <uploadbase>`，`uploadbase` 是动态地址，JS 会先移除其中的 `checksum=...&` 段再自行补 `checksum`。按 `func` 区分：`upload`（头像上传）、`uupload`（签名/用户图片上传）、`uget`（列表）、`uupload&del`（删除，配合 `opt=16`）。
 **`__output`**：`[权威]` `uupload` / `uget` / 删除分支为 `1`（`imgEdit.js:1501,1575,1590`）；`upload` 分支未传 `__output`，待确认。
 
+> 9.11 探索结论：upload 参数形态（base64 data URL `data:image/png;base64,<...>` + `upload_file_base64_1` + `checksum` + `opt`）已确认正确（与 `imgEdit.js:1545-1573` 完全吻合），但主账号槽位满（error_code=17 "用户文件过多"）无法继续——upload 写闭环（upload→list→delete）需要槽位空的 bot 账号实测。uget 空列表返回 `{data:{base:'https://user-file.nga.cn',thumbs:'',nouse:''}}`（thumbs 为空串）；`set_sign get_edit` 必须 **GET + `uid=<UID>` + `opt=<槽位>` + `__output=3`**（9.11 同步修正到 §11）。
+
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
 | `func` | string | 是 | body | `upload` / `uupload` / `uget` | — | 操作类型 | `[权威]` `imgEdit.js:1388,1498,1571,1590` | 静态推导 |

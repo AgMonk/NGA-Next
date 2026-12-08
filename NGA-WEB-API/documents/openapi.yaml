@@ -1,12 +1,13 @@
 openapi: 3.0.3
 info:
   title: NGA Web API 可机读接口契约
-  version: 0.1.0
+  version: 0.3.0
   description: |-
     由 NGA-WEB-API/documents/ 下 13 份 Markdown 接口文档汇总，依据 00-conventions.md 与 implementation-differences.md 统一口径。
 
     - 证据标记：[权威] 官方 JS；[次要] Kotlin 参考实现；[实测] 本地只读请求；[待确认] 证据不足。
-    - 只读端点与核心写操作链路（sendPost reply/modify、附件上传/登记/删除、收藏闭环、赞踩 toggle、子版面屏蔽）已于 2026-12-07 实测（00-conventions.md 9.1-9.6）；其余写操作仍为静态源码推导，operation 上以 x-verification: static 标注。
+    - 验证状态分三档：`x-verification: read-verified` 已实测只读；`write-verified` 已实测写操作闭环；`static` 仅静态源码推导。
+    - 只读端点已于 2026-12-07 十一轮实测（00-conventions.md 9.1-9.10）覆盖全部 13 分篇；写操作 P0 批次（关注/收藏夹/提醒/签到/黑名单/道具 use/buy 禁令）闭环完成；9.10 多变头像 buff 取证；9.11 P1 补测：ItemApi stack+split 闭环、AccountApi setSign 闭环、ResourceApi userImage 槽位满（error_code=17）、buy_and_use 售罄形态。**重要：所有 `func=item` 接口必须带 `Referer: https://bbs.nga.cn/` 头**（9.11 发现）。其余写操作仍为静态推导。每个 operation 的 x-variants 条目已标注验证状态，未标记者均为 static。
     - Kotlin 默认补 __output=11、不跟随 302、HTML_MODE 伪参数均为客户端行为，不作为服务端契约；仅在描述中注明。User-Agent: NGA_WP_JW 经实测（2026-12-07）为必要行为：浏览器 UA 下 ucp get 的 username 匿名化且响应缺字段，无 UA/curl 返回 503（D5 修正）。
     - Cookie 仅写占位符，不得填入真实值。
     - raw=1/3 与 __output 的等价关系未确认，本契约不建立映射，也不编造默认值、枚举或错误码。
@@ -69,7 +70,7 @@ paths:
 
         x-doc-ref 与 x-variants 列出全部来源；写操作不在本 operation 中表达。
       operationId: nukeGet
-      x-verification: static
+      x-verification: read-verified
       x-response-components:
         - NgaDataTimeResponse
         - NgaCodeResultResponse
@@ -253,7 +254,7 @@ paths:
         __output 与 raw 并存且未确认等价关系；官方显式 3 的变体按脚本包裹响应理解，其余按多形态响应 [待确认]。
         附件删除存在 __lib=del_attach&__act=del_attach 与 func=delattach 两套冲突写法，JS 形态已实测可用（aid 须传上传响应 name 全名，9.6 节），func=delattach 未测；auth_ys4fun get_game_info 与 set_sign set 等组合来自多份文档，已合并为同一变体组。
       operationId: nukePost
-      x-verification: static
+      x-verification: write-verified
       x-response-components:
         - NgaDataTimeResponse
         - NgaCodeResultResponse
@@ -369,15 +370,15 @@ paths:
         - 'ItemApi.md#1 info: func=item&act=info&raw=3|1；形态A types=<TYPE>,<SUB_TYPE>，形态B type=&sub_type=；Kotlin __output=8&types= 为 [次要]，分隔符 [待确认]'
         - 'ItemApi.md#2 store: func=item&act=store&raw=3&type=&sub_type=&page=&actDscp=buy；Kotlin __output=8 且不传 actDscp [次要]'
         - 'ItemApi.md#3 inventory: func=item&act=list&raw=3&page=&type=&sub_type=&uid=&actDscp=list；Kotlin __output=8 且仅 page [次要]'
-        - 'ItemApi.md#4 buy: func=item&act=buy&raw=3&id=&count=；JS count 缺省补 1，写操作未实测'
-        - 'ItemApi.md#5/#15 use + buyAndUse: func=item&act=use|buy_and_use&raw=3&id=&arg=；arg 格式 [待确认]，写操作未实测'
+        - 'ItemApi.md#4 buy: func=item&act=buy&raw=3&id=&count=；JS count 缺省补 1；[实测]（9.9）对 type=3（对人）报"只能购买时当场使用"——只买不用禁令证实，须 buy_and_use；type=5/sub_type=20 price=10330 亦报"暂停销售 等待补货"（9.11，server 端状态不可预判）'
+        - 'ItemApi.md#5/#15 use + buyAndUse: func=item&act=use|buy_and_use&raw=3&id=&arg=；[实测]（9.9）arg=uid 对人道具确认，成功后双方均收到 0:11 系统消息；[实测]（9.10/9.11）buy_and_use 对在售变叔叔术（price≈1e6）与 1352607（price=10330）均报"暂停销售 等待补货"，server 端状态不可预判'
         - 'ItemApi.md#6 storeList: func=item&act=store_list&raw=3&page=&actDscp=buy；[权威]，读取用途'
         - 'ItemApi.md#7 create: func=item&act=new&raw=3&type=&sub_type=&uid=&count=&price=；写操作未实测'
         - 'ItemApi.md#8 code: func=item&act=code&raw=3&code=|id=&use=&arg=&multi=&count=；多形态，写操作未实测'
         - 'ItemApi.md#9 storeSell: func=item&act=store_sell&raw=3&id=&price=&use_repu=；写操作未实测'
         - 'ItemApi.md#10 listType: func=item&act=list_type&raw=3&a=1；a=1 语义 [待确认]'
         - 'ItemApi.md#11 setCount: func=item&act=set_count&raw=3&id=&count=；JS 将 count 钳制为至少 1，写操作未实测'
-        - 'ItemApi.md#12 stack: func=item&act=stack&raw=3&id=&count=；count=0 用于堆叠，写操作未实测'
+        - 'ItemApi.md#12 stack: func=item&act=stack&raw=3&id=&count=；[实测]（9.11）count=0 合并同类为一张 count=N（保留参数 id 指定的那张，非 id 数值最大）；count=k（N≥k≥1）从一张 count=N 拆出 k 张 count=1（产生新独立 id，原 id count 变为 N−k）；同类守恒可逆；**必须带 Referer: https://bbs.nga.cn/**'
         - 'ItemApi.md#13 sell: func=item&act=sell&raw=3&id=&price=；写操作未实测'
         - 'ItemApi.md#14 give: func=item&act=give&raw=3&id=&uid=；写操作未实测'
         - 'ItemApi.md#16 unlock: func=item&act=unlock&raw=3&uid=；写操作未实测'
@@ -456,7 +457,7 @@ paths:
         [待确认] author= 与 authorid= 能否互换；searchpost=1 是否必须带 fid；content 完整 bit 位（仅观察到 36 与 1/8 等）；order_by 在 stid 场景是否生效；官方表单部分分支设置 method=post 但参数在 action 查询串，服务端是否接受两种位置。
         本合并 operation 不声明 __output 默认值；响应形态按 components.responses.NgaDataTimeResponse 等理解，标 [待确认]。
       operationId: threadGet
-      x-verification: static
+      x-verification: read-verified
       x-response-components:
         - NgaDataTimeResponse
         - NgaCodeResultResponse
@@ -578,7 +579,7 @@ paths:
         官方 JS 在 __output=1/3/8 的响应中含未转义制表符，解析前需转义（[实测]），这是解析注意项而非服务端契约。
         跳转定位变体响应见 components.responses.RedirectResponse；其余按多形态响应，标 [待确认]。
       operationId: readGet
-      x-verification: static
+      x-verification: read-verified
       x-response-components:
         - NgaDataTimeResponse
         - ScriptWrappedResponse
@@ -668,7 +669,7 @@ paths:
         sendPost：[权威] 官方 JS 未传 __output，始终带 nojump=1、lite=htmljs、step=2；[次要] Kotlin 固定 step=2 与 __output=8。
         两者均为写相关操作且未执行实测；成功响应 data.__MESSAGE 为静态推导，顶层 message 是 Kotlin 归一化字段，不是服务端原始契约。
       operationId: postPost
-      x-verification: static
+      x-verification: write-verified
       x-response-components:
         - NgaDataTimeResponse
         - NgaCodeResultResponse
@@ -715,7 +716,7 @@ paths:
         [权威] post.js:934 固定 __output=1，JS eval 响应后读取 window.script_muti_get_var_store 下的 data.attachments/attachments_check/url/isImg/thumb 与 time；Kotlin 未显式传 __output，[待确认]。
         [实测] 2026-12-07 上传成功（PNG 自动转 JPG；响应为单引号 JS 对象字面量，须 eval 解析；attachments 为 ~ 分隔键值串，见 9.5 节）；error_code 映射 1/2/3/4/5/6/7/8/9/10/13/100 来自官方 JS（[权威]），不作为本契约编造的错误码表，只在该变体描述中引用。
       operationId: attachUpload
-      x-verification: static
+      x-verification: write-verified
       x-response-components:
         - ScriptWrappedResponse
       x-evidence:
@@ -748,7 +749,7 @@ paths:
         [权威] commonSpec.js:1251-1255 搜索表单 action=/forum.php?，字段名 key；[次要] Kotlin 另有 page 参数，官方搜索表单未确认，[待确认]。
         JS 与 Kotlin 均未传 __output；服务端响应字段与输出模式集合 [待确认]，按多形态响应理解。
       operationId: forumSearchGet
-      x-verification: static
+      x-verification: read-verified
       x-response-components:
         - NgaDataTimeResponse
         - HtmlResponse
@@ -786,7 +787,7 @@ paths:
         静态 JS 资源不使用 __output；JS 缓存戳为 Math.floor(__NOW/7200) 拼在 7 后（2 小时桶），是否必需 [待确认]。
         Kotlin 的 JsResponseInterceptor 剥离 window.script_muti_get_var_store= 前缀属客户端行为。响应脚本形态，字段全集 [待确认]。
       operationId: indexForumsGet
-      x-verification: static
+      x-verification: read-verified
       x-evidence:
         - 权威
         - 次要
@@ -817,7 +818,7 @@ paths:
         [权威] scripts.json:6 给出版本 query 1342409（快照值，是否随线上变化 [待确认]）；实际 Host 为 img4.nga.cn。
         静态 JS 无 __output、无标准错误信封；脚本变量 ubbcode.fonts/fontSize/fontColor/smiles 见 bbscode.js:1-59。Kotlin 的 BbsCodeBody 转换为客户端行为。
       operationId: bbsCodeGet
-      x-verification: static
+      x-verification: read-verified
       x-evidence:
         - 权威
         - 次要
@@ -843,7 +844,7 @@ paths:
         [权威] scripts.json:3 给出版本 query 5871374（快照值，[待确认]）；实际 Host 为 img4.nga.cn。
         脚本变量 __AVATAR_LIST 见 common.js:3905-3953；Kotlin 的头像 URL 组装规则为客户端行为。静态 JS 无 __output 与标准错误信封，加载失败形态 [待确认]。
       operationId: uiResourceGet
-      x-verification: static
+      x-verification: read-verified
       x-evidence:
         - 权威
         - 次要
@@ -869,7 +870,7 @@ paths:
         [权威] scripts.json:7 给出版本 query 2966394（快照值，[待确认]）；实际 Host 为 img4.nga.cn。
         bbscodeSpec.js:547 将 ubbcode.smiles 赋给 bbscodesmiles；是否覆盖核心资源中的表情表 [待确认]。静态 JS 无 __output。
       operationId: bbscodeSpecGet
-      x-verification: static
+      x-verification: read-verified
       x-evidence:
         - 权威
       x-doc-ref:
@@ -894,7 +895,7 @@ paths:
         [权威] scripts.json:29 给出版本 query 120439（快照值，[待确认]）；实际 Host 为 img4.nga.cn。
         脚本内容未在调用点消费，变量/导出形态 [待确认]；静态 JS 无 __output。
       operationId: bbscodeMdGet
-      x-verification: static
+      x-verification: read-verified
       x-evidence:
         - 权威
       x-doc-ref:
@@ -919,7 +920,7 @@ paths:
         [权威] scripts.json:13 给出 URL；实际 Host 为 img4.nga.cn。README.md:36 观察到 300 秒缓存戳，但 scripts.json 快照未保留具体 query，故缓存规则 [待确认]。
         combine.js 定义 __UICON_BASE、__UFIMG_BASE 等路径常量；完整数据变量 [待确认]。静态 JS 无 __output。
       operationId: combineGet
-      x-verification: static
+      x-verification: read-verified
       x-evidence:
         - 权威
         - 待确认
@@ -950,7 +951,7 @@ paths:
         [权威] scripts.json:30 给出版本 query 778549（快照值，[待确认]）；Host 为 bbs.nga.cn，使用默认 server。
         service.js:1-38 定义 __VERSION、__ACTION_HANDLER 并监听 install/activate/message。这不是数据接口，无 __output 与标准错误信封。
       operationId: serviceWorkerGet
-      x-verification: static
+      x-verification: read-verified
       x-evidence:
         - 权威
       x-doc-ref:
@@ -973,7 +974,7 @@ paths:
         [权威] common.js:157-160 与 post.js:3151-3177 给出两个候选地址，doRequest 实际使用 nuke.php 变体（见 POST /nuke.php 的 topicKey）。
         本 path 仅记录缓存脚本候选形态；缓存桶参数见 time（小时桶），拼接在 .js 后，本契约以 query 占位表达，[待确认]。
       operationId: topicKeyCacheGet
-      x-verification: static
+      x-verification: read-verified
       x-evidence:
         - 权威
         - 待确认

@@ -1,7 +1,7 @@
 # NGA-WEB-API 接口文档
 
-> 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约 + 写操作补测计划）；**只读接口全覆盖，写操作 P0 批次（关注/收藏夹/提醒/签到/黑名单/道具使用）闭环实测完成**（2026-12-07，见 `00-conventions.md` 9.1-9.9 节；9.9 为复核修正轮，含收藏夹语义修正与一起误删事故记录）
-> 文档版本：v1.3
+> 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约 + 写操作补测计划）；**只读接口全覆盖，写操作 P0 批次闭环实测完成，P1 补测完成 2/3 闭环（ItemApi stack+split、AccountApi setSign），userImage 槽位满待 bot 账号补测**（2026-12-07，见 `00-conventions.md` 9.1-9.11 节；9.11 发现 `func=item` 接口硬性依赖 `Referer` 头）
+> 文档版本：v1.5
 > 快照日期：2026-12-07
 > 代码基线：`NGA-Next` main @ `add70ad`
 
@@ -41,10 +41,10 @@
 | `TopicReadApi.md` | 主题阅读/回复列表接口 | 已创建 |
 | `UserApi.md` | 用户信息相关接口 | 已创建 |
 | `implementation-differences.md` | 官方 JS 与 Kotlin 实现的差异清单 | 已创建 |
-| `write-ops-test-plan.md` | 写操作补测计划（P0–P3 优先级 + 基线修正） | 已创建，待执行 |
+| `write-ops-test-plan.md` | 写操作补测计划（P0–P3 优先级 + 基线修正） | P0 ✅ 已完成，P1/P2 待执行 |
 | `openapi.yaml` | 聚合可机读契约 | 已创建；**已实测 YAML 解析器（修复 22 处 flow 内未加引号方括号语法错误后通过）** |
 
-文件分组沿用 Kotlin 实现的 13 个 `*Api.kt`，便于逐文件追溯。Kotlin 侧共观察到 80 个 `@GET/@POST` 方法；结合官方 JS 独有接口后，13 份分篇共记录 130 个接口变体。OpenAPI 按 `(method, path)` 合并为 16 个 operation，变体清单保留在 `x-variants`。
+文件分组沿用 Kotlin 实现的 13 个 `*Api.kt`，便于逐文件追溯。Kotlin 侧共观察到 80 个 `@GET/@POST` 方法；结合官方 JS 独有接口后，13 份分篇共记录 130 个接口变体。OpenAPI 按 `(method, path)` 合并为 16 个 operation，变体清单保留在 `x-variants`。**口径差说明**：130 − 126 = 4 条差额源于分篇里以"变体"计但未单独进 x-variants 的子条目（如 `topic_favor_v2` add/del/folderModify/del_folder 各带 `action`、`folder`、`opt` 多组取值，合并后不拆；`sendPost` reply/modify 与 `prepare` reply/modify 已按 endpoint 合并为同一变体；`attachUpload`/`attachDel` 两种形态同 endpoint 已合并；`vote` 与 `voteSettle` 因同 endpoint 合并为同一变体组）。两个数字均正确，仅是统计粒度不同。
 
 ## 4. 全局约定（详见 `00-conventions.md`）
 
@@ -67,12 +67,12 @@
 
 Cookie 来源：仓库根目录下的 `cookies.txt`（从本文件看为 `../../cookies.txt`）。
 
-> `cookies.txt` 仅用于本地只读测试，已通过本地 Git exclude 排除，不纳入版本控制；禁止将其中内容复制到任何文档、示例、提交或日志中。
+> `cookies.txt` 仅用于本地只读测试，已在仓库根目录 `.gitignore` 加 `**/*cookie*` 与 `**/.uploads/` 规则排除，不纳入版本控制；禁止将其中内容复制到任何文档、示例、提交或日志中。
 
 ## 6. 当前未验证项
 
 - 13 份接口分篇、差异清单与 OpenAPI 以**静态源码证据**为主；**全部 13 个分篇均已实测覆盖**：`TopicListApi`/`TopicReadApi`/`ForumApi`/`FavorApi`/`PostApi`/`UserApi` + `AccountApi`/`FollowApi`/`ItemApi`/`MessageApi`/`MissionApi`/`NoticeApi`/`ResourceApi` 只读接口（2026-12-07，十二轮约 190 个请求，第七轮起统一 UA=`NGA_WP_JW`）；写操作按授权范围实测（详见下）。
-- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）、9.3 节（版主账号 getModifyInfo）、9.4 节（可逆写操作闭环）、9.5 节（赞踩 toggle + 附件上传）、9.6 节（附件登记删除闭环 + 截断穷举 + 字段语义修正）、9.7 节（剩余 7 分篇只读接口，UA=`NGA_WP_JW`）、9.8 节（P0 写操作闭环：关注/收藏夹/提醒/签到/黑名单）、9.9 节（复核修正：`folder=-1` 可用、opt=2 移默认标记、道具 use + 系统提醒 + 只买不用禁令）。
-- 写操作实测范围（用户授权内）：`sendPost` reply/modify、`forum_favor2` add/del、`topic_favor_v2` add/del、`blockSubForum` add/del、`agree`/`disagree` toggle 闭环、`attachUpload`（含 attachDel 两种错误形态）、`follow`/`unfollow`（type=1/8 闭环）、`folderModify`（opt=2 移默认标记闭环；`folder=-1` 新建收藏夹可用，新夹直接成为默认夹）、`noti set_post_tag` toggle、`checkInPost`（已签到错误形态）、`blockAdd`/`blockDel` 黑名单闭环、`item use`（对人道具 arg=uid，成功 + 系统提醒）（全部可逆或已恢复原状态）。未实测的写操作：`report`/`vote`/`voteSettle`/`recommend`、`favorSync`、私信发送/会话管理、任务/道具 buy 类写操作（授权与计划见 `write-ops-test-plan.md`）。
+- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）、9.3 节（版主账号 getModifyInfo）、9.4 节（可逆写操作闭环）、9.5 节（赞踩 toggle + 附件上传）、9.6 节（附件登记删除闭环 + 截断穷举 + 字段语义修正）、9.7 节（剩余 7 分篇只读接口，UA=`NGA_WP_JW`）、9.8 节（P0 写操作闭环：关注/收藏夹/提醒/签到/黑名单）、9.9 节（复核修正：`folder=-1` 可用、opt=2 移默认标记、道具 use + 系统提醒 + 只买不用禁令）、9.10 节（多变头像 buff 取证：多条 buff 并存时页面显示记录 id 数值最大的那条）。
+- 写操作实测范围（用户授权内）：`sendPost` reply/modify、`forum_favor2` add/del、`topic_favor_v2` add/del、`blockSubForum` add/del、`agree`/`disagree` toggle 闭环、`attachUpload`（含 attachDel 两种错误形态）、`follow`/`unfollow`（type=1/8 闭环）、`folderModify`（opt=2 移默认标记闭环；`folder=-1` 新建收藏夹可用，新夹直接成为默认夹）、`del_folder`（清理残留夹成功形态，9.9）、`noti set_post_tag` toggle、`checkInPost`（已签到错误形态，成功形态次日补测）、`blockAdd`/`blockDel` 黑名单闭环、`item use`（对人道具 arg=uid，成功 + 系统 0:11 提醒）、`item buy`（对 type=3 报"只能购买时当场使用"——只买不用禁令，证实需 `buy_and_use`）（全部可逆或已恢复原状态）。**P1 候选**（待执行）：`setSign`/`blockConfigSet`/`setUcpBg`（AccountApi）、`userImage`（ResourceApi）、`stack`/`setCount`/`buy_and_use`（ItemApi，换在售商品）、`vote`/菠菜投注/`voteSettle`、checkInPost 成功形态。**P2 候选**（需额外授权）：私信发送/会话管理、`give` 道具互转、`report`、旧版收藏接口。**P3 暂缓**：`NoticeApi.clear`、`MissionApi.check`、`ItemApi` create/code/storeSell/sell/unlock、`ForumApi.favorSync`（详见 `write-ops-test-plan.md` P3 节）。
 - ~~环境无 YAML 解析器，`openapi.yaml` 未实测 `yaml.safe_load`~~。**已实测**：Node `yaml` v2.9.1 解析通过；修复了 22 处 flow mapping 内 `description` 值含未加引号 `[...]` 导致的解析错误（原静态检查遗漏）。16 个 operation、126 个 `x-variants` 无重复、全部 `$ref` 可解析。
 - 各接口字段类型/枚举/错误码在对应接口文档中注明来源与验证状态；经实测确认的项已升级为 `[实测]`。

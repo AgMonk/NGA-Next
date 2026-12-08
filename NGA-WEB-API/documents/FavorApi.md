@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/FavorApi.kt`（`FavorApi.kt:27-139`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:186-190,5907-5956,5990-6018,6048-6093,6144-6160`；`scripts.json` 中 `common` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（可逆闭环）**：`list`（#1）、`add`（v2，#3）、`del`（v2，#5）、`list_folder`（#6，9.4 节）；`folderModify`（#7，9.8/9.9 节）；`folder=-1` 新建收藏夹可用（9.9 节修正，新夹直接成为默认夹）；旧版接口（#2/#4）与 `del_folder`（#8）未实测。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（可逆闭环）**：`list`（#1）、`add`（v2，#3）、`del`（v2，#5）、`folderList`（#6，9.4 节）、`folderModify`（#7，9.8/9.9 节）、`del_folder`（#8，清理残留夹 4739900 成功形态，9.9 节）；`folder=-1` 新建收藏夹可用（9.9 节修正，新夹直接成为默认夹）；旧版接口（#2/#4）未实测。
 
 ## 接口清单
 
@@ -15,7 +15,7 @@
 | 5 | 批量删除收藏 `del`（v2） | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节） |
 | 6 | 收藏夹列表 `folderList` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节）；`__output=3` 已确认 |
 | 7 | 修改收藏夹 `folderModify` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.8 节）；`opt` 位掩码与 `type` 对应已确认 |
-| 8 | 删除收藏夹 `del_folder` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 未执行实测 |
+| 8 | 删除收藏夹 `del_folder` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 已实测（9.9 清理残留夹 4739900） |
 
 公共鉴权：占位 Cookie 见 `00-conventions.md:31-44,173-176`。
 错误形态：`doRequestIfErr` 先取 `error[1]`，否则 `error[0]`，无 `data` 返回 `no data`（`lib.js:367-399`）；`common.js:5907-5911,6053-6058` 在错误时调用 `commonui.alert(e)`。
@@ -259,5 +259,5 @@ curl -sS -X POST \
 2. `topic_favor_v2` 的 `add`/`del` 在 Kotlin 中固定 `action=add/del`，官方 JS 未传；该参数是否为服务端必需待确认。`[实测]` 未传 `action`（官方 JS 形态）成功——非必需。
 3. ~~`folderModify` 的 `opt`：JS 使用位掩码（`1` 公开、`2` 默认），Kotlin 注释仅 `0/1`；完整取值集合待确认。~~ `[实测]`（9.8 节）`opt=1/2` 切换闭环成功，`type` 字段即 opt 位掩码结果（`1`=公开、`2`=默认）；Kotlin 注释不完整，按 JS 位掩码为准。
 4. `del`（v2）中 JS 传 `page`、Kotlin 不传；`folder` 在 JS 可为 `''`，Kotlin 必填 `Long`，空值语义待确认。`[实测]` `folder` 传字符串 `null` 也"操作成功"——校验宽松，客户端必须自行传真实夹 ID。
-5. ~~所有收藏写操作均未执行实测~~。`[实测]`（2026-12-07）`add`（v2）/`del`（v2）/`list_folder` 已闭环实测成功；旧版 `favorTopic`/`del`（旧）/`folderModify`/`del_folder`/`folderModify` 仍未实测。
+5. ~~所有收藏写操作均未执行实测~~。`[实测]`（2026-12-07）`add`（v2）/`del`（v2）/`folderList`（9.4）、`folderModify`/`del_folder`（9.8/9.9）均已闭环；旧版 `favorTopic`/`del`（旧）仍未实测（P3）。
 6. `forum_favor2` 相关接口（`common.js:8235,8352`）属于版面收藏，见 `ForumApi.md`（已实测闭环）。

@@ -70,10 +70,12 @@ curl -sS -X POST \
 
 ---
 
-## 3. 修改签名 `signatureSet` `[次要]`
+## 3. 修改签名 `signatureSet` `[次要]` `[实测]`
 
 **来源**：`[次要]` `AccountApi.kt:57-68`（`__lib=set_sign&__act=set`、`@POST @FormUrlEncoded`、`uid` query、`sign` field）；`[权威]` `common.js:298-301` 使用同一 `__lib/__act` 组合，但 `uid/sign/disable/raw` 全部放进 `a` 对象，且带 `disable`、`raw=3`。
-**请求**：`POST /nuke.php?__lib=set_sign&__act=set[&uid=<UID>][&__output=...]`；Kotlin 的 `sign` 在 body，官方 JS 的 `sign` 在 POST 表单的 `a` 对象中。
+**请求**：读（get）**GET** `/nuke.php?__lib=set_sign&__act=get&uid=<UID>&opt=<槽位>&__output=3`；写（set）**POST** `/nuke.php?__lib=set_sign&__act=set&uid=<UID>&raw=3` body `sign=<BBCode>`（9.11 实测成功）。
+
+> 9.11 关键修正：此前文档误写 get 为 POST 且漏 `uid`/`opt`——正确形态为 **GET + `uid` + `opt` + `__output=3`**；`__output=3` 返回裸 JSON（无 script 包裹）。Kotlin 参考实现两者都用 GET（`AccountApi.kt:24-105`），但主账号已用 POST 写 + GET 读实测闭环成功。
 **`__output`**：官方 JS 未传 `__output`（传 `raw=3`），契约值待确认；Kotlin 未显式指定，拦截器补 `11` 仅为客户端行为。
 **未执行实测**：写操作，未发起请求。
 
