@@ -20,11 +20,13 @@ export default defineConfig({
   server: {
     proxy: {
       // 本地开发代理：与 nginx 反代行为对齐（见 nginx/nginx.conf.example）
-      // 可用 VITE_NGA_PROXY_TARGET 覆盖上游（备用域名/本地 mock）
+      // 可用环境变量覆盖上游：VITE_NGA_PROXY_TARGET（地址）、VITE_NGA_PROXY_PREFIX（路径前缀，
+      // 如转发服务 /api-1/ 场景设为 '/api-1/'）
       '/nga/': {
         target: process.env.VITE_NGA_PROXY_TARGET ?? 'https://bbs.nga.cn',
         changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/nga\//, '/'),
+        rewrite: (p) =>
+          p.replace(/^\/nga\//, process.env.VITE_NGA_PROXY_PREFIX ?? '/'),
         headers: {
           'User-Agent': 'NGA_WP_JW',
           Referer: 'https://bbs.nga.cn',
