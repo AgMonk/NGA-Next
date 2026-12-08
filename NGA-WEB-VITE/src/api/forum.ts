@@ -135,3 +135,27 @@ export async function blockSubForumDel(fid: string | number, mirrorId: number): 
 }
 
 export { rawRequest }
+
+/* ==================== 收藏版面（ForumApi.md §6/7，实测 2026-12-08） ====================
+ * POST nuke.php?__lib=forum_favor2&__act=forum_favor&__output=3&action=add|del
+ *   &fid=<FID>（普通版面）或 &stid=<STID>（合集，实测 stid= 与 fid=t<stid> 双形态均有效）
+ * 响应 {"data":["操作成功"]}（script 数组形态）；重复收藏报 error[" 你已经收藏了这个版面"]。
+ */
+
+export async function favorAdd(
+  target: { fid: string | number } | { stid: string | number },
+): Promise<string> {
+  const params = { __output: 11, action: 'add', ...target }
+  const payload = await rawRequest('nuke.php', { __lib: 'forum_favor2', __act: 'forum_favor', ...params }, 'POST')
+  const data = parseEnvelope<{ 0?: string }>(payload)
+  return String((data as unknown[])[0] ?? (data as { 0?: string })?.['0'] ?? '操作成功')
+}
+
+export async function favorDel(
+  target: { fid: string | number } | { stid: string | number },
+): Promise<string> {
+  const params = { __output: 11, action: 'del', ...target }
+  const payload = await rawRequest('nuke.php', { __lib: 'forum_favor2', __act: 'forum_favor', ...params }, 'POST')
+  const data = parseEnvelope<{ 0?: string }>(payload)
+  return String((data as unknown[])[0] ?? (data as { 0?: string })?.['0'] ?? '操作成功')
+}

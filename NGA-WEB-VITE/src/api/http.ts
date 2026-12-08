@@ -138,15 +138,21 @@ function sanitizeForParse(text: string): string {
 /**
  * 解析 nuke.php 系 JSON 响应（__output=11/8/12/14）。
  * 形态优先级：error → code/result 信封 → data 信封 → 原样。
+ * error 形态：对象（含 __MESSAGE）或数组（["错误文本"]）。
  */
 export function parseEnvelope<T = unknown>(payload: unknown): T {
   const p = payload as EnvelopeCode & EnvelopeData
 
   if (p && typeof p === 'object' && p.error !== undefined) {
-    const msg =
-      (p.error && typeof p.error === 'object' && p.error.__MESSAGE) ||
-      String(JSON.stringify(p.error))
-    throw new NgaApiError(String(msg))
+    const err = p.error as { __MESSAGE?: unknown; 0?: unknown } | string | unknown[]
+    let msg: string
+    if (typeof err === 'string') msg = err
+    else if (Array.isArray(err)) msg = String(err[0] ?? JSON.stringify(err))
+    else if (err && typeof err === 'object' && err.__MESSAGE !== undefined) {
+      const m = err.__MESSAGE as { 1?: string } | string
+      msg = typeof m === 'string' ? m : String(m?.['1'] ?? JSON.stringify(m))
+    } else msg = JSON.stringify(err)
+    throw new NgaApiError(msg)
   }
 
   if (p && typeof p === 'object' && p.code !== undefined && p.data === undefined) {
