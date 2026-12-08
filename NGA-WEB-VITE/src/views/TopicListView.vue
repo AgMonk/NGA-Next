@@ -132,23 +132,28 @@ function titleClass(row: { topic_misc?: string | number }): string {
   return [st.color ?? '', st.bold ? 't-bold' : ''].join(' ').trim()
 }
 
-/** 标题显示：服务端对部分合集子主题行返回 subject:false（布尔），回退 parent 合集名 */
+/** 标题显示：服务端对部分合集子主题行返回 subject:false（布尔，11 形态）或字符串 "false"（8 形态 GBK 序列化），回退 parent 合集名 */
 function rowSubject(row: {
   subject?: unknown
   parent?: { '0'?: number; '1'?: number; '2'?: string } | number[]
 }): string {
-  if (typeof row.subject === 'string' && row.subject) return row.subject
+  if (typeof row.subject === 'string' && row.subject && row.subject !== 'false') return row.subject
   const p = row.parent
   const pName = Array.isArray(p) ? p[2] : p?.['2']
   return (pName && String(pName)) || '[合集子主题]'
 }
 
-/** 重复 tid 去重：NGA 服务端对置顶/合集子主题会在置顶区与列表区重复返回，保留首现 */
+/** 重复行去重：NGA 服务端存在同内容不同 tid 的重复收录（置顶+列表/镜像重复），按 tid 与内容签名双判据 */
 function dedupByTid(rows: TopicRow[]): TopicRow[] {
-  const seen = new Set<number>()
+  const seenTid = new Set<number>()
+  const seenSig = new Set<string>()
   return rows.filter((r) => {
-    if (seen.has(r.tid)) return false
-    seen.add(r.tid)
+    if (seenTid.has(r.tid)) return false
+    seenTid.add(r.tid)
+    // 内容签名：标题+作者+发帖时间（同内容不同 tid 的重复收录，如合集子主题镜像）
+    const sig = `${r.subject}|${r.author}|${r.postdate}`
+    if (seenSig.has(sig)) return false
+    seenSig.add(sig)
     return true
   })
 }
@@ -222,9 +227,12 @@ function rowClass({ row }: { row: { type?: number | string } }): string {
   return entryRow(row) ? 'entry-row' : ''
 }
 function rowStyle({ row }: { row: { type?: number | string } }): Record<string, string> {
-  // EP striped 行背景为 td 级 var(--el-fill-color-lighter)：在 tr 上覆盖该变量（继承到 td），
-  // 内联 backgroundColor 会被 td 自身背景遮挡，故不直接设 background
+  // EP striped 行背景为 td 级 var(--el-fill-color-lighter)：tr 级覆盖该变量（继承到 td）
   return entryRow(row) ? { '--el-fill-color-lighter': 'var(--nga-bg2)' } : {}
+}
+function cellStyle({ row }: { row: { type?: number | string } }): Record<string, string> {
+  // 双保险：td 级内联背景（特异性最高，不依赖变量继承）
+  return entryRow(row) ? { background: 'var(--nga-bg2)' } : {}
 }
 
 watch([page, orderBy], () => {
@@ -279,12 +287,12 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
         :page-size="PAGE_SIZE"
         :total="total"
         layout="prev, pager, next"
-        small
+        size="small"
         background
       />
     </div>
 
-    <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass" :row-style="rowStyle">
+    <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass" :row-style="rowStyle" :cell-style="cellStyle">
       <el-table-column label="回复" width="80" prop="replies" align="center" />
       <el-table-column label="主题" min-width="55%">
         <template #default="{ row }">
