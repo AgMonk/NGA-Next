@@ -8,6 +8,9 @@ NGA-OFFICIAL-JS/scripts/*.part
 **/*COOKIE*
 **/.uploads/
 
+# 嵌套 worktree（web-vite 在主工作区目录内）
+web-vite/
+
 # 系统
 .DS_Store
 Thumbs.db

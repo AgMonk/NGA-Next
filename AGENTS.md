@@ -39,7 +39,7 @@ git worktree remove ../official-js
 | NGA-BBSCODE-TO-JSON | `../bbscode-to-json` | `bbscode-to-json` | `bbscode-to-json:` |
 | NGA-BBSCODE-SMILES | `../bbscode-smiles` | `bbscode-smiles` | `bbscode-smiles:` |
 | NGA-WEB-API | `../web-api` | `web-api` | `web-api:` |
-| NGA-WEB-VITE | `../web-vite` | `web-vite` | `web-vite:` |
+| NGA-WEB-VITE | `web-vite`（主工作区内） | `web-vite` | `web-vite:` |
 | NGA-ANDROID-JPC | `../android-jpc` | `android-jpc` | `android-jpc:` |
 
 ## Commit Message 格式
