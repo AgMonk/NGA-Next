@@ -37,7 +37,16 @@ export function parseCookieText(text: string): Pick<NgaAccount, 'uid' | 'uname' 
     if (k && v) map.set(k, v)
   }
   const uid = map.get('ngaPassportUid') ?? ''
-  const uname = map.get('ngaPassportUrlencodedUname') ?? ''
+  let uname = map.get('ngaPassportUrlencodedUname') ?? ''
+  // 浏览器复制出的 uname 常为双重 URL 编码形态（%25xx），decode 一次对齐
+  // Kotlin NgaCookie 的单次 URL 编码语义；明文/单编码形态不受影响。
+  if (uname.includes('%25')) {
+    try {
+      uname = decodeURIComponent(uname)
+    } catch {
+      // 解码失败保持原值
+    }
+  }
   const cid = map.get('ngaPassportCid') ?? ''
   if (!uid || !cid) throw new Error('缺少 ngaPassportUid 或 ngaPassportCid，无法导入')
   return { uid, uname, cid }
