@@ -49,22 +49,17 @@ export default defineConfig({
         },
       },
       '/static/res/': {
-        target: process.env.VITE_NGA_IMG_TARGET ?? 'https://img4.nga.cn',
+        // dev 经本地 nginx（11451，/static/res/ 已注入 img4 的 Referer/UA）；
+        // 直连 img4 会被本机网络拦截，无 nginx 环境用 VITE_NGA_IMG_TARGET 覆盖
+        target: process.env.VITE_NGA_IMG_TARGET ?? 'http://localhost:11451',
         changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/static\/res\//, '/'),
-        headers: {
-          'User-Agent': 'NGA_WP_JW',
-          Referer: 'https://img4.nga.cn',
-        },
+        // 保留 /static/res/ 前缀原样转发（nginx 侧按同前缀代理 img4）
+        rewrite: (p) => p,
       },
       '/static/attach/': {
-        target: process.env.VITE_NGA_ATTACH_TARGET ?? 'https://img.nga.cn',
+        target: process.env.VITE_NGA_ATTACH_TARGET ?? 'http://localhost:11451',
         changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/static\/attach\//, '/'),
-        headers: {
-          'User-Agent': 'NGA_WP_JW',
-          Referer: 'https://img.nga.cn',
-        },
+        rewrite: (p) => p,
       },
     },
   },
