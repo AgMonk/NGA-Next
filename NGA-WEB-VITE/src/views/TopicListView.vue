@@ -428,12 +428,13 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
   color: var(--nga-txt2);
   border-color: var(--nga-txt2);
 }
-/* 版面/合集入口行：左缘高亮 + 固定底色（压过斑马纹 striped 背景覆盖） */
-:deep(.el-table .entry-row),
-:deep(.el-table .entry-row.el-table__row--striped),
-:deep(.el-table .entry-row td.el-table__cell) {
+/* 版面/合集入口行：固定底色（特异性拉满压过 EP striped 规则；背景实际画在 td 上） */
+:deep(.el-table .entry-row td.el-table__cell),
+:deep(.el-table .el-table__body tr.el-table__row.entry-row td.el-table__cell),
+:deep(.el-table--striped .el-table__body tr.el-table__row.entry-row.el-table__row--striped td.el-table__cell) {
   --el-table-tr-bg-color: var(--nga-bg2);
   background: var(--nga-bg2) !important;
+  background-color: var(--nga-bg2) !important;
 }
 :deep(.el-table .entry-row .subject) {
   color: var(--nga-color-link);
