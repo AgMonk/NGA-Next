@@ -6,8 +6,10 @@ import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
 import { fmtRelative, fmtUnixTime } from '@/utils/format'
 import ForumIcon from '@/components/ForumIcon.vue'
+import SubForumsDialog from '@/components/SubForumsDialog.vue'
 import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 import { useForumNamesStore } from '@/stores/forumNames'
+import { parseSubForums, type SubForumEntry } from '@/api/forum'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,6 +25,9 @@ const page = ref(Number(route.query.page ?? 1) || 1)
 const orderBy = ref<OrderBy>((route.query.order_by as OrderBy) || 'lastpostdesc')
 // 精华区模式（thread.php?recommend=1）
 const recommend = ref(route.query.recommend === '1')
+// 子版面列表与弹窗（__F.sub_forums）
+const subForums = ref<SubForumEntry[]>([])
+const subDialogVisible = ref(false)
 const loading = ref(false)
 const errorText = ref('')
 
@@ -46,6 +51,8 @@ async function load() {
     topics.value = dedupByTid(rows)
     total.value = data.__ROWS ?? 0
     forumName.value = data.__F?.name ?? `fid ${fid.value}`
+    // 子版面列表（含合集条目；bit 判定可配置/合并状态）
+    subForums.value = parseSubForums((data.__F as { sub_forums?: unknown } | undefined)?.sub_forums)
     // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
     const setSubject = (data.__F as { set_topic_subject?: string } | undefined)?.set_topic_subject
     const setTid = (data.__F as { set_topic_tid?: number } | undefined)?.set_topic_tid
@@ -198,6 +205,13 @@ onMounted(load)
         </el-breadcrumb-item>
       </el-breadcrumb>
       <div class="spacer" />
+      <el-button
+        v-if="subForums.length"
+        size="small"
+        @click="subDialogVisible = true"
+      >
+        子版面（{{ subForums.length }}）
+      </el-button>
       <el-button size="small" :type="recommend ? 'primary' : 'default'" @click="toggleRecommend">
         {{ recommend ? '返回全部' : '精华区' }}
       </el-button>
@@ -262,6 +276,13 @@ onMounted(load)
         background
       />
     </div>
+
+    <SubForumsDialog
+      v-model="subDialogVisible"
+      :fid="fid"
+      :sub-forums="subForums"
+      @changed="load"
+    />
   </div>
 </template>
 

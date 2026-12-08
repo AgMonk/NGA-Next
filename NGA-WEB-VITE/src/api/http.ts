@@ -61,10 +61,11 @@ function accountHeader(): Record<string, string> {
   }
 }
 
-async function rawRequest(
+export async function rawRequest(
   path: string,
   params: Record<string, string | number | undefined>,
   method: 'GET' | 'POST' = 'GET',
+  body?: Record<string, string | number | undefined>,
 ): Promise<unknown> {
   const query = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
@@ -73,9 +74,13 @@ async function rawRequest(
   const qs = query.toString()
   const url = qs ? `${BASE}/${path}?${qs}` : `${BASE}/${path}`
 
+  const headers: Record<string, string> = { ...accountHeader() }
+  if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded'
+
   const resp = await fetch(url, {
     method,
-    headers: { ...accountHeader() },
+    headers,
+    ...(body ? { body: toFormBody(body) } : {}),
   })
 
   if (resp.status === 503) throw new NgaRateLimitError()
