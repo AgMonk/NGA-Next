@@ -20,13 +20,32 @@ export default defineConfig({
   server: {
     proxy: {
       // 本地开发代理：与 nginx 反代行为对齐（见 nginx/nginx.conf.example）
+      // 可用 VITE_NGA_PROXY_TARGET 覆盖上游（备用域名/本地 mock）
       '/nga/': {
-        target: 'https://bbs.nga.cn',
+        target: process.env.VITE_NGA_PROXY_TARGET ?? 'https://bbs.nga.cn',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/nga\//, '/'),
         headers: {
           'User-Agent': 'NGA_WP_JW',
           Referer: 'https://bbs.nga.cn',
+        },
+        // 与 nginx njs 等价：X-Nga-Account（JSON）→ 上游 Cookie，且不透传该 header
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            const raw = req.headers['x-nga-account']
+            if (typeof raw === 'string' && raw) {
+              try {
+                const a = JSON.parse(raw) as { uid: string; uname?: string; cid: string }
+                const parts = [`ngaPassportUid=${a.uid}`]
+                if (a.uname) parts.push(`ngaPassportUrlencodedUname=${a.uname}`)
+                parts.push(`ngaPassportCid=${a.cid}`)
+                proxyReq.setHeader('Cookie', parts.join('; '))
+              } catch {
+                // 非法 JSON：以未登录态转发
+              }
+            }
+            proxyReq.removeHeader('x-nga-account')
+          })
         },
       },
     },
