@@ -40,7 +40,7 @@ async function load() {
     const data: ForumListData = recommend.value
       ? await fetchForumList(fid.value, page.value, orderBy.value, true)
       : await fetchForumList(fid.value, page.value, orderBy.value)
-    topics.value = data.__T ?? []
+    topics.value = dedupByTid(data.__T ?? [])
     total.value = data.__ROWS ?? 0
     forumName.value = data.__F?.name ?? `fid ${fid.value}`
     // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
@@ -82,6 +82,27 @@ forumNames.ensureLoaded()
 function titleClass(row: { topic_misc?: string | number }): string {
   const st = titleStyleFromBit1(unpackTopicMisc(row.topic_misc).bit1)
   return [st.color ?? '', st.bold ? 't-bold' : ''].join(' ').trim()
+}
+
+/** 标题显示：服务端对部分合集子主题行返回 subject:false（布尔），回退 parent 合集名 */
+function rowSubject(row: {
+  subject?: unknown
+  parent?: { '0'?: number; '1'?: number; '2'?: string } | number[]
+}): string {
+  if (typeof row.subject === 'string' && row.subject) return row.subject
+  const p = row.parent
+  const pName = Array.isArray(p) ? p[2] : p?.['2']
+  return (pName && String(pName)) || '[合集子主题]'
+}
+
+/** 重复 tid 去重：NGA 服务端对置顶/合集子主题会在置顶区与列表区重复返回，保留首现 */
+function dedupByTid(rows: TopicRow[]): TopicRow[] {
+  const seen = new Set<number>()
+  return rows.filter((r) => {
+    if (seen.has(r.tid)) return false
+    seen.add(r.tid)
+    return true
+  })
 }
 
 /** 行内 stid：服务端解好的 topic_misc_var["2"] 优先，回退 unpack(topic_misc) 字段2（与 Kotlin TopicMiscVar 对齐） */
@@ -190,8 +211,9 @@ onMounted(load)
       <el-table-column label="主题" min-width="55%">
         <template #default="{ row }">
           <div class="subj-row">
+            <!-- 服务端对部分合集子主题行返回 subject:false（NGA 数据源问题），回退显示所属合集名 -->
             <span class="subject nga-link" :class="titleClass(row)">
-              {{ row.subject }}
+              {{ rowSubject(row) }}
               <span v-if="row.recommend && !recommend" class="nga-highlight tag">精</span>
             </span>
             <span v-if="badges(row).length" class="status-badges">
