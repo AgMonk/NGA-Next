@@ -1,11 +1,13 @@
 ﻿<script setup lang="ts">
 import { ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CaretBottom, User } from '@element-plus/icons-vue'
 import { nukeRequest } from '@/api/http'
 import { useAccountsStore, parseCookieText } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
 
+const router = useRouter()
 const store = useAccountsStore()
 const favorStore = useFavorForumsStore()
 const importVisible = ref(false)
@@ -51,10 +53,10 @@ async function doRemove(uid: string) {
 <template>
   <div class="account-switcher">
     <el-dropdown trigger="click" @command="store.switchTo">
-      <span class="trigger">
+      <span class="trigger" @click="store.active && router.push({ name: 'user-center', params: { uid: store.active.uid } })">
         <el-icon class="avatar"><User /></el-icon>
         <span class="label">{{ store.active ? store.active.label : '未登录' }}</span>
-        <el-icon class="caret"><CaretBottom /></el-icon>
+        <el-icon class="caret" @click.stop="void 0"><CaretBottom /></el-icon>
       </span>
       <template #dropdown>
         <el-dropdown-menu>

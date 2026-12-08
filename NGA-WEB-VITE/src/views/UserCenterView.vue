@@ -1,0 +1,228 @@
+﻿<script setup lang="ts">
+/**
+ * 用户中心（参考 ts-nga-local User.vue 布局无关、功能对齐）
+ *
+ * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；
+ * 道具、关注、私信、拉黑、发言跳转为占位（未实现）。
+ */
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { fetchUserInfo, type UserInfo } from '@/api/user'
+import { fmtUnixTime } from '@/utils/format'
+import { useAccountsStore } from '@/stores/accounts'
+
+const route = useRoute()
+const accounts = useAccountsStore()
+
+const uid = computed(() => String(route.params.uid ?? ''))
+const info = ref<UserInfo>()
+const loading = ref(false)
+const errorText = ref('')
+
+async function load() {
+  if (!accounts.active) {
+    errorText.value = '请先在右上角导入账号 Cookie'
+    return
+  }
+  loading.value = true
+  errorText.value = ''
+  try {
+    info.value = await fetchUserInfo(uid.value)
+  } catch (e) {
+    errorText.value = `加载失败：${e instanceof Error ? e.message : String(e)}`
+  } finally {
+    loading.value = false
+  }
+}
+
+function todo(name: string) {
+  void name
+  // 占位：道具/关注/私信/拉黑/发言跳转未实现
+}
+
+function firstAvatar(avatarUrl?: string[] | string): string | undefined {
+  if (!avatarUrl) return undefined
+  const first = Array.isArray(avatarUrl) ? avatarUrl[0] : avatarUrl.split('|')[0]?.trim()
+  return first || undefined
+}
+
+const descriptions = computed(() => {
+  const d = info.value
+  if (!d) return []
+  return [
+    { label: 'UID', value: String(d.uid) },
+    { label: '用户组', value: `${d.groupName} (${d.groupId})` },
+    { label: '威望', value: d.rvrc ? String(d.rvrc / 10) : '' },
+    { label: '注册时间', value: d.regdate ? fmtUnixTime(d.regdate) : '' },
+    { label: '发帖数', value: String(d.posts) },
+    { label: 'IP 属地', value: d.ipLoc ?? '' },
+    { label: '总赞数', value: d.totalAgree !== undefined ? String(d.totalAgree) : '' },
+    { label: '本年度获赠礼物', value: d.totalGifts !== undefined ? String(d.totalGifts) : '' },
+    { label: '关注', value: String(d.followNum) },
+    { label: '被关注', value: String(d.followByNum) },
+    { label: 'N 币', value: String(d.money) },
+    { label: '未读私信', value: String(d.newpm) },
+  ].filter((x) => x.value)
+})
+
+onMounted(load)
+</script>
+
+<template>
+  <div v-loading="loading" class="user-center">
+    <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" />
+
+    <template v-else-if="info">
+      <div class="head">
+        <el-avatar :size="56" :src="firstAvatar(info.avatars)" shape="square">
+          {{ info.username.slice(0, 2) }}
+        </el-avatar>
+        <div class="head-main">
+          <h2 class="username">{{ info.username }}</h2>
+          <div class="head-sub">
+            <span v-if="info.groupName">{{ info.groupName }}</span>
+            <span v-if="info.ipLoc">IP 属地：{{ info.ipLoc }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 占位按钮组：道具/关注/私信/拉黑/发言跳转未实现 -->
+      <div class="actions">
+        <el-button size="small" disabled @click="todo('道具')">道具</el-button>
+        <el-button size="small" disabled @click="todo('关注')">关注 / 取关</el-button>
+        <el-button size="small" disabled @click="todo('私信')">私信</el-button>
+        <el-button size="small" type="danger" plain disabled @click="todo('拉黑')">拉黑</el-button>
+        <el-button size="small" disabled @click="todo('发言跳转')">发言</el-button>
+        <span class="todo-hint">以上功能占位（未实现）</span>
+      </div>
+
+      <h3>基本信息</h3>
+      <el-descriptions :column="3" border size="small">
+        <el-descriptions-item v-for="d in descriptions" :key="d.label" :label="d.label">
+          {{ d.value }}
+        </el-descriptions-item>
+      </el-descriptions>
+
+      <template v-if="info.title || info.honor || info.sign">
+        <h3>头衔 / 签名</h3>
+        <div class="block">
+          <div v-if="info.title" class="line">头衔：{{ info.title }}</div>
+          <div v-if="info.honor" class="line">荣誉：{{ info.honor }}</div>
+          <div v-if="info.sign" class="line">签名：{{ info.sign }}</div>
+        </div>
+      </template>
+
+      <template v-if="info.avatars.length > 1">
+        <h3>头像（{{ info.avatars.length }}）</h3>
+        <div class="block avatars">
+          <el-image
+            v-for="(a, i) in info.avatars"
+            :key="i"
+            :src="a"
+            :initial-index="i"
+            :preview-src-list="info.avatars"
+            fit="cover"
+            class="avatar-img"
+            loading="lazy"
+          />
+        </div>
+      </template>
+
+      <template v-if="info.buffs.length">
+        <h3>BUFF（{{ info.buffs.length }}）</h3>
+        <ul class="block list">
+          <li v-for="b in info.buffs" :key="b.id">
+            {{ b.description }}
+            <span v-if="b.start && b.end" class="muted">
+              （{{ fmtUnixTime(b.start) }} — {{ fmtUnixTime(b.end) }}）
+            </span>
+          </li>
+        </ul>
+      </template>
+
+      <template v-if="info.reputations.length">
+        <h3>声望（{{ info.reputations.length }}）</h3>
+        <ul class="block list">
+          <li v-for="r in info.reputations" :key="r.name">
+            <b>{{ r.name }}</b>
+            <span class="muted">：{{ r.value }}{{ r.description ? `（${r.description}）` : '' }}</span>
+          </li>
+        </ul>
+      </template>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.user-center {
+  min-height: 200px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.username {
+  margin: 0 0 4px;
+  font-size: 20px;
+  color: var(--nga-txt0);
+}
+.head-sub {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.todo-hint {
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+h3 {
+  font-size: 14px;
+  color: var(--nga-color-primary);
+  border-left: 3px solid var(--nga-color-primary);
+  padding-left: 8px;
+  margin: 18px 0 10px;
+}
+.block {
+  background: var(--nga-bg1);
+  border: 1px solid var(--nga-border1);
+  border-radius: 6px;
+  padding: 12px;
+}
+.block.line,
+.line {
+  font-size: 13px;
+  color: var(--nga-txt1);
+  line-height: 1.8;
+}
+.list {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  color: var(--nga-txt0);
+  line-height: 1.9;
+}
+.muted {
+  color: var(--nga-txt2);
+  font-size: 12px;
+}
+.avatars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.avatar-img {
+  width: 80px;
+  height: 80px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+</style>
