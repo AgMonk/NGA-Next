@@ -217,9 +217,14 @@ function entryRow(row: { type?: number | string }): boolean {
   return isEntryRow(row.type)
 }
 
-/** 入口行样式（版面镜像/合集入口） */
+/** 入口行样式（版面镜像/合集入口）：row-style 内联样式，不依赖 CSS 特异性 */
 function rowClass({ row }: { row: { type?: number | string } }): string {
   return entryRow(row) ? 'entry-row' : ''
+}
+function rowStyle({ row }: { row: { type?: number | string } }): Record<string, string> {
+  return entryRow(row)
+    ? { backgroundColor: 'var(--nga-bg2)', '--el-table-tr-bg-color': 'var(--nga-bg2)' }
+    : {}
 }
 
 watch([page, orderBy], () => {
@@ -279,7 +284,7 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
       />
     </div>
 
-    <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass">
+    <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass" :row-style="rowStyle">
       <el-table-column label="回复" width="80" prop="replies" align="center" />
       <el-table-column label="主题" min-width="55%">
         <template #default="{ row }">
