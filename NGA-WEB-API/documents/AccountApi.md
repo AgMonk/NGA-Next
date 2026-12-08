@@ -105,7 +105,7 @@ curl -sS -X POST \
 ## 4. 查询签名 `getSign` `[权威]`（Kotlin 未覆盖）
 
 **来源**：`[权威]` `common.js:293-297`（`__API.getSign`）；`common.js:527` 定义 `_base='/nuke.php?'`；`lib.js:1182,1235-1251` 表明 `u` 为字符串 + `a` 对象时走 POST 表单。
-**请求**：`POST /nuke.php?`，表单字段 `__lib=set_sign`、`__act=get`、`uid=<UID>`、`raw=3`。
+**请求**：`GET /nuke.php?__lib=set_sign&__act=get&uid=<UID>&opt=<槽位>&__output=3`（`[实测]` 9.11.2 修正：GET 形态有效；POST `raw=3` 形态亦可返回数据但疑似走缓存，见 9.12 节空窗现象）。
 **`__output`**：JS 未传；传的是 `raw=3`。官方契约值待确认，不默认 11。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
@@ -126,7 +126,7 @@ curl -sS -X POST \
   --data-urlencode 'raw=3' \
   'https://bbs.nga.cn/nuke.php'
 ```
-**响应结构示意（`[实测]` 2026-12-07：成功）**：`raw=3` 返回裸 JSON（无 script 包裹），`data[0]` = 签名 BBCode 原文（实测含 URL/`[collapse]`/`[img]` 标签）——签名正文位置确认。
+**响应结构示意（`[实测]` 2026-12-07/12-08：成功）**：script 包裹形态（`window.script_muti_get_var_store={"data":{"0":...}}`，与 `__output=3` 输出矩阵一致），`data[0]` = 签名 BBCode 原文（实测含 URL/`[collapse]`/`[img]` 标签）——签名正文位置确认。
 **错误**：按 `lib.js:367-399`。
 
 ---
@@ -136,7 +136,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `common.js:298-301`；请求构造同第 4 节的 POST 表单规则（`lib.js:1182,1235-1251`）。
 **请求**：`POST /nuke.php?`，表单字段 `__lib=set_sign`、`__act=set`、`uid`、`sign`、`disable`、`raw=3`。
 **`__output`**：未传；`raw=3` 为旧式参数。官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**`[实测]`（2026-12-08，9.12 节）**：POST `__lib=set_sign&__act=set&uid=<UID>&raw=3` + body `sign` → `{"data":{"0":"操作成功 需等待缓存更新"}}`（script 包裹）。**签名缓存/审核现象**：写入短测试文本即时读回成功（9.11.2）；写入含多 URL/复杂 BBCode 的长签名后，`get` 两种形态（POST `raw=3`、GET `opt=1&__output=3`）持续返回 `data[0]=""` 超 20 分钟——疑似审核/延迟生效期，最终可见性待网页端复核。本次未传 `disable`，写入成功。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -198,7 +198,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `common.js:7316-7325`（`__API.toUri('','__lib','ucp','__act','set_block_word','__output',3,'data',s)`，读取 `data[1]` 为 etag、`data[0]` 为消息）；`[次要]` `AccountApi.kt:93-102`（`@POST`，`data` 为 `BlockConfig` query 参数）。
 **请求**：`POST /nuke.php?__lib=ucp&__act=set_block_word&__output=3`，`data` 放 POST 表单（JS）/query（Kotlin）。
 **`__output`**：`[权威]` JS 显式 `3`；Kotlin 未指定，拦截器补 `11` 仅为客户端行为。官方契约以 `3` 为准。
-**未执行实测**：写操作，未发起请求。
+**`[实测]`（2026-12-08，9.12 节）闭环 PASS**：POST 表单（`__lib=ucp&__act=set_block_word&__output=3&data=<三行文本>`）→ `{"data":{"0":"操作成功","1":<版本号>}}`——**`data[1]` 为递增版本号**（修改写 2、恢复写 3），与官方 JS 读取 `data[1]` 作 etag 吻合；**读回即时可见（无缓存延迟）**：写入追加关键词后首次 `get_block_word` 即含关键词，恢复原文后读回一致。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -280,7 +280,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `ucp.js:793-800`（`doRequest2` 传 `__lib=ucp&__act=set_ucp_bg&__output=3&bgid=...`）。
 **请求**：`POST /nuke.php?`，表单字段 `__lib=ucp`、`__act=set_ucp_bg`、`__output=3`、`bgid`。
 **`__output`**：`[权威]` 显式 `3`。
-**未执行实测**：写操作，未发起请求。
+**`[实测]`（2026-12-08，9.12 节）闭环 PASS**：`bgid=1` → `{"data":{"0":"操作成功"}}`；`bgid=''`（清空恢复默认）→ `{"data":{"0":"操作成功"}}`。**无当前 bgid 查询接口**：`get_ucp_bg_list` 仅返回 `baseurl` + bgid→名称映射（bgid 1–5），不回显当前值，官方管理页下拉框同样不回显——恢复依赖调用方自行记忆原状态。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -312,5 +312,5 @@ curl -sS -X POST \
 3. 屏蔽配置查询的 `__output`：官方 JS 为 `3`，Kotlin 固定 `8`；两者响应形态是否一致待确认。
 4. `raw=3` 与 `__output=3` 的关系未在官方 JS 中定义；本文未把 `raw=3` 当作 `__output` 契约。
 5. `blockConfigSet` 的 `data` 三行文本格式来自 JS 构造与 Kotlin 反序列化双向推导，第一行固定 `1` 的含义未确认。
-6. ~~所有写操作（签到、签名、屏蔽配置、背景设置）均未执行实测~~。`[实测]`（9.8 节）签到 `checkInPost` 已实测（已签到错误形态；成功形态未测）；签名/屏蔽配置/背景设置仍未实测。
+6. ~~所有写操作（签到、签名、屏蔽配置、背景设置）均未执行实测~~。`[实测]` 签到 `checkInPost`（9.8 节，已签到错误形态；成功形态未测）；**签名 `setSign`**（9.11.2/9.12 节，写通道闭环；含 URL/复杂 BBCode 的修改疑似进入审核/延迟生效期，见 9.12 节空窗现象）；**屏蔽配置 `blockConfigSet`**（9.12 节闭环 PASS，`data[1]` 递增版本号、无缓存延迟）；**背景设置 `setUcpBg`**（9.12 节闭环 PASS，无当前 bgid 查询接口）。
 7. `ucp.js` 中的账号链接（注销、更换邮箱、`login` 模块等，`ucp.js:719-918`）在官方 JS 中是页面跳转或独立登录模块，未作为本文件 JSON 接口展开。

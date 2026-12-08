@@ -103,10 +103,11 @@
 
 - `raw=1/3` 与 `__output` 的关系。
 - 多处 Kotlin GET/query 与官方 JS POST 表单的差异。
-- `info` 的 `lite=js` 与 Kotlin `__output=8`；屏蔽配置 `3` vs `8`。
+- `info` 的 `lite=js` 与 Kotlin `__output=8`；屏蔽配置查询 `__output=3`（JS，`[实测]` 可用）与 `8`（Kotlin）的形态对照仍未实测。
 - `recentTopic` 仅注释块证据。
-- 任务用户侧接口与 `check_in` 缺少官方 JS 确认。
-- Kotlin `@Join` 分隔符与 `ItemUseArg` 格式。
+- 任务用户侧接口与 `check_in` 缺少官方 JS 确认（`check_in` Kotlin 形态已实测可达，见 9.7/9.8）。
+- Kotlin `@Join` 分隔符仍未从依赖库确认；`ItemUseArg` 对人道具 `arg`=uid 已实测（9.9/9.12）。
+- `[实测]` 新增差异：`stack` 为全库同类合并且原 id 不可复原（9.11.1/9.12）；`set_count` 普通账号报"权限不够"（9.12）；`set_sign` 读原文正确形态为 GET + `uid` + `opt` 槽位 + `__output=3`（9.11.2 修正，POST `raw=3` 疑似走缓存）。
 
 ## 4. 汇总统计
 

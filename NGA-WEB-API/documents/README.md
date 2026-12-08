@@ -1,8 +1,8 @@
 # NGA-WEB-API 接口文档
 
-> 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约 + 写操作补测计划）；**只读接口全覆盖，写操作 P0 批次闭环实测完成，P1 补测完成 4/5（ItemApi stack+split、AccountApi setSign、ResourceApi userImage upload+list、buy_and_use 售罄确认）**（2026-12-07，见 `00-conventions.md` 9.1-9.11 节；9.11 bot uid 63137267 实测 userImage 上传闭环，delete 报 error_code=6）
-> 文档版本：v1.6
-> 快照日期：2026-12-07
+> 状态：初版完成（13 份接口分篇 + 全局约定 + 差异清单 + OpenAPI 契约 + 写操作补测计划）；**只读接口全覆盖，写操作 P0 批次闭环实测完成，P1 批次 A（签名/屏蔽配置/背景/道具 stack·setCount·buyAndUse）闭环实测完成**（2026-12-07/08，见 `00-conventions.md` 9.1-9.12 节；9.11 bot uid 63137267 实测 userImage 上传闭环（delete 报 error_code=6）+ stack 闭环 + setSign 短文本闭环 + Referer 硬性前置；9.12 批次 A 复测与补全：blockConfigSet/setUcpBg 闭环 PASS、setCount 权限受限、buy_and_use 成功形态、复杂签名疑似审核空窗）
+> 文档版本：v1.7
+> 快照日期：2026-12-08
 > 代码基线：`NGA-Next` main @ `add70ad`
 
 ## 1. 目标与范围
@@ -72,7 +72,7 @@ Cookie 来源：仓库根目录下的 `cookies.txt`（从本文件看为 `../../
 ## 6. 当前未验证项
 
 - 13 份接口分篇、差异清单与 OpenAPI 以**静态源码证据**为主；**全部 13 个分篇均已实测覆盖**：`TopicListApi`/`TopicReadApi`/`ForumApi`/`FavorApi`/`PostApi`/`UserApi` + `AccountApi`/`FollowApi`/`ItemApi`/`MessageApi`/`MissionApi`/`NoticeApi`/`ResourceApi` 只读接口（2026-12-07，十二轮约 190 个请求，第七轮起统一 UA=`NGA_WP_JW`）；写操作按授权范围实测（详见下）。
-- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）、9.3 节（版主账号 getModifyInfo）、9.4 节（可逆写操作闭环）、9.5 节（赞踩 toggle + 附件上传）、9.6 节（附件登记删除闭环 + 截断穷举 + 字段语义修正）、9.7 节（剩余 7 分篇只读接口，UA=`NGA_WP_JW`）、9.8 节（P0 写操作闭环：关注/收藏夹/提醒/签到/黑名单）、9.9 节（复核修正：`folder=-1` 可用、opt=2 移默认标记、道具 use + 系统提醒 + 只买不用禁令）、9.10 节（多变头像 buff 取证：多条 buff 并存时页面显示记录 id 数值最大的那条）。
-- 写操作实测范围（用户授权内）：`sendPost` reply/modify、`forum_favor2` add/del、`topic_favor_v2` add/del、`blockSubForum` add/del、`agree`/`disagree` toggle 闭环、`attachUpload`（含 attachDel 两种错误形态）、`follow`/`unfollow`（type=1/8 闭环）、`folderModify`（opt=2 移默认标记闭环；`folder=-1` 新建收藏夹可用，新夹直接成为默认夹）、`del_folder`（清理残留夹成功形态，9.9）、`noti set_post_tag` toggle、`checkInPost`（已签到错误形态，成功形态次日补测）、`blockAdd`/`blockDel` 黑名单闭环、`item use`（对人道具 arg=uid，成功 + 系统 0:11 提醒）、`item buy`（对 type=3 报"只能购买时当场使用"——只买不用禁令，证实需 `buy_and_use`）（全部可逆或已恢复原状态）。**P1 候选**（待执行）：`setSign`/`blockConfigSet`/`setUcpBg`（AccountApi）、`userImage`（ResourceApi）、`stack`/`setCount`/`buy_and_use`（ItemApi，换在售商品）、`vote`/菠菜投注/`voteSettle`、checkInPost 成功形态。**P2 候选**（需额外授权）：私信发送/会话管理、`give` 道具互转、`report`、旧版收藏接口。**P3 暂缓**：`NoticeApi.clear`、`MissionApi.check`、`ItemApi` create/code/storeSell/sell/unlock、`ForumApi.favorSync`（详见 `write-ops-test-plan.md` P3 节）。
+- 已执行的只读验证：`00-conventions.md` 第 9 节（`__output` 1–14 穷举）、9.1 节（P0 三模块只读）、9.2 节（编辑链路 + 授权写操作）、9.3 节（版主账号 getModifyInfo）、9.4 节（可逆写操作闭环）、9.5 节（赞踩 toggle + 附件上传）、9.6 节（附件登记删除闭环 + 截断穷举 + 字段语义修正）、9.7 节（剩余 7 分篇只读接口，UA=`NGA_WP_JW`）、9.8 节（P0 写操作闭环：关注/收藏夹/提醒/签到/黑名单）、9.9 节（复核修正：`folder=-1` 可用、opt=2 移默认标记、道具 use + 系统提醒 + 只买不用禁令）、9.10 节（多变头像 buff 取证：多条 buff 并存时页面显示记录 id 数值最大的那条）、9.11 节（P1 补测：stack 合并/拆分闭环、setSign 短文本闭环、userImage 上传参数形态、Referer 对 `func=item` 硬性前置、buy_and_use 售罄形态）、9.12 节（批次 A 复测与补全：blockConfigSet/setUcpBg 闭环 PASS、setCount 权限边界、buy_and_use 成功形态、setSign 复杂签名审核空窗）。
+- 写操作实测范围（用户授权内）：`sendPost` reply/modify、`forum_favor2` add/del、`topic_favor_v2` add/del、`blockSubForum` add/del、`agree`/`disagree` toggle 闭环、`attachUpload`（含 attachDel 两种错误形态）、`follow`/`unfollow`（type=1/8 闭环）、`folderModify`（opt=2 移默认标记闭环；`folder=-1` 新建收藏夹可用，新夹直接成为默认夹）、`del_folder`（清理残留夹成功形态，9.9）、`noti set_post_tag` toggle、`checkInPost`（已签到错误形态，成功形态次日补测）、`blockAdd`/`blockDel` 黑名单闭环、`item use`（对人道具 arg=uid，成功 + 系统 0:11 提醒）、`item buy`（对 type=3 报"只能购买时当场使用"——只买不用禁令，证实需 `buy_and_use`）（全部可逆或已恢复原状态）。**P1 已完成**：`setSign`（9.11.2/9.12，复杂签名疑似审核空窗待网页复核）、`blockConfigSet`（9.12 闭环 PASS）、`setUcpBg`（9.12 闭环 PASS）、`stack` 合并/拆分（9.11.1/9.12）、`buy_and_use`（9.12 成功形态）、`setCount`（9.12 普通账号权限受限，接口不可用）。**P1 剩余**（待执行）：`userImage` upload/删除分支（需槽位空账号 + `img8.nga.cn` 网络可达）、`vote`/菠菜投注/`voteSettle`、checkInPost 成功形态（次日）。**P2 候选**（需额外授权）：私信发送/会话管理、`give` 道具互转、`report`、旧版收藏接口。**P3 暂缓**：`NoticeApi.clear`、`MissionApi.check`、`ItemApi` create/code/storeSell/sell/unlock、`ForumApi.favorSync`（详见 `write-ops-test-plan.md` P3 节）。
 - ~~环境无 YAML 解析器，`openapi.yaml` 未实测 `yaml.safe_load`~~。**已实测**：Node `yaml` v2.9.1 解析通过；修复了 22 处 flow mapping 内 `description` 值含未加引号 `[...]` 导致的解析错误（原静态检查遗漏）。16 个 operation、126 个 `x-variants` 无重复、全部 `$ref` 可解析。
 - 各接口字段类型/枚举/错误码在对应接口文档中注明来源与验证状态；经实测确认的项已升级为 `[实测]`。
