@@ -4,28 +4,26 @@
  *
  * 数据源：/static/res/proxy/cache_attach/bbs_index_data.js（img4 域，经 nginx /static/res/）。
  * 分类 → 子分组 → 版面/合集条目（bit&16=合集）。搜索框本地过滤。
+ * 数据内存缓存（forumsIndex store），刷新按钮强制重拉。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchIndexForums, flattenEntries, type ForumEntry, type ForumGroup } from '@/api/resource'
+import { flattenEntries, type ForumEntry, type ForumGroup } from '@/api/resource'
+import { useForumsIndexStore } from '@/stores/forumsIndex'
 import ForumIcon from '@/components/ForumIcon.vue'
 
 const router = useRouter()
-const groups = ref<ForumGroup[]>([])
-const loading = ref(false)
-const errorText = ref('')
+const store = useForumsIndexStore()
+
+const groups = computed<ForumGroup[]>(() => store.groups)
 const keyword = ref('')
 
-async function load() {
-  loading.value = true
-  errorText.value = ''
-  try {
-    groups.value = await fetchIndexForums()
-  } catch (e) {
-    errorText.value = `加载失败：${e instanceof Error ? e.message : String(e)}`
-  } finally {
-    loading.value = false
-  }
+function load() {
+  void store.fetch()
+}
+
+async function refresh() {
+  await store.fetch(true)
 }
 
 const filtered = computed<ForumGroup[]>(() => {
@@ -60,13 +58,14 @@ onMounted(load)
 </script>
 
 <template>
-  <div v-loading="loading" class="forums-index">
+  <div v-loading="store.loading" class="forums-index">
     <div class="search-bar">
       <el-input v-model="keyword" placeholder="过滤版面名 / 备注 / fid" clearable />
       <span class="total">{{ total }} 个版面</span>
+      <el-button size="small" :disabled="store.loading" @click="refresh">刷新</el-button>
     </div>
 
-    <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" />
+    <el-alert v-if="store.error" type="warning" :title="`加载失败：${store.error}`" show-icon :closable="false" />
 
     <section v-for="g in filtered" :key="g.id" class="group">
       <h3 class="group-title">{{ g.name || g.id }}</h3>
@@ -92,6 +91,8 @@ onMounted(load)
         </div>
       </section>
     </section>
+
+    <el-empty v-if="!store.loading && !store.error && groups.length === 0" description="暂无数据" />
   </div>
 </template>
 

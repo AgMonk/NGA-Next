@@ -1,0 +1,54 @@
+/**
+ * 收藏版面缓存（按账号隔离，内存级）
+ *
+ * favorList 数据随账号不同（收藏是账号维度），缓存键为 uid；
+ * 切换账号读取各自缓存，fetch(force=true) 强制刷新当前账号数据。
+ */
+import { ref } from 'vue'
+import { fetchFavorForums as apiFetch, type FavorForum } from '@/api/forum'
+import { useAccountsStore } from '@/stores/accounts'
+import { defineStore } from 'pinia'
+
+export const useFavorForumsStore = defineStore('favorForums', () => {
+  /** uid → 收藏分组 */
+  const byAccount = ref<Record<string, FavorForum[][]>>({})
+  const loading = ref(false)
+  const error = ref('')
+  let inflight: Promise<void> | null = null
+
+  function cached(uid?: string): FavorForum[][] | undefined {
+    return uid ? byAccount.value[uid] : undefined
+  }
+
+  async function fetch(force = false): Promise<void> {
+    const accounts = useAccountsStore()
+    const uid = accounts.activeUid
+    if (!uid) {
+      error.value = '请先在右上角导入账号 Cookie'
+      return
+    }
+    if (loading.value) return inflight ?? Promise.resolve()
+    if (byAccount.value[uid] && !force) return
+    loading.value = true
+    error.value = ''
+    inflight = apiFetch()
+      .then((groups) => {
+        byAccount.value[uid] = groups
+      })
+      .catch((e) => {
+        error.value = e instanceof Error ? e.message : String(e)
+      })
+      .finally(() => {
+        loading.value = false
+        inflight = null
+      })
+    return inflight
+  }
+
+  /** 账号删除时清理其缓存 */
+  function drop(uid: string) {
+    delete byAccount.value[uid]
+  }
+
+  return { byAccount, loading, error, cached, fetch, drop }
+})

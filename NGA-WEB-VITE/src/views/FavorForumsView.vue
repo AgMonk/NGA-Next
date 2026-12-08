@@ -1,41 +1,30 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchFavorForums, type FavorForum } from '@/api/forum'
-import { NgaApiError, NgaRateLimitError } from '@/api/http'
+import { type FavorForum } from '@/api/forum'
 import { useAccountsStore } from '@/stores/accounts'
+import { useFavorForumsStore } from '@/stores/favorForums'
 import ForumIcon from '@/components/ForumIcon.vue'
 
 const router = useRouter()
 const accounts = useAccountsStore()
+const store = useFavorForumsStore()
 
-const groups = ref<FavorForum[][]>([])
-const loading = ref(false)
-const errorText = ref('')
+const groups = computed<FavorForum[][]>(() => store.cached(accounts.activeUid) ?? [])
 
-async function load() {
-  if (!accounts.active) {
-    errorText.value = '请先在右上角导入账号 Cookie'
-    return
-  }
-  loading.value = true
-  errorText.value = ''
-  try {
-    groups.value = await fetchFavorForums()
-  } catch (e) {
-    if (e instanceof NgaRateLimitError) errorText.value = e.message
-    else if (e instanceof NgaApiError) errorText.value = `加载失败：${e.message}`
-    else errorText.value = `加载失败：${String(e)}`
-  } finally {
-    loading.value = false
-  }
-}
-
-function openForum(f: FavorForum) {
+function open(f: FavorForum) {
   router.push({ name: 'topic-list', params: { fid: String(f.stid ?? f.fid) } })
 }
 
-// 账号导入/切换后自动重新加载
+/** 账号导入/切换后自动加载（有账号缓存则走缓存） */
+function load() {
+  if (accounts.active) void store.fetch()
+}
+
+async function refresh() {
+  await store.fetch(true)
+}
+
 watch(
   () => accounts.activeUid,
   (uid, old) => {
@@ -47,18 +36,30 @@ onMounted(load)
 </script>
 
 <template>
-  <div v-loading="loading" class="favor-forums">
-    <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" />
+  <div v-loading="store.loading" class="favor-forums">
+    <div class="toolbar">
+      <span class="hint">数据按账号缓存于内存</span>
+      <div class="spacer" />
+      <el-button
+        size="small"
+        :disabled="store.loading || !accounts.active"
+        @click="refresh"
+      >
+        刷新
+      </el-button>
+    </div>
+
+    <el-alert v-if="store.error" type="warning" :title="store.error" show-icon :closable="false" />
 
     <el-empty
-      v-else-if="!loading && groups.every((g) => g.length === 0)"
+      v-else-if="!store.loading && groups.every((g) => g.length === 0)"
       description="暂无收藏版面"
     />
 
     <section v-for="(g, gi) in groups" :key="gi" class="group" v-show="g.length > 0">
       <h3 class="group-title">{{ g.length }} 个版面 · 分组 {{ gi + 1 }}</h3>
       <div class="forum-grid">
-        <div v-for="f in g" :key="f.id" class="forum-card" @click="openForum(f)">
+        <div v-for="f in g" :key="f.id" class="forum-card" @click="open(f)">
           <div class="forum-head">
             <ForumIcon :fid="f.fid" />
             <div class="forum-name">{{ f.name }}</div>
@@ -74,6 +75,18 @@ onMounted(load)
 <style scoped>
 .favor-forums {
   min-height: 200px;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.toolbar .hint {
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.toolbar .spacer {
+  flex: 1;
 }
 .group {
   margin-bottom: 24px;
