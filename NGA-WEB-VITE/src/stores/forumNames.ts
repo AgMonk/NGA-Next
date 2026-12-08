@@ -1,14 +1,20 @@
 /**
  * 版面/合集名称映射（含合集 stid → 名称）
  *
- * 数据源：indexForums（bbs_index_data.js）全部版面与合集条目。
- * 用途：主题列表行的 topic_misc._STID 查询所属合集名（替代"合集"占位）。
+ * 数据源：
+ * 1. indexForums（nga_index 接口）版面条目 → fid→name
+ * 2. 合集名无批量接口（thread.php?stid=X 的 __F.set_topic_subject 单查），
+ *    按需查询并缓存（fetchStidName），见 TopicListView 行级调用
  */
+import { ref } from 'vue'
 import { flattenEntries, fetchIndexForums, type ForumEntry } from '@/api/resource'
+import { threadRequest } from '@/api/http'
 import { defineStore } from 'pinia'
 
 export const useForumNamesStore = defineStore('forumNames', () => {
-  const nameMap = new Map<string, string>()
+  const stidNames = ref<Record<number, string>>({})
+  const fidNames = ref<Record<string, string>>({})
+  const pending = new Set<number>()
   let loaded: Promise<void> | null = null
 
   async function ensureLoaded(): Promise<void> {
@@ -17,10 +23,7 @@ export const useForumNamesStore = defineStore('forumNames', () => {
         .then((groups) => {
           const entries: ForumEntry[] = flattenEntries(groups)
           for (const e of entries) {
-            // 合集条目（bit&16）：fid 即 stid，同时写入 s<stid> 键供合集名查询
-            if (e.bit && e.bit & 16) nameMap.set(`s${e.stid ?? e.fid}`, e.name)
-            else if (e.stid) nameMap.set(`s${e.stid}`, e.name)
-            nameMap.set(`f${e.fid}`, e.name)
+            fidNames.value[`f${e.fid}`] = e.name
           }
         })
         .catch(() => {
@@ -30,14 +33,35 @@ export const useForumNamesStore = defineStore('forumNames', () => {
     return loaded
   }
 
-  /** 合集名：按 stid 查；无数据返回 undefined */
+  /** 合集名：缓存命中直接返回；未命中由调用方触发 fetchStidName */
   function stidName(stid?: number): string | undefined {
-    return stid ? nameMap.get(`s${stid}`) : undefined
+    return stid ? stidNames.value[stid] : undefined
   }
 
   function forumName(fid?: number | string): string | undefined {
-    return fid !== undefined ? nameMap.get(`f${Number(fid)}`) : undefined
+    return fid !== undefined ? fidNames.value[`f${Number(fid)}`] : undefined
   }
 
-  return { ensureLoaded, stidName, forumName }
+  function setStidName(stid: number, name: string) {
+    stidNames.value[stid] = name
+  }
+
+  /** 按需查询单个合集名（thread.php?stid=X → __F.set_topic_subject），去重并发 */
+  async function fetchStidName(stid: number): Promise<string | undefined> {
+    if (stidNames.value[stid]) return stidNames.value[stid]
+    if (pending.has(stid)) return undefined
+    pending.add(stid)
+    try {
+      const data = await threadRequest<{ __F?: { name?: string; set_topic_subject?: string } }>({ stid })
+      const name = data.__F?.set_topic_subject || data.__F?.name
+      if (name) stidNames.value[stid] = name
+      return name
+    } catch {
+      return undefined
+    } finally {
+      pending.delete(stid)
+    }
+  }
+
+  return { stidNames, ensureLoaded, stidName, forumName, setStidName, fetchStidName }
 })

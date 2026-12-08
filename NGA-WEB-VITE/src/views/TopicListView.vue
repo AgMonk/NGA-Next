@@ -43,6 +43,12 @@ async function load() {
     topics.value = data.__T ?? []
     total.value = data.__ROWS ?? 0
     forumName.value = data.__F?.name ?? `fid ${fid.value}`
+    // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
+    const setSubject = (data.__F as { set_topic_subject?: string } | undefined)?.set_topic_subject
+    const setTid = (data.__F as { set_topic_tid?: number } | undefined)?.set_topic_tid
+    if (setSubject && setTid) forumNames.setStidName(setTid, setSubject)
+    // 行内 _STID 未命中的合集：按需查询（去重）
+    void fetchMissingStidNames()
   } catch (e) {
     if (e instanceof NgaRateLimitError) errorText.value = e.message
     else if (e instanceof NgaApiError) errorText.value = `加载失败：${e.message}`
@@ -93,6 +99,19 @@ function collectionName(row: { jdata?: unknown; topic_misc?: string | number }):
   const stid = unpackTopicMisc(row.topic_misc).stid
   if (!stid) return ''
   return forumNames.stidName(stid) ?? '合集'
+}
+
+/** 行内出现的未缓存 stid：异步按需查询合集名（thread.php?stid=X 单查，去重限流） */
+function fetchMissingStidNames() {
+  const stids = new Set<number>()
+  for (const t of topics.value) {
+    const stid = unpackTopicMisc(t.topic_misc).stid
+    if (stid && !forumNames.stidName(stid)) stids.add(stid)
+  }
+  // 每次列表加载最多补查 5 个合集，避免请求风暴
+  for (const stid of [...stids].slice(0, 5)) {
+    void forumNames.fetchStidName(stid)
+  }
 }
 
 /** 主题状态徽章（type 位：锁定/隐藏/审核/编辑/不提示/举报） */
