@@ -1,4 +1,4 @@
-/**
+﻿/**
  * ForumApi — 收藏版面 + 版面搜索
  *
  * favorList（ForumApi.md §5，实测 9.1）：
@@ -11,7 +11,6 @@
  *   descrip, url, parent（嵌套 {fid, name, descrip}）。
  *   空 key 报 2048「关键字过短/长」。
  */
-import { nukeRequest, phpRequest } from './http'
 
 export interface FavorForum {
   /** 收藏项 id */
@@ -52,3 +51,87 @@ export async function searchForums(key: string): Promise<ForumSearchItem[]> {
   const items = Array.isArray(data) ? data : Object.values((data as Record<string, unknown>) ?? {})
   return items as ForumSearchItem[]
 }
+
+/* ==================== 子版面（ForumApi.md §2/3/4） ====================
+ * 列表：thread.php 响应 __F.sub_forums（key 前缀 t=合集），value 数组
+ *   [id, name, ?, mirrorId, bit]；bit 位语义（Kotlin ForumStatus）：
+ *   2=用户可选择(可配置) 4/128/512=合并显示中 256/1024=已屏蔽 16=合集 32=版面镜像
+ * 读取已屏蔽列表：Kotlin blockSubForumList 形态实测 500 不可用（无有效读取契约），
+ *   当前合并状态由 bit 推断。
+ * 写操作（实测 9.4 有效）：POST nuke.php?__lib=user_option&__act=set&raw=3&add|del=<mirrorId>
+ *   body: fid=<主版面>&type=1&info=add_to_block_tids
+ */
+import { nukeRequest, parseEnvelope, phpRequest, rawRequest } from './http'
+
+export interface SubForumEntry {
+  id: number
+  name: string
+  /** 镜像帖 id：add/del 操作的目标；无此值的子版面不可配置 */
+  mirrorId?: number
+  bit?: number
+  /** key 前缀 t = 合集 */
+  isSet: boolean
+  /** 当前是否合并显示中（bit & 4|128|512） */
+  merged: boolean
+  /** 是否可配置（bit & 2 = 用户可选择） */
+  selectable: boolean
+}
+
+const BIT_SELECTABLE = 2
+const BIT_MERGED = 4 | 128 | 512
+
+/** 条目字段取值：数组形态按下标、对象键形态按 "0".."4"（__output=8 为对象键） */
+function entryField(v: Record<string, unknown> | unknown[], idx: number): unknown {
+  if (Array.isArray(v)) return v[idx]
+  return (v as Record<string, unknown>)[String(idx)]
+}
+
+export function parseSubForums(raw: unknown): SubForumEntry[] {
+  if (!raw || typeof raw !== 'object') return []
+  const out: SubForumEntry[] = []
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue
+    const v = value as Record<string, unknown> | unknown[]
+    const bit = Number(entryField(v, 4) ?? 0)
+    const id = Number(entryField(v, 0))
+    const name = String(entryField(v, 1) ?? '')
+    if (!Number.isFinite(id) || !name) continue
+    const mirrorRaw = entryField(v, 3)
+    out.push({
+      id,
+      name,
+      mirrorId: mirrorRaw != null && mirrorRaw !== '' && Number(mirrorRaw) ? Number(mirrorRaw) : undefined,
+      bit,
+      isSet: key.startsWith('t'),
+      merged: (bit & BIT_MERGED) !== 0,
+      selectable: (bit & BIT_SELECTABLE) !== 0,
+    })
+  }
+  return out
+}
+
+/** 添加子版面屏蔽（取消合并显示） */
+export async function blockSubForumAdd(fid: string | number, mirrorId: number): Promise<string> {
+  const payload = await rawRequest(
+    'nuke.php',
+    { __lib: 'user_option', __act: 'set', raw: 3, add: mirrorId, __output: 11 },
+    'POST',
+    { fid, type: 1, info: 'add_to_block_tids' },
+  )
+  const data = parseEnvelope<{ 0?: string }>(payload)
+  return String((data as { 0?: string })?.['0'] ?? '操作成功')
+}
+
+/** 移除子版面屏蔽（恢复合并显示） */
+export async function blockSubForumDel(fid: string | number, mirrorId: number): Promise<string> {
+  const payload = await rawRequest(
+    'nuke.php',
+    { __lib: 'user_option', __act: 'set', raw: 3, del: mirrorId, __output: 11 },
+    'POST',
+    { fid, type: 1, info: 'add_to_block_tids' },
+  )
+  const data = parseEnvelope<{ 0?: string }>(payload)
+  return String((data as { 0?: string })?.['0'] ?? '操作成功')
+}
+
+export { rawRequest }
