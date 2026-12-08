@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { fetchFavorForums, type FavorForum } from '@/api/forum'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
+import ForumIcon from '@/components/ForumIcon.vue'
 
 const router = useRouter()
 const accounts = useAccountsStore()
@@ -58,7 +59,10 @@ onMounted(load)
       <h3 class="group-title">{{ g.length }} 个版面 · 分组 {{ gi + 1 }}</h3>
       <div class="forum-grid">
         <div v-for="f in g" :key="f.id" class="forum-card" @click="openForum(f)">
-          <div class="forum-name">{{ f.name }}</div>
+          <div class="forum-head">
+            <ForumIcon :fid="f.fid" />
+            <div class="forum-name">{{ f.name }}</div>
+          </div>
           <div class="forum-info" v-if="f.info">{{ f.info }}</div>
           <div class="forum-fid">fid {{ f.fid }}</div>
         </div>
@@ -97,6 +101,11 @@ onMounted(load)
 .forum-card:hover {
   border-color: var(--nga-color-primary);
   background: var(--nga-bg2);
+}
+.forum-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .forum-name {
   color: var(--nga-txt0);

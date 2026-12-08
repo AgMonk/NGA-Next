@@ -102,5 +102,14 @@ export const useAccountsStore = defineStore('accounts', () => {
     }
   }
 
-  return { accounts, activeUid, active, upsert, remove, switchTo }
+  /** userinfo 自查后回填显示名（导入时用户名非必要字段） */
+  function updateLabel(uid: string, label: string) {
+    const acc = accounts.value.find((a) => a.uid === uid)
+    if (acc && label) {
+      acc.label = label
+      persist()
+    }
+  }
+
+  return { accounts, activeUid, active, upsert, remove, switchTo, updateLabel }
 })

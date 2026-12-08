@@ -123,12 +123,20 @@ export async function nukeRequest<T = unknown>(
   return parseEnvelope<T>(payload)
 }
 
-/** thread.php 请求：__output=11（实测有效，data+time；不传则返回完整 HTML 页面） */
+/** thread.php/forum.php 系请求：__output=11（实测有效，data+time；不传则返回完整 HTML 页面） */
+export async function phpRequest<T = unknown>(
+  path: 'thread.php' | 'forum.php',
+  params: Record<string, string | number | undefined>,
+): Promise<T> {
+  const payload = await rawRequest(path, { __output: 11, __inchst: 'UTF8', ...params })
+  return parseEnvelope<T>(payload)
+}
+
+/** thread.php 请求 */
 export async function threadRequest<T = unknown>(
   params: Record<string, string | number | undefined>,
 ): Promise<T> {
-  const payload = await rawRequest('thread.php', { __output: 11, __inchst: 'UTF8', ...params })
-  return parseEnvelope<T>(payload)
+  return phpRequest<T>('thread.php', params)
 }
 
 /** 表单字段编码：NGA POST 参数作为 form 字段提交 */

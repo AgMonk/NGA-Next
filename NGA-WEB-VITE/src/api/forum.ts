@@ -1,11 +1,17 @@
 /**
- * ForumApi — 收藏版面（ForumApi.md §5 favorList）
+ * ForumApi — 收藏版面 + 版面搜索
  *
- * 契约：nuke.php?__lib=forum_favor2&__act=forum_favor&action=get&__output=11
- * 响应 data 为 [[{id, fid, name, info}]]（收藏夹分组数组的数组）；
- * 收藏普通版面时 info 为空/null；合集收藏项预期含 stid（本版本未观察到）。
+ * favorList（ForumApi.md §5，实测 9.1）：
+ *   nuke.php?__lib=forum_favor2&__act=forum_favor&action=get&__output=11
+ *   data 为 [[{id, fid, name, info}]]（收藏夹分组数组的数组）。
+ *
+ * search（ForumApi.md §1，实测 2026-12-08）：
+ *   forum.php?key=<KEYWORD>&__output=11
+ *   data 为数组（上限 100），每项：fid, stid, name, index, relevance,
+ *   descrip, url, parent（嵌套 {fid, name, descrip}）。
+ *   空 key 报 2048「关键字过短/长」。
  */
-import { nukeRequest } from './http'
+import { nukeRequest, phpRequest } from './http'
 
 export interface FavorForum {
   /** 收藏项 id */
@@ -29,4 +35,20 @@ export async function fetchFavorForums(): Promise<FavorForum[][]> {
       ? (g as FavorForum[])
       : (Object.values((g as Record<string, unknown>) ?? {}) as FavorForum[]),
   )
+}
+
+export interface ForumSearchItem {
+  fid: number
+  stid?: number
+  name: string
+  descrip?: string | null
+  url?: string
+  relevance?: number
+  parent?: { fid?: number; name?: string; descrip?: string | null } | null
+}
+
+export async function searchForums(key: string): Promise<ForumSearchItem[]> {
+  const data = await phpRequest<unknown>('forum.php', { key })
+  const items = Array.isArray(data) ? data : Object.values((data as Record<string, unknown>) ?? {})
+  return items as ForumSearchItem[]
 }

@@ -39,6 +39,28 @@ server {
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml;
 
+    # ---------- 静态图片代理（版面 icon / 表情） ----------
+    # img4 域有 Referer/UA 校验（浏览器跨域直连会被拒），经同源代理注入
+    location /nga-img/ {
+        rewrite ^/nga-img/(.*)$ /$1 break;
+
+        proxy_pass https://img4.nga.cn;
+        proxy_ssl_server_name on;
+        proxy_ssl_name img4.nga.cn;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        proxy_set_header User-Agent "NGA_WP_JW";
+        proxy_set_header Referer "https://bbs.nga.cn";
+        proxy_set_header Host "img4.nga.cn";
+
+        proxy_hide_header Set-Cookie;
+
+        # 图片可缓存，减轻上游压力
+        proxy_cache_valid 200 1d;
+        expires 1d;
+    }
+
     # ---------- API 反代 ----------
     location /nga/ {
         rewrite ^/nga/(.*)$ /$1 break;

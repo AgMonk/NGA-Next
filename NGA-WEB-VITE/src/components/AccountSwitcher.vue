@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CaretBottom, User } from '@element-plus/icons-vue'
+import { nukeRequest } from '@/api/http'
 import { useAccountsStore, parseCookieText } from '@/stores/accounts'
 
 const store = useAccountsStore()
@@ -18,7 +19,21 @@ function doImport() {
     const acc = parseCookieText(cookieText.value)
     store.upsert(acc)
     importVisible.value = false
-    ElMessage.success(`账号 ${store.accounts.find((a) => a.uid === acc.uid)?.label ?? acc.uid} 已导入`)
+    ElMessage.success(`账号已导入（UID ${acc.uid}）`)
+    // 用户名非必要字段：无 uname 时调 userinfo 自查并回填显示名
+    if (!acc.uname) {
+      nukeRequest<{ 0?: { username?: string } }>('ucp', 'get', { uid: acc.uid, __output: 8 })
+        .then((data) => {
+          const username = data?.['0']?.username
+          if (username) {
+            store.updateLabel(acc.uid, username)
+            ElMessage.success(`账号名：${username}`)
+          }
+        })
+        .catch(() => {
+          // 自查失败保持 uid 显示
+        })
+    }
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '解析失败')
   }

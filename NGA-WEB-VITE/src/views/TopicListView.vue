@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { fetchForumList, type ForumListData, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
-import { fmtRelative } from '@/utils/format'
+import { fmtRelative, fmtUnixTime } from '@/utils/format'
+import ForumIcon from '@/components/ForumIcon.vue'
+import { titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,8 +16,9 @@ const fid = computed(() => String(route.params.fid ?? ''))
 const forumName = ref('')
 const topics = ref<TopicRow[]>([])
 const total = ref(0)
+// 官方默认按最后回复降序展示（thread.php 不带 order_by 的自然序）
 const page = ref(Number(route.query.page ?? 1) || 1)
-const orderBy = ref<OrderBy>((route.query.order_by as OrderBy) || 'postdatedesc')
+const orderBy = ref<OrderBy>((route.query.order_by as OrderBy) || 'lastpostdesc')
 const loading = ref(false)
 const errorText = ref('')
 
@@ -49,6 +52,27 @@ function syncQuery() {
   })
 }
 
+/** 标题样式：官方 topic_misc _BIT1 位 → 颜色/加粗（common.js:7487-7498 渲染规则） */
+function titleClass(row: { topic_misc?: string | number }): string {
+  const st = titleStyleFromBit1(unpackTopicMisc(row.topic_misc).bit1)
+  return [st.color ?? '', st.bold ? 't-bold' : ''].join(' ').trim()
+}
+
+/** 所属合集名：jdata（app 客户端附加 JSON）优先，回退 topic_misc._STID 标记 */
+function collectionName(row: { jdata?: unknown; topic_misc?: string | number }): string {
+  if (row.jdata) {
+    try {
+      const j = typeof row.jdata === 'string' ? JSON.parse(row.jdata) : row.jdata
+      const name = (j as { name?: string; subject?: string })?.name
+        ?? (j as { subject?: string })?.subject
+      if (name) return name
+    } catch {
+      // 非 JSON 形态忽略
+    }
+  }
+  return unpackTopicMisc(row.topic_misc).stid ? '合集' : ''
+}
+
 watch([page, orderBy], () => {
   syncQuery()
   load()
@@ -62,7 +86,12 @@ onMounted(load)
     <div class="toolbar">
       <el-breadcrumb separator="/">
         <el-breadcrumb-item :to="{ name: 'favor-forums' }">收藏版面</el-breadcrumb-item>
-        <el-breadcrumb-item>{{ forumName }}</el-breadcrumb-item>
+        <el-breadcrumb-item>
+          <span class="crumb-forum">
+            <ForumIcon :fid="fid" />
+            {{ forumName }}
+          </span>
+        </el-breadcrumb-item>
       </el-breadcrumb>
       <div class="spacer" />
       <el-radio-group v-model="orderBy" size="small">
@@ -74,19 +103,24 @@ onMounted(load)
     <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" />
 
     <el-table v-else :data="topics" stripe style="width: 100%">
+      <el-table-column label="回复" width="80" prop="replies" align="center" />
       <el-table-column label="主题" min-width="55%">
         <template #default="{ row }">
-          <span class="subject nga-link">{{ row.subject }}</span>
-          <span v-if="row.recommend" class="nga-highlight tag">精</span>
-          <span v-if="row.jdata" class="tag-collection">合集</span>
+          <div class="subj-row">
+            <span class="subject nga-link" :class="titleClass(row)">{{ row.subject }}</span>
+            <span v-if="collectionName(row)" class="collection-name">
+              {{ collectionName(row) }}
+            </span>
+            <span v-if="row.recommend" class="nga-highlight tag">精</span>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="作者" width="130">
         <template #default="{ row }">
           <span class="author">{{ row.author }}</span>
+          <div class="muted time">{{ fmtUnixTime(row.postdate) }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="回复" width="70" prop="replies" align="center" />
       <el-table-column label="最后回复" width="150">
         <template #default="{ row }">
           <span class="muted">{{ row.lastposter || '—' }}</span>
@@ -119,9 +153,56 @@ onMounted(load)
 .spacer {
   flex: 1;
 }
+.crumb-forum {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .subject {
   font-size: 14px;
   cursor: pointer;
+}
+/* 官方标题颜色语义（topic_misc _BIT1） */
+.subject.red {
+  color: #c58080;
+}
+.subject.blue {
+  color: #8080c5;
+}
+.subject.green {
+  color: #80c080;
+}
+.subject.orange {
+  color: #ffd280;
+}
+.subject.silver {
+  color: #b6b9c7;
+}
+.subject.t-bold {
+  font-weight: 700;
+}
+.subj-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.subject {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.collection-name {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--nga-color-primary);
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tag {
   margin-left: 6px;
