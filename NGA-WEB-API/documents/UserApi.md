@@ -226,36 +226,53 @@ curl -sS -X POST \
 
 ---
 
-## 8. 设置头像 `setAvatar` `[权威]`（Kotlin 未覆盖）
+## 8. 设置头像 `setAvatar` `[权威]`（Kotlin 未覆盖，**已实测 9.12**）
 
-**来源**：`[权威]` `common.js:288-291`（`__lib=set_avatar&__act=set&uid&avatar&disable&raw=3`）。
-**请求**：`POST /nuke.php?`，表单字段同上。
-**`__output`**：未传；`raw=3` 不等于已确认的 `__output`。
-**未执行实测**：写操作，未发起请求。
+**来源**：`[权威]` `common.js:288-291`（`__lib=set_avatar&__act=set&uid&avatar&disable&raw=3`）；调用方 `imgEdit.js:1420-1428`（上传头像后的持久化步骤）。
+**请求**：`POST /nuke.php`，表单字段如下（x-www-form-urlencoded，通过 iframe form submit 发送）。
+**`__output`**：未传；`raw=3` 为旧式输出参数。
+**bot uid 63137267 实测成功**：与 `uploadbase func=upload`（`ResourceApi.md#12`）配合完成完整闭环（上传→持久化→验证→avatar="" 清空恢复）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
-| `__lib` | string | 是 | body | `set_avatar` | — | 模块名 | `[权威]` `common.js:290` | 静态推导 |
-| `__act` | string | 是 | body | `set` | — | 动作名 | `[权威]` `common.js:290` | 静态推导 |
-| `uid` | long | 是 | body | 用户 ID | — | — | `[权威]` `common.js:288,290` | 静态推导 |
-| `avatar` | string | 是 | body | 头像值 | — | JS 参数名为 `a` | `[权威]` `common.js:288,290` | 静态推导 |
-| `disable` | string | 否 | body | 假值转 `''` | — | 语义待确认 | `[权威]` `common.js:288,290` | 待确认 |
-| `raw` | int | 否 | body | `3` | — | 旧式输出参数 | `[权威]` `common.js:290` | 待确认 |
+| `__lib` | string | 是 | body | `set_avatar` | — | 模块名 | `[权威]` `common.js:290` | 已实测 |
+| `__act` | string | 是 | body | `set` | — | 动作名 | `[权威]` `common.js:290` | 已实测 |
+| `uid` | long | 是 | body | 用户 ID | — | — | `[权威]` `common.js:288,290` | 已实测 |
+| `avatar` | string | 是 | body | 头像值 | — | 来自 uploadbase 返回的 `data.url`（如 `|.a/63137267_0.jpg?n`，带开头 `|` 也可）；清空传空字符串 | `[权威]` `common.js:288,290` | 已实测 |
+| `disable` | string | 否 | body | 假值转 `''` | — | 管理员设他人头像时传入禁止重设天数（如 `3`/`7`/`15`/`30`/`60`），普通设置传 `''` | `[权威]` `common.js:288` | 已实测（空值） |
+| `raw` | int | 否 | body | `3` | — | 旧式输出参数 | `[权威]` `common.js:290` | 已实测 |
 
-**请求示例（静态推导，未执行实测）**：
+**请求示例（bot 实测成功，UA=`NGA_WP_JW`，2026-12-08）**：
 ```bash
+# 持久化刚上传的头像（avatar 值来自 uploadbase func=upload 返回的 data.url）
 curl -sS -X POST \
-  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'User-Agent: NGA_WP_JW' \
   -H 'Referer: https://bbs.nga.cn' \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
   --data-urlencode '__lib=set_avatar' \
   --data-urlencode '__act=set' \
   --data-urlencode 'uid=<UID>' \
-  --data-urlencode 'avatar=<AVATAR_VALUE>' \
+  --data-urlencode 'avatar=|.a/63137267_0.jpg?n' \
+  --data-urlencode 'disable=' \
   --data-urlencode 'raw=3' \
   'https://bbs.nga.cn/nuke.php'
+# → <script>window.script_muti_get_var_store={"data":{"0":"操作成功 需等待缓存更新"},"time":<ts>}</script>
+
+# 清空头像恢复
+curl -sS -X POST \
+  -H 'User-Agent: NGA_WP_JW' -H 'Referer: https://bbs.nga.cn' \
+  -H 'Cookie: ngaPassportUid=<UID>; ...' \
+  --data-urlencode '__lib=set_avatar' --data-urlencode '__act=set' \
+  --data-urlencode 'uid=<UID>' --data-urlencode 'avatar=' \
+  --data-urlencode 'disable=' --data-urlencode 'raw=3' \
+  'https://bbs.nga.cn/nuke.php'
 ```
-**响应结构示意（静态推导，未实测；不代表成功）**：官方 JS 未读取返回字段。
-**错误**：按 `lib.js:367-399`。
+
+**响应结构示意（`[实测]`）**：HTML 包裹的 JSON `{"data":{"0":"操作成功 需等待缓存更新"},"time":<ts>}`。**需要等 2-3 秒缓存更新后**，再调用 `setAvatarGet edit=1`（`ResourceApi.md#10`）才能看到头像列表变化。
+
+**关键约束**：**本接口本身不处理图片上传**，只持久化 uploadbase 已上传好的相对路径。完整流程见 `ResourceApi.md#12` 两节闭环说明。`avatar` 参数接受 `uploadbase` 返回的原始值（含开头 `|`、结尾 `?n` 占位），服务端自行解析。
+
+**错误**：按 `lib.js:367-399` 公共规则；bot 实测未触发业务错误。
 
 ---
 
@@ -321,7 +338,7 @@ curl -sS \
 **来源**：`[权威]` `common.js:192-193`（`__API.remarkAdd`：`u:this._base`，`a:{__lib:'user_remark',__act:'add',uid,remark,pub}`）。
 **请求**：`POST /nuke.php?`，表单字段同上。
 **`__output`**：未传；官方契约值待确认。
-**实测受限（2026-12-08）**：版主专属；bot 普通账号返回 `{"error":{"0":"权限不够"}}`，未产生有效 add。
+**权限实测（9.14）**：`user_remark` 为**版主专属功能**（UI 标注"版主可见,用户信息备忘"）。bot 普通账号 uid 63137267 调用 add/get 均返回 `{"error":{"0":"权限不够"}}`，无法用普通账号完成写闭环；错误形态与 `common.js` 一致（`error` 信封）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -353,7 +370,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `common.js:195-196`（`__API.remarkDel`：`__lib=user_remark&__act=del&uid&rid`）。
 **请求**：`POST /nuke.php?`，表单字段同上。
 **`__output`**：未传；官方契约值待确认。
-**实测受限（2026-12-08）**：版主专属；`user_remark` 全族对普通账号返回 `{"error":{"0":"权限不够"}}`，未发起有效 del。
+**权限实测（9.14）**：同 `remarkAdd`，`user_remark` 为版主专属；bot 普通账号调用返回 `{"error":{"0":"权限不够"}}`，无法完成写闭环。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|

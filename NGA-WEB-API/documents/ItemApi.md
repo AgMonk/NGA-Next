@@ -341,7 +341,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `userItem.js:870-877`（`_get('set_count',{id,count})`；`count<1` 时置 `1`）。
 **请求**：`POST /nuke.php?func=item&act=set_count&raw=3`，表单 `id/count`。
 **`__output`**：未传；官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**`[实测]`（2026-12-08，9.12 节）：普通账号报 `"权限不够"`**——对拆分产生的新独立 id 与合并持有者 id 两种形态设置相同值均被拒，接口对普通账号不可用（官方 JS `_get('set_count')` 调用方权限不明）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -370,7 +370,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `userItem.js:884-890`（`_get('stack',{id,count})`）、`userItem.js:1002-1016`（`count=0` 用于堆叠相同道具）。
 **请求**：`POST /nuke.php?func=item&act=stack&raw=3`，表单 `id/count`。
 **`__output`**：未传；官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**`[实测]`（2026-12-07/12-08，9.11.1/9.12 节）闭环 PASS**：`count=0` = **全库同类合并**——同 type+sub_type 的所有独立 id 合并为参数 `id` 指定的一张（count 累加），其余 id 从库存消失；`count=k>0` = 拆分——从该 id 拆出 k 张新独立 id（服务端分配，不可预测），原 id count 变 N−k；合并→拆分全程同类守恒，**原 id 不可复原**。不带 `id`/`count` 报"参数错误"（9.11.1）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -457,7 +457,7 @@ curl -sS -X POST \
 **来源**：`[权威]` `userItem.js:919-924`（`_get('buy_and_use',{id,arg})`）、`userItem.js:936-941`（`storeBuyAndUse` 仍以 `arg` 传入）；`[次要]` `ItemUseType.kt:21` 与 `ItemApi.kt:112-116` 通过 `act=buy_and_use` 表达同一动作。
 **请求**：`POST /nuke.php?func=item&act=buy_and_use&raw=3`，表单 `id/arg`（JS）；Kotlin 为 query。
 **`__output`**：JS 未传；Kotlin 未指定，拦截器补 `11` 仅为客户端行为。官方契约值待确认。
-**未执行实测**：写操作，未发起请求。
+**`[实测]`（2026-12-08，9.12 节）成功形态 PASS**：`buy_and_use id=1794818(3_11 变咕哒术)&arg=<bot uid>` → `{"data":{"0":"操作成功 少前涩图bot 的头像被变成咕哒子 持续三天"}}`；**道具直接消耗不入库**（inventory 前后均无 3_11）——与 9.9 节 `buy` 报"只能购买时当场使用"对照，确认 `buy_and_use` 为 type=3 道具的唯一购买途径且绕过「只买不用」禁令；bot 侧 `noti` 出现 `"0":11,"2":"#SYSTEM#"` 系统消息。售罄形态见 9.10/9.11.4（`"暂停销售 等待补货"`）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -517,5 +517,5 @@ curl -sS -X POST \
 5. `ItemUseArg` 的制表符拼接格式来自 Kotlin（`ItemUseArg.kt:40-45`），官方 JS 直接传调用方 `arg`；格式是否一致待确认。
 6. `price` 在商店/库存解析时由 Kotlin 除以 1000（`ItemDataDeserializer.kt:45-48`）；请求中的 `price` 单位未确认。
 7. `code` 接口的 `multi/use/arg`、`storeSell` 的 `use_repu`、`listType` 的 `a=1`、`unlock` 的 `uid` 语义均未确认。
-8. 所有写操作（创建、兑换码、挂售、设置数量、堆叠、出售、赠送、购买、使用、解锁）均未执行实测；成功响应、业务错误码与幂等性未验证。
+8. ~~所有写操作均未执行实测~~。`[实测]`：`use`（9.9，`arg`=uid）、`stack` 合并/拆分（9.11.1/9.12，同类守恒、原 id 不可复原）、`buy_and_use`（9.12 成功形态；9.10/9.11.4 售罄形态）已闭环；**`set_count` 普通账号报"权限不够"**（9.12，接口受限）；`buy` 对 type=3 报"只能购买时当场使用"（9.9，未扣费）；`give` 权限受限（2026-12-08，库存为空未发起）。仍未实测：`create`/`code`/`storeSell`/`sell`/`unlock`（P3 暂缓）。
 9. `userItem.js` 中的 `_get_debug`、`renewTime` 重试（`userItem.js:773-782`）属于客户端行为；服务端错误码未确认。
