@@ -1,5 +1,5 @@
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, type ViteDevServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
@@ -11,6 +11,56 @@ export default defineConfig({
     vue(),
     AutoImport({ resolvers: [ElementPlusResolver()] }),
     Components({ resolvers: [ElementPlusResolver()] }),
+    {
+      name: 'nga-api-proxy',
+      configureServer(server: ViteDevServer) {
+        // /api-1/ 手写转发中间件：http-proxy 的 proxyReq.setHeader('Cookie') 对带 body 的 POST
+        // 存在时序缺陷（实测 mock 回显 cookie=null，GET 正常），故 API 转发自行组装 headers。
+        // 生产行为由 nginx（njs 组装 Cookie）承担，与此处等价。
+        const target = process.env.VITE_NGA_PROXY_TARGET ?? 'http://47.120.45.174:9081'
+        server.middlewares.use('/api-1', (req, res) => {
+          const raw = req.headers['x-nga-account']
+          let cookie = ''
+          if (typeof raw === 'string' && raw) {
+            try {
+              const a = JSON.parse(raw) as { uid: string; uname?: string; cid: string }
+              const parts = [`ngaPassportUid=${a.uid}`]
+              if (a.uname) parts.push(`ngaPassportUrlencodedUname=${a.uname}`)
+              parts.push(`ngaPassportCid=${a.cid}`)
+              cookie = parts.join('; ')
+            } catch {
+              // 非法 JSON：以未登录态转发
+            }
+          }
+          const chunks: Buffer[] = []
+          req.on('data', (c: Buffer) => chunks.push(c))
+          req.on('end', async () => {
+            try {
+              const upstream = `${target}/api-1${req.url ?? ''}`
+              const body = chunks.length ? Buffer.concat(chunks).toString() : undefined
+              const r = await fetch(upstream, {
+                method: req.method,
+                headers: {
+                  'User-Agent': 'NGA_WP_JW',
+                  Referer: 'https://bbs.nga.cn',
+                  ...(cookie ? { Cookie: cookie } : {}),
+                  ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+                },
+                ...(body ? { body } : {}),
+              })
+              const buf = Buffer.from(await r.arrayBuffer())
+              res.writeHead(r.status, {
+                'Content-Type': r.headers.get('content-type') ?? 'application/json',
+              })
+              res.end(buf)
+            } catch (e) {
+              res.writeHead(502, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: `代理转发失败：${(e as Error).message}` }))
+            }
+          })
+        })
+      },
+    },
   ],
   resolve: {
     alias: {
@@ -20,37 +70,10 @@ export default defineConfig({
   server: {
     proxy: {
       // 部署形态对齐（nginx nga-web.conf）：
-      // /api-1/ → 远程转发端点（上游 bbs.nga.cn）；/static/res/ → img4.nga.cn；
+      // /static/res/ → img4.nga.cn（版面 icon/静态资源，Referer=img4 由 nginx 注入）；
       // /static/attach/ → img.nga.cn（头像/附件）
-      '/api-1/': {
-        target: process.env.VITE_NGA_PROXY_TARGET ?? 'http://47.120.45.174:9081',
-        changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/api-1\//, '/api-1/'),
-        headers: {
-          'User-Agent': 'NGA_WP_JW',
-          Referer: 'https://bbs.nga.cn',
-        },
-        configure: (proxy) => {
-          proxy.on('proxyReq', (proxyReq, req) => {
-            const raw = req.headers['x-nga-account']
-            if (typeof raw === 'string' && raw) {
-              try {
-                const a = JSON.parse(raw) as { uid: string; uname?: string; cid: string }
-                const parts = [`ngaPassportUid=${a.uid}`]
-                if (a.uname) parts.push(`ngaPassportUrlencodedUname=${a.uname}`)
-                parts.push(`ngaPassportCid=${a.cid}`)
-                proxyReq.setHeader('Cookie', parts.join('; '))
-              } catch {
-                // 非法 JSON：以未登录态转发
-              }
-            }
-            proxyReq.removeHeader('x-nga-account')
-          })
-        },
-      },
+      // dev 经本地 nginx（11451）；无 nginx 环境用 VITE_NGA_IMG_TARGET / VITE_NGA_ATTACH_TARGET 覆盖
       '/static/res/': {
-        // dev 经本地 nginx（11451，/static/res/ 已注入 img4 的 Referer/UA）；
-        // 直连 img4 会被本机网络拦截，无 nginx 环境用 VITE_NGA_IMG_TARGET 覆盖
         target: process.env.VITE_NGA_IMG_TARGET ?? 'http://localhost:11451',
         changeOrigin: true,
         // 保留 /static/res/ 前缀原样转发（nginx 侧按同前缀代理 img4）

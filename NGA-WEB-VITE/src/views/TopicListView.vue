@@ -1,16 +1,18 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchForumList, type ForumListData, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
 import { fmtRelative, fmtUnixTime } from '@/utils/format'
+import { ElMessage } from 'element-plus'
 import ForumIcon from '@/components/ForumIcon.vue'
 import SubForumsDialog from '@/components/SubForumsDialog.vue'
 import PrivilegeDialog from '@/components/PrivilegeDialog.vue'
 import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 import { useForumNamesStore } from '@/stores/forumNames'
-import { parseSubForums, type SubForumEntry } from '@/api/forum'
+import { useFavorForumsStore } from '@/stores/favorForums'
+import { favorAdd, favorDel, parseSubForums, type SubForumEntry } from '@/api/forum'
 
 const route = useRoute()
 const router = useRouter()
@@ -31,6 +33,39 @@ const subForums = ref<SubForumEntry[]>([])
 const subDialogVisible = ref(false)
 // 权限信息弹窗
 const privDialogVisible = ref(false)
+// 收藏状态（favorForums store 缓存判定）
+const favorStore = useFavorForumsStore()
+const favored = computed(() => favorStore.isFavored(accounts.activeUid, fid.value))
+const favorBusy = ref(false)
+
+async function toggleFavor() {
+  if (favorBusy.value) return
+  favorBusy.value = true
+  try {
+    // 合集（负 fid 或 t 前缀）用 stid=，普通版面用 fid=（stid= 与 fid=t<stid> 双形态实测均有效）
+    const target = fid.value.startsWith('-') || fid.value.startsWith('t')
+      ? { stid: fid.value.replace(/^t/, '') }
+      : { fid: fid.value }
+    const msg = favored.value
+      ? await favorDel(target)
+      : await favorAdd(target)
+    favorStore.invalidate(accounts.activeUid)
+    void favorStore.fetch()
+    ElMessage.success(msg)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    // "你已经收藏了这个版面"：重复收藏提示（非致命），刷新缓存使按钮态对齐
+    if (msg.includes('已经收藏')) {
+      favorStore.invalidate(accounts.activeUid)
+      void favorStore.fetch()
+      ElMessage.info('该版面已在收藏中')
+      return
+    }
+    ElMessage.error(msg)
+  } finally {
+    favorBusy.value = false
+  }
+}
 const loading = ref(false)
 const errorText = ref('')
 
@@ -191,15 +226,14 @@ watch([page, orderBy], () => {
   syncQuery()
   load()
 })
-watch(fid, load)
-onMounted(load)
+watch(fid, () => { load(); if (accounts.active) void favorStore.fetch() })
+onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
 </script>
 
 <template>
   <div v-loading="loading" class="topic-list">
     <div class="toolbar">
       <el-breadcrumb separator="/">
-        <el-breadcrumb-item :to="{ name: 'favor-forums' }">收藏版面</el-breadcrumb-item>
         <el-breadcrumb-item>
           <span class="crumb-forum">
             <ForumIcon :fid="fid" />
@@ -208,6 +242,15 @@ onMounted(load)
         </el-breadcrumb-item>
       </el-breadcrumb>
       <div class="spacer" />
+      <el-button
+        size="small"
+        :type="favored ? 'warning' : 'default'"
+        :loading="favorBusy"
+        @click="toggleFavor"
+      >
+        {{ favored ? '取消收藏' : '收藏版面' }}
+      </el-button>
+      <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
       <el-button
         v-if="subForums.length"
         size="small"
@@ -225,9 +268,18 @@ onMounted(load)
       </el-radio-group>
     </div>
 
-    <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" />
+    <div v-if="!errorText && total > 0" class="pager top-pager">
+      <el-pagination
+        v-model:current-page="page"
+        :page-size="PAGE_SIZE"
+        :total="total"
+        layout="prev, pager, next"
+        small
+        background
+      />
+    </div>
 
-    <el-table v-else :data="topics" stripe style="width: 100%" :row-class-name="rowClass">
+    <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass">
       <el-table-column label="回复" width="80" prop="replies" align="center" />
       <el-table-column label="主题" min-width="55%">
         <template #default="{ row }">
@@ -253,19 +305,25 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="作者" width="140">
         <template #default="{ row }">
-          <span class="author" :title="`发布：${fmtUnixTime(row.postdate)}`">{{ row.author }}</span>
-          <div class="muted time" :title="`发布：${fmtUnixTime(row.postdate)}`">
-            {{ fmtRelative(row.postdate) }}
+          <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">
+            <span class="author">{{ row.author }}</span>
+          </el-tooltip>
+          <div class="muted time">
+            <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">
+              <span>{{ fmtRelative(row.postdate) }}</span>
+            </el-tooltip>
           </div>
         </template>
       </el-table-column>
       <el-table-column label="最后回复" width="150">
         <template #default="{ row }">
-          <span class="muted" :title="`最后回复：${fmtUnixTime(row.lastpost)}`">
-            {{ row.lastposter || '—' }}
-          </span>
-          <div class="muted time" :title="`最后回复：${fmtUnixTime(row.lastpost)}`">
-            {{ fmtRelative(row.lastpost) }}
+          <el-tooltip :content="`最后回复：${fmtUnixTime(row.lastpost)}`" placement="top">
+            <span class="muted">{{ row.lastposter || '—' }}</span>
+          </el-tooltip>
+          <div class="muted time">
+            <el-tooltip :content="`最后回复：${fmtUnixTime(row.lastpost)}`" placement="top">
+              <span>{{ fmtRelative(row.lastpost) }}</span>
+            </el-tooltip>
           </div>
         </template>
       </el-table-column>
@@ -286,6 +344,7 @@ onMounted(load)
       :fid="fid"
       :sub-forums="subForums"
       @changed="load"
+      @open="(e) => router.push({ name: 'topic-list', params: { fid: String(e.id) }, query: {} })"
     />
 
     <PrivilegeDialog v-model="privDialogVisible" :fid="fid" />
@@ -369,14 +428,20 @@ onMounted(load)
   color: var(--nga-txt2);
   border-color: var(--nga-txt2);
 }
-/* 版面/合集入口行：左缘高亮 + 弱化底色 */
-:deep(.el-table .entry-row) {
+/* 版面/合集入口行：左缘高亮 + 固定底色（压过斑马纹 striped 背景覆盖） */
+:deep(.el-table .entry-row),
+:deep(.el-table .entry-row.el-table__row--striped),
+:deep(.el-table .entry-row td.el-table__cell) {
   --el-table-tr-bg-color: var(--nga-bg2);
-  background: var(--nga-bg2);
+  background: var(--nga-bg2) !important;
 }
 :deep(.el-table .entry-row .subject) {
   color: var(--nga-color-link);
   font-weight: 600;
+}
+.top-pager {
+  justify-content: flex-end;
+  margin-bottom: 6px;
 }
 .collection-name {
   margin-left: auto;

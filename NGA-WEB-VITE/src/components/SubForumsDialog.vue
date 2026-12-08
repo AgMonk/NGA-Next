@@ -21,7 +21,11 @@ const props = defineProps<{
   subForums: SubForumEntry[]
   modelValue: boolean
 }>()
-const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'changed'): void }>()
+const emit = defineEmits<{
+  (e: 'update:modelValue', v: boolean): void
+  (e: 'changed'): void
+  (e: 'open', entry: SubForumEntry): void
+}>()
 
 const switching = ref<number | null>(null)
 const visible = ref(props.modelValue)
@@ -68,7 +72,8 @@ async function onSwitch(entry: SubForumEntry, merged: boolean) {
     />
     <div v-for="s in subForums" :key="`${s.isSet ? 't' : 'f'}${s.id}`" class="sub-row">
       <span class="sub-tag" :class="{ set: s.isSet }">{{ s.isSet ? '合集' : '版面' }}</span>
-      <span class="sub-name">{{ s.name }}</span>
+      <!-- 名称可点击：跳转到该子版面/合集的主题列表 -->
+      <span class="sub-name nga-link" @click="$emit('open', s)">{{ s.name }}</span>
       <el-switch
         v-if="s.selectable && s.mirrorId"
         :model-value="s.merged"

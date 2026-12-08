@@ -20,9 +20,23 @@ export const useFavorForumsStore = defineStore('favorForums', () => {
     return uid ? byAccount.value[uid] : undefined
   }
 
+  /** 当前账号是否已收藏某版面/合集（基于缓存判定；缓存未加载返回 undefined） */
+  function isFavored(uid: string | undefined, fid: number | string): boolean | undefined {
+    const groups = cached(uid)
+    if (!groups) return undefined
+    return groups.some((g) => g.some((f) => String(f.fid) === String(fid) || (f.stid && String(f.stid) === String(fid))))
+  }
+
+  /** 变更后使缓存失效（下次进入页面重新拉取） */
+  function invalidate(uid?: string) {
+    if (uid) delete byAccount.value[uid]
+    else byAccount.value = {}
+  }
+
   async function fetch(force = false): Promise<void> {
     const accounts = useAccountsStore()
     const uid = accounts.activeUid
+    console.log('[favor] fetch uid=', uid, 'force=', force, 'hasCache=', !!byAccount.value[uid])
     if (!uid) {
       error.value = '请先在右上角导入账号 Cookie'
       return
@@ -50,5 +64,5 @@ export const useFavorForumsStore = defineStore('favorForums', () => {
     delete byAccount.value[uid]
   }
 
-  return { byAccount, loading, error, cached, fetch, drop }
+  return { byAccount, loading, error, cached, isFavored, invalidate, fetch, drop }
 })

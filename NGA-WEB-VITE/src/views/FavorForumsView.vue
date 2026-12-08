@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { type FavorForum } from '@/api/forum'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { favorDel, type FavorForum } from '@/api/forum'
 import { useAccountsStore } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
 import ForumIcon from '@/components/ForumIcon.vue'
@@ -23,6 +24,23 @@ function load() {
 
 async function refresh() {
   await store.fetch(true)
+}
+
+async function unfavor(f: FavorForum) {
+  try {
+    await ElMessageBox.confirm(`确定取消收藏「${f.name}」？`, '取消收藏', { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    const target = f.stid ? { stid: f.stid } : { fid: f.fid }
+    await favorDel(target)
+    store.drop(accounts.activeUid) // 变更后缓存失效重拉
+    await store.fetch(true)
+    ElMessage.success('已取消收藏')
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  }
 }
 
 watch(
@@ -63,6 +81,16 @@ onMounted(load)
           <div class="forum-head">
             <ForumIcon :fid="f.fid" />
             <div class="forum-name">{{ f.name }}</div>
+            <el-button
+              class="unfavor"
+              link
+              size="small"
+              type="danger"
+              title="取消收藏"
+              @click.stop="unfavor(f)"
+            >
+              取消
+            </el-button>
           </div>
           <div class="forum-info" v-if="f.info">{{ f.info }}</div>
           <div class="forum-fid">fid {{ f.fid }}</div>
