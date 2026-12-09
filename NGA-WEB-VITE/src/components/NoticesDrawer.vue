@@ -100,9 +100,9 @@ function gotoUser(item: NoticeItem) {
 /**
  * 打开站内主题详情并定位到指定楼层（不再跳官方 bbs.nga.cn）。
  *
- * 提醒条目自带 tid 与页码（`page`=官方 `_ABOUT_ID_4`），直接用
- * `/topic/<tid>?page=<page>#P<pid>` 站内跳转；缺页码时降级为 query.pid，
- * 由详情页走 to=1 换算页码（api/topicRead.ts fetchReplyLocation）。
+ * ⚠️ 提醒条目自带的 `page` 是通知生成时的页码快照，楼层增删后会指错页
+ * （用户要求，2026-12-09），故一律走 **to=1 定位**：只带 `query.pid`，
+ * 由详情页 `fetchReplyLocation` 换算真实页码后落到 `#P<pid>`。
  */
 function gotoFloor(item: NoticeItem, pid: number | undefined) {
   if (!pid) return
@@ -110,15 +110,6 @@ function gotoFloor(item: NoticeItem, pid: number | undefined) {
   const tid = item.tid
   if (!tid) {
     notImplemented('楼层定位')
-    return
-  }
-  if (item.page && item.page > 0) {
-    void router.push({
-      name: 'topic-read',
-      params: { tid: String(tid) },
-      query: item.page > 1 ? { page: String(item.page) } : {},
-      hash: `#P${pid}`,
-    })
     return
   }
   void router.push({ name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } })

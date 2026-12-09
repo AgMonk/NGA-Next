@@ -163,6 +163,12 @@ function jumpPid(pid: number) {
   void router.push({ query: { ...route.query, pid: String(pid) } })
 }
 
+/** 当前路由 hash 指向的楼层 pid（`#P<pid>`）；用于高亮该楼层的 pid */
+const activePid = computed(() => {
+  const m = /^#P(\d+)$/i.exec(route.hash)
+  return m ? Number(m[1]) : undefined
+})
+
 /** 楼层「只看」筛选（来自楼层用户下拉） */
 function onFilterAuthor(uid: number) {
   filterAuthor(uid)
@@ -275,6 +281,7 @@ watch(route, () => void syncLoad(), { immediate: true })
           :item="it"
           :detail="detail"
           :ip-loc-map="ipLocMap"
+          :active-pid="activePid"
           @jump-pid="jumpPid"
           @filter-author="onFilterAuthor"
           @ip-loc="onIpLoc"

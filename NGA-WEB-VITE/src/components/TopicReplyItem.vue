@@ -15,7 +15,6 @@
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { UserFilled } from '@element-plus/icons-vue'
 import type { ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
 import { isImageAttach, levelNameOf, type CustomLevel } from '@/api/topicRead'
 import { notImplemented } from '@/utils/placeholder'
@@ -29,6 +28,8 @@ const props = defineProps<{
   detail: TopicDetail
   /** IP 属地缓存（showIpLoc 开启时由父组件串行填充） */
   ipLocMap?: Record<string, string | null>
+  /** 当前路由 hash 指向的楼层 pid（`#P<pid>`），用于高亮该楼层的 pid */
+  activePid?: number
 }>()
 
 const emit = defineEmits<{
@@ -192,6 +193,10 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           @click="goUser"
         />
         <span class="author-name u-link" @click="goUser">{{ user.username }}</span>
+        <!-- 账号状态：已注销 / 锁定(注|广|安) / NUKED（__U.bit_data 的位判定） -->
+        <el-tooltip v-if="user.accountStatus" :content="user.accountStatus.title" placement="top">
+          <span class="acct-badge" :class="`acct-${user.accountStatus.code}`">{{ user.accountStatus.label }}</span>
+        </el-tooltip>
         <span v-if="groupName" class="muted">{{ groupName }}<template v-if="user.memberid">({{ user.memberid }})</template></span>
         <span v-if="reputationValue !== undefined" class="muted">
           {{ reputationLevel ? `${reputationLevel}(${reputationValue})` : reputationValue }}
@@ -206,8 +211,20 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </span>
       </template>
       <template v-else>
-        <!-- 匿名用户：占位头像 -->
-        <el-avatar v-if="isAnonymous" :icon="UserFilled" :size="72" class="avatar avatar-square avatar-placeholder" />
+        <!-- 匿名用户：spy 占位头像（不可点击，无用户主页可去） -->
+        <span v-if="isAnonymous" class="avatar avatar-square avatar-spy">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <!-- 礼帽 -->
+            <path d="M7.2 8.6 8.6 4.9A1.6 1.6 0 0 1 10.1 3.8h3.8a1.6 1.6 0 0 1 1.5 1.1l1.4 3.7" fill="currentColor" stroke="none" />
+            <rect x="3.4" y="8.2" width="17.2" height="2.4" rx="1.2" fill="currentColor" stroke="none" />
+            <!-- 眼镜 -->
+            <circle cx="8.4" cy="14.3" r="2.7" />
+            <circle cx="15.6" cy="14.3" r="2.7" />
+            <path d="M11.1 14.3h1.8" />
+            <!-- 领口 -->
+            <path d="M9.2 19.6c.9.6 1.9.9 2.8.9s1.9-.3 2.8-.9" stroke-linecap="round" />
+          </svg>
+        </span>
         <span class="author-name">{{ displayName }}</span>
         <span v-if="isAnonymous" class="muted">匿名</span>
         <span v-else class="muted">（用户信息缺失）</span>
@@ -218,7 +235,11 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
     <div class="body-col">
       <div class="reply-head">
         <span class="lou" :id="`F${item.lou}`">#{{ item.lou }}</span>
-        <span v-if="item.pid > 0" class="lou lou-pid">{{ item.pid }}</span>
+        <span
+          v-if="item.pid > 0"
+          class="lou lou-pid"
+          :class="{ 'pid-active': activePid === item.pid }"
+        >{{ item.pid }}</span>
         <span v-if="item.punished" class="st-badge warn">主题内被处罚</span>
         <span v-for="b in item.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
         <el-tooltip v-if="item.lastEditTime" :content="`最后编辑：${fmtUnixTimeSec(item.lastEditTime)}`" placement="top">
@@ -436,10 +457,6 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   border-radius: 6px;
   cursor: pointer;
 }
-.avatar-placeholder {
-  background: var(--el-fill-color-dark, #3a4457);
-  color: var(--nga-txt2, #8a93a6);
-}
 .avatar-square {
   width: 72px;
   height: 72px;
@@ -496,6 +513,47 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 .lou-pid {
   font-size: 13px;
   opacity: 0.85;
+  border-radius: 3px;
+  padding: 0 3px;
+  transition: background-color 0.2s, color 0.2s;
+}
+/* 路由 hash 指向本楼层（#P<pid>）时高亮 pid */
+.lou-pid.pid-active {
+  opacity: 1;
+  color: #1f2430;
+  background: var(--nga-color-highlight, #efb973);
+  box-shadow: 0 0 0 1px var(--nga-color-highlight, #efb973);
+}
+/* 账号状态徽章（已注销 / 锁定 / NUKED） */
+.acct-badge {
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.acct-discard {
+  color: var(--el-text-color-secondary, #909399);
+}
+.acct-lock {
+  color: var(--el-color-warning, #e6a23c);
+}
+.acct-nuke {
+  color: var(--el-color-danger, #f56c6c);
+}
+/* 匿名占位头像：spy 图标，不可点击 */
+.avatar-spy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--el-fill-color-dark, #3a4457);
+  color: var(--nga-txt2, #8a93a6);
+  cursor: default;
+}
+.avatar-spy svg {
+  width: 60%;
+  height: 60%;
 }
 .spacer {
   flex: 1;

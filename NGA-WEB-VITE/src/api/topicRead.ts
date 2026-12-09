@@ -22,6 +22,7 @@
 import { NgaApiError, phpRequest, rawRequest, readPageHtml, quoteBareKeys } from './http'
 import { decodeNgaText, decodeUnicodeEscapes, stripUnsafeHtml } from '@/utils/html'
 import { avatarUrlsOf, toProxyUrl } from '@/utils/imageUrl'
+import { accountStatusOf, type AccountStatus } from '@/utils/accountStatus'
 import { titleStyleFromBit1, typeBadges, unpackTopicMisc, type TitleStyle, type TypeBadge } from '@/utils/topicMisc'
 /* ==================== 类型 ==================== */
 
@@ -69,6 +70,8 @@ export interface TopicUser {
   medals: MedalInfo[]
   /** 用户签名（BBCode，设置开启「显示签名」时渲染） */
   signature?: string
+  /** 账号状态（注销 / 锁定 / NUKED）；正常账号为 undefined（`__U[uid].bit|bit_data`） */
+  accountStatus?: AccountStatus
 }
 
 export interface ReplyItem {
@@ -336,6 +339,10 @@ function normalizeUserContext(__U: unknown): UserContext {
       postCount: Number(u.postnum) || undefined,
       medals: medalIds.map((id) => ctx.medals[id]).filter(Boolean),
       signature: typeof u.signature === 'string' && u.signature ? decodeNgaText(u.signature) : undefined,
+      // 账号状态位：官方 `bit` 与 `bit_data` 两处同值，取先有的一个（用户要求标出注销/锁定/NUKED，2026-12-09）
+      accountStatus: accountStatusOf(
+        (u.bit as number | string | undefined) ?? (u.bit_data as number | string | undefined),
+      ),
     }
   }
   return ctx

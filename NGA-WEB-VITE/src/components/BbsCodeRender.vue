@@ -10,8 +10,8 @@
  * **站内链接识别**（utils/ngaLink）：`[url]` 与正文裸链只要指向 NGA 站点
  * （read.php?tid/pid、thread.php?fid/stid、forum.php、nuke.php?func=ucp 等），
  * 一律改写为本站路由并由 vue-router 站内跳转；非 NGA 域名才在新标签页打开。
- * `[tid]`/`[fid]`/`[stid]`/`[uid]` 各自的站内路由保持原样；`[pid=pid,tid,page]`
- * 三段形态直接落到目标页 `#P<pid>`，只有 pid 时走 to=1 定位（fetchReplyLocation）。
+ * `[tid]`/`[fid]`/`[stid]`/`[uid]` 各自的站内路由保持原样；`[pid=<pid>[,tid[,page]]]`
+ * 一律走 **to=1 定位**（page 是旧页码快照，不可靠 → query.pid 由详情页换算真实页码）。
  *
  * 图片统一走 `/static/attach/`、`/static/res/` 代理（toProxyUrl），点击预览用
  * Element Plus `el-image` 的预览层（同一楼层内的图片可左右翻页）。
@@ -282,21 +282,21 @@ export default defineComponent({
           return internalAnchor({ name: 'topic-read', params: { tid } }, renderNodes(node.children, { linkify: false }))
         }
         case 'pid': {
-          // 官方形态三种：
-          //   [pid=<pid>]            → 走 to=1 定位到所在楼层
-          //   [pid=<pid>,<tid>,<page>] → 直接落到 /topic/<tid>?page=<page>#P<pid>
-          //   [pid=<pid>,<tid>]      → 同上但页码未知，交给 to=1
+          // 官方形态三种：`[pid=<pid>]`、`[pid=<pid>,<tid>]`、`[pid=<pid>,<tid>,<page>]`。
+          // ⚠️ `page` 是发帖时快照的页码，楼层增删后不可靠（用户要求，2026-12-09），
+          // 故一律走 **to=1 定位**（query.pid → 详情页用 fetchReplyLocation 换算真实页码），
+          // 只把 tid 用来保证站内路由能落到正确主题。
           const parts = (value || textOf(node.children))
             .split(',')
             .map((s) => Number(s.trim()))
-          const [pid, tid, page] = parts
+          const [pid, tid] = parts
           const inner = renderNodes(node.children, { linkify: false })
           if (Number.isFinite(pid) && pid > 0) {
-            if (Number.isFinite(tid) && tid > 0 && Number.isFinite(page) && page > 0) {
-              return internalAnchor({ name: 'topic-read', params: { tid: String(tid) }, query: { page: String(page) }, hash: `#P${pid}` }, inner)
-            }
             if (Number.isFinite(tid) && tid > 0) {
-              return internalAnchor({ name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } }, inner)
+              return internalAnchor(
+                { name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } },
+                inner,
+              )
             }
             return h(
               'a',
@@ -363,6 +363,36 @@ export default defineComponent({
       return nodes.map((n) => renderNode(n, opts))
     }
 
+    /** 块级标签：`[l]/[r]` 浮动块紧邻这些标签时，中间的裸空行应被折叠 */
+    const BLOCK_TAGS = new Set([
+      'quote', 'align', 'left', 'right', 'list', 'table', 'code', 'collapse',
+      'heading', 'randomblock', 'iframe', 'album', 'media',
+    ])
+
+    /**
+     * 顶层空行归一：`[r][img]…[/img][/r]<br/><br/>[quote]…` 这种写法里，两个 `<br>`
+     * 会生成空行把引用块往下顶 2 行，浮动图顶部就露出引用框上缘（用户要求
+     * 图片应完整落在第三个引用框内）。浮动块本身已经占住这段垂直空间，把其后
+     * 紧跟块级标签之间的空行丢掉，块级标签顶端即与浮动块顶端齐平。
+     */
+    function collapseBlankAfterFloat(nodes: BbscodeNode[]): BbscodeNode[] {
+      const out: BbscodeNode[] = []
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i]
+        out.push(node)
+        if (node.type !== 'tag' || (node.name !== 'left' && node.name !== 'right')) continue
+        let j = i + 1
+        while (j < nodes.length) {
+          const t = nodes[j]
+          if (t.type !== 'newline' && !(t.type === 'text' && t.content.trim() === '')) break
+          j++
+        }
+        const next = nodes[j]
+        if (next && next.type === 'tag' && BLOCK_TAGS.has(next.name)) i = j - 1
+      }
+      return out
+    }
+
     function renderNode(node: BbscodeNode, opts: RenderOptions = {}): VNode {
       if (node.type === 'text') return renderText(node.content, opts.linkify !== false)
       if (node.type === 'newline') return h('br')
@@ -373,7 +403,7 @@ export default defineComponent({
     return () => {
       // 根为块级容器 + flow-root：浮动块（[l]/[r]）被限制在楼层正文内，
       // 不会溢出到卡片外、也不会影响相邻楼层（div 根避免 block-in-inline 分裂）
-      return h('div', { class: 'bbs-render' }, renderNodes(parsedNodes.value))
+      return h('div', { class: 'bbs-render' }, renderNodes(collapseBlankAfterFloat(parsedNodes.value)))
     }
   },
 })
@@ -410,7 +440,9 @@ export default defineComponent({
   border: 1px solid var(--el-border-color);
   border-radius: 4px;
   background: var(--el-fill-color-light);
-  overflow: hidden;
+  /* ⚠️ 不能设 overflow:hidden：那会让引用块成为 BFC，`[r]/[l]` 浮动图会把
+     引用块整体挤窄（图贴在框外）。保持 overflow 可见，浮动块才会叠在引用块
+     右侧内部、正文绕排——与官方 `[quote]...[/quote][r][img][/r]` 的观感一致。 */
 }
 .bbs-render .bb-quote-head {
   font-size: 12px;

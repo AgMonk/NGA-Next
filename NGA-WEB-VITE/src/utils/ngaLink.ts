@@ -109,18 +109,17 @@ export function parseNgaLink(raw: string | null | undefined): RouteLocationRaw |
         return pid ? { name: 'topic-read', params: { tid: '0' }, query: { pid: String(pid) } } : undefined
       }
 
+      // 带 pid 的地址一律走 **to=1 定位**：URL/正文里的 page 常是旧快照，
+      // 楼层增删后会指错页；`query.pid` 由详情页换算真实页码（用户要求，2026-12-09）。
+      if (pid) {
+        const pidQuery: Record<string, string> = { pid: String(pid) }
+        if (authorid) pidQuery.authorid = String(authorid)
+        return { name: 'topic-read', params: { tid: String(tid) }, query: pidQuery }
+      }
+
       const query: Record<string, string> = {}
       if (page) query.page = page
       if (authorid) query.authorid = String(authorid)
-
-      // 带页码 + 楼层锚点：直接落到目标页的 #P<pid>
-      if (pid && page) {
-        return { name: 'topic-read', params: { tid: String(tid) }, query, hash: `#P${pid}` }
-      }
-      // 只有 pid：交给详情页 to=1 换算（页码未知）
-      if (pid) {
-        return { name: 'topic-read', params: { tid: String(tid) }, query: { ...query, pid: String(pid) } }
-      }
       return { name: 'topic-read', params: { tid: String(tid) }, query }
     }
     case '/thread.php':
