@@ -191,6 +191,8 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php'
 ```
 **响应结构示意（`[实测]` 2026-12-07：成功）**：`__output=3` 返回裸 JSON，`data[0]` = 配置文本（实测三行：`1`（版本标记）\n 版面名（`融合演习`）\n `uid/用户名` 空格串）——与静态推导的三行结构吻合；`data[1]`/`data[2]` 未观察到（可能无值时省略）。
+
+**`[实测]` 2026-12-09 补充：`__output=3` 经当前转发链路返回整页 HTML 包装**（`<html>...<script>window.script_muti_get_var_store={...}</script>...`，非裸 JSON），通用 JSON 解析器无法直接读取；`__output=8` 返回纯 JSON `{"data":{"0":"<配置串>","1":80,"2":0},"time":...}`，无配置时 `data["0"]` 为空串。`__output=11` 亦可但 `data[0]` 为 `null`（空配置），不如 8 稳定。**客户端读取建议固定 `__output=8`**。
 **错误**：按 `lib.js:367-399`；JS 在配置为空时仍按默认文本处理（`common.js:7331-7342`），未展示错误分支。
 
 ---
@@ -221,6 +223,8 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php'
 ```
 **响应结构示意（静态推导，未实测；不代表成功）**：JS 读取 `data[1]` 作为新 etag、`data[0]` 作为提示消息（`common.js:7322-7324`）；Kotlin 声明 `NgaResponse<List<String>>`（`AccountApi.kt:102`）。
+
+**`[实测]` 2026-12-09 补充**：`__output=8` + POST 表单 `data` 返回纯 JSON `{"data":{"0":"操作成功","1":<版本号>},"time":...}`（GBK 字节直出，需按 GB18030 解码）；与 9.12 节 `__output=3` 的 script 包装相比更适合通用客户端。不传 `data` 也会返回「操作成功」（`data[1]=0`），**调用方必须自行校验入参，服务端不会拒绝空配置**。
 **错误**：`error` 优先展示（`common.js:7319-7321` → `lib.js:367-399`）。
 
 ---

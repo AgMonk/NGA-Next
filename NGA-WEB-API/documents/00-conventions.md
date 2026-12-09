@@ -524,7 +524,7 @@ curl -sS \
 | **prepare `action=new`（K1）** | `POST post.php?action=new&fid=-993945&__output=8` ✅ 响应结构与 reply/modify 一致（`action/__T/fid/auth/if_moderator/cost_info/tid/__CU`），`cost_info` 含「投票10银币 版主免费」——#1 的 action 枚举 4 值全部实测覆盖 |
 | **prepare `action=quote`（K2）** | `action=quote&tid&pid=0&__output=8` ✅ 结构一致，`content` 为空串（主楼 quote 未预填引用文本——引用渲染由前端完成） |
 | **`topicKey`（K3）** | `nuke.php?__lib=topic_key&__act=get&__output=8&fid=650` ✅ **有效契约**：返回版面主题分类数组（`[{0:"[同人创作]",1:1,2:4097,3:...,4:...},…]`）——PostApi 待确认项解决（`__output=8` 形态可用） |
-| **`__output=11` 对照（K6）** | `checkInGet`/`msg list`/`msg read`/`msg list_block`/`UserApi info` 五接口 **`__output=11` 均有效**（Kotlin 默认形态可用，data 结构与 8 相同） |
+| **`__output=11` 对照（K6）** | `checkInGet`/`msg list`/`msg read`/`msg list_block`/`UserApi info` 五接口 **`__output=11` 均有效**（Kotlin 默认形态可用；**2026-12-09 修正**：`msg list_block` 的 `data` 容器由 8 的数字键对象变为 11 的数组套数组，条目字段相同，详见 `MessageApi.md` §7） |
 | **⚠️ FollowApi `list` 的 11 形态无效（K6）** | `follow_v2&__act=get_follow&__output=11` 返回 **`["请求错误"]`**——Kotlin 默认补 11 的拦截器行为在 FollowApi list 上**实际不可用**（JS 用 `__output=3` 或缺省）；Kotlin 客户端该接口存在形态缺陷 |
 | **FollowApi `dynamics` 8 形态（K7）** | `get_push_list&__output=8` ✅ 有效（51KB）——FollowApi 待确认 #1 解决：`3`（JS）与 `8`（Kotlin）均支持，`11` 需避开 |
 | **ItemApi `info` 形态（K8）** | `func=item&act=info&types=3,11&__output=11` ✅ `@Join` 逗号分隔确认；**新响应形态**：返回 `/*$js$*/{ "3_11":{…} }` 前缀的 JS 对象字面量（非 `script_muti_get_var_store` 包裹）——解析器需按 `/*$js$*/` 前缀识别 |

@@ -230,6 +230,11 @@ curl -sS \
   'https://bbs.nga.cn/nuke.php?__lib=message&__act=message&act=list_block&raw=1'
 ```
 **响应结构示意（`[实测]` 2026-12-07：有黑名单时）**：`raw=1` 返回裸 JSON（无 script 包裹），`{ "data": { "0": { "0": { "uid": <UID>, "username": "<用户名>", "avatar": "" } }, "time": <ts> } }`——数字键对象；无黑名单时 `data["0"]` 为空 `{}`。Kotlin 以 `List<List<SimpleUserInfo>>` 解析（`MessageApi.kt:158`），JS 对字符串/对象分别渲染（`message.js:335-339`）。
+
+**`[实测]` 2026-12-09 补充：`__output` 影响 `data` 容器形态（语义相同、类型不同）**：
+- `__output=8`：`data` 为**数字键对象**，`data["0"]` 内仍为数字键对象（`{"0":{"uid":...,"username":...},"1":{...}}`）——与上示一致。
+- `__output=11`：`data` 为**数组套数组**，`data[0]` 是用户对象数组（`{"data":[[{"uid":...,"username":...},...]],"time":...}`），即 Kotlin `List<List<SimpleUserInfo>>` 的原始形态。
+- 两者条目字段完全相同（`uid/username/avatar`），仅容器类型不同；客户端须按 `__output` 分别归一，不可假定 `data["0"]` 恒为对象。web-vite 读取固定用 `__output=8`。
 **错误**：`r.error` / 无 `data` 分别显示 `r.error` / “无数据”（`message.js:331-337`）。
 
 ---
