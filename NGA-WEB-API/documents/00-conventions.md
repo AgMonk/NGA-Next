@@ -1166,3 +1166,11 @@ SPA 内渲染这段 HTML 时，若只做「点击拦截」，链接的 href 仍�
 与官方 HTML 导航（版面 → 合集）一致。详见 `TopicListApi.md` §4.2；
 客户端需要「版面 + 合集」两级面包屑时按此取值，实现见 `NGA-WEB-VITE/src/views/TopicListView.vue`。
 
+
+### 9.30 正文表情 BBCode 形态与官方映射表（`[实测]` 2026-12-09）
+
+正文（`read.php` `__R[].content`、thread 搜索摘要等）中的表情以**分组命名**形态为主，如 `[s:a2:干杯]`、`[s:a2:干杯2]`；默认分组为 `[s::<key>]`（如 `[s::1]`）。**不是**旧数字 `em<N>.png` 形态——客户端渲染不能按 `[s:N]` 拼 `post/smile/emN.png`。
+
+- **code → 图片 URL 映射表**由官方 `bbscode.js` 表驱动；提取版：`NGA-BBSCODE-SMILES/data/groups.json`（`scripts/parse_smiles.py` 生成，GitHub Actions 随上游 `bbscode.js` 变更同步）。字段：`code`（编辑器输出的完整 UBB）、`url`（基址硬编码 `https://img4.nga.cn/ngabbs/...`）、`note`。
+- 图片域：`img4.nga.cn/ngabbs/post/smile/<file>`（站内代理形态 `/static/res/ngabbs/post/smile/<file>`）。
+- web-vite 实现：`src/utils/smiles.ts` 查 `smiles-data.ts`（映射快照）→ `/static/res/` 代理；未命中的新表情降级为占位文本。

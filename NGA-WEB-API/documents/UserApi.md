@@ -137,6 +137,8 @@ commonui.calc_money = function (c){
 即 **金币 = floor(铜/10000)、银币 = floor(铜/100) - 金币×100、铜币 = 余数**（100 铜 = 1 银，100 银 = 1 金）。实测样本：main（uid 39841854）`money=82719` → `8 金币 27 银币 19 铜币`；银之石（uid 25020670）`money=85778` → `8 金币 57 银币 78 铜币`。官方 `ucp.js:206` 以 `commonui.calc_money(_U.money)` 渲染该字段（标签「钱」）。**注意**：`N 币` 是**道具商店计价单位**（`func=item` 的 `trade_bit&1` 分支，与本字段无关），二者不可混用——前端此前把 `money` 标为「N 币」是**错误标签**。参考前端实现 `ts-nga-local/src/network/types/Money.ts`（`parseMoney`：`gold=floor/10000`、`silver=floor/100 % 100`、`copper=%100`），与官方换算等价。
 
 **`medal` 字段语义（`[实测]` 2026-12-09，两账号 + read.php 交叉验证）**：**逗号分隔的徽章 sub_type ID 列表**（**不是**数字、**不是**徽章数量）。实测样本：main `medal=260`（字符串 `"260"`）；林恩_Lynnsky `medal="423,260"`；银之石 `medal="362,234"`。与 `read.php` 的 `data.__U[uid].medal` 完全一致（同一字段）。徽章的**名称/说明/图标**需另查 `func=item&act=info`（见 `ItemApi.md` §1，`types=2,<subType>[,2,<subType>...]` **成对逗号分隔**），返回 `data["0"]["2_<subType>"] = {name, dscp, icon, permission_buy_store}`；`dscp` 形如「徽章注释: 连续签到一年」，前端展示时剥离「徽章注释:」前缀。`read.php` 的 `data.__U.__MEDALS` 也带徽章表（`{"260":{"0":"260.gif","1":"一周年","2":"连续签到一年","3":260}}`），但仅覆盖该帖出现过的用户，不能替代 `item info`。
+
+**`ipLoc` 字段语义（`[实测]` 2026-12-09，uid=39841854 → `"广西"`）**：`data["0"].ipLoc` 为**IP 属地（省级）**字符串，官方客户端在用户卡中展示；字段缺失时表示无属地数据（如匿名/无记录）。Kotlin `UserDetail.kt:48` 有 `@JsonAlias("ipLoc") ipLocation` 别名。主题详情页逐楼展示 IP 属地时应注意 `ucp` 限流（约 8 连发/90s）：客户端需串行 + 内存缓存。
 **错误**：按 `lib.js:367-399`；`data.__MESSAGE` 提升为顶层 `message` 是 Kotlin 行为（`00-conventions.md:149-157`）。
 
 ---

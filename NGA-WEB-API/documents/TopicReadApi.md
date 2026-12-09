@@ -240,6 +240,8 @@ curl -sS \
 - `__F` 仅 `custom_level`/`name` 两键，**无 `fid`**——版面 id 从 `__T.fid` 取，不能依赖 `__F.fid`。
 - `__U` uid 条目键全集：`uid/username/credit/medal(逗号串=徽章子类型id)/reputation("种类_值"逗号串)/groupid/memberid/avatar/yz/site/honor/regdate/mute_time/postnum/rvrc/money/thisvisit/signature/nickname/bit_data`；`__GROUPS` 值 `{0:组名,1:bit,2:memberid}`（按 memberid 键）；`__MEDALS` 值 `{0:icon文件,1:名,2:描述,3:子类型id}`（icon 拼 `img4.nga.178.com/ngabbs/medal/`）；`__REPUTATIONS` 值 `{种类id: {0:种类名, uid:值}}`——**版面声望种类 = 首键**，用户声望值从 `reputation` 串按种类 id 取；负数 uid 键为匿名桶（username `#anony_<hex>` 转中文匿名名）。
 - 主楼行 `score`（赞）/`score_2`（踩）/`recommend`（推荐分）语义已在 #1 要点确认；主楼亦有 `lou=0`。
+- **附件与 `[img]` 相对路径基址（`[实测]` 2026-12-09）**：正文 BBCode `[img]./mon_201802/07/x.png` 与 `attachs[n].url` 的相对路径均基于 `img.nga.cn/attachments/`（官方 `bbscode.js:4512` 为 `__ATTACH_BASE_VIEW+'/attachments'`）——代理/改写时需补 `attachments/` 前缀（如站内 `/static/attach/attachments/mon_xxx` → 200，不加前缀 → 404）。`[img]` 实测样本：`./mon_201802/07/-bqqbQ5-avriK1gToS5k-77.png`。
+- **表情 BBCode 形态（`[实测]` 2026-12-09）**：正文表情以**分组命名**为主（如 `[s:a2:干杯]`），并非旧数字形态；code → 图片 URL 映射由官方 `bbscode.js` 表驱动（提取版见 `NGA-BBSCODE-SMILES/data/groups.json`，url 基址 `img4.nga.cn/ngabbs/post/smile/...`）。
 
 错误：官方读取页面加载器在 HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时解析 `<!--msginfostart-->...<!--msginfoend-->` 展示；`msgcodestart=15` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:705-732`。
 
