@@ -179,6 +179,7 @@ curl -sS \
 - 合集内搜索是**该合集主题的子集**：`stid=<STID>&key=&content=5` → `__ROWS=716`；父版面 `fid=<FID>&key=&content=5` → `__ROWS=772`，后者 `parent[2]` 含多个合集名。
 - **只支持单个合集且必须独占**：不能与版面混选，`stid` 与 `fid` 同时出现时 `stid` 静默失效。
 - 回复搜索在合集下可用：`content=8` → `__ROWS=26`，每行带 `__P`（`{tid, pid, authorid, subject, content, postdate, content_length}`，`content` 为 BBCode 文本）；精华限定 `content=36` → `__ROWS=9`。
+- `[实测]` 2026-12-10（`fid=7&key=反和谐&content=8`）：`__ROWS=931`（**回复搜索也可能返回总数**，`__ROWS=null` 不是必然）、33 行、每行 `__P.pid` 均为命中回复的 pid。`__P.content` 是**完整 BBCode 原文**（含 `<br>`、`[quote]` 等），客户端应按 BBCode 渲染而非纯文本截断；行内「跳转到该回复」用 `__P.pid` 走 `read.php?pid=<PID>&to=1` 换算页码（见 `TopicReadApi.md` §7）。
 - 合集搜索行 `subject` 未出现 `false`（与列表 #1 中部分合集子主题行 `subject:false` 不同），`parent[2]` 正常下发；`page=2` 正常返回 35 行。
 - 无匹配时返回服务端错误 `2048:没有符合条件的结果`（非 200 空列表）。
 
