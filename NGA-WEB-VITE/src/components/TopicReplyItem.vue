@@ -2,29 +2,44 @@
 /**
  * 楼层条目（主题详情页）
  *
- * 布局为本项目自行设计（计划约定不参考参考项目版式），展示信息对齐参考项目：
- * 楼层号 / 作者（头像、用户组、声望、威望、发帖数、徽章、匿名名）/ 发帖与编辑时间 /
- * 来源客户端 / 赞踩数 / 推荐分 / 回复目标 / 状态徽章 / 附件 / 正文 / 主题内处罚标记。
- * 赞、踩、回复、引用、收藏、举报、道具均为写操作占位（不发请求）。
+ * 布局为本项目自行设计（计划约定不参考参考项目版式），展示信息与**楼层操作
+ * 按钮结构**对齐参考项目 ts-nga-local（ReplyTable + ReplyToolIcon）：
+ * - 楼层头：楼层号（除主楼外附 pid）、状态徽章、编辑时间、赞踩 tag（分色）、
+ *   推荐分、快速回复/用户/分享/更多四个下拉、回复目标、时间、来源客户端、附件数；
+ * - 操作下拉对齐 ReplyToolIcon：快速回复（回复/引用/评论）、用户（只看/只看(匿名)/
+ *   用户主题/用户回复/本版主题/本版精华/本版回复）、分享（官方地址/论坛代码）、
+ *   更多（编辑/收藏/关闭提醒/举报/道具/源码）；
+ * - 写操作全部占位（不发请求）；只看为只读筛选、源码为只读弹窗、分享为本地复制；
+ * - 作者列：头像（按设置方形/完整）、用户名、用户组、声望（含自定义等级名）、
+ *   IP 属地（设置开启时，内存缓存串行查询）、威望、发帖数、徽章、匿名名。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type { ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
-import { isImageAttach } from '@/api/topicRead'
+import { isImageAttach, levelNameOf, type CustomLevel } from '@/api/topicRead'
 import { notImplemented } from '@/utils/placeholder'
 import { fmtUnixTime } from '@/utils/format'
+import { useSettingsStore } from '@/stores/settings'
+import { lookupIpLoc } from '@/utils/ipLoc'
 
 const props = defineProps<{
   item: ReplyItem
   detail: TopicDetail
+  /** IP 属地缓存（showIpLoc 开启时由父组件串行填充） */
+  ipLocMap?: Record<string, string | null>
 }>()
 
 const emit = defineEmits<{
   /** 回复目标跳转（to=1 定位由父组件统一处理） */
   (e: 'jump-pid', pid: number): void
+  /** 「只看」筛选（作者 uid） */
+  (e: 'filter-author', uid: number): void
+  /** IP 属地查询完成（父组件写入响应式缓存） */
+  (e: 'ip-loc', uid: string, loc: string | null): void
 }>()
 
 const router = useRouter()
+const settings = useSettingsStore()
 
 const user = computed<TopicUser | undefined>(() => props.detail.users[props.item.authorid])
 const isAnonymous = computed(() => props.item.authorid < 0)
@@ -44,15 +59,100 @@ const reputationValue = computed(() => {
   if (!u || kind === undefined) return undefined
   return u.reputation[kind] ?? 0
 })
+/** 声望等级名（__F.custom_level，从高往低找 value >= rank） */
+const reputationLevel = computed(() => {
+  const v = reputationValue.value
+  if (v === undefined) return undefined
+  const levels: CustomLevel[] = props.detail.customLevels ?? []
+  return levelNameOf(levels, v)
+})
+const ipLoc = computed(() => {
+  if (!settings.showIpLoc) return undefined
+  return props.ipLocMap?.[String(props.item.authorid)] ?? undefined
+})
 const timeText = computed(() =>
   props.item.postTimestamp ? fmtUnixTime(props.item.postTimestamp) : props.item.postdate ?? '—',
 )
 const imageAttachs = computed(() => props.item.attachments.filter(isImageAttach))
 const fileAttachs = computed(() => props.item.attachments.filter((a) => !isImageAttach(a)))
 
+/** 赞数 tag 分色（ts-nga-local ReplyAgree.agreeType 同款阈值） */
+function agreeType(count: number): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
+  if (count > 30) return 'danger'
+  if (count > 20) return 'warning'
+  if (count > 10) return 'success'
+  if (count > 5) return 'primary'
+  return 'info'
+}
+
+/** 楼层分享：官方地址 + 论坛代码（ts-nga-local shareMenu / Kotlin ReplyInfo.getBbsCode 同款） */
+const shareUrl = computed(() =>
+  props.item.pid > 0
+    ? `https://bbs.nga.cn/read.php?pid=${props.item.pid}`
+    : `https://bbs.nga.cn/read.php?tid=${props.item.tid}`,
+)
+const shareCode = computed(() =>
+  props.item.pid > 0
+    ? `[pid=${props.item.pid}]${displayName.value} 回复 ${props.item.pid}[/pid]`
+    : `[tid=${props.item.tid}]${props.item.subject || props.detail.subject}[/tid]`,
+)
+
+/** 源码：只读弹窗展示 BBCode 原文 */
+const sourceVisible = ref(false)
+const sourceText = ref('')
+
+function showSource() {
+  sourceText.value = props.item.content ?? '（HTML 降级模式无 BBCode 源码）'
+  sourceVisible.value = true
+}
+
+function copyText(text: string, label: string) {
+  void navigator.clipboard.writeText(text)
+  notImplemented(`${label}（本地复制已执行，目标功能未开放）`)
+}
+
 function goUser() {
   if (isAnonymous.value || !props.item.authorid) return
   void router.push({ name: 'user-center', params: { uid: String(props.item.authorid) } })
+}
+
+/** 用户下拉：只看为只读筛选（站内 authorid），其余占位 */
+function onUserCommand(cmd: string) {
+  if (cmd === '只看') {
+    if (isAnonymous.value || !props.item.authorid) {
+      notImplemented('只看(匿名)')
+      return
+    }
+    emit('filter-author', props.item.authorid)
+    return
+  }
+  notImplemented(cmd)
+}
+
+/** 分享下拉：本地复制 */
+function onShareCommand(cmd: string) {
+  if (cmd === 'url') copyText(shareUrl.value, '官方地址')
+  else if (cmd === 'bbscode') copyText(shareCode.value, '论坛代码')
+}
+
+/** 更多下拉：源码只读展示，其余占位 */
+function onMoreCommand(cmd: string) {
+  if (cmd === '源码') {
+    showSource()
+    return
+  }
+  notImplemented(cmd)
+}
+
+/** 作者头像地址 */
+const avatarUrl = computed(() => user.value?.avatarUrl)
+
+/** IP 属地：开启设置后按需订阅（缓存命中同步回调，未命中入队串行查询） */
+if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
+  const key = String(props.item.authorid)
+  if (props.ipLocMap && props.ipLocMap[key] === undefined) {
+    lookupIpLoc(key, (loc) => emit('ip-loc', key, loc))
+  }
 }
 </script>
 
@@ -62,12 +162,21 @@ function goUser() {
     <!-- 左：作者列 -->
     <div class="author-col">
       <template v-if="!isAnonymous && user">
-        <el-image v-if="user.avatarUrl" :src="user.avatarUrl" class="avatar" fit="cover" />
+        <img
+          v-if="avatarUrl"
+          :src="avatarUrl"
+          class="avatar"
+          :class="settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square'"
+          :alt="user.username"
+          loading="lazy"
+          @click="goUser"
+        />
         <span class="author-name u-link" @click="goUser">{{ user.username }}</span>
         <span v-if="groupName" class="muted">{{ groupName }}<template v-if="user.memberid">({{ user.memberid }})</template></span>
         <span v-if="reputationValue !== undefined" class="muted">
-          {{ detail.reputationName ?? '声望' }} {{ reputationValue }}
+          {{ detail.reputationName ?? '声望' }} {{ reputationLevel ? `${reputationLevel}(${reputationValue})` : reputationValue }}
         </span>
+        <span v-if="ipLoc" class="muted ip-loc">IP 属地:{{ ipLoc }}</span>
         <span class="muted">威望 {{ user.prestige }}</span>
         <span v-if="user.postCount" class="muted">发帖 {{ user.postCount }}</span>
         <span v-if="user.medals.length" class="medals">
@@ -86,24 +195,70 @@ function goUser() {
     <div class="body-col">
       <div class="reply-head">
         <span class="lou" :id="`F${item.lou}`">#{{ item.lou }}</span>
+        <span v-if="item.pid > 0" class="muted pid-text">pid:{{ item.pid }}</span>
         <span v-if="item.punished" class="st-badge warn">主题内被处罚</span>
         <span v-for="b in item.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
         <el-tooltip v-if="item.lastEditTime" :content="`最后编辑：${fmtUnixTime(item.lastEditTime)}`" placement="top">
           <span class="muted clickable" @click="notImplemented('编辑历史')">编辑</span>
         </el-tooltip>
         <span class="spacer" />
-        <el-tooltip content="回复该楼层（占位）" placement="top">
-          <el-button size="small" text type="primary" @click="notImplemented('回复')">回复</el-button>
-        </el-tooltip>
-        <el-tooltip content="引用该楼层（占位）" placement="top">
-          <el-button size="small" text @click="notImplemented('引用')">引用</el-button>
-        </el-tooltip>
-        <el-tooltip content="收藏该楼层（占位）" placement="top">
-          <el-button size="small" text @click="notImplemented('收藏')">收藏</el-button>
-        </el-tooltip>
-        <el-tooltip content="举报该楼层（占位）" placement="top">
-          <el-button size="small" text type="danger" @click="notImplemented('举报')">举报</el-button>
-        </el-tooltip>
+        <!-- 赞踩（参考 ReplyAgree：单 tag 分色，点击占位） -->
+        <el-tag :type="agreeType(item.score)" class="agree-tag" size="small">
+          <span class="clickable" @click="notImplemented('赞')">赞</span>
+          <span class="agree-count">{{ item.score }}</span>
+          <span class="clickable" @click="notImplemented('踩')">踩</span>
+        </el-tag>
+        <span v-if="item.recommend > 0" class="muted">推荐 {{ item.recommend }}</span>
+        <!-- 快速回复：回复 / 引用 / 评论（占位） -->
+        <el-dropdown trigger="click" @command="(c: string) => notImplemented(c)">
+          <span class="op-icon clickable" title="快速回复">💬</span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="回复">回复</el-dropdown-item>
+              <el-dropdown-item command="引用">引用</el-dropdown-item>
+              <el-dropdown-item command="评论">评论</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <!-- 用户：只看 / 只看(匿名) / 用户主题 / 用户回复 / 本版主题 / 本版精华 / 本版回复 -->
+        <el-dropdown trigger="click" @command="onUserCommand">
+          <span class="op-icon clickable" title="只看与查询发言">👤</span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="只看">只看</el-dropdown-item>
+              <el-dropdown-item command="只看(匿名)">只看(匿名)</el-dropdown-item>
+              <el-dropdown-item divided command="用户主题">用户主题</el-dropdown-item>
+              <el-dropdown-item command="用户回复">用户回复</el-dropdown-item>
+              <el-dropdown-item command="本版主题">本版主题</el-dropdown-item>
+              <el-dropdown-item command="本版精华">本版精华</el-dropdown-item>
+              <el-dropdown-item command="本版回复">本版回复</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <!-- 分享：官方地址 / 论坛代码 -->
+        <el-dropdown trigger="click" @command="onShareCommand">
+          <span class="op-icon clickable" title="分享">🔗</span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="url">官方地址</el-dropdown-item>
+              <el-dropdown-item command="bbscode">论坛代码</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <!-- 更多：编辑 / 收藏 / 提醒 / 举报 / 道具 / 源码 -->
+        <el-dropdown trigger="click" @command="onMoreCommand">
+          <span class="op-icon clickable" title="更多操作">⋯</span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="编辑">编辑</el-dropdown-item>
+              <el-dropdown-item command="收藏">收藏</el-dropdown-item>
+              <el-dropdown-item command="关闭提醒">关闭提醒</el-dropdown-item>
+              <el-dropdown-item divided command="举报">举报</el-dropdown-item>
+              <el-dropdown-item command="道具">道具</el-dropdown-item>
+              <el-dropdown-item command="源码">源码</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
 
       <div class="reply-meta">
@@ -112,16 +267,9 @@ function goUser() {
         </span>
         <span class="muted">{{ timeText }}</span>
         <span v-if="item.fromClient" class="muted client">{{ item.fromClient }}</span>
-        <span class="spacer" />
-        <span class="votes">
-          <el-button size="small" text class="vote-btn" @click="notImplemented('赞')">
-            <span class="vote-num" :class="{ active: item.score > 0 }">赞 {{ item.score }}</span>
-          </el-button>
-          <el-button size="small" text class="vote-btn" @click="notImplemented('踩')">
-            <span class="vote-num" :class="{ down: item.score2 > 0 }">踩 {{ item.score2 }}</span>
-          </el-button>
-          <span v-if="item.recommend > 0" class="muted">推荐 {{ item.recommend }}</span>
-        </span>
+        <el-tooltip v-if="item.attachments.length" content="附件列表" placement="top">
+          <span class="muted clickable">附件({{ item.attachments.length }})</span>
+        </el-tooltip>
       </div>
 
       <h3 v-if="item.subject" class="reply-subject">{{ item.subject }}</h3>
@@ -160,6 +308,11 @@ function goUser() {
         </a>
       </div>
     </div>
+
+    <!-- 源码弹窗（只读） -->
+    <el-dialog v-model="sourceVisible" append-to-body title="BBCode 源码" width="640px">
+      <div class="source-text">{{ sourceText }}</div>
+    </el-dialog>
   </div>
 </template>
 
@@ -186,9 +339,17 @@ function goUser() {
   text-align: center;
 }
 .avatar {
+  border-radius: 6px;
+  cursor: pointer;
+}
+.avatar-square {
   width: 72px;
   height: 72px;
-  border-radius: 6px;
+  object-fit: cover;
+}
+.avatar-full {
+  max-width: 160px;
+  max-height: 200px;
 }
 .author-name {
   font-weight: 600;
@@ -204,6 +365,9 @@ function goUser() {
 .muted {
   color: var(--nga-txt2, #8a93a6);
   font-size: 12px;
+}
+.ip-loc {
+  color: var(--nga-txt3, #6b7280);
 }
 .medals {
   display: flex;
@@ -229,11 +393,23 @@ function goUser() {
   font-weight: 700;
   color: var(--nga-color-primary, #3cb5e2);
 }
+.pid-text {
+  font-family: monospace;
+}
 .spacer {
   flex: 1;
 }
 .clickable {
   cursor: pointer;
+}
+.op-icon {
+  font-size: 14px;
+  padding: 0 2px;
+  user-select: none;
+}
+.agree-tag .agree-count {
+  margin: 0 4px;
+  font-weight: 600;
 }
 .reply-meta {
   display: flex;
@@ -250,24 +426,6 @@ function goUser() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.votes {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.vote-btn {
-  padding: 2px 6px;
-}
-.vote-num {
-  font-size: 12px;
-  color: var(--nga-txt2, #8a93a6);
-}
-.vote-num.active {
-  color: var(--nga-color-danger, #e26a6a);
-}
-.vote-num.down {
-  color: var(--nga-color-success, #67c23a);
 }
 .reply-subject {
   margin: 8px 0 4px;
@@ -296,6 +454,11 @@ function goUser() {
   gap: 4px;
 }
 .attach-file {
+  font-size: 13px;
+}
+.source-text {
+  white-space: pre-wrap;
+  word-break: break-word;
   font-size: 13px;
 }
 .st-badge {
@@ -329,10 +492,6 @@ function goUser() {
     text-align: left;
     justify-content: flex-start;
     align-items: center;
-  }
-  .avatar {
-    width: 40px;
-    height: 40px;
   }
 }
 </style>

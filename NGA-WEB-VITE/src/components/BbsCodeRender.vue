@@ -21,6 +21,7 @@ import { useRouter } from 'vue-router'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation } from '@/api/topicRead'
 import { toProxyUrl } from '@/utils/imageUrl'
+import { smileUrlOf } from '@/utils/smiles'
 import { notImplemented } from '@/utils/placeholder'
 
 export default defineComponent({
@@ -237,15 +238,10 @@ export default defineComponent({
             kids,
           )
         case 'smile': {
-          // [s:N] / [smile=N]：数字 → post/smile/em{N}.png；分组形态本期降级
-          const n = Number(value)
-          if (Number.isFinite(n) && n > 0) {
-            return h('img', {
-              src: `/static/res/ngabbs/post/smile/em${n}.png`,
-              class: 'bb-smile',
-              alt: `[表情${n}]`,
-              loading: 'lazy',
-            })
+          // 查 bbscode-smiles 映射（[s::1] / [s:a2:干杯]）；未命中降级为占位文本
+          const url = smileUrlOf(node.rawParams)
+          if (url) {
+            return h('img', { src: url, class: 'bb-smile', alt: `[表情 ${value}]`, loading: 'lazy' })
           }
           return h('span', { class: 'bb-muted' }, `[表情:${value}]`)
         }
@@ -286,12 +282,19 @@ export default defineComponent({
       return typeof out === 'string' ? h('span', out) : out
     }
 
-    return () =>
-      h(
+    return () => {
+      let bbcode = props.bbcode
+      if (bbcode) {
+        // 预设回复模板套 quote（ts-nga-local BbsCodeNode.ts:247-248 同款）：
+        // 官方客户端回复的 `[b]Reply to xxx[/b]` 头部以 quote 块呈现
+        bbcode = bbcode.replace(/(\[b]Reply to.+?\[\/b])/g, '[quote]$1[/quote]')
+      }
+      return h(
         'span',
         { class: 'bbs-render' },
-        renderNodes(props.nodes ?? (props.bbcode ? parse(props.bbcode).children : [])),
+        renderNodes(props.nodes ?? (bbcode ? parse(bbcode).children : [])),
       )
+    }
   },
 })
 </script>

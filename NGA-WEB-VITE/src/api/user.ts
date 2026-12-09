@@ -238,6 +238,17 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
 }
 
 /**
+ * 轻量 IP 属地查询：单次 `ucp get` 只解析 `ipLoc`，不走勋章等全量解析
+ * （全量路径每个 uid 额外发 item 请求，主题页逐楼查询会触发 ucp 限流）。
+ * 字段实测（2026-12-09，uid=39841854）：`ipLoc: "广西"`。
+ */
+export async function fetchIpLoc(uid: string | number): Promise<string | null> {
+  const data = await nukeRequest<Record<string, unknown>>('ucp', 'get', { uid, __output: 8 })
+  const o = ((data as Record<string, unknown>)?.['0'] ?? data) as Record<string, unknown>
+  return o.ipLoc ? String(o.ipLoc) : null
+}
+
+/**
  * 用户名 → uid 反查（用于只有用户名、没有 uid 的用户链接，如主题行 `lastposter`）。
  *
  * 契约：`ucp get&username=<URL编码用户名>` 可反查用户对象且 uid 正确

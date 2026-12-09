@@ -17,7 +17,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { useSettingsStore, type NoticeClearMode } from '@/stores/settings'
+import { useSettingsStore, type AvatarDisplay, type NoticeClearMode } from '@/stores/settings'
 import { useAccountsStore } from '@/stores/accounts'
 import { resolveUidByUsername } from '@/api/user'
 import {
@@ -49,6 +49,23 @@ const clearMode = computed<NoticeClearMode>({
     const mode: NoticeClearMode = v === 'remote' ? 'remote' : 'local'
     settings.set('noticeClearMode', mode)
     ElMessage.success(mode === 'remote' ? '清空提醒消息时将同时清空服务器上的提醒' : '清空提醒消息时只清本地')
+  },
+})
+
+/** 主题详情页是否显示作者 IP 属地（ucp get 查询，内存缓存 + 串行限流） */
+const showIpLoc = computed<boolean>({
+  get: () => settings.settings.showIpLoc,
+  set: (v) => {
+    settings.set('showIpLoc', v === true)
+    ElMessage.success(v ? '主题内将显示作者 IP 属地（ucp get 串行查询，内存缓存）' : '主题内不再显示作者 IP 属地')
+  },
+})
+
+/** 作者头像显示方式：方形裁切 / 完整图片 */
+const avatarDisplay = computed<AvatarDisplay>({
+  get: () => settings.settings.avatarDisplay,
+  set: (v) => {
+    settings.set('avatarDisplay', v === 'full' ? 'full' : 'square')
   },
 })
 
@@ -288,9 +305,38 @@ watch(() => accounts.activeUid, () => {
             <b>不可撤销</b>，其他端（官方客户端等）的提醒也会一并消失。
           </p>
         </div>
+
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">主题内显示 IP 属地</span>
+            <el-switch v-model="showIpLoc" />
+          </div>
+          <p class="setting-desc">
+            开启后，主题详情页的作者信息中显示 IP 属地（省份）。
+            属地来自 <code>ucp get</code> 接口，为避免触发频率限制（约 8 连发/90s 冷却），
+            逐作者<strong>串行查询</strong>并<strong>缓存在内存中</strong>（同一作者全站只查一次，刷新页面后需重新查询）。
+          </p>
+        </div>
       </el-tab-pane>
 
-      <!-- 第二个标签：隐私（服务端名单，随生效账号切换） -->
+      <!-- 第二个标签：界面 -->
+      <el-tab-pane label="界面" name="appearance">
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">头像显示</span>
+            <el-radio-group v-model="avatarDisplay" size="small">
+              <el-radio-button value="square">方形</el-radio-button>
+              <el-radio-button value="full">完整</el-radio-button>
+            </el-radio-group>
+          </div>
+          <p class="setting-desc">
+            <b>方形</b>：按 72×72 固定尺寸裁切显示（默认）。
+            <b>完整</b>：显示完整头像图片（保留原始比例），限制最大宽 160px、最大高 200px。
+          </p>
+        </div>
+      </el-tab-pane>
+
+      <!-- 第三个标签：隐私（服务端名单，随生效账号切换） -->
       <el-tab-pane label="隐私" name="privacy">
         <el-alert
           v-if="!accounts.active"

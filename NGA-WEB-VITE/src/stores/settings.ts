@@ -1,17 +1,22 @@
 /**
  * 站点设置 store
  *
- * 设置按**标签（分区）**组织，当前只有「行为」分区。
+ * 设置按**标签（分区）**组织：「行为」「界面」两个分区。
  * 每个设置项是一个独立字段，便于后续标签继续追加而不改动既有结构。
  *
  * **持久化**：整体 JSON 存 localStorage（跨会话）；跨标签页通过 `storage` 事件同步
  * （与主题选择同款做法，见 `stores/theme.ts`）。
  *
  * **当前设置项**
- * - `noticeClearMode`：清空提醒消息时的行为
+ * - `noticeClearMode`（行为）：清空提醒消息时的行为
  *   - `local`（默认）：只清本地——记录当前已有消息的最大时间戳，
  *     之后拉取到的消息按该时间戳过滤（`<= 水位` 视为已清空）。
  *   - `remote`：在「清本地」基础上，额外请求服务端清空提醒（`noti del`）。
+ * - `showIpLoc`（行为）：主题详情页是否显示作者 IP 属地
+ *   （开启后调 `ucp get` 查询，内存缓存，见 `utils/ipLoc.ts`）。
+ * - `avatarDisplay`（界面）：详情页作者头像显示方式
+ *   - `square`（默认）：固定 72×72 方形裁切（object-fit: cover）。
+ *   - `full`：显示完整图片（保留比例），限制最大宽高。
  */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
@@ -19,9 +24,16 @@ import { defineStore } from 'pinia'
 /** 清空提醒消息的方式 */
 export type NoticeClearMode = 'local' | 'remote'
 
+/** 头像显示方式 */
+export type AvatarDisplay = 'square' | 'full'
+
 export interface Settings {
   /** 清空提醒消息：只清本地 / 同时清空服务器上的提醒 */
   noticeClearMode: NoticeClearMode
+  /** 主题详情页显示作者 IP 属地（ucp get 查询 + 内存缓存） */
+  showIpLoc: boolean
+  /** 作者头像显示方式：方形裁切 / 完整图片 */
+  avatarDisplay: AvatarDisplay
 }
 
 const LS_KEY = 'nga-web-vite:settings'
@@ -29,6 +41,8 @@ const LS_KEY = 'nga-web-vite:settings'
 /** 默认设置（「清空提醒消息」默认只清本地，不动服务端数据） */
 export const DEFAULT_SETTINGS: Settings = {
   noticeClearMode: 'local',
+  showIpLoc: false,
+  avatarDisplay: 'square',
 }
 
 /** 读取已保存的设置（非法值回退默认） */
@@ -39,6 +53,8 @@ function load(): Settings {
     const parsed = JSON.parse(raw) as Partial<Settings>
     return {
       noticeClearMode: parsed?.noticeClearMode === 'remote' ? 'remote' : 'local',
+      showIpLoc: parsed?.showIpLoc === true,
+      avatarDisplay: parsed?.avatarDisplay === 'full' ? 'full' : 'square',
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -50,6 +66,12 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 清空提醒消息时是否同时清空服务端（`remote`） */
   const clearRemoteNotices = computed(() => settings.value.noticeClearMode === 'remote')
+
+  /** 详情页是否显示作者 IP 属地 */
+  const showIpLoc = computed(() => settings.value.showIpLoc === true)
+
+  /** 详情页作者头像：方形（默认）/ 完整 */
+  const avatarDisplay = computed(() => settings.value.avatarDisplay)
 
   function persist() {
     try {
@@ -79,5 +101,5 @@ export const useSettingsStore = defineStore('settings', () => {
     })
   }
 
-  return { settings, clearRemoteNotices, set, reset }
+  return { settings, clearRemoteNotices, showIpLoc, avatarDisplay, set, reset }
 })

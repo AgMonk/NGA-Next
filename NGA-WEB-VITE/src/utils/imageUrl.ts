@@ -12,10 +12,17 @@
  * - 徽章/表情：img4.nga.178.com（构造后传入本函数）
  */
 
-/** 相对附件路径 → 站内附件代理地址（去掉 `./` 前缀，挂到 /static/attach/） */
+/** 相对附件路径 → 站内附件代理地址。
+ *
+ * 实测（2026-12-09）：BBCode `[img]./mon_201802/07/x.png` 的相对路径基于
+ * `img.nga.cn/attachments/`（官方 `bbscode.js:4512` `__ATTACH_BASE_VIEW+'/attachments'`），
+ * 站内代理 `/static/attach/` 直指 img.nga.cn 根，故需补 `attachments/` 前缀：
+ * `/static/attach/attachments/mon_xxx` → 200（不加则 404）。
+ */
 export function attachProxyUrl(path: string): string {
   const p = path.replace(/^\.\//, '').replace(/^\//, '')
-  return `/static/attach/${p}`
+  const full = /^attachments\//i.test(p) ? p : `attachments/${p}`
+  return `/static/attach/${full}`
 }
 
 /** 绝对/相对 URL → 站内代理地址；已站内化的原样返回 */

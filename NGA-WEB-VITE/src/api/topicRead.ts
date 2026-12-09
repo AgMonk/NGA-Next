@@ -46,6 +46,14 @@ export interface MedalInfo {
   url: string
 }
 
+/** 版面自定义声望等级（`__F.custom_level`，参考 ts-nga-local TopicDetail/ReplyTable） */
+export interface CustomLevel {
+  /** 等级门槛声望值 */
+  rank: number
+  /** 等级名 */
+  name: string
+}
+
 export interface TopicUser {
   uid: number
   username: string
@@ -124,6 +132,8 @@ export interface TopicDetail {
   reputationKind?: number
   /** 版面声望种类名 */
   reputationName?: string
+  /** 自定义声望等级（按 rank 降序；声望值取 `value >= rank` 的第一个为等级名） */
+  customLevels: CustomLevel[]
   items: ReplyItem[]
 }
 
@@ -206,6 +216,33 @@ function normalizeAttachs(attachs: unknown): AttachItem[] {
     })
   }
   return list
+}
+
+/* ==================== 自定义声望等级 ==================== */
+
+/**
+ * 解析 `__F.custom_level`：`[{r:-21000,n:"妹妹酱"},...]`（裸键 JSON，升序存储）。
+ * 返回按 rank **降序** 的等级表（声望值从高往低找第一个 `value >= rank` 即等级名，
+ * ts-nga-local `buildTopicDetailData` 同款）。
+ */
+export function parseCustomLevels(raw: unknown): CustomLevel[] {
+  if (typeof raw !== 'string' || !raw) return []
+  try {
+    // 裸键 JSON：{r:..,n:..} → 补引号后 parse（quoteBareKeys 对数字键/标识符键均适用）
+    const parsed = JSON.parse(quoteBareKeys(raw)) as { r?: number | string; n?: string }[]
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .map((it) => ({ rank: Number(it?.r) || 0, name: String(it?.n ?? '') }))
+      .filter((it) => it.name)
+      .sort((a, b) => b.rank - a.rank)
+  } catch {
+    return []
+  }
+}
+
+/** 声望值 → 等级名（从高往低找第一个 `value >= rank`） */
+export function levelNameOf(levels: CustomLevel[], value: number): string | undefined {
+  return levels.find((l) => value >= l.rank)?.name
 }
 
 /* ==================== __U 用户上下文 ==================== */
@@ -340,6 +377,7 @@ function normalizeItems(__R: unknown, tid: number, punishedIds: number[]): Reply
 
 function normalizeTopicRead(data: Record<string, unknown>, source: 'json' | 'html'): TopicDetail {
   const __T = (data.__T ?? {}) as Record<string, unknown>
+  const __F = (typeof data.__F === 'object' && data.__F !== null ? data.__F : {}) as Record<string, unknown>
   const tid = Number(__T.tid) || 0
   const misc = unpackTopicMisc(typeof __T.topic_misc === 'string' ? __T.topic_misc : undefined)
   const punishedRaw = ((__T.post_misc_var ?? {}) as Record<string, unknown>)['16']
@@ -369,7 +407,8 @@ function normalizeTopicRead(data: Record<string, unknown>, source: 'json' | 'htm
     rows,
     rowsPage,
     totalPages: Math.max(1, Math.ceil(rows / rowsPage)),
-    forumName: typeof data.__F === 'object' && data.__F !== null ? decodeNgaText(String((data.__F as Record<string, unknown>).name ?? '')) || undefined : undefined,
+    forumName: decodeNgaText(String(__F.name ?? '')) || undefined,
+    customLevels: parseCustomLevels(__F.custom_level),
     punishedUserIds: punishedIds,
     users: ctx.users,
     anonymous: ctx.anonymous,
@@ -594,6 +633,7 @@ export async function fetchTopicFromHtml(
     rowsPage,
     totalPages,
     forumName: doc.getElementById('currentForumName')?.innerText?.trim() || undefined,
+    customLevels: parseCustomLevels(/__CUSTOM_LEVEL=(.+?);?\s*$/m.exec(html)?.[1]?.trim()),
     punishedUserIds: punishedIds,
     users: ctx.users,
     anonymous: ctx.anonymous,

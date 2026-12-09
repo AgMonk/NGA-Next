@@ -7,13 +7,12 @@
  * query `pid` 触发官方 `to=1` 定位（换算页码后站内跳转，nga-web.conf 302→JSON 已就绪）。
  * 锚点：`#P<pid>` 定位楼层、`#F<lou>` 定位楼层号。
  */
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchReplyLocation, fetchTopic, type TopicDetail } from '@/api/topicRead'
 import TopicReplyItem from '@/components/TopicReplyItem.vue'
 import { notImplemented } from '@/utils/placeholder'
-import { fmtUnixTime } from '@/utils/format'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
@@ -167,6 +166,34 @@ function jumpPid(pid: number) {
   void router.push({ query: { ...route.query, pid: String(pid) } })
 }
 
+/** 楼层「只看」筛选（来自楼层用户下拉） */
+function onFilterAuthor(uid: number) {
+  filterAuthor(uid)
+}
+
+/**
+ * 作者 IP 属地缓存（showIpLoc 开启时）：`ip-loc` 事件由楼层组件经
+ * `utils/ipLoc.ts` 的串行队列回调写入，响应式驱动各楼层展示。
+ */
+const ipLocMap = reactive<Record<string, string | null>>({})
+function onIpLoc(uid: string, loc: string | null) {
+  ipLocMap[uid] = loc
+}
+
+/** 声望等级弹窗（__F.custom_level，参考 ts-nga-local showLevels） */
+function showLevels() {
+  const levels = detail.value?.customLevels ?? []
+  if (!levels.length) {
+    ElMessage.warning('当前版面无自定义声望等级')
+    return
+  }
+  ElMessageBox.alert(
+    levels.map((l) => `${l.name}: ${l.rank}`).join('；'),
+    '自定义声望等级',
+    { closeOnClickModal: true, closeOnPressEscape: true },
+  ).catch(() => undefined)
+}
+
 watch(route, () => void syncLoad(), { immediate: true })
 </script>
 
@@ -193,26 +220,7 @@ watch(route, () => void syncLoad(), { immediate: true })
     <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="err" />
 
     <template v-if="detail">
-      <!-- 主题头 -->
-      <div class="topic-head">
-        <div class="subj-row">
-          <span class="subject" :class="[detail.subjectStyle.color, { 't-bold': detail.subjectStyle.bold }]">
-            {{ detail.subject }}
-          </span>
-          <span v-for="b in detail.typeBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
-          <span v-if="detail.recommend" class="tag">精 {{ detail.recommend }}</span>
-        </div>
-        <div class="head-meta">
-          <span class="u-link muted author-link" @click="filterAuthor(detail.authorid)">
-            {{ detail.authorName ?? detail.authorid }}
-          </span>
-          <span class="muted">{{ fmtUnixTime(detail.postdate) }}</span>
-          <span class="muted">回复 {{ detail.replies }}</span>
-          <span v-if="detail.source === 'html'" class="muted source-tag">（HTML 降级解析）</span>
-        </div>
-      </div>
-
-      <!-- 工具条 -->
+      <!-- 工具条（主题信息由面包屑与楼层承载，不再单列主题头） -->
       <div class="toolbar">
         <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
         <el-button size="small" @click="filterAuthor(detail.authorid)">只看作者</el-button>
@@ -221,6 +229,7 @@ watch(route, () => void syncLoad(), { immediate: true })
           取消只看（{{ authoridParam() }}）
         </el-button>
         <el-button size="small" @click="jumpToFloor">楼层跳转</el-button>
+        <el-button size="small" @click="showLevels">声望</el-button>
         <el-dropdown trigger="click" @command="(c: string) => (c === 'bbscode' ? shareBbscode() : shareOfficial())">
           <el-button size="small">分享</el-button>
           <template #dropdown>
@@ -236,13 +245,13 @@ watch(route, () => void syncLoad(), { immediate: true })
         <el-button size="small" type="danger" plain @click="notImplemented('举报主题')">举报</el-button>
       </div>
 
-      <!-- 分页（顶部） -->
+      <!-- 分页（顶部）：total 展示总楼层数 -->
       <div v-if="detail.totalPages > 1" class="pager top-pager">
         <el-pagination
           :current-page="detail.page"
           :page-size="detail.rowsPage"
-          :total="detail.totalPages * detail.rowsPage"
-          layout="prev, pager, next, jumper"
+          :total="detail.rows"
+          layout="prev, pager, next, jumper, total"
           size="small"
           background
           @current-change="(p: number) => changePage(p)"
@@ -252,7 +261,16 @@ watch(route, () => void syncLoad(), { immediate: true })
 
       <!-- 楼层列表 -->
       <div class="reply-list">
-        <TopicReplyItem v-for="it in detail.items" :key="`${it.pid}-${it.lou}`" :item="it" :detail="detail" @jump-pid="jumpPid" />
+        <TopicReplyItem
+          v-for="it in detail.items"
+          :key="`${it.pid}-${it.lou}`"
+          :item="it"
+          :detail="detail"
+          :ip-loc-map="ipLocMap"
+          @jump-pid="jumpPid"
+          @filter-author="onFilterAuthor"
+          @ip-loc="onIpLoc"
+        />
         <div v-if="!detail.items.length && !loading" class="muted empty">本页无可见楼层</div>
       </div>
 
@@ -261,7 +279,7 @@ watch(route, () => void syncLoad(), { immediate: true })
         <el-pagination
           :current-page="detail.page"
           :page-size="detail.rowsPage"
-          :total="detail.totalPages * detail.rowsPage"
+          :total="detail.rows"
           layout="prev, pager, next, jumper, total"
           size="small"
           background
@@ -292,46 +310,6 @@ watch(route, () => void syncLoad(), { immediate: true })
 }
 .err {
   margin-bottom: 10px;
-}
-.topic-head {
-  margin-bottom: 8px;
-}
-.subj-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.subject {
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--nga-txt1, #f0edf2);
-}
-.subject.red { color: #c58080; }
-.subject.blue { color: #8080c5; }
-.subject.green { color: #80c080; }
-.subject.orange { color: #ffd280; }
-.subject.silver { color: #b6b9c7; }
-.subject.t-bold { font-weight: 700; }
-.tag {
-  font-size: 12px;
-  border: 1px solid var(--nga-color-highlight, #efb973);
-  border-radius: 3px;
-  padding: 0 4px;
-  color: var(--nga-color-highlight, #efb973);
-}
-.head-meta {
-  display: flex;
-  gap: 12px;
-  margin-top: 4px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.author-link:hover { text-decoration: underline; }
-.source-tag {
-  border: 1px dashed var(--nga-txt2, #8a93a6);
-  border-radius: 3px;
-  padding: 0 4px;
 }
 .toolbar {
   display: flex;
