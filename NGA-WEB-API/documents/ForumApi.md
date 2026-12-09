@@ -12,9 +12,9 @@
 | 2 | 子版面屏蔽列表 `blockSubForumList` | GET | `/nuke.php` | `[次要]`（JS 未确认） | 仅 Kotlin，待确认 |
 | 3 | 添加子版面屏蔽 `blockSubForumAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节，版主账号 set 形态） |
 | 4 | 移除子版面屏蔽 `blockSubForumDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节，版主账号 set 形态） |
-| 5 | 收藏版面列表 `favorList` | GET | `/nuke.php` | `[次要]`（JS 未确认） | 仅 Kotlin，待确认 |
-| 6 | 添加收藏版面 `favorAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节）；`stid` 编码方式冲突保留 |
-| 7 | 删除收藏版面 `favorDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节）；`stid` 编码方式冲突保留 |
+| 5 | 收藏版面列表 `favorList` | GET | `/nuke.php` | `[次要]`（JS 未确认） | 已实测（9.1 节）；**合集条目字段形态实测见 #5** |
+| 6 | 添加收藏版面 `favorAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节）；`stid` 参数名实测有效（9.23 节） |
+| 7 | 删除收藏版面 `favorDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.4 节）；`stid` 参数名实测有效（9.23 节） |
 | 8 | 收藏同步 `favorSync` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 未执行实测 |
 | 9 | 版面管理信息 `getModifyInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 已实测（9.3 节，版主账号） |
 
@@ -160,7 +160,23 @@ curl -sS \
 - GET `action=get` **不带** `__output`：返回站点首页 HTML（1.9KB，200）——服务端未输出数据（`00-conventions.md` 9.1 记录②）。
 - GET `action=get&__output=11`：返回 `application/json`，`data` 为 `[[{...}]]`（分组数组的数组）——与 Kotlin `NgaResponse<List<List<FavorForum>>>` 声明**完全吻合**。
 - POST + body `__output=3`：返回 script 包裹 JSON，`data` 为 `{"0": {"0": {...}, "1": {...}}}`（数字键分组对象）。
-- 每个收藏项实测字段：`id, fid, name, info`（收藏普通版面时 `info` 为空/null；`stid` 未出现，仅合集收藏时预期存在）。
+- 每个收藏项实测字段：`id, fid, name, info`（收藏普通版面时 `info` 为空/null）。
+- **`[实测]` 2026-12-09 合集收藏条目的字段形态**（bot 账号 uid=63137267 实测 `action=add&stid=35925536` → `action=get` 读回）：
+
+  | 条目类型 | 实测字段 | 说明 |
+  |---|---|---|
+  | 普通版面 | `{id, fid, name, info}` | 例：`{id:-547859, fid:-547859, name:"少女前线-16LAB研究院", info:null}` |
+  | **合集** | `{id, stid, name}` | ⚠️ **`fid` 字段缺失**、`id`=合集 id、`stid`=合集 id、`info` 也缺失 |
+
+  官方 JS 对合集条目的解读同款（`common.js:8303-8306`）：
+  ```js
+  if(y.fid) z={fid:y.fid, stid:0, name:y.name, lock:2}        // 版面
+  else if(y.id!=y.fid) z={fid:0, stid:y.id, name:y.name, lock:2} // 合集：fid 为空，stid = id
+  ```
+  **客户端实现要点**：合集收藏条目的 `fid` 不存在，不能用「`fid` 存在即为版面」判定；
+  判据是 `stid` 存在。用 `String(f.fid)` 参与比较会得到 `"undefined"` 而误命中。
+  合集收藏项的 `stid` 即合集 id，须走 `stid` 通道定位（见 `TopicListApi.md` §4.1）。
+
 **结论修正**：`action=get` 是有效服务端契约，Kotlin 形态可用；此前"仅 Kotlin、待确认"升级为**已实测确认**，但**必须带 `__output`**。
 **错误**：按公共规则；未实测错误分支。
 
@@ -179,7 +195,7 @@ curl -sS \
 | `__output` | int | 是 | query | `3` | — | JS 固定 | `[权威]` `forum.js:939`；`[次要]` `ForumApi.kt:118` 未传 | 静态推导 |
 | `action` | string | 是 | query | `add` | — | 子动作 | `[权威]` `forum.js:939`；`[次要]` `ForumApi.kt:121` | 静态推导 |
 | `fid` | long/string | 二选一必填 | query/body | 版面 ID，或 `t<stid>` | — | JS 合集场景前缀 `t`；Kotlin 用独立 `stid` | `[权威]` `forum.js:939`、`common.js:8237`；`[次要]` `ForumApi.kt:125-126` | 静态推导 |
-| `stid` | long | 否 | query（仅 Kotlin） | 合集 ID | — | Kotlin 独立参数；官方 JS 未确认该参数名 | `[次要]` `ForumApi.kt:126` | 待确认 |
+| `stid` | long | 否 | query（仅 Kotlin） | 合集 ID | — | Kotlin 独立参数；官方 JS 未确认该参数名 | `[次要]` `ForumApi.kt:126` | **`[实测]` 2026-12-09 有效**（bot 账号 `action=add&stid=35925536` → 「操作成功」，`action=get` 读回合集条目；见 #5） |
 
 **请求示例（静态推导，未执行实测）**：
 ```bash
@@ -209,7 +225,7 @@ curl -sS -X POST \
 | `__output` | int | 是 | query | `3` | — | JS 固定 | `[权威]` `common.js:8235` | 静态推导 |
 | `action` | string | 是 | query | `del` | — | 子动作 | `[权威]` `common.js:8236`；`[次要]` `ForumApi.kt:140` | 静态推导 |
 | `fid` | long | 二选一必填 | query/body | 版面 ID | — | 无 `stid` 时传 | `[权威]` `common.js:8237`；`[次要]` `ForumApi.kt:144` | 静态推导 |
-| `stid` | long | 否 | query/body | 合集 ID | — | JS 在合集场景使用 `stid` 参数名 | `[权威]` `common.js:8237`；`[次要]` `ForumApi.kt:145` | 静态推导 |
+| `stid` | long | 否 | query/body | 合集 ID | — | JS 在合集场景使用 `stid` 参数名 | `[权威]` `common.js:8237`；`[次要]` `ForumApi.kt:145` | **`[实测]` 2026-12-09 有效**（bot 账号 `action=del&stid=35925536` → 「操作成功」，读回确认移除；见 #5） |
 
 **请求示例（静态推导，未执行实测）**：
 ```bash

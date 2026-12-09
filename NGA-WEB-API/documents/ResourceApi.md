@@ -46,6 +46,24 @@ curl -sS 'https://img4.nga.cn/proxy/cache_attach/bbs_index_data.js?7<TIME_BUCKET
 **响应结构示意（`[实测]` 2026-12-07：成功，约 47KB）**：`data["0"].all` 下按分类分组（`wow/...`），每组含 `id/name/content`，版面项实测字段 `fid/name/info/nameS/bit`——`commonSpec.js:1903` 取 `d.data[0]` 的静态推导吻合。Kotlin 以 `NgaResponse<SingleData<IndexForumsBody>>` 解析，`IndexForumsBody` 别名 `all`、`__IMG_BASE`、`__COMMONRES_PATH` 等（`[次要]` `IndexForumsBody.kt:12-42`）。
 **错误**：`doRequestIfErr` 检查 `error` / 空 `data`，超时分支使用 `tt` 重试一次（`commonSpec.js:1896-1902`）。
 
+### 1.1 合集条目的字段形态（`[实测]` 2026-12-09，客户端踩坑记录）
+
+`get_all_forums`（`nuke.php?__lib=nga_index&__act=get_all_forums`）实测 678 条中 **284 条是合集**，形态与普通版面**不同**：
+
+| 条目类型 | 实测字段 | 说明 |
+|---|---|---|
+| 普通版面 | `{fid, name, info, nameS, bit}` | `bit` 取值实测为 1/8/9 |
+| **合集** | `{fid, name, stid}` | ⚠️ **`fid` 是父版面 id**（如 414=游戏专版）、**`stid` 才是合集 id**；**条目不带 `bit` 字段** |
+
+**两个坑**：
+
+1. **不能用 `bit & 16` 判定合集**。官方 JS `common.js:5835` 用 `f[4]&16`（`f[4]` 是 `__ALL_FORUM_DATA` 内部数组形态的下标 4，与本接口的 `bit` 对象字段**不是同一形态**）。本接口的合集条目根本没有 `bit`，实测 284 条合集的 `bit&16` **全为 0**——按 `bit&16` 判定的客户端永远显示不出「合集」标记。
+   **正确判据：`stid` 字段存在即表示合集。**
+2. **部分合集条目只有 `stid` 没有 `fid`**（实测存在 `{stid, name}` 形态，如 `{stid:29182350, name:"评测/安利"}`）。客户端若以 `fid` 缺失即丢弃该条目，会**静默丢失合集**。
+
+> **客户端实现要点**：合集 id 必须单独走 `stid` 通道（见 `TopicListApi.md` §4.1「合集定位参数」）；
+> 把合集 id 当 `fid` 传，服务端返回「56:版面ID<stid>不存在」，用户感知为「点了版面卡片没反应」。
+
 ---
 
 ## 2. BBCode 核心资源 `bbsCode` `[权威]` `[次要]`

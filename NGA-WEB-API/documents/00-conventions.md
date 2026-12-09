@@ -781,5 +781,69 @@ uke.php?__lib=nga_index&__act=get_all_forums&__output=1（官方 JS commonSpec.j
 
 **参考实现**：`NGA-WEB-VITE/src/styles/themes.ts`（色板常量）、`src/styles/theme.css`（变量作用域）、`src/stores/theme.ts`（选择与持久化）、`src/components/ThemeSwitcher.vue`（选择器）。
 
+## 9.23 合集定位契约与合集条目字段形态（`[实测]` 2026-12-09，四账号，UA=`NGA_WP_JW`）
+
+> 起因：客户端「收藏版面」「全部版面」页点击版面卡片无反应。根因是**合集 id 被当作 fid 传给 thread.php**。
+> 本节记录三处互相印证的契约：请求参数、条目字段形态、官方 JS 依据。
+
+### 9.23.1 合集必须用独立的 `stid=` 参数定位
+
+实测矩阵（`thread.php`，账号 uid=39841854，合集 stid=35925536）：
+
+| 请求形态 | 结果 |
+|---|---|
+| `thread.php?fid=7` | ✅ 200，`__F.name` = 「艾泽拉斯议事厅 - Hall of Azeroth」 |
+| `thread.php?stid=35925536` | ✅ 200，`__F.name` = 「游戏专版/合集」 |
+| `thread.php?fid=t35925536` | ❌ `{"0":"2048:参数错误 (fid)"}` |
+| `thread.php?fid=35925536` | ❌ `{"0":"56:版面ID35925536不存在"}` |
+| `thread.php?fid=414&stid=35925536` | ✅ 200，但 `__F.name` = 「游戏综合讨论」（= 父版面，**stid 被 fid 覆盖**） |
+
+**结论**：`t` 前缀不是服务端契约（是客户端侧的历史约定）；合集 id 塞进 `fid=` 会得到「版面ID不存在」——
+用户感知是「点了没反应」而非报错。
+
+官方 JS 依据（`common.js:5835`）：
+```js
+f.herf = (f[4]&16) ? "/thread.php?stid="+f[0] : commonui.domainSelect(f[0])+"/thread.php?fid="+f[0]+"&ff="+ff
+```
+
+> **客户端实现要点**：合集入口（收藏版面 / 全部版面 / 版面搜索 / 子版面弹窗）必须单独走 `stid` 通道；
+> 不得把 stid 当 fid 传。详见 `TopicListApi.md` §4.1。
+
+### 9.23.2 `get_all_forums` 的合集条目：无 `bit`、`fid` 是父版面
+
+实测 `nuke.php?__lib=nga_index&__act=get_all_forums&__output=11`（678 条，其中 284 条合集）：
+
+| 条目类型 | 实测字段 | 说明 |
+|---|---|---|
+| 普通版面 | `{fid, name, info, nameS, bit}` | `bit` 实测取值 1/8/9 |
+| **合集** | `{fid, name, stid}` | ⚠️ **`fid` 是父版面 id**（如 414）、**`stid` 才是合集 id**、**不带 `bit` 字段** |
+
+另实测存在**只有 `stid` 没有 `fid`** 的合集条目（如 `{stid:29182350, name:"评测/安利"}`）。
+
+**`bit & 16` 判定合集不成立**：284 条合集条目的 `bit` 全部缺失，`bit&16` 恒为 0。
+官方 JS 的 `f[4]&16`（`common.js:5835`）作用于 `__ALL_FORUM_DATA` 内部**数组**形态的下标 4，
+与本接口的 `bit` **对象字段**不是同一形态，不能混用。
+
+> **客户端实现要点**：合集判据统一为 **`stid` 字段存在**；解析时不得因 `fid` 缺失而丢弃条目
+> （否则静默丢失合集）。详见 `ResourceApi.md` §1.1。
+
+### 9.23.3 `forum_favor2` 的合集收藏条目：`fid` 缺失
+
+实测（bot 账号 uid=63137267）`action=add&stid=35925536` → `action=get` 读回：
+
+| 条目类型 | 实测字段 |
+|---|---|
+| 普通版面 | `{id, fid, name, info}` |
+| **合集** | `{id, stid, name}` — ⚠️ **`fid` 与 `info` 均缺失**，`id`=合集 id，`stid`=合集 id |
+
+官方 JS 对合集条目的解读同款（`common.js:8303-8306`）：
+```js
+if(y.fid) z={fid:y.fid, stid:0, name:y.name, lock:2}
+else if(y.id!=y.fid) z={fid:0, stid:y.id, name:y.name, lock:2}
+```
+
+> **客户端实现要点**：收藏项的「是否已收藏」判定要**分别比对 `fid` 与 `stid`**；
+> 合集条目 `String(f.fid)` 会得到 `"undefined"`，直接参与等值比较会误命中。
+
 
 
