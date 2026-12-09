@@ -10,8 +10,9 @@
  *   用户主题/用户回复/本版主题/本版精华/本版回复）、分享（官方地址/论坛代码）、
  *   更多（编辑/收藏/关闭提醒/举报/道具/源码）；
  * - 写操作全部占位（不发请求）；只看为只读筛选、源码为只读弹窗、分享为本地复制；
- * - 作者列：头像（按设置方形/完整）、用户名、用户组、声望（含自定义等级名）、
- *   IP 属地（设置开启时，内存缓存串行查询）、威望、发帖数、徽章、匿名名。
+ * - 作者列：头像（按设置方形/完整）、用户名、账号状态徽章、用户组与声望等级（一行）、
+ *   威望与发帖数（一行，发帖 <100 标红）、IP 属地（dark tag，无前缀）与注册时长
+ *   （不足 3 个月才显示）、徽章、匿名名。
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -73,6 +74,19 @@ const ipLoc = computed(() => {
   if (!settings.showIpLoc) return undefined
   return props.ipLocMap?.[String(props.item.authorid)] ?? undefined
 })
+/** 注册时长：仅不足 3 个月时显示（`regdate` 距今的粗粒度描述） */
+const registerText = computed(() => {
+  const ts = user.value?.regTimestamp
+  if (!ts) return undefined
+  const start = ts * 1000
+  const days = Math.floor((Date.now() - start) / 86400000)
+  if (days < 0 || days >= 90) return undefined
+  if (days < 1) return '今天'
+  if (days < 30) return `${days} 天`
+  return `${Math.floor(days / 30)} 个月`
+})
+/** 发帖数偏低（<100）标红：区分「小号/新号」 */
+const postCountLow = computed(() => (user.value?.postCount ?? 0) < 100)
 const timeText = computed(() =>
   // 发布时间精确到秒（HTML 降级模式 postdate 为官方字符串，通常已含秒）
   props.item.postTimestamp ? fmtUnixTimeSec(props.item.postTimestamp) : props.item.postdate ?? '—',
@@ -208,13 +222,23 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         <el-tooltip v-if="user.accountStatus" :content="user.accountStatus.title" placement="top">
           <span class="acct-badge" :class="`acct-${user.accountStatus.code}`">{{ user.accountStatus.label }}</span>
         </el-tooltip>
-        <span v-if="groupName" class="muted">{{ groupName }}<template v-if="user.memberid">({{ user.memberid }})</template></span>
-        <span v-if="reputationValue !== undefined" class="muted">
-          {{ reputationLevel ? `${reputationLevel}(${reputationValue})` : reputationValue }}
-        </span>
-        <span v-if="ipLoc" class="muted ip-loc">IP 属地:{{ ipLoc }}</span>
-        <span class="muted">威望 {{ user.prestige }}</span>
-        <span v-if="user.postCount" class="muted">发帖 {{ user.postCount }}</span>
+        <!-- 用户组 + 声望等级 -->
+        <div v-if="groupName || reputationValue !== undefined" class="meta-row">
+          <span v-if="groupName" class="muted">{{ groupName }}<template v-if="user.memberid">({{ user.memberid }})</template></span>
+          <span v-if="reputationValue !== undefined" class="muted">
+            {{ reputationLevel ? `${reputationLevel}(${reputationValue})` : reputationValue }}
+          </span>
+        </div>
+        <!-- 威望 + 发帖数（发帖 <100 标红） -->
+        <div class="meta-row">
+          <span class="muted">威望 {{ user.prestige }}</span>
+          <span v-if="user.postCount !== undefined" class="muted" :class="{ 'post-low': postCountLow }">发帖 {{ user.postCount }}</span>
+        </div>
+        <!-- IP 属地（去掉前缀，dark tag）+ 注册时长（不足 3 个月才显示） -->
+        <div v-if="ipLoc || registerText" class="meta-row">
+          <el-tag v-if="ipLoc" type="info" effect="dark" size="small" class="ip-tag">{{ ipLoc }}</el-tag>
+          <span v-if="registerText" class="muted">注册 {{ registerText }}</span>
+        </div>
         <span v-if="user.medals.length" class="medals">
           <el-tooltip v-for="m in user.medals" :key="m.id" :content="`${m.name}：${m.description}`" placement="top">
             <img :src="m.url" class="medal" :alt="m.name" loading="lazy" />
@@ -502,8 +526,27 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   font-size: 11px;
   line-height: 1.35;
 }
-.ip-loc {
-  color: var(--nga-txt3, #6b7280);
+/* 作者列元信息按「组+声望」「威望+发帖」「属地+注册时长」三行组织 */
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 6px;
+  max-width: 100%;
+}
+/* 发帖数偏低（<100）：标红提示小号/新号 */
+.post-low {
+  color: var(--el-color-danger, #f56c6c);
+  font-weight: 600;
+}
+/* IP 属地 tag：dark 效果，压到作者列的字号 */
+.ip-tag {
+  --el-tag-font-size: 10px;
+  height: 17px;
+  line-height: 15px;
+  padding: 0 5px;
+  border-radius: 3px;
 }
 .medals {
   display: flex;

@@ -67,6 +67,8 @@ export interface TopicUser {
   /** 威望（rvrc / 10，官方口径） */
   prestige: number
   postCount?: number
+  /** 注册时间（`__U[uid].regdate`，unix 秒；用于显示「注册时长」） */
+  regTimestamp?: number
   medals: MedalInfo[]
   /** 用户签名（BBCode，设置开启「显示签名」时渲染） */
   signature?: string
@@ -337,6 +339,7 @@ function normalizeUserContext(__U: unknown): UserContext {
       reputation: rep,
       prestige: (Number(u.rvrc) || 0) / 10,
       postCount: Number(u.postnum) || undefined,
+      regTimestamp: Number(u.regdate) || undefined,
       medals: medalIds.map((id) => ctx.medals[id]).filter(Boolean),
       signature: typeof u.signature === 'string' && u.signature ? decodeNgaText(u.signature) : undefined,
       // 账号状态位：官方 `bit` 与 `bit_data` 两处同值，取先有的一个（用户要求标出注销/锁定/NUKED，2026-12-09）
