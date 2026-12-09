@@ -50,12 +50,6 @@ function countOf(bit: 'all' | number): number {
   return store.items.filter((i) => i.bit === bit).length
 }
 
-/** 未读 key 集合（当前账号） */
-function isRead(item: NoticeItem): boolean {
-  // store 内部维护已读集合；这里通过 unreadItems 反查避免重复暴露实现
-  return !store.unreadItems.some((u) => noticeKey(u) === noticeKey(item))
-}
-
 /** 打开抽屉时刷新一次 */
 async function onOpen() {
   await store.refresh()
@@ -155,6 +149,16 @@ function actorName(item: NoticeItem): string {
   return item.fromUname ?? `UID:${item.fromUid}`
 }
 
+/**
+ * 点击条目 → 标记该条为已读。
+ *
+ * 链接（查看回复/主题等）会 `stopPropagation`，避免跳转时顺带把条目标已读；
+ * 用户点条目的正文才视为「已读这条」。
+ */
+function onItemClick(item: NoticeItem) {
+  store.markRead(item)
+}
+
 /** 该条目可跳转的楼层目标 */
 function floorsOf(item: NoticeItem): Array<{ label: string; pid: number }> {
   switch (item.type) {
@@ -247,12 +251,18 @@ async function onClear() {
           v-for="(item, i) in items"
           :key="noticeKey(item) + '-' + i"
           class="notice-item"
-          :class="{ unread: !isRead(item) }"
+          :class="{ unread: !store.isRead(item) }"
+          title="点击标记为已读"
+          @click="onItemClick(item)"
         >
           <span class="bit-tag" :class="`bit-${item.bit}`">{{ bitLabel(item) }}</span>
           <div class="notice-main">
             <div class="notice-text">
-              <a v-if="item.fromUid" class="u-link" @click="gotoUser(item)">{{ actorName(item) }}</a>
+              <a
+                v-if="item.fromUid"
+                class="u-link"
+                @click.stop="gotoUser(item)"
+              >{{ actorName(item) }}</a>
               <span v-else>{{ actorName(item) }}</span>
               <span class="notice-body">{{ textOf(item) }}</span>
             </div>
@@ -262,10 +272,10 @@ async function onClear() {
                 v-for="f in floorsOf(item)"
                 :key="f.pid"
                 class="u-link"
-                @click="gotoFloor(f.pid)"
+                @click.stop="gotoFloor(f.pid)"
               >{{ f.label }}</a>
-              <a v-if="item.tid && item.bit !== NoticeBit.MSG" class="u-link" @click="gotoTopic(item)">查看主题</a>
-              <a v-if="item.bit === NoticeBit.MSG" class="u-link" @click="gotoMessage(item)">查看私信</a>
+              <a v-if="item.tid && item.bit !== NoticeBit.MSG" class="u-link" @click.stop="gotoTopic(item)">查看主题</a>
+              <a v-if="item.bit === NoticeBit.MSG" class="u-link" @click.stop="gotoMessage(item)">查看私信</a>
             </div>
           </div>
         </li>
@@ -316,13 +326,18 @@ async function onClear() {
   padding: 10px 12px;
   background: var(--nga-bg1);
   border-bottom: 1px solid var(--nga-border1);
+  cursor: pointer;
 }
 .notice-item:last-child {
   border-bottom: none;
 }
+/* 未读：左侧红条 + 略深底色 */
 .notice-item.unread {
   background: var(--nga-bg2);
   box-shadow: inset 3px 0 0 var(--nga-color-danger);
+}
+.notice-item.unread .notice-text {
+  font-weight: 600;
 }
 .bit-tag {
   flex-shrink: 0;
