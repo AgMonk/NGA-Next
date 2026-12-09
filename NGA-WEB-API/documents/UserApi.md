@@ -139,6 +139,7 @@ commonui.calc_money = function (c){
 **`medal` 字段语义（`[实测]` 2026-12-09，两账号 + read.php 交叉验证）**：**逗号分隔的徽章 sub_type ID 列表**（**不是**数字、**不是**徽章数量）。实测样本：main `medal=260`（字符串 `"260"`）；林恩_Lynnsky `medal="423,260"`；银之石 `medal="362,234"`。与 `read.php` 的 `data.__U[uid].medal` 完全一致（同一字段）。徽章的**名称/说明/图标**需另查 `func=item&act=info`（见 `ItemApi.md` §1，`types=2,<subType>[,2,<subType>...]` **成对逗号分隔**），返回 `data["0"]["2_<subType>"] = {name, dscp, icon, permission_buy_store}`；`dscp` 形如「徽章注释: 连续签到一年」，前端展示时剥离「徽章注释:」前缀。`read.php` 的 `data.__U.__MEDALS` 也带徽章表（`{"260":{"0":"260.gif","1":"一周年","2":"连续签到一年","3":260}}`），但仅覆盖该帖出现过的用户，不能替代 `item info`。
 
 **`ipLoc` 字段语义（`[实测]` 2026-12-09，uid=39841854 → `"广西"`）**：`data["0"].ipLoc` 为**IP 属地（省级）**字符串，官方客户端在用户卡中展示；字段缺失时表示无属地数据（如匿名/无记录）。Kotlin `UserDetail.kt:48` 有 `@JsonAlias("ipLoc") ipLocation` 别名。主题详情页逐楼展示 IP 属地时应注意 `ucp` 限流（约 8 连发/90s）：客户端需串行 + 内存缓存。
+**`[实测]` 2026-12-10：去掉 `__output` 并不能规避 503**——`__lib=ucp&__act=get&uid=<UID>&__inchst=UTF8`（无 `__output`）与带 `__output=8` 的连发曲线完全一致：均前 4 次 200、第 5 次起 503，6 秒后的下一轮同样第 5 次起 503；且无 `__output` 返回的是 **HTML 外壳页（约 1899 字节、`text/html; charset=GBK`）**，`<body>` 内容只有一个裸 `Array`，既无 `script_muti_get_var_store` 包装也无 `ipLoc`/`uid` 字段，**无法用于取属地**。结论：限流只与 `__lib=ucp&__act=get` 端点有关，与 `__output` 无关，逐楼取属地必须保留 `__output=8` 并靠客户端节流。
 **错误**：按 `lib.js:367-399`；`data.__MESSAGE` 提升为顶层 `message` 是 Kotlin 行为（`00-conventions.md:149-157`）。
 
 ---
