@@ -158,12 +158,12 @@ export function parseLooseJson(text: string): unknown {
 }
 
 /**
- * 给 JS 对象字面量中的裸键补引号。
+ * 给 JS 对象字面量中的裸键补引号（导出：HTML 降级解析 `__PAGE = {0:..,1:..}` 用）。
  *
  * 仅在「键位置」补：键位置 = `{` 或 `,` 之后（可含空白）出现的标识符/数字，
  * 且其后（可含空白）为 `:`。字符串字面量内部原样保留。
  */
-function quoteBareKeys(text: string): string {
+export function quoteBareKeys(text: string): string {
   let out = ''
   let i = 0
   const n = text.length
@@ -212,8 +212,8 @@ function quoteBareKeys(text: string): string {
   return out
 }
 
-/** 按 charset 解码；失败回退 utf-8 */
-function decodeBuffer(buf: ArrayBuffer, enc: string): string {
+/** 按 charset 解码；失败回退 utf-8（导出供 HTML 形态降级解析复用） */
+export function decodeBuffer(buf: ArrayBuffer, enc: string): string {
   try {
     return new TextDecoder(enc).decode(buf)
   } catch {
@@ -282,17 +282,47 @@ export async function nukeRequest<T = unknown>(
   return parseEnvelope<T>(payload)
 }
 
-/** thread.php/forum.php 系请求：__output=8（GBK 字节直出，配合 GB18030 解码修正乱码；forum.php 保持 11） */
+/** thread.php/forum.php/read.php 系请求（thread/read 用 __output=8，forum.php 保持 11） */
 export async function phpRequest<T = unknown>(
-  path: 'thread.php' | 'forum.php',
+  path: 'thread.php' | 'forum.php' | 'read.php',
   params: Record<string, string | number | undefined>,
 ): Promise<T> {
   // 实测（.tmp/probe-gb18030.mjs）：thread.php __output=11 服务端把 GBK 字节错转 UTF-8（mojibake），
   // 1/3/8/9 均为 GBK 字节直出；__output=8 + GB18030 解码可还原正确中文（对齐 Kotlin ResponseInterceptor
   // 的制表符替换 + okhttp 按 Content-Type/GBK 解码行为）。forum.php 11 转义正常，保持不变。
-  const output = path === 'thread.php' ? 8 : 11
+  // read.php 与 thread.php 同为 8（TopicReadApi.md §5 实测；GBK 直出 + 顶层 encode:"GBK"）。
+  const output = path === 'forum.php' ? 11 : 8
   const payload = await rawRequest(path, { __output: output, __inchst: 'UTF8', ...params })
   return parseEnvelope<T>(payload)
+}
+
+/**
+ * 请求 PHP 页面的 HTML 形态（不带 `__output`，服务端返回 `text/html; charset=GBK`）。
+ *
+ * 用途：`read.php` 偶发固定字节截断响应（`00-conventions.md` 9.5，与 `__output` 无关），
+ * JSON 形态解析失败时降级为 HTML 自行解析（用户要求，2026-12-09）。
+ * 标记齐全：`commonui.postArg.setDefault/proc`、`commonui.userInfo.setAll`、
+ * `postcontent/postsubject/postdate<lou>`、`__PAGE = {..}`（实测 2026-12-09）。
+ */
+export async function readPageHtml(
+  params: Record<string, string | number | undefined>,
+): Promise<string> {
+  const query = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && String(v) !== '') query.set(k, String(v))
+  }
+  const qs = query.toString()
+  const url = qs ? `${BASE}/read.php?${qs}` : `${BASE}/read.php`
+  const resp = await fetch(url, { headers: { ...accountHeader() } })
+  if (resp.status === 503) throw new NgaRateLimitError()
+  if (!resp.ok) throw new NgaApiError(`HTTP ${resp.status}`)
+  const buf = await resp.arrayBuffer()
+  if (buf.byteLength === 0) throw new NgaApiError('空响应')
+  // HTML 无 __output 时 Content-Type 为 text/html; charset=GBK → gb18030（无声明同样按 gb18030）
+  const ct = resp.headers.get('content-type') ?? ''
+  const cs = /charset=([\w-]+)/i.exec(ct)?.[1]?.toLowerCase() ?? ''
+  const enc = cs.includes('utf') ? 'utf-8' : 'gb18030'
+  return decodeBuffer(buf, enc)
 }
 
 /** thread.php 请求 */

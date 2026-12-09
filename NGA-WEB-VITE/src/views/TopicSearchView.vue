@@ -169,11 +169,21 @@ function replyExcerpt(row: { __P?: { content?: string } }): string {
     .slice(0, 160)
 }
 
-function openTopic(row: { tid?: number; tpcurl?: string }) {
-  const url = row.tpcurl && /^https?:/.test(row.tpcurl)
-    ? row.tpcurl
-    : `https://bbs.nga.cn/read.php?tid=${row.tid}`
-  window.open(url, '_blank', 'noopener')
+/**
+ * 主题标题点击 → 站内详情页。
+ *
+ * - 回复命中（`__P.pid` 存在）：带 `pid` query，详情页经官方 `to=1` 定位换算页码；
+ * - 主题命中：直接进详情页第一页。
+ * 原 `tpcurl` 外链行为废弃（tpcurl 仅入口行出现，站内语义由 type 位/路由承担）。
+ */
+function openTopic(row: { tid?: number; tpcurl?: string; __P?: { pid?: number } }) {
+  if (!row.tid) return
+  const pid = Number(row.__P?.pid)
+  void router.push({
+    name: 'topic-read',
+    params: { tid: String(row.tid) },
+    ...(Number.isFinite(pid) && pid > 0 ? { query: { pid: String(pid) } } : {}),
+  })
 }
 </script>
 

@@ -12,6 +12,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AccountSwitcher: typeof import('./src/components/AccountSwitcher.vue')['default']
+    BbsCodeRender: typeof import('./src/components/BbsCodeRender.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAvatar: typeof import('element-plus/es')['ElAvatar']
     ElBreadcrumb: typeof import('element-plus/es')['ElBreadcrumb']
@@ -50,6 +51,7 @@ declare module 'vue' {
     RouterView: typeof import('vue-router')['RouterView']
     SubForumsDialog: typeof import('./src/components/SubForumsDialog.vue')['default']
     ThemeSwitcher: typeof import('./src/components/ThemeSwitcher.vue')['default']
+    TopicReplyItem: typeof import('./src/components/TopicReplyItem.vue')['default']
     TopicSearchDialog: typeof import('./src/components/TopicSearchDialog.vue')['default']
     TopicSearchForm: typeof import('./src/components/TopicSearchForm.vue')['default']
   }

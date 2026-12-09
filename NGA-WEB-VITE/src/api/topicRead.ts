@@ -1,0 +1,606 @@
+/**
+ * TopicReadApi — 主题详情（TopicReadApi.md §5 readTopic / §7 toReply；00-conventions §5/§9.18）
+ *
+ * 请求形态（实测 2026-12-09）：
+ * - `read.php?tid=<TID>&page=<PAGE>&authorid=<UID>&__output=8` → JSON（`__R` 数字键对象，
+ *   GBK 直出需 GB18030 解码 + 制表符转义，http.ts 已统一处理）。
+ * - `read.php?pid=<PID>&to=1` → 上游 302 由中转转换为 JSON
+ *   `{"redirect":true,"location":"/read.php?tid=<TID>&page=<N>#pid<PID>Anchor"}`
+ *   （nga-web.conf `error_page 302 =200 /handle_302`，无需 nginx 配合改动）。
+ * - 服务端偶发固定字节截断响应（00-conventions 9.5，与 __output 无关）→ 降级为
+ *   无 `__output` HTML 形态，DOMParser 自行解析（用户要求，2026-12-09）。
+ *
+ * 字段语义（Kotlin ReplyListBody/ReplyInfo/TopicInfo + ts-nga-local TopicDetail/Reply 对齐）：
+ * - `score`=赞数、`score_2`=踩数（疑似版主可见）、`recommend`=推荐分（非赞数）
+ * - `lou`=楼层号（0=主楼）、`reply_to`=引用回复 pid
+ * - `alterinfo`：`[E<unix> <uid> <n>]\t` 编辑记录（仅取 E 段；L/U/A 操作记录本期不做）
+ * - `from_client`：来源客户端字符串（如 "101 /"），直接展示
+ * - `attachs`：数字键对象（url/size/type/dscp/url_utf8_org_name/path/name/ext/thumb）
+ * - `__U`：uid 条目 + `__GROUPS`（memberid→[名,bit,id]）+ `__MEDALS`（子类型id→[icon,名,描述,id]）
+ *   + `__REPUTATIONS`（声望种类id→{0:种类名, uid:值}）；负数 uid 为匿名桶（`#anony_xxx`）
+ */
+import { NgaApiError, phpRequest, rawRequest, readPageHtml, quoteBareKeys } from './http'
+import { decodeNgaText, decodeUnicodeEscapes, stripUnsafeHtml } from '@/utils/html'
+import { avatarUrlsOf, toProxyUrl } from '@/utils/imageUrl'
+import { titleStyleFromBit1, typeBadges, unpackTopicMisc, type TitleStyle, type TypeBadge } from '@/utils/topicMisc'
+
+/* ==================== 类型 ==================== */
+
+export interface AttachItem {
+  /** 代理后的资源地址（/static/attach/...） */
+  url: string
+  /** 原始文件名（url_utf8_org_name 优先） */
+  name?: string
+  sizeKb?: number
+  /** NGA 附件 type（0=图片） */
+  type?: string
+  ext?: string
+  description?: string
+}
+
+export interface MedalInfo {
+  id: number
+  name: string
+  description: string
+  /** 代理后的徽章图标地址（/static/res/...） */
+  url: string
+}
+
+export interface TopicUser {
+  uid: number
+  username: string
+  /** 匿名展示名（authorid<0 时有效） */
+  anonymousName?: string
+  avatarUrl?: string
+  memberid?: number
+  groupName?: string
+  /** 各声望种类的值（键=种类 id） */
+  reputation: Record<number, number>
+  /** 威望（rvrc / 10，官方口径） */
+  prestige: number
+  postCount?: number
+  medals: MedalInfo[]
+}
+
+export interface ReplyItem {
+  pid: number
+  tid: number
+  /** 楼层号（0=主楼） */
+  lou: number
+  authorid: number
+  subject?: string
+  /** BBCode 原文（JSON 模式） */
+  content?: string
+  /** 官方渲染后 HTML（降级模式） */
+  contentHtml?: string
+  postdate?: string
+  postTimestamp?: number
+  /** 最后编辑时间（alterinfo E 段） */
+  lastEditTime?: number
+  /** 赞数 */
+  score: number
+  /** 踩数（疑似版主可见） */
+  score2: number
+  /** 推荐分（非赞数） */
+  recommend: number
+  fromClient?: string
+  /** 引用的回复 pid */
+  replyTo?: number
+  type?: number
+  statusBadges: TypeBadge[]
+  attachments: AttachItem[]
+  /** 作者在本主题中被处罚（post_misc_var["16"]） */
+  punished: boolean
+}
+
+export interface TopicDetail {
+  /** 数据来源：json=__output=8；html=截断降级 */
+  source: 'json' | 'html'
+  tid: number
+  fid: number
+  /** 合集 id（topic_misc 解包） */
+  stid?: number
+  subject: string
+  subjectStyle: TitleStyle
+  typeBadges: TypeBadge[]
+  authorid: number
+  authorName?: string
+  postdate?: number
+  /** 回复数（__T.replies） */
+  replies: number
+  recommend?: number | string
+  page: number
+  /** 楼层总数（含主楼） */
+  rows: number
+  rowsPage: number
+  totalPages: number
+  forumName?: string
+  punishedUserIds: number[]
+  users: Record<number, TopicUser>
+  anonymous: Record<number, string>
+  groups: Record<number, string>
+  medals: Record<number, MedalInfo>
+  /** 版面声望种类 id（__REPUTATIONS 首键） */
+  reputationKind?: number
+  /** 版面声望种类名 */
+  reputationName?: string
+  items: ReplyItem[]
+}
+
+/* ==================== 匿名用户名 ==================== */
+
+const ANONYMOUS_PREFIX = '#anony_'
+const ANONY_T1 = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥'
+const ANONY_T2 =
+  '王李张刘陈杨黄吴赵周徐孙马朱胡林郭何高罗郑梁谢宋唐许邓冯韩曹曾彭萧蔡潘田董袁于余叶蒋杜苏魏程吕丁沈任姚卢傅钟姜崔谭廖范汪陆金石戴贾韦夏邱方侯邹熊孟秦白江阎薛尹段雷黎史龙陶贺顾毛郝龚邵万钱严赖覃洪武莫孔汤向常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费卜冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟邝'
+
+/** `#anony_<hex>` → 中文匿名名（ts-nga-local AnonymousUtils 同源） */
+export function anonymousNameOf(username?: string): string | undefined {
+  if (!username || !username.startsWith(ANONYMOUS_PREFIX)) return username
+  const out: string[] = []
+  let i = 6
+  for (let j = 0; j <= 5; j++) {
+    try {
+      const idx =
+        j === 0 || j === 3
+          ? Number.parseInt(username.substring(i + 1, i + 2), 16)
+          : Number.parseInt(username.substring(i, i + 2), 16)
+      const table = j === 0 || j === 3 ? ANONY_T1 : ANONY_T2
+      const ch = table[idx]
+      if (ch) out.push(ch)
+    } catch {
+      // 下标越界：忽略该位
+    }
+    i += 2
+  }
+  return out.join('') || undefined
+}
+
+/* ==================== alterinfo / 附件 ==================== */
+
+/** alterinfo 的 E 段 → 最后编辑时间（`[E1785690788 0 0]\t`）；L/U/A 段本期不解析 */
+export function lastEditTimeOf(alterinfo?: string | null): number | undefined {
+  if (!alterinfo) return undefined
+  const m = /\[E(\d{9,})/.exec(alterinfo)
+  if (!m) return undefined
+  const n = Number(m[1])
+  return Number.isFinite(n) && n > 0 ? n : undefined
+}
+
+/** 附件原名字段解码：url_utf8_org_name 为混合编码（%XX 十六进制字节直拼），逐字节还原 */
+function decodeAttachOrgName(raw?: string | null): string | undefined {
+  if (!raw) return undefined
+  try {
+    const bytes: number[] = []
+    const re = /%([0-9a-fA-F]{2})/g
+    let last = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(raw)) !== null) {
+      bytes.push(...Array.from(raw.slice(last, m.index), (c) => c.charCodeAt(0)))
+      bytes.push(Number.parseInt(m[1], 16))
+      last = m.index + m[0].length
+    }
+    bytes.push(...Array.from(raw.slice(last), (c) => c.charCodeAt(0)))
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes))
+    return text || undefined
+  } catch {
+    return raw || undefined
+  }
+}
+
+function normalizeAttachs(attachs: unknown): AttachItem[] {
+  if (!attachs || typeof attachs !== 'object') return []
+  const list: AttachItem[] = []
+  for (const item of Object.values(attachs as Record<string, unknown>)) {
+    const a = item as Record<string, unknown>
+    const url = typeof a.url === 'string' ? a.url : typeof a.attachurl === 'string' ? a.attachurl : ''
+    if (!url) continue
+    list.push({
+      url: toProxyUrl(url) ?? url,
+      name: decodeAttachOrgName(typeof a.url_utf8_org_name === 'string' ? a.url_utf8_org_name : undefined)
+        ?? (typeof a.name === 'string' ? a.name : undefined),
+      sizeKb: Number(a.size) || undefined,
+      type: a.type !== undefined ? String(a.type) : undefined,
+      ext: typeof a.ext === 'string' ? a.ext : undefined,
+      description: typeof a.dscp === 'string' && a.dscp ? a.dscp : undefined,
+    })
+  }
+  return list
+}
+
+/* ==================== __U 用户上下文 ==================== */
+
+interface UserContext {
+  users: Record<number, TopicUser>
+  anonymous: Record<number, string>
+  groups: Record<number, string>
+  medals: Record<number, MedalInfo>
+  reputationKind?: number
+  reputationName?: string
+}
+
+function parseReputationKind(data: unknown): { kind?: number; name?: string } {
+  if (!data || typeof data !== 'object') return {}
+  const first = Object.keys(data as Record<string, unknown>)[0]
+  if (first === undefined) return {}
+  const kind = Number(first)
+  const entry = (data as Record<string, unknown>)[first]
+  const name = Array.isArray(entry) ? undefined : (entry as Record<string, unknown> | undefined)?.['0']
+  return { kind: Number.isFinite(kind) ? kind : undefined, name: typeof name === 'string' ? name : undefined }
+}
+
+function normalizeUserContext(__U: unknown): UserContext {
+  const ctx: UserContext = { users: {}, anonymous: {}, groups: {}, medals: {} }
+  if (!__U || typeof __U !== 'object') return ctx
+  const repKind = parseReputationKind((__U as Record<string, unknown>)['__REPUTATIONS'])
+  ctx.reputationKind = repKind.kind
+  ctx.reputationName = repKind.name
+  for (const [key, value] of Object.entries(__U as Record<string, unknown>)) {
+    if (key === '__REPUTATIONS') continue
+    if (key === '__GROUPS') {
+      for (const g of Object.values(value as Record<string, unknown>)) {
+        const arr = g as Record<string, unknown>
+        const id = Number(arr?.['2'])
+        if (Number.isFinite(id)) ctx.groups[id] = String(arr?.['0'] ?? '')
+      }
+      continue
+    }
+    if (key === '__MEDALS') {
+      for (const m of Object.values(value as Record<string, unknown>)) {
+        const arr = m as Record<string, unknown>
+        const id = Number(arr?.['3'])
+        if (!Number.isFinite(id)) continue
+        const icon = String(arr?.['0'] ?? '')
+        ctx.medals[id] = {
+          id,
+          name: String(arr?.['1'] ?? ''),
+          description: String(arr?.['2'] ?? ''),
+          url: toProxyUrl(`https://img4.nga.178.com/ngabbs/medal/${icon}`) ?? icon,
+        }
+      }
+      continue
+    }
+    const uid = Number(key)
+    if (!Number.isFinite(uid)) continue
+    const u = value as Record<string, unknown>
+    if (uid < 0) {
+      // 匿名桶：username 形如 #anony_<hex>，转换为中文匿名名
+      const name = anonymousNameOf(typeof u?.username === 'string' ? u.username : undefined)
+      if (name) ctx.anonymous[uid] = name
+      continue
+    }
+    const rep: Record<number, number> = {}
+    if (typeof u.reputation === 'string' && u.reputation) {
+      for (const pair of u.reputation.split(',')) {
+        const [k, v] = pair.split('_')
+        const rk = Number(k)
+        if (Number.isFinite(rk)) rep[rk] = Number(v) || 0
+      }
+    }
+    const memberid = Number(u.memberid) || undefined
+    const medalIds =
+      typeof u.medal === 'string' && u.medal && u.medal !== '0'
+        ? u.medal.split(',').map(Number).filter((n) => Number.isFinite(n) && n > 0)
+        : []
+    const avatarUrl = avatarUrlsOf(typeof u.avatar === 'string' ? u.avatar : undefined)[0]
+    ctx.users[uid] = {
+      uid,
+      username: decodeNgaText(typeof u.username === 'string' ? u.username : '') || String(uid),
+      avatarUrl: toProxyUrl(avatarUrl),
+      memberid,
+      groupName: memberid !== undefined ? ctx.groups[memberid] : undefined,
+      reputation: rep,
+      prestige: (Number(u.rvrc) || 0) / 10,
+      postCount: Number(u.postnum) || undefined,
+      medals: medalIds.map((id) => ctx.medals[id]).filter(Boolean),
+    }
+  }
+  return ctx
+}
+
+/* ==================== JSON 模式归一 ==================== */
+
+function numKeysToList(raw: unknown): Record<string, unknown>[] {
+  if (Array.isArray(raw)) return raw as Record<string, unknown>[]
+  if (!raw || typeof raw !== 'object') return []
+  return Object.values(raw as Record<string, unknown>).filter(
+    (v): v is Record<string, unknown> => v !== null && typeof v === 'object',
+  )
+}
+
+function normalizeItems(__R: unknown, tid: number, punishedIds: number[]): ReplyItem[] {
+  const items = numKeysToList(__R).map((r) => {
+    const lou = Number(r.lou) || 0
+    const authorid = Number(r.authorid) || 0
+    const ts = Number(r.postdatetimestamp) || undefined
+    return {
+      pid: Number(r.pid) || 0,
+      tid: Number(r.tid) || tid,
+      lou,
+      authorid,
+      subject: typeof r.subject === 'string' && r.subject ? decodeNgaText(r.subject) : undefined,
+      content: typeof r.content === 'string' ? decodeNgaText(r.content) : undefined,
+      postdate: typeof r.postdate === 'string' ? r.postdate : undefined,
+      postTimestamp: ts,
+      lastEditTime: lastEditTimeOf(typeof r.alterinfo === 'string' ? r.alterinfo : undefined),
+      score: Number(r.score) || 0,
+      score2: Number(r.score_2) || 0,
+      recommend: Number(r.recommend) || 0,
+      fromClient: typeof r.from_client === 'string' && r.from_client ? r.from_client : undefined,
+      replyTo: r.reply_to !== undefined && r.reply_to !== null && Number(r.reply_to) > 0 ? Number(r.reply_to) : undefined,
+      type: Number(r.type) || undefined,
+      statusBadges: typeBadges(Number(r.type) || 0),
+      attachments: normalizeAttachs(r.attachs),
+      punished: punishedIds.includes(authorid),
+    } satisfies ReplyItem
+  })
+  items.sort((a, b) => a.lou - b.lou)
+  return items
+}
+
+function normalizeTopicRead(data: Record<string, unknown>, source: 'json' | 'html'): TopicDetail {
+  const __T = (data.__T ?? {}) as Record<string, unknown>
+  const tid = Number(__T.tid) || 0
+  const misc = unpackTopicMisc(typeof __T.topic_misc === 'string' ? __T.topic_misc : undefined)
+  const punishedRaw = ((__T.post_misc_var ?? {}) as Record<string, unknown>)['16']
+  const punishedIds =
+    typeof punishedRaw === 'string' && punishedRaw
+      ? punishedRaw.split(',').map(Number).filter((n) => Number.isFinite(n) && n > 0)
+      : []
+  const ctx = normalizeUserContext(data.__U)
+  const rows = Number(data.__ROWS) || Number(__T.replies) || 0
+  const rowsPage = Number(data.__R__ROWS_PAGE) || 20
+  const page = Number(data.__PAGE) || 1
+  const author = ctx.users[Number(__T.authorid) || -1]
+  return {
+    source,
+    tid,
+    fid: Number(__T.fid) || 0,
+    stid: misc.stid,
+    subject: decodeNgaText(typeof __T.subject === 'string' ? __T.subject : '') || '',
+    subjectStyle: titleStyleFromBit1(misc.bit1),
+    typeBadges: typeBadges(Number(__T.type) || 0),
+    authorid: Number(__T.authorid) || 0,
+    authorName: author?.username ?? (typeof __T.author === 'string' ? decodeNgaText(__T.author) : undefined),
+    postdate: Number(__T.postdate) || undefined,
+    replies: Number(__T.replies) || 0,
+    recommend: __T.recommend !== undefined ? (__T.recommend as number | string) : undefined,
+    page,
+    rows,
+    rowsPage,
+    totalPages: Math.max(1, Math.ceil(rows / rowsPage)),
+    forumName: typeof data.__F === 'object' && data.__F !== null ? decodeNgaText(String((data.__F as Record<string, unknown>).name ?? '')) || undefined : undefined,
+    punishedUserIds: punishedIds,
+    users: ctx.users,
+    anonymous: ctx.anonymous,
+    groups: ctx.groups,
+    medals: ctx.medals,
+    reputationKind: ctx.reputationKind,
+    reputationName: ctx.reputationName,
+    items: normalizeItems(data.__R, tid, punishedIds),
+  }
+}
+
+/* ==================== to=1 定位 ==================== */
+
+export interface ReplyLocation {
+  tid: number
+  page: number
+  pid: number
+}
+
+/** 解析 to=1 的 location：`/read.php?tid=X&page=N#pid<PID>Anchor` */
+export function parseReplyLocation(location: string): ReplyLocation {
+  const u = new URL(location, 'https://bbs.nga.cn')
+  const tid = Number(u.searchParams.get('tid')) || 0
+  const page = Number(u.searchParams.get('page')) || 1
+  const m = /#pid(\d+)Anchor/i.exec(u.hash)
+  return { tid, page, pid: m ? Number(m[1]) : 0 }
+}
+
+/**
+ * to=1：由回复 pid 定位主题内位置。
+ *
+ * 依赖中转链路的 302→JSON 转换（nga-web.conf `error_page 302 =200 /handle_302`，
+ * dev 直连 9081 同样转换），返回 `{redirect:true, location:"/read.php?tid=..&page=..#pid..Anchor"}`。
+ */
+export async function fetchReplyLocation(pid: number): Promise<ReplyLocation> {
+  const payload = await rawRequest('read.php', { pid, to: 1, __inchst: 'UTF8' })
+  const loc = (payload as Record<string, unknown> | null)?.location
+  if (typeof loc === 'string' && loc) return parseReplyLocation(loc)
+  throw new NgaApiError('定位回复失败：响应缺少 location 字段')
+}
+
+/* ==================== 请求入口（含截断降级） ==================== */
+
+/**
+ * 获取主题详情。
+ *
+ * `__output=8` 解析失败（服务端偶发截断、非 JSON）时降级为无 `__output` 的
+ * HTML 形态并自行解析；官方业务错误（如「权限不够」）不降级、原样抛出。
+ */
+export async function fetchTopic(
+  tid: number,
+  page?: number | string,
+  authorid?: number,
+): Promise<TopicDetail> {
+  const params: Record<string, string | number | undefined> = { tid, page, authorid }
+  try {
+    const data = await phpRequest<Record<string, unknown>>('read.php', params)
+    return normalizeTopicRead(data, 'json')
+  } catch (e) {
+    // 仅传输/形态类失败才降级：非 JSON、空响应、HTTP 状态码；业务 error（官方文案）不降级
+    const retriable = e instanceof NgaApiError && /^(非 JSON|HTTP |空响应)/.test(e.message)
+    if (!retriable) throw e
+    return fetchTopicFromHtml(tid, page, authorid)
+  }
+}
+
+/* ==================== HTML 降级解析 ==================== */
+
+/** 引号内逗号保护的参数切分（ts-nga-local `parseParameters` 同源） */
+function parseParams(text: string | undefined): string[] | undefined {
+  if (!text) return undefined
+  const t1 = text.replace(/["'](.*?)["']/g, (m) => m.replace(/,/g, '\u0001'))
+  return t1
+    .split(',')
+    .map((s) => s.replace(/['"]/g, '').trim())
+    .map((s) => s.replace(/\u0001/g, ','))
+    .map((s) => (s === 'null' ? '' : s))
+}
+
+/** 提取指定 id 的相邻 <script> 内容（ts-nga-local `scriptMatcher` 同源） */
+function scriptMatcher(root: Element, id: string, re: RegExp): string | undefined {
+  const tag = root.querySelector(`#${CSS.escape(id)}`)?.nextElementSibling
+  if (tag && tag.tagName === 'SCRIPT') {
+    const script = tag.innerHTML.replace(/[\n\r]/g, '')
+    return re.exec(script)?.[1]
+  }
+  return undefined
+}
+
+/** 降级 HTML 里的 <img src> 统一改写为站内代理地址 */
+function rewriteImgSrc(html: string): string {
+  return html.replace(/(<img\b[^>]*?\bsrc\s*=\s*)("([^"]*)"|'([^']*)')/gi, (_m, lead: string, _q: string, dq?: string, sq?: string) => {
+    const src = dq ?? sq ?? ''
+    const proxied = toProxyUrl(src) ?? src
+    return `${lead}"${proxied}"`
+  })
+}
+
+const ATTACH_EXT_IMAGE = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'])
+
+/** 附件是否可直接内嵌展示 */
+export function isImageAttach(a: AttachItem): boolean {
+  if (a.type === '0') return true
+  return ATTACH_EXT_IMAGE.has((a.ext ?? a.url.split('.').pop() ?? '').toLowerCase())
+}
+
+export async function fetchTopicFromHtml(
+  tid: number,
+  page?: number | string,
+  authorid?: number,
+): Promise<TopicDetail> {
+  const html = await readPageHtml({ tid, page, authorid, __inchst: 'UTF8' })
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+
+  // 主题级：__CURRENT_TID / __PAGE / postArg.setDefault
+  const currentTid = Number(/__CURRENT_TID=(\d+)/.exec(html)?.[1]) || tid
+  const pageRaw = /__PAGE\s*=\s*(\{.+?\})\s*;/.exec(html)?.[1]
+  let totalPages = 1
+  let curPage = Number(page) || 1
+  let rowsPage = 20
+  if (pageRaw) {
+    try {
+      const pageData = JSON.parse(quoteBareKeys(pageRaw)) as Record<string, number | string>
+      totalPages = Number(pageData['1']) || 1
+      curPage = Number(pageData['2']) || curPage
+      rowsPage = Number(pageData['3']) || 20
+    } catch {
+      // 页码数据异常：保持默认
+    }
+  }
+  const setDefault = parseParams(/commonui\.postArg\.setDefault\((.+)\)/.exec(html)?.[1]) ?? []
+  const fid = Number(setDefault[0]) || 0
+  const stid = Number(setDefault[1]) > 0 ? Number(setDefault[1]) : undefined
+  const setTid = Number(setDefault[2]) || currentTid
+  const authoridHtml = Number(setDefault[3]) || 0
+  const punishedIds = (setDefault[5] ?? '')
+    .split(',')
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0)
+
+  // 用户上下文：userInfo.setAll(JSON)（真实制表符 → \t 转义后 JSON.parse）
+  let ctx: UserContext = { users: {}, anonymous: {}, groups: {}, medals: {} }
+  const setAllJson = /commonui\.userInfo\.setAll\(([\s\S]*?)\)\s*;/.exec(html)?.[1]
+  const userText = (setAllJson ?? '').trim()
+  if (userText) {
+    try {
+      ctx = normalizeUserContext(JSON.parse(userText.replace(/\t/g, '\\t')))
+    } catch {
+      // 用户数据异常：不阻塞主体渲染
+    }
+  }
+
+  // 逐楼：.forumbox.postbox 相邻 script 的 postArg.proc 参数 + DOM 正文
+  const items: ReplyItem[] = []
+  const boxes = Array.from(doc.getElementsByClassName('forumbox postbox')) as HTMLElement[]
+  for (const box of boxes) {
+    const script = box.nextElementSibling
+    if (!script || script.tagName !== 'SCRIPT') continue
+    const inner = script.innerHTML.replace(/[\n\r]/g, '')
+    const raw = /commonui\.postArg\.proc\((.+?)\)if/.exec(inner)?.[1]
+    const params = parseParams(raw)?.filter((s) => !s.startsWith('$'))
+    if (!params?.length) continue
+    const lou = Number(params[0])
+    if (!Number.isFinite(lou)) continue
+    const recScore = (params[8] ?? '').split(',').map(Number)
+    const alterinfo = scriptMatcher(box, `alertc${lou}`, /commonui\.loadAlertInfo\((.+?)\)/)
+    const alterParams = parseParams(alterinfo)
+    const attachRaw = scriptMatcher(box, `postattach${lou}`, /attach\.load.+?(\[.+?\])/)
+    let attachs: AttachItem[] = []
+    if (attachRaw) {
+      try {
+        const fixed = attachRaw.replace(/([{,])(\w+?):/g, '$1"$2":').replace(/'/g, '"')
+        attachs = normalizeAttachs(JSON.parse(fixed))
+      } catch {
+        // 附件参数异常：跳过
+      }
+    }
+    const authorid = Number(params[6]) || 0
+    const ts = Number(params[7]) || undefined
+    const contentEl = doc.getElementById(`postcontent${lou}`)
+    const contentHtml = contentEl ? stripUnsafeHtml(rewriteImgSrc(contentEl.innerHTML)) : undefined
+    items.push({
+      pid: Number(params[3]) || 0,
+      tid: setTid,
+      lou,
+      authorid,
+      subject: doc.getElementById(`postsubject${lou}`)?.innerText?.trim() || undefined,
+      contentHtml,
+      postdate: doc.getElementById(`postdate${lou}`)?.innerText?.trim() || undefined,
+      postTimestamp: ts,
+      lastEditTime: lastEditTimeOf(alterParams?.[0]),
+      score: recScore[1] || 0,
+      score2: recScore[2] || 0,
+      recommend: recScore[0] || 0,
+      fromClient: params[12] || undefined,
+      statusBadges: typeBadges(Number(params[4]) || 0),
+      attachments: attachs,
+      punished: punishedIds.includes(authorid),
+    })
+  }
+  items.sort((a, b) => a.lou - b.lou)
+
+  const author = ctx.users[authoridHtml]
+  const maxLou = items.length ? items[items.length - 1].lou : 0
+  const minRows = (totalPages - 1) * rowsPage + 1
+  // DOM innerText 已由浏览器解码 HTML 实体，仅残留 \uXXXX 需还原
+  const subjectText = decodeUnicodeEscapes(doc.getElementById('currentTopicName')?.innerText?.trim() || '')
+  return {
+    source: 'html',
+    tid: setTid || currentTid,
+    fid,
+    stid,
+    subject: subjectText,
+    subjectStyle: titleStyleFromBit1(Number(setDefault[4]) || undefined),
+    typeBadges: typeBadges(Number(setDefault[10]) || 0),
+    authorid: authoridHtml,
+    authorName: author?.username,
+    postdate: items[0]?.postTimestamp,
+    replies: Math.max(0, Math.max(maxLou, minRows) - 1),
+    page: curPage,
+    rows: Math.max(maxLou + 1, minRows),
+    rowsPage,
+    totalPages,
+    forumName: doc.getElementById('currentForumName')?.innerText?.trim() || undefined,
+    punishedUserIds: punishedIds,
+    users: ctx.users,
+    anonymous: ctx.anonymous,
+    groups: ctx.groups,
+    medals: ctx.medals,
+    reputationKind: ctx.reputationKind,
+    reputationName: ctx.reputationName,
+    items,
+  }
+}

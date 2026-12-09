@@ -31,6 +31,20 @@ const router = createRouter({
       meta: { title: '主题搜索' },
     },
     {
+      /**
+       * 主题详情页（只读 + 写操作占位）。
+       *
+       * query：`page`（数字或 `e`=末页）、`authorid`（只看作者）、`pid`（官方
+       * `to=1` 定位——视图先调 fetchReplyLocation 换算页码再落锚点；302→JSON
+       * 转换由中转链路承担，见 api/topicRead.ts）。
+       * hash：`#P<pid>` 定位楼层、`#F<lou>` 定位楼层号。
+       */
+      path: '/topic/:tid',
+      name: 'topic-read',
+      component: () => import('@/views/TopicReadView.vue'),
+      meta: { title: '主题详情' },
+    },
+    {
       path: '/user/:uid',
       name: 'user-center',
       component: () => import('@/views/UserCenterView.vue'),

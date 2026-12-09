@@ -313,6 +313,38 @@ function entryRow(row: { type?: number | string }): boolean {
   return isEntryRow(row.type)
 }
 
+/**
+ * 主题标题点击：入口行跳对应版面/合集，普通主题进详情页。
+ *
+ * - 合集入口（type 位 15）：`topic_misc_var['2']` / topic_misc 解包出 stid；
+ * - 版面镜像（type 位 21 或 quote_from>0）：入口 id 在 `topic_misc_var['3']`，
+ *   镜像原帖为 `quote_from`（Kotlin TopicInfo.getEntranceType/getRealUrl 语义）；
+ * - 普通主题 → `/topic/:tid`。
+ */
+function openTopic(row: {
+  tid?: number
+  fid?: number
+  quote_from?: number
+  type?: number | string
+  topic_misc?: string | number
+  topic_misc_var?: Record<string, number>
+}): void {
+  if (entryRow(row)) {
+    const s = rowStid(row)
+    if (s) {
+      void router.push({ name: 'topic-list-set', params: { stid: String(s) } })
+      return
+    }
+    const entrance = row.topic_misc_var?.['3']
+    const fidTarget = entrance && Number(entrance) > 0 ? entrance : row.quote_from || row.fid
+    void router.push({ name: 'topic-list', params: { fid: String(fidTarget) } })
+    return
+  }
+  const tidTarget = row.quote_from && Number(row.quote_from) > 0 ? row.quote_from : row.tid
+  if (!tidTarget) return
+  void router.push({ name: 'topic-read', params: { tid: String(tidTarget) } })
+}
+
 /** 入口行样式（版面镜像/合集入口）：row-style 内联样式，不依赖 CSS 特异性 */
 function rowClass({ row }: { row: { type?: number | string } }): string {
   return entryRow(row) ? 'entry-row' : ''
@@ -478,7 +510,7 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
         <template #default="{ row }">
           <div class="subj-row">
             <!-- 服务端对部分合集子主题行返回 subject:false（NGA 数据源问题），回退显示所属合集名 -->
-            <span class="subject nga-link" :class="titleClass(row)">
+            <span class="subject nga-link" :class="titleClass(row)" @click="openTopic(row)">
               {{ rowSubject(row) }}
               <span v-if="row.recommend && !recommend" class="nga-highlight tag">精</span>
             </span>

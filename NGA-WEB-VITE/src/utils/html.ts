@@ -133,3 +133,47 @@ export function decodeHtmlEntities(text?: string | null): string {
   // 第二遍：仅数字实体（还原服务端二次转义，如 `&amp;#8203;` → 零宽空格）
   return once.indexOf('&#') >= 0 ? decodeNumericOnly(once) : once
 }
+
+/**
+ * 解码 `\uXXXX` JS Unicode 转义（只处理合法十六进制四位，含大小写）。
+ *
+ * 语义对齐：Kotlin `StrUtils.decode` 与 ts-nga-local `decode` 均在 HTML 实体
+ * 反转义之后执行 `decodeUnicode`；NGA 下发文本中偶见 `\uXXXX` 形态（如表情 alt、
+ * 用户名），BBCode 正文渲染前需一并还原。未匹配的 `\u` 原样保留。
+ */
+export function decodeUnicodeEscapes(text?: string | null): string {
+  if (typeof text !== 'string' || !text.includes('\\u')) return text ?? ''
+  return text.replace(/\\u([0-9a-fA-F]{4})/g, (match, hex: string) => {
+    const code = Number.parseInt(hex, 16)
+    if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return match
+    if (code >= 0xd800 && code <= 0xdfff) return match
+    return String.fromCodePoint(code)
+  })
+}
+
+/**
+ * 两段式文本解码（与 Kotlin/ts-nga-local 的 `decode` 等价）：
+ * 先 HTML 实体反转义，再 `\uXXXX` 还原。用于正文/标题/用户名等文本字段。
+ */
+export function decodeNgaText(text?: string | null): string {
+  return decodeUnicodeEscapes(decodeHtmlEntities(text))
+}
+
+/**
+ * 净化 HTML 片段（无 `__output` 降级解析用）。
+ *
+ * 来源是官方渲染后的楼层正文（`postcontent<lou>` 的 innerHTML）。浏览器
+ * `DOMParser` 解析时 `<script>` 不执行，但回填 `v-html` 前仍需显式移除：
+ * - `<script>` 标签及其内容
+ * - `on*` 事件属性
+ * - `javascript:` 伪协议链接
+ * 其余标签/属性保留（官方正文为白名单内 HTML）。
+ */
+export function stripUnsafeHtml(html: string): string {
+  if (!html) return ''
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript\s*:/gi, '')
+    .replace(/<script\b[^>]*\/?>/gi, '')
+}
