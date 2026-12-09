@@ -25,7 +25,10 @@ function syncPolling() {
 }
 
 onMounted(syncPolling)
-onBeforeUnmount(() => notices.stopPolling())
+onBeforeUnmount(() => {
+  notices.stopPolling()
+  notices.disposeStorageListener()
+})
 </script>
 
 <template>

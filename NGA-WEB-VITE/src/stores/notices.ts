@@ -198,6 +198,23 @@ export const useNoticesStore = defineStore('notices', () => {
   }
 
   /**
+   * 跨标签页同步：其他标签页改动已读记录时，本页重新载入。
+   *
+   * `storage` 事件只在**其他**标签页写入时触发（当前页写入不触发），
+   * 故需在事件里重新读取 localStorage 并替换内存状态。
+   */
+  function onStorage(e: StorageEvent) {
+    if (e.key === null) {
+      // localStorage.clear()：清空所有账号的已读记录
+      readKeys.value = {}
+      return
+    }
+    if (!e.key.startsWith(LS_PREFIX)) return
+    const id = e.key.slice(LS_PREFIX.length)
+    readKeys.value = { ...readKeys.value, [id]: loadReadMap(id) }
+  }
+
+  /**
    * 启动后台轮询（每 30 秒一次）。
    * 页面隐藏（切到别的标签页）时跳过本次请求，可见时立即补一次。
    */
@@ -219,6 +236,11 @@ export const useNoticesStore = defineStore('notices', () => {
       clearInterval(timer)
       timer = null
     }
+  }
+
+  // 跨标签页同步已读状态（其他标签页标记已读时，本页角标与按钮组数字立即更新）
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage)
   }
 
   // 账号切换：载入该账号的已读记录（否则未读数会短暂按「全部未读」计算）
@@ -246,5 +268,11 @@ export const useNoticesStore = defineStore('notices', () => {
     drop,
     startPolling,
     stopPolling,
+    /** 解除跨标签页同步监听（store 卸载时调用） */
+    disposeStorageListener() {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('storage', onStorage)
+      }
+    },
   }
 })

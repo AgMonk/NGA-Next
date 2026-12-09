@@ -45,9 +45,41 @@ const items = computed<NoticeItem[]>(() => {
   return store.items.filter((i) => i.bit === filter.value)
 })
 
+/**
+ * 分组按钮上的数字 = **未读数**。
+ *
+ * 未读数随已读操作（点条目 / 一键全部已读）与后台轮询实时变化；
+ * 总条数放在 title 提示里，避免数字含义混淆。
+ *
+ * 用 computed 显式声明对 `store.unreadItems` 的依赖：若写成普通函数，
+ * 数字只能靠渲染期重读碰巧拿到新值，依赖关系是隐式的（易在
+ * 未读状态变化而组件未重渲染时残留旧数字）。
+ */
+const unreadCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = { all: store.unreadItems.length }
+  for (const t of tabs) {
+    if (t.key === 'all') continue
+    counts[String(t.key)] = store.unreadItems.filter((i) => i.bit === t.key).length
+  }
+  return counts
+})
+
 function countOf(bit: 'all' | number): number {
-  if (bit === 'all') return store.items.length
-  return store.items.filter((i) => i.bit === bit).length
+  return unreadCounts.value[String(bit)] ?? 0
+}
+
+/** 分组总条数（用于 title 提示） */
+const totalCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = { all: store.items.length }
+  for (const t of tabs) {
+    if (t.key === 'all') continue
+    counts[String(t.key)] = store.items.filter((i) => i.bit === t.key).length
+  }
+  return counts
+})
+
+function totalOf(bit: 'all' | number): number {
+  return totalCounts.value[String(bit)] ?? 0
 }
 
 /** 打开抽屉时刷新一次 */
@@ -234,7 +266,12 @@ async function onClear() {
     <div class="notices-drawer">
       <div class="toolbar">
         <el-radio-group v-model="filter" size="small">
-          <el-radio-button v-for="t in tabs" :key="String(t.key)" :value="t.key">
+          <el-radio-button
+            v-for="t in tabs"
+            :key="String(t.key)"
+            :value="t.key"
+            :title="`共 ${totalOf(t.key)} 条`"
+          >
             {{ t.label }}（{{ countOf(t.key) }}）
           </el-radio-button>
         </el-radio-group>
