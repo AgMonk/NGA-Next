@@ -235,6 +235,12 @@ curl -sS \
 - 主楼 `pid=0` 出现在 `__R` 中（待确认项 9 部分解决）。
 - 不带 `__output` 时返回完整 HTML 页面（68.9KB，200）。
 
+`[实测]` 2026-12-09 字段结构补充（web-vite 主题详情页实施时 dump）：
+- `__T` 键全集：`fid/tid/topic_misc/subject/locked/recommend/quote_to/quote_from/type/replies/authorid/postdate/lastpost/jdata/author/lastposter/digest/lastmodify/tpid/topic_misc_var{1:bit}/post_misc_var{14,16:处罚uid串,17,content_length,fid}/this_visit_rows`；**无 `__ST` 键**——合集 id 需从 `topic_misc` 解包（`unpackTopicMisc.stid`，与 thread.php 同格式）。
+- `__F` 仅 `custom_level`/`name` 两键，**无 `fid`**——版面 id 从 `__T.fid` 取，不能依赖 `__F.fid`。
+- `__U` uid 条目键全集：`uid/username/credit/medal(逗号串=徽章子类型id)/reputation("种类_值"逗号串)/groupid/memberid/avatar/yz/site/honor/regdate/mute_time/postnum/rvrc/money/thisvisit/signature/nickname/bit_data`；`__GROUPS` 值 `{0:组名,1:bit,2:memberid}`（按 memberid 键）；`__MEDALS` 值 `{0:icon文件,1:名,2:描述,3:子类型id}`（icon 拼 `img4.nga.178.com/ngabbs/medal/`）；`__REPUTATIONS` 值 `{种类id: {0:种类名, uid:值}}`——**版面声望种类 = 首键**，用户声望值从 `reputation` 串按种类 id 取；负数 uid 键为匿名桶（username `#anony_<hex>` 转中文匿名名）。
+- 主楼行 `score`（赞）/`score_2`（踩）/`recommend`（推荐分）语义已在 #1 要点确认；主楼亦有 `lou=0`。
+
 错误：官方读取页面加载器在 HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时解析 `<!--msginfostart-->...<!--msginfoend-->` 展示；`msgcodestart=15` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:705-732`。
 
 ---
@@ -262,6 +268,13 @@ curl -sS \
 
 响应示例（**`[实测]` 2026-12-07**）：`tid&page=1&HTML_MODE=` 与 #5 官方形态响应**字节数完全一致**（68,934 字节，200）——与 #2 结论相同，`HTML_MODE` 为服务端忽略的 Kotlin 客户端标记；Kotlin 的 HTML 解析是客户端行为（`ReadResponseInterceptor.kt:34-44`）。
 
+`[实测]` 2026-12-09（web-vite 截断降级解析依据，`text/html; charset=GBK`，Content-Type 明确 GBK）：无 `__output` 页面内含可解析的 JS 埋点，结构与 `__output=8` 的 `data` 一一对应——
+
+- 主题级：`commonui.postArg.setDefault(<参数串>)` 参数序（0 起）：`0=fid、1=stid、2=tid、3=authorid、4=主题杂项bit（_BIT1 标题样式）、5=处罚uid列表串、10=type`；`__CURRENT_TID=<TID>`；`__PAGE = {0:'列表url', 1:总页数, 2:当前页, 3:每页楼层数}`（裸键 JS 字面量，解析前需补引号）；`__CUSTOM_LEVEL=<json>`。
+- 楼层级：每个楼层为 `.forumbox.postbox` 表格，**相邻 `<script>`** 内 `commonui.postArg.proc(<参数串>)`（参数过滤 `$` 前缀后：`0=lou、3=pid、4=type、6=authorid、7=postdatetimestamp、8="recommend,score,score_2"串、12=from_client、15=gifts串`）；正文/标题/时间在 DOM `#postcontent<lou>` / `#postsubject<lou>` / `#postdate<lou>`（innerText/innerHTML，实体已由 DOM 解码）；`#alertc<lou>` 相邻脚本 `commonui.loadAlertInfo(<参数串>)` 即 `alterinfo`；`#postattach<lou>` 相邻脚本 `attach.load(...)` 数组即附件（单引号+裸键，需规范化后 JSON.parse）。
+- 用户级：`commonui.userInfo.setAll(<json>)`——形态与 `__output=8` 的 `__U` 一致（含 `__GROUPS`/`__MEDALS`/`__REPUTATIONS`/匿名负 uid 桶），**JSON 内含真实制表符**，解析前需 `\t` → `\\t` 转义。
+- 注意：HTML 模式正文为**官方渲染后 HTML**（非 BBCode 源码），客户端直接净化后展示，不经 BBCode 解析。
+
 ---
 
 ## 7. `toReply` — 由回复 ID 定位到主题内位置
@@ -285,6 +298,16 @@ curl -sS -D - -o /dev/null \
 ```
 
 响应示例（**`[实测]` 2026-12-07**）：`read.php?tid=<TID>&pid=<PID>&to=1` 返回 **HTTP 302**（不跟随时的观察），`Location: /read.php?tid=<TID>&page=<目标页>#pid<PID>Anchor`——服务端根据 `pid` 计算目标页码并以锚点定位。`NgaLocation` 的 Kotlin 声明与实测吻合（待确认项 8 解决：`tid`+`pid`+`to=1` 组合有效，302 分支已覆盖）。`pid` 单独 + `to`（无 `tid`）的写法未复测。
+
+`[实测]` 2026-12-09（web-vite 经中转链路，`47.120.45.174:9081` ← nginx `error_page 302 =200 /handle_302`）：**302 被中转转换为 HTTP 200 JSON**，`application/json`，带/不带 `__output`（8/11/缺省）与是否带 `tid` 均返回同一形态：
+
+```text
+{"redirect": true, "location": "/read.php?tid=<TID>&page=<N>#pid<PID>Anchor"}
+```
+
+- 与 Kotlin（`NgaLocation{redirect,location}`）和 ts-nga-local（`parseLocation(res.data.location)`）的**消费形态完全一致**——两者实际处理的正是该 JSON 形态。
+- `location` 为站外相对路径（`/read.php?...`），客户端只能解析不能直接跟随；`pid=0`（主楼）同样返回 JSON（指向第一页）。
+- **直连 `bbs.nga.cn`（不经中转）仍为真 302**（2026-12-07 观察）；客户端按 JSON `location` 实现即可，若需兼容直连 302 形态可用 fetch 自动跟随后的最终 URL 解析。详见 `implementation-differences.md` T9。
 
 ---
 
