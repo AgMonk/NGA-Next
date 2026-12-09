@@ -379,6 +379,14 @@ curl -sS \
 
 响应示例（**`[实测]` 2026-12-07**，`author=<数字UID>&__output=11`）：同 #1 结构，33 条、`__ROWS=257`，`__T` 项多出 `parent` 字段。
 
+`[实测] 2026-12-10` 补充（`__output=8`，`authorid=` 形态，客户端「楼层用户下拉 → 用户主题/本版主题/本版精华」）：
+
+- `thread.php?authorid=993945` → 200、`__ROWS=386`、33 行、`__F` 为**空对象**（作者检索不带版面信息）；
+- `thread.php?authorid=666120&fid=7` → 200、`__ROWS=147`、35 行（版内主题）；
+- `thread.php?authorid=666120&fid=7&recommend=1` → 200、`__ROWS=8`（版内精华，`recommend=1` 生效）；
+- `thread.php?authorid=666120&fid=7&order_by=postdatedesc` → 200，`order_by` 在作者检索下同样可用；
+- 检索类请求有频率限制：短时间连发返回 `error.0 = "2048:服务器忙,请稍后重试"`，需间隔重试（与关键字搜索同源限流）。
+
 ---
 
 ## 9. 搜索用户回复 `[权威]`（Kotlin 无对应方法）
@@ -402,6 +410,14 @@ curl -sS \
 ```
 
 响应示例（**`[实测]` 2026-12-07**，`searchpost=1&authorid=<UID>&fid=<FID>&__output=11`）：`__T` 项实测字段含 `__P` 与 `modstat`（静态推导的 `__P` 得到确认）；另注意 `__ROWS` 实测为 `null`（回复搜索不提供总数）。请求中省略 `fid` 未单独复测。
+
+`[实测] 2026-12-10` 补充（`__output=8`，客户端「用户回复 / 本版回复」）：
+
+- `thread.php?authorid=666120&searchpost=1` 与 `&fid=7` 均 200；`fid` 省略时返回全站、带上后**确实收敛到该版面**（行内 `fid` 全为 7）；
+- `__ROWS` 缺失、`__T__ROWS` 只是本页条数（实测 19），分页总数需客户端按「已知页 + 是否满页」推下界；
+- `__P` 结构：`{tid, pid, authorid, type, postdate, subject, content}`，`content` 为**命中那条回复的 BBCode 原文**（含 `<br/>` 换行、`[quote]` 等），可直接渲染并把 `pid` 交给 `read.php?pid=&to=1` 定位；
+- 同一主题多条回复会各出一行（`tid` 重复），列表需按 `tid` 去重；
+- 限流同上：连发返回 `2048:服务器忙,请稍后重试`。
 
 ---
 
