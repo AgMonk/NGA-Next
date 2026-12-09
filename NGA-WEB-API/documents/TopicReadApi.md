@@ -242,6 +242,7 @@ curl -sS \
 - 主楼行 `score`（赞）/`score_2`（踩）/`recommend`（推荐分）语义已在 #1 要点确认；主楼亦有 `lou=0`。
 - **附件与 `[img]` 相对路径基址（`[实测]` 2026-12-09）**：正文 BBCode `[img]./mon_201802/07/x.png` 与 `attachs[n].url` 的相对路径均基于 `img.nga.cn/attachments/`（官方 `bbscode.js:4512` 为 `__ATTACH_BASE_VIEW+'/attachments'`）——代理/改写时需补 `attachments/` 前缀（如站内 `/static/attach/attachments/mon_xxx` → 200，不加前缀 → 404）。`[img]` 实测样本：`./mon_201802/07/-bqqbQ5-avriK1gToS5k-77.png`。
 - **表情 BBCode 形态（`[实测]` 2026-12-09）**：正文表情以**分组命名**为主（如 `[s:a2:干杯]`），并非旧数字形态；code → 图片 URL 映射由官方 `bbscode.js` 表驱动（提取版见 `NGA-BBSCODE-SMILES/data/groups.json`，url 基址 `img4.nga.cn/ngabbs/post/smile/...`）。
+- **游客响应会对 `__U` 做匿名化（`[实测]` 2026-12-09）**：不带 Cookie（未登录）请求时 `__U` 照常返回、字段骨架完整，但 `username` 统一为 `UID:<uid>` 占位串、`avatar` 为空串（登录态返回真实用户名与头像路径），因此**"无头像"不能与"游客匿名化"混为一谈**：客户端渲染头像时应以 `avatar` 非空为唯一判据，不要把空 `avatar` 画成占位头像；匿名楼层（负 uid 桶）仍走 `#anony_` → 中文匿名名映射。
 
 错误：官方读取页面加载器在 HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时解析 `<!--msginfostart-->...<!--msginfoend-->` 展示；`msgcodestart=15` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:705-732`。
 
