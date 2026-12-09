@@ -7,7 +7,7 @@
  * query `pid` 触发官方 `to=1` 定位（换算页码后站内跳转，nga-web.conf 302→JSON 已就绪）。
  * 锚点：`#P<pid>` 定位楼层、`#F<lou>` 定位楼层号。
  */
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchReplyLocation, fetchTopic, type TopicDetail } from '@/api/topicRead'
@@ -35,9 +35,53 @@ function pageParam(r = route): number | string | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
+/* ── 锚点对齐（图片异步撑开高度，滚动容易偏）──────────────────────── */
+
+/**
+ * 页面滚动容器：`el-container` 布局下由 `el-main.app-main` 承担滚动，
+ * 不是 window。锚点修正必须作用在这个元素上。
+ */
+function scrollBox(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.app-main')
+}
+
+/** 把锚点元素拉到滚动容器顶部（1px 容差，避免与浏览器原生滚动打架） */
+function alignAnchor(el: HTMLElement) {
+  const box = scrollBox()
+  if (box) {
+    const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top
+    if (Math.abs(delta) > 1) box.scrollTop += delta
+    return
+  }
+  const delta = el.getBoundingClientRect().top
+  if (Math.abs(delta) > 1) window.scrollBy(0, delta)
+}
+
+/** 当前锚点校正循环的 rAF 句柄与停止函数（新一次定位或卸载时清掉） */
+let anchorRaf = 0
+let stopAnchorWatch: (() => void) | undefined
+
+function cancelAnchorWatch() {
+  if (anchorRaf) cancelAnimationFrame(anchorRaf)
+  anchorRaf = 0
+  stopAnchorWatch?.()
+  stopAnchorWatch = undefined
+}
+
+/**
+ * 滚动到锚点并**持续盯住它**。
+ *
+ * 楼层里的图片（尤其 `[r]` 浮动图、懒加载图）在滚动后才加载完成，页面高度
+ * 变化会把锚点顶偏几十到几百像素——这正是"滚动有偏差"的根因。所以这里不用
+ * `scrollIntoView({behavior:'smooth'})`（平滑动画期间高度一变就落空），改为：
+ * 先瞬时对齐，再在短窗口内逐帧把锚点拉回顶部，直到布局稳定（700ms 无位移）
+ * 或超时（5s）；用户一旦自己滚动/按键就立刻放手。
+ */
 async function scrollToAnchor(hash: string) {
   if (!hash) return
   await nextTick()
+  cancelAnchorWatch()
+
   const raw = hash.slice(1)
   // 官方链接是 `#pid<pid>Anchor`，本站锚点是 `#P<pid>` / `#F<lou>`；前者换算成后者
   let el = document.getElementById(raw)
@@ -45,7 +89,42 @@ async function scrollToAnchor(hash: string) {
     const m = /^(?:P|pid)(\d+)/i.exec(raw)
     if (m) el = document.getElementById(`P${m[1]}`)
   }
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (!el) return
+
+  const target = el
+  alignAnchor(target)
+
+  const deadline = Date.now() + 5000
+  let stableSince = Date.now()
+  let lastTop = target.getBoundingClientRect().top
+
+  const tick = () => {
+    const top = target.getBoundingClientRect().top
+    if (Math.abs(top - lastTop) > 1) {
+      lastTop = top
+      stableSince = Date.now()
+    }
+    const box = scrollBox()
+    const anchorTop = box ? top - box.getBoundingClientRect().top : top
+    if (Math.abs(anchorTop) > 1) alignAnchor(target)
+
+    const settled = Date.now() - stableSince > 700
+    if (settled || Date.now() > deadline) {
+      cancelAnchorWatch()
+      return
+    }
+    anchorRaf = requestAnimationFrame(tick)
+  }
+  anchorRaf = requestAnimationFrame(tick)
+
+  // 用户主动滚动/按键即停止校正，避免"抢滚动条"
+  const box = scrollBox()
+  const events: Array<keyof HTMLElementEventMap> = ['wheel', 'touchstart', 'keydown']
+  const stop = () => cancelAnchorWatch()
+  for (const ev of events) (box ?? window).addEventListener(ev, stop, { passive: true, once: true })
+  stopAnchorWatch = () => {
+    for (const ev of events) (box ?? window).removeEventListener(ev, stop)
+  }
 }
 
 async function load() {
@@ -227,6 +306,9 @@ function showLevels() {
 }
 
 watch(route, () => void syncLoad(), { immediate: true })
+
+// 离开页面时停掉锚点校正循环（否则会继续对已卸载的节点做 rAF）
+onUnmounted(() => cancelAnchorWatch())
 </script>
 
 <template>
