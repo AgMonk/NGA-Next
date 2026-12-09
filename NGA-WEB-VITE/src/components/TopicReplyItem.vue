@@ -101,6 +101,21 @@ const shareCode = computed(() =>
     : `[tid=${props.item.tid}]${props.item.subject || props.detail.subject}[/tid]`,
 )
 
+/* ===== 楼中楼评论 / 热评子项 ===== */
+
+/** 子项展示名（匿名 / __U 用户） */
+function subName(sub: ReplyItem): string {
+  if (sub.authorid < 0) return props.detail.anonymous[sub.authorid] ?? '匿名'
+  return props.detail.users[sub.authorid]?.username ?? `UID ${sub.authorid}`
+}
+function subTime(sub: ReplyItem): string {
+  return sub.postTimestamp ? fmtUnixTimeSec(sub.postTimestamp) : sub.postdate ?? '—'
+}
+function goSubUser(sub: ReplyItem) {
+  if (sub.authorid < 0 || !sub.authorid) return
+  void router.push({ name: 'user-center', params: { uid: String(sub.authorid) } })
+}
+
 /** 源码：只读弹窗展示 BBCode 原文 */
 const sourceVisible = ref(false)
 const sourceText = ref('')
@@ -293,6 +308,66 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </div>
       </div>
 
+      <!-- 楼中楼评论/贴条（comment，数字键对象归一） -->
+      <div v-if="item.comments?.length" class="sub-replies">
+        <div class="sub-title">评论（{{ item.comments.length }}）</div>
+        <div v-for="sub in item.comments" :key="sub.pid" class="sub-item" :id="`P${sub.pid}`">
+          <div class="sub-head">
+            <span class="sub-author u-link" @click="goSubUser(sub)">{{ subName(sub) }}</span>
+            <span v-for="b in sub.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
+            <span v-if="sub.commentToId" class="muted">回复 {{ sub.commentToId }}</span>
+            <span class="spacer" />
+            <el-tag :type="agreeType(sub.score)" size="small" class="sub-agree">
+              <span>{{ sub.score }}</span>
+              <span v-if="sub.score2 > 0" class="sub-down">/ {{ sub.score2 }}</span>
+            </el-tag>
+            <span class="muted">{{ subTime(sub) }}</span>
+            <el-dropdown trigger="click" @command="(c: string) => notImplemented(c)">
+              <span class="op-icon clickable" title="快速回复">💬</span>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="回复评论">回复</el-dropdown-item>
+                  <el-dropdown-item command="引用评论">引用</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
+          <div class="sub-content">
+            <BbsCodeRender :bbcode="sub.content ?? ''" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 热评（hotreply） -->
+      <div v-if="item.hotReplies?.length" class="sub-replies hot">
+        <div class="sub-title">热评（{{ item.hotReplies.length }}）</div>
+        <div v-for="sub in item.hotReplies" :key="sub.pid" class="sub-item" :id="`P${sub.pid}`">
+          <div class="sub-head">
+            <span class="sub-author u-link" @click="goSubUser(sub)">{{ subName(sub) }}</span>
+            <span v-for="b in sub.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
+            <span class="spacer" />
+            <span class="muted u-link jump" @click="emit('jump-pid', sub.pid)">跳转</span>
+            <el-tag :type="agreeType(sub.score)" size="small" class="sub-agree">
+              <span>{{ sub.score }}</span>
+              <span v-if="sub.score2 > 0" class="sub-down">/ {{ sub.score2 }}</span>
+            </el-tag>
+            <span class="muted">{{ subTime(sub) }}</span>
+            <el-dropdown trigger="click" @command="(c: string) => notImplemented(c)">
+              <span class="op-icon clickable" title="快速回复">💬</span>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="回复热评">回复</el-dropdown-item>
+                  <el-dropdown-item command="引用热评">引用</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
+          <div class="sub-content">
+            <BbsCodeRender :bbcode="sub.content ?? ''" />
+          </div>
+        </div>
+      </div>
+
       <div v-if="imageAttachs.length" class="attach-images">
         <el-image
           v-for="(a, i) in imageAttachs"
@@ -461,6 +536,53 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   margin-top: 6px;
   font-size: 12px;
   color: var(--nga-txt2, #8a93a6);
+}
+.sub-replies {
+  margin-top: 10px;
+  border-top: 1px dashed var(--el-border-color);
+  padding-top: 8px;
+}
+.sub-replies.hot {
+  border-top-color: var(--nga-color-highlight, #efb973);
+}
+.sub-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nga-txt2, #8a93a6);
+  margin-bottom: 6px;
+}
+.sub-item {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.sub-item:last-child {
+  border-bottom: none;
+}
+.sub-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sub-author {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nga-txt1, #f0edf2);
+}
+.sub-agree {
+  font-size: 11px;
+}
+.sub-down {
+  margin-left: 2px;
+  color: var(--nga-color-success, #67c23a);
+}
+.sub-content {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--nga-txt1, #f0edf2);
+}
+.jump {
+  color: var(--nga-color-primary, #3cb5e2);
 }
 .attach-images {
   display: flex;

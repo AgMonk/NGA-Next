@@ -98,6 +98,12 @@ export interface ReplyItem {
   attachments: AttachItem[]
   /** 作者在本主题中被处罚（post_misc_var["16"]） */
   punished: boolean
+  /** 楼中楼评论/贴条（comment，数字键对象或数组归一；子项不再嵌套） */
+  comments?: ReplyItem[]
+  /** 热评（hotreply，结构同 comment） */
+  hotReplies?: ReplyItem[]
+  /** 评论目标贴条 id（comment_to_id） */
+  commentToId?: number
 }
 
 export interface TopicDetail {
@@ -345,32 +351,46 @@ function numKeysToList(raw: unknown): Record<string, unknown>[] {
   )
 }
 
+/** 单条回复归一（__R 条目 / hotreply / comment 子项同构）。
+ * shallow=true 时不解析子项嵌套（comment/hotreply 子项一般不再带嵌套） */
+function buildReplyItem(r: Record<string, unknown>, tid: number, punishedIds: number[], shallow = false): ReplyItem {
+  const lou = Number(r.lou) || 0
+  const authorid = Number(r.authorid) || 0
+  const ts = Number(r.postdatetimestamp) || undefined
+  const item: ReplyItem = {
+    pid: Number(r.pid) || 0,
+    tid: Number(r.tid) || tid,
+    lou,
+    authorid,
+    subject: typeof r.subject === 'string' && r.subject ? decodeNgaText(r.subject) : undefined,
+    content: typeof r.content === 'string' ? decodeNgaText(r.content) : undefined,
+    postdate: typeof r.postdate === 'string' ? r.postdate : undefined,
+    postTimestamp: ts,
+    lastEditTime: lastEditTimeOf(typeof r.alterinfo === 'string' ? r.alterinfo : undefined),
+    score: Number(r.score) || 0,
+    score2: Number(r.score_2) || 0,
+    recommend: Number(r.recommend) || 0,
+    fromClient: typeof r.from_client === 'string' && r.from_client ? r.from_client : undefined,
+    replyTo: r.reply_to !== undefined && r.reply_to !== null && Number(r.reply_to) > 0 ? Number(r.reply_to) : undefined,
+    type: Number(r.type) || undefined,
+    statusBadges: typeBadges(Number(r.type) || 0),
+    attachments: normalizeAttachs(r.attachs),
+    punished: punishedIds.includes(authorid),
+  }
+  if (!shallow) {
+    // 楼中楼评论 / 热评：数字键对象或数组（实测 comment 为数字键对象，2026-12-09）
+    const comments = numKeysToList(r.comment)
+    if (comments.length) item.comments = comments.map((c) => buildReplyItem(c, tid, punishedIds, true))
+    const hots = numKeysToList(r.hotreply)
+    if (hots.length) item.hotReplies = hots.map((c) => buildReplyItem(c, tid, punishedIds, true))
+    const toId = Number(r.comment_to_id) || 0
+    if (toId > 0) item.commentToId = toId
+  }
+  return item
+}
+
 function normalizeItems(__R: unknown, tid: number, punishedIds: number[]): ReplyItem[] {
-  const items = numKeysToList(__R).map((r) => {
-    const lou = Number(r.lou) || 0
-    const authorid = Number(r.authorid) || 0
-    const ts = Number(r.postdatetimestamp) || undefined
-    return {
-      pid: Number(r.pid) || 0,
-      tid: Number(r.tid) || tid,
-      lou,
-      authorid,
-      subject: typeof r.subject === 'string' && r.subject ? decodeNgaText(r.subject) : undefined,
-      content: typeof r.content === 'string' ? decodeNgaText(r.content) : undefined,
-      postdate: typeof r.postdate === 'string' ? r.postdate : undefined,
-      postTimestamp: ts,
-      lastEditTime: lastEditTimeOf(typeof r.alterinfo === 'string' ? r.alterinfo : undefined),
-      score: Number(r.score) || 0,
-      score2: Number(r.score_2) || 0,
-      recommend: Number(r.recommend) || 0,
-      fromClient: typeof r.from_client === 'string' && r.from_client ? r.from_client : undefined,
-      replyTo: r.reply_to !== undefined && r.reply_to !== null && Number(r.reply_to) > 0 ? Number(r.reply_to) : undefined,
-      type: Number(r.type) || undefined,
-      statusBadges: typeBadges(Number(r.type) || 0),
-      attachments: normalizeAttachs(r.attachs),
-      punished: punishedIds.includes(authorid),
-    } satisfies ReplyItem
-  })
+  const items = numKeysToList(__R).map((r) => buildReplyItem(r, tid, punishedIds))
   items.sort((a, b) => a.lou - b.lou)
   return items
 }
