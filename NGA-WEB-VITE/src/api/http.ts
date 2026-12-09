@@ -100,18 +100,93 @@ export async function rawRequest(
   let text = decodeBuffer(buf, enc)
   let payload: unknown
   try {
-    payload = JSON.parse(stripJsVarStore(sanitizeForParse(text)))
+    payload = parseLooseJson(stripJsVarStore(sanitizeForParse(text)))
   } catch {
     // charset 未声明或声明不可信时尝试另一编码
     const alt = enc === 'utf-8' ? 'gb18030' : 'utf-8'
     try {
       text = decodeBuffer(buf, alt)
-      payload = JSON.parse(stripJsVarStore(sanitizeForParse(text)))
+      payload = parseLooseJson(stripJsVarStore(sanitizeForParse(text)))
     } catch {
       throw new NgaApiError(`非 JSON 响应（前 120 字符）：${text.slice(0, 120)}`)
     }
   }
   return payload
+}
+
+/**
+ * 宽松 JSON 解析：兼容服务端返回的**裸 JS 对象字面量**。
+ *
+ * 实测形态（`__lib=noti&__act=get_all&__output=8`，2026-12-09）：响应为
+ * `{"data":{"0":{"0":[{ 9: 1796632090 ,0:1,1:993945,...}]}}}`——
+ * 外层是合法 JSON，但**数组元素的键名无引号**（JS 字面量），严格 `JSON.parse` 报
+ * `Unexpected non-whitespace character` / `Expected property name`。
+ *
+ * 处理方式：先试严格 `JSON.parse`；失败则把「对象键位置上的裸标识符/数字」补引号后重试。
+ * 补引号时跳过字符串字面量内部，避免破坏含冒号的中文文案（如 `"4":"UID:39841854"`）。
+ */
+export function parseLooseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    // 降级：给裸键补引号
+    return JSON.parse(quoteBareKeys(text))
+  }
+}
+
+/**
+ * 给 JS 对象字面量中的裸键补引号。
+ *
+ * 仅在「键位置」补：键位置 = `{` 或 `,` 之后（可含空白）出现的标识符/数字，
+ * 且其后（可含空白）为 `:`。字符串字面量内部原样保留。
+ */
+function quoteBareKeys(text: string): string {
+  let out = ''
+  let i = 0
+  const n = text.length
+  while (i < n) {
+    const ch = text[i]
+    // 字符串字面量：原样拷贝（含转义）
+    if (ch === '"' || ch === "'") {
+      const quote = ch
+      let j = i + 1
+      while (j < n) {
+        if (text[j] === '\\') {
+          j += 2
+          continue
+        }
+        if (text[j] === quote) {
+          j++
+          break
+        }
+        j++
+      }
+      out += text.slice(i, j)
+      i = j
+      continue
+    }
+    // 键位置判定：前一个有效字符是 `{` 或 `,`
+    if (ch === '{' || ch === ',') {
+      let j = i + 1
+      while (j < n && /\s/.test(text[j])) j++
+      const keyStart = j
+      // 裸键：标识符或纯数字
+      if (j < n && /[A-Za-z_$0-9]/.test(text[j])) {
+        while (j < n && /[A-Za-z_$0-9]/.test(text[j])) j++
+        const key = text.slice(keyStart, j)
+        let k = j
+        while (k < n && /\s/.test(text[k])) k++
+        if (text[k] === ':') {
+          out += ch + text.slice(i + 1, keyStart) + `"${key}"`
+          i = j
+          continue
+        }
+      }
+    }
+    out += ch
+    i++
+  }
+  return out
 }
 
 /** 按 charset 解码；失败回退 utf-8 */

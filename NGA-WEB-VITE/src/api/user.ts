@@ -5,8 +5,36 @@
  * data["0"] 字段实测：uid/username/group(id)/title/honor/newpm/verified/regdate/medal/
  *   avatar(| 分隔多头像)/sign/ipLoc/buffs{9:描述,4:start,5:end}/items/follow_num/follow_by_num/
  *   posts/money/fame/rvrc(威望×10)/reputation{名称,数值,描述}/more_info{8:总赞,9:年度礼物}
+ *
+ * **money 语义（实测 2026-12-09）**：单位为**铜币**。官方 `commonui.calc_money`
+ * （commonSpec.js）换算：金币 = floor(c/10000)，银币 = floor(c/100) - 金币×100，
+ * 铜币 = 余数。即 100 铜币 = 1 银币，100 银币 = 1 金币。
+ *
+ * **medal 语义（实测 2026-12-09）**：逗号分隔的徽章 sub_type 列表（如 `260` / `423,260`），
+ * 需再用 `func=item&act=info&types=2,<subType>,...` 取名称与图标。
  */
 import { nukeRequest } from './http'
+import { fetchMedalInfo, type ItemTypeInfo } from './item'
+
+/** 货币换算：铜币 → 金/银/铜（官方 commonui.calc_money 规则） */
+export interface MoneyBreakdown {
+  /** 原始值（铜币） */
+  raw: number
+  /** 金币（1 金 = 10000 铜） */
+  gold: number
+  /** 银币（1 银 = 100 铜，0–99） */
+  silver: number
+  /** 铜币（0–99） */
+  copper: number
+}
+
+export function splitMoney(money: number): MoneyBreakdown {
+  const c = Number.isFinite(money) ? Math.max(0, Math.floor(money)) : 0
+  const gold = Math.floor(c / 10000)
+  const silver = Math.floor(c / 100) - gold * 100
+  const copper = c - gold * 10000 - silver * 100
+  return { raw: c, gold, silver, copper }
+}
 
 export interface UserBuff {
   id: number
@@ -38,7 +66,10 @@ export interface UserInfo {
   honor?: string
   /** 注册时间（unix 秒） */
   regdate: number
-  medal?: number
+  /** 徽章 sub_type ID 列表（原始逗号分隔字符串解析） */
+  medalIds: number[]
+  /** 徽章详情（名称/图标），需额外请求 item info */
+  medals: ItemTypeInfo[]
   /** 头像（| 分隔多张） */
   avatars: string[]
   sign?: string
@@ -49,7 +80,10 @@ export interface UserInfo {
   followNum: number
   followByNum: number
   posts: number
+  /** 货币（单位：铜币） */
   money: number
+  /** 货币换算明细（金/银/铜） */
+  moneyParts: MoneyBreakdown
   /** 威望（rvrc，×10 存储） */
   rvrc: number
   reputations: UserReputation[]
@@ -135,6 +169,12 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
 
   const verified = Number(o.verified ?? o.yz ?? 0)
 
+  // medal：逗号分隔的徽章 sub_type 列表（如 "260" / "423,260"）
+  const medalIds = String(o.medal ?? '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0)
+
   const avatars: string[] = []
   if (o.avatar) {
     // avatar 字段：| 分隔多头像；首段为完整路径，后续段（如 ".a/xxx"）是同目录下的变体文件名
@@ -154,6 +194,18 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     }
   }
 
+  const money = Number(o.money ?? 0)
+
+  // 徽章详情：需额外请求 item info（失败不阻断主信息展示）
+  let medals: ItemTypeInfo[] = []
+  if (medalIds.length) {
+    try {
+      medals = await fetchMedalInfo(medalIds)
+    } catch {
+      medals = []
+    }
+  }
+
   return {
     uid: Number(o.uid),
     username: String(o.username ?? ''),
@@ -165,7 +217,8 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     title: o.title ? String(o.title) : undefined,
     honor: o.honor ? String(o.honor) : undefined,
     regdate: Number(o.regdate ?? 0),
-    medal: o.medal ? Number(o.medal) : undefined,
+    medalIds,
+    medals,
     avatars,
     sign: o.sign ? String(o.sign) : undefined,
     newpm: Number(o.newpm ?? 0),
@@ -175,7 +228,8 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     followNum: Number(o.follow_num ?? 0),
     followByNum: Number(o.follow_by_num ?? 0),
     posts: Number(o.posts ?? 0),
-    money: Number(o.money ?? 0),
+    money,
+    moneyParts: splitMoney(money),
     rvrc: Number(o.rvrc ?? 0),
     reputations,
     totalAgree,

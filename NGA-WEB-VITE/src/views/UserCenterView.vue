@@ -19,6 +19,19 @@ const info = ref<UserInfo>()
 const loading = ref(false)
 const errorText = ref('')
 
+/**
+ * 货币展示：money 单位为铜币，按官方 commonui.calc_money 规则换算金币/银币/铜币。
+ * 金币 = floor(铜/10000)，银币 = floor(铜/100) - 金×100，铜币 = 余数。
+ */
+function fmtMoney(parts: UserInfo['moneyParts']): string {
+  const seg: string[] = []
+  if (parts.gold) seg.push(`${parts.gold} 金币`)
+  if (parts.silver) seg.push(`${parts.silver} 银币`)
+  if (parts.copper) seg.push(`${parts.copper} 铜币`)
+  if (!seg.length) return '0 铜币'
+  return `${seg.join(' ')}（共 ${parts.raw} 铜币）`
+}
+
 async function load() {
   if (!accounts.active) {
     errorText.value = '请先在右上角导入账号 Cookie'
@@ -60,7 +73,7 @@ const descriptions = computed<Array<{ label: string; value: string; to?: string 
     { label: '本年度获赠礼物', value: d.totalGifts !== undefined ? String(d.totalGifts) : '' },
     { label: '关注', value: String(d.followNum) },
     { label: '被关注', value: String(d.followByNum) },
-    { label: 'N 币', value: String(d.money) },
+    { label: '货币', value: fmtMoney(d.moneyParts) },
     { label: '激活状态', value: d.accountStatus },
     { label: '个人版面', value: d.userForum?.name ?? '', to: d.userForum ? `/forum/${d.userForum.fid}` : undefined },
   ].filter((x) => x.value)
@@ -104,6 +117,17 @@ onMounted(load)
           <template v-else>{{ d.value }}</template>
         </el-descriptions-item>
       </el-descriptions>
+
+      <template v-if="info.medals.length">
+        <h3>勋章（{{ info.medals.length }}）</h3>
+        <ul class="block list medal-list">
+          <li v-for="m in info.medals" :key="m.subTypeId">
+            <img :src="m.url" :alt="m.name" class="medal-icon" loading="lazy" />
+            <b>{{ m.name }}</b>
+            <span v-if="m.description" class="muted">：{{ m.description }}</span>
+          </li>
+        </ul>
+      </template>
 
       <template v-if="info.title || info.honor || info.sign">
         <h3>头衔 / 签名</h3>
@@ -215,6 +239,17 @@ h3 {
 .muted {
   color: var(--nga-txt2);
   font-size: 12px;
+}
+.medal-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.medal-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 3px;
+  flex-shrink: 0;
 }
 .forum-link {
   color: var(--el-color-primary);

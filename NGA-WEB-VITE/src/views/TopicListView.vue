@@ -5,7 +5,7 @@ import { fetchForumList, type ForumListData, type OrderBy, type TopicRow } from 
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import ForumIcon from '@/components/ForumIcon.vue'
 import SubForumsDialog from '@/components/SubForumsDialog.vue'
 import PrivilegeDialog from '@/components/PrivilegeDialog.vue'
@@ -40,6 +40,16 @@ const favorBusy = ref(false)
 
 async function toggleFavor() {
   if (favorBusy.value) return
+  // 取消收藏为破坏性操作，需二次确认（与「收藏版面」页保持一致）
+  if (favored.value) {
+    try {
+      await ElMessageBox.confirm(`确定取消收藏「${forumName.value || `fid ${fid.value}`}」？`, '取消收藏', {
+        type: 'warning',
+      })
+    } catch {
+      return
+    }
+  }
   favorBusy.value = true
   try {
     // 合集（t 前缀）用 stid=，普通/个人版面（含负 fid=-uid）用 fid=（ucp.js:385 个人版面权威形态；

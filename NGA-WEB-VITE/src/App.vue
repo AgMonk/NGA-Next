@@ -13,6 +13,7 @@ import AccountSwitcher from '@/components/AccountSwitcher.vue'
         <router-link to="/favor-forums" class="nav-item">收藏版面</router-link>
         <router-link to="/forums-index" class="nav-item">全部版面</router-link>
         <router-link to="/forum-search" class="nav-item">版面搜索</router-link>
+        <router-link to="/notices" class="nav-item">提醒消息</router-link>
       </nav>
       <div class="spacer" />
       <AccountSwitcher />

@@ -29,6 +29,12 @@ const router = createRouter({
       meta: { title: '用户中心' },
     },
     {
+      path: '/notices',
+      name: 'notices',
+      component: () => import('@/views/NoticesView.vue'),
+      meta: { title: '提醒消息' },
+    },
+    {
       path: '/forum/:fid',
       name: 'topic-list',
       component: () => import('@/views/TopicListView.vue'),

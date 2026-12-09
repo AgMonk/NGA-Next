@@ -1,0 +1,176 @@
+/**
+ * NoticeApi — 提醒消息（NoticeApi.md）
+ *
+ * 查询：`nuke.php?__lib=noti&__act=get_all&__output=8`
+ * - 响应 `data["0"]` 为对象，按**位分组**（官方 JS `notification.js` 的 KEY 映射）：
+ *   `"0"` = 回复/评论类（_BIT_REPLY）、`"1"` = 私信类（_BIT_MSG）、`"2"` = 系统类（_BIT_SYS）。
+ *   每组为条目数组；另有 `unread`（未读数）与 `lasttime`（上次拉取时间）。
+ * - 条目字段（官方 KEY 索引）：
+ *   `0`=类型 `_TYPE`、`1`=触发者 uid `_FROM_UID`、`2`=触发者名 `_FROM_UNAME`、
+ *   `3`=被提醒者 uid `_TO_UID`、`4`=被提醒者名 `_TO_UNAME`、`5`=主题标题 `_TEXT`、
+ *   `6`=主题 tid `_ABOUT_ID`、`7`=楼层 pid `_ABOUT_ID_2`、`8`=pid `_ABOUT_ID_3`、
+ *   `9`=时间戳 `_TIME`、`10`=分页/楼层号 `_ABOUT_ID_4`、`11`=文本2 `_TEXT_2`、`13`=文本3 `_TEXT_3`。
+ *
+ * **注意**：`get_all` 响应是**裸 JS 对象字面量**（键名无引号），http 层用 `parseLooseJson` 兼容。
+ * 且 `get_all` 拉取后 `unread` 归零、`lasttime` 更新——即**读取即已读**。
+ */
+import { nukeRequest } from './http'
+
+/** 分组位（官方 KEY 的 _BIT_*） */
+export const NoticeBit = {
+  /** 回复 / 评论 / 提及 / 道具评价 */
+  REPLY: 0,
+  /** 私信（会话） */
+  MSG: 1,
+  /** 系统（关键词监视、IP 变化、点赞） */
+  SYS: 2,
+} as const
+
+/** 条目类型（官方 KEY 的 _TYPE_*） */
+export const NoticeType = {
+  REPLY_TOPIC: 1,
+  REPLY_REPLY: 2,
+  COMMENT_TOPIC: 3,
+  COMMENT_REPLY: 4,
+  KEYWORD_WATCH_TOPIC: 5,
+  KEYWORD_WATCH_REPLY: 6,
+  MENTION_TOPIC: 7,
+  MENTION_REPLY: 8,
+  IP_CHANGE: 9,
+  MESSAGE_NEW: 10,
+  MESSAGE_REPLY: 11,
+  MESSAGE_ADD: 12,
+  REPORT_TOPIC: 13,
+  REPORT_REPLY: 14,
+  RECOMMEND_POST: 15,
+  KEYWORD_WATCH: 16,
+  UPVOTE: 17,
+} as const
+
+/** 单条提醒 */
+export interface NoticeItem {
+  /** 类型（见 NoticeType） */
+  type: number
+  /** 分组位（见 NoticeBit） */
+  bit: number
+  /** 触发者 uid（`0` 或缺省表示系统，如 `#SYSTEM#`） */
+  fromUid?: number
+  /** 触发者用户名 */
+  fromUname?: string
+  /** 被提醒者 uid */
+  toUid?: number
+  /** 被提醒者用户名 */
+  toUname?: string
+  /** 主题标题 */
+  title?: string
+  /** 主题 tid */
+  tid?: number
+  /** 楼层 pid */
+  pid?: number
+  /** 另一 pid（评论类指向被评论楼层） */
+  pid2?: number
+  /** 时间戳（unix 秒） */
+  time?: number
+  /** 楼层号 / 分页号 */
+  page?: number
+  /** 文本2（举报原因等） */
+  text2?: string
+  /** 文本3（举报分类） */
+  text3?: string
+}
+
+export interface NoticeData {
+  /** 按分组位归类的条目 */
+  groups: Record<number, NoticeItem[]>
+  /** 未读数（读取即归零，仅作参考） */
+  unread: number
+  /** 上次拉取时间戳 */
+  lasttime: number
+}
+
+function num(v: unknown): number | undefined {
+  if (v === undefined || v === null || v === '') return undefined
+  const n = Number(v)
+  return Number.isFinite(n) ? n : undefined
+}
+
+function str(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined
+  const s = String(v)
+  return s === '' ? undefined : s
+}
+
+/**
+ * 拉取提醒消息。
+ *
+ * `timeLimit` 语义（官方 `notification.js:158`）：
+ * - `'lastgettime'`：仅返回上次拉取之后的新消息（自动弹窗场景）
+ * - `1`：返回全部（主动打开场景）
+ * 缺省为 `1`（全量）。
+ */
+export async function fetchNotices(timeLimit: 1 | 'lastgettime' = 1): Promise<NoticeData> {
+  const data = await nukeRequest<Record<string, unknown>>('noti', 'get_all', {
+    __output: 8,
+    time_limit: timeLimit,
+  })
+
+  // data["0"] 为分组对象；服务端有时返回空字符串（无提醒）
+  const root = (data?.['0'] ?? {}) as Record<string, unknown>
+  const groups: Record<number, NoticeItem[]> = {
+    [NoticeBit.REPLY]: [],
+    [NoticeBit.MSG]: [],
+    [NoticeBit.SYS]: [],
+  }
+
+  for (const [bitKey, list] of Object.entries(root)) {
+    const bit = Number(bitKey)
+    if (!Number.isFinite(bit) || !Array.isArray(list)) continue
+    const bucket: NoticeItem[] = []
+    for (const raw of list) {
+      if (!raw || typeof raw !== 'object') continue
+      const o = raw as Record<string, unknown>
+      const type = num(o['0'])
+      if (type === undefined) continue
+      bucket.push({
+        type,
+        bit,
+        fromUid: num(o['1']),
+        fromUname: str(o['2']),
+        toUid: num(o['3']),
+        toUname: str(o['4']),
+        title: str(o['5']),
+        tid: num(o['6']),
+        pid: num(o['7']),
+        pid2: num(o['8']),
+        time: num(o['9']),
+        page: num(o['10']),
+        text2: str(o['11']),
+        text3: str(o['13']),
+      })
+    }
+    // 服务端按时间升序；前端按时间降序展示最新在前
+    bucket.sort((a, b) => (b.time ?? 0) - (a.time ?? 0))
+    groups[bit] = bucket
+  }
+
+  return {
+    groups,
+    unread: num(root.unread) ?? 0,
+    lasttime: num(root.lasttime) ?? 0,
+  }
+}
+
+/** 全部条目（按时间倒序合并三组） */
+export function allNotices(data: NoticeData): NoticeItem[] {
+  return [...data.groups[NoticeBit.REPLY], ...data.groups[NoticeBit.MSG], ...data.groups[NoticeBit.SYS]].sort(
+    (a, b) => (b.time ?? 0) - (a.time ?? 0),
+  )
+}
+
+/**
+ * 清空提醒消息（NoticeApi.md §3）：`POST nuke.php?__lib=noti&__act=del`。
+ */
+export async function clearNotices(): Promise<string> {
+  const data = await nukeRequest<{ 0?: string }>('noti', 'del', { __output: 8 }, 'POST')
+  return String((data as unknown[])[0] ?? data?.['0'] ?? '操作成功')
+}
