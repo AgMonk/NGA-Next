@@ -150,6 +150,49 @@ curl -sS \
 
 响应示例（**`[实测]` 2026-12-07**，`key=NGA&fid=<FID>&__output=11`）：同 #1 结构，`__ROWS=188`。`__T` 项在搜索场景比 #1 多出 `content`、`content_length` 字段（正文命中摘要）；未观察到静态推导所述的 `__P` 形态——`__P` 仅在 `searchpost=1`（见 #9）出现。
 
+### 3.1 `content` 位义与搜索范围（`[实测]` 2026-12-09，NGA-WEB-VITE 主题/回复搜索）
+
+**content 位标志**（`[权威]` `commonSpec.js:1204-1249` + `[实测]` 复核）：
+
+| 位 | 含义 | 官方来源 |
+|---:|---|---|
+| `1` | 检索主楼正文 | `stc` 分支 `sop \|= 1`；Kotlin `SearchContent.TOPIC_CONTENT(1)` |
+| `4` | 检索主题标题（v2 分支） | `st` / `stc` 分支 `sop \|= 4` |
+| `8` | 检索回复正文 | `sr` 分支 `sop \|= 8`；Kotlin `SearchContent.REPLY_CONTENT(8)` |
+| `32` | 仅精华（同时必须传 `recommend=1`） | `re` 复选框 `sop \|= 32` |
+
+官方三个搜索按钮的实际取值：**搜索主题标题=`4`**、**搜索主题标题和主题内容=`1|4=5`**、**搜索回复=`8`**；合集精华区 `content=36`（`32|4`，见 #11）与之一致。实测 `content=1` 与 `content=5` 在同一关键词下返回 tid 完全一致（正文命中集覆盖标题命中集）；`content=4` 返回更少结果（仅标题命中）。
+
+**搜索范围参数**：
+
+| 形态 | 契约 | 实测结果 |
+|---|---|---|
+| 多选版面 | `fid=<FID1>,<FID2>,...` | 有效；官方 JS 截取前 5 个（`commonSpec.js:1215`），服务端硬上限 `[待确认]` |
+| 单选合集 | 独立 `stid=<STID>` | **有效**（`__F.name` = 合集名，行 `fid` = 父版面 id、`parent[2]` = 合集名） |
+| 合集塞 `fid`（带 `key` 的搜索上下文） | `fid=<STID>` | **可用**，返回与 `stid=<STID>` 完全一致的 tid 列表；但**不带 `key` 的纯列表仍报「56:版面ID<STID>不存在」**——与 §4.1 的列表结论并不矛盾，见 `implementation-differences.md` T7 |
+| `stid` 与 `fid` 同时出现 | `stid=<STID>&fid=<FID>` | **`stid` 被静默忽略**：结果与仅传 `fid` 完全一致；`fid=<FID>,<STID>` 同理 |
+| 合集 id 放进 `fid` 列表 | `fid=<STID>,<FID>` | 排首位报「56:版面ID<STID>不存在」；排非首位被静默忽略（结果与不含它时一致） |
+| 无范围 | 仅 `key` | 全站搜索有效，行无 `parent`，跨多版面 |
+
+**合集作为搜索范围的限制**（账号 uid=39841854，`stid=35925536`，关键词「独立游」）
+
+- 合集内搜索是**该合集主题的子集**：`stid=<STID>&key=&content=5` → `__ROWS=716`；父版面 `fid=<FID>&key=&content=5` → `__ROWS=772`，后者 `parent[2]` 含多个合集名。
+- **只支持单个合集且必须独占**：不能与版面混选，`stid` 与 `fid` 同时出现时 `stid` 静默失效。
+- 回复搜索在合集下可用：`content=8` → `__ROWS=26`，每行带 `__P`（`{tid, pid, authorid, subject, content, postdate, content_length}`，`content` 为 BBCode 文本）；精华限定 `content=36` → `__ROWS=9`。
+- 合集搜索行 `subject` 未出现 `false`（与列表 #1 中部分合集子主题行 `subject:false` 不同），`parent[2]` 正常下发；`page=2` 正常返回 35 行。
+- 无匹配时返回服务端错误 `2048:没有符合条件的结果`（非 200 空列表）。
+
+> **客户端实现要点**：搜索范围要么是多选 `fid`（≤5），要么是单选 `stid`，二者互斥且不可同时下发；合集 id 不得塞进 `fid` 列表。详见 `NGA-WEB-VITE/src/api/search.ts`。
+
+**无搜索结果不是空列表，而是 HTTP 410 错误**（`[实测]` 2026-12-09，六种范围形态均一致：普通版面 `content=4/5/8`、合集 `content=4/8`、无范围）：
+
+```json
+// HTTP 410，__output=8
+{"error":{"0":"2048:没有符合条件的结果","1":"","2":""},"data":{"__MESSAGE":{"0":2048,"1":"没有符合条件的结果","2":"","3":410}},...}
+```
+
+`__output=8` 的 `error` 是**对象形态且不带 `__MESSAGE` 字段**，官方文案在 `error.0`（带错误码的完整文本）；`data.__MESSAGE.1` 是不带错误码的同一文案。客户端必须：① 不按状态码提前丢弃响应体；② 从 `error.0` 或 `data.__MESSAGE.1` 取文案展示，不能显示「HTTP 410」或把 error 对象 JSON 序列化后展示。NGA-WEB-VITE 已在 `src/api/http.ts` 的 `rawRequest`/`parseEnvelope` 统一处理。
+
 ---
 
 ## 4. `colList` — 查询合集内主题列表

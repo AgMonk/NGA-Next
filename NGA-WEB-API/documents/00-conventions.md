@@ -1087,3 +1087,82 @@ SPA 内渲染这段 HTML 时，若只做「点击拦截」，链接的 href 仍�
 - `enterable` 默认 `true`，鼠标移入面板不会关闭面板，可从容点选；
 - 面板底部放一行**只读作用域说明**（`disabled` 的 `el-dropdown-item`），
   说明「切换仅作用于当前标签页」——原触发器的 `title` 提示在 hover 展开时会与面板重叠。
+
+---
+
+## 9.28 主题/回复搜索的 content 位义与合集范围限制（`[实测]` 2026-12-09，UA=`NGA_WP_JW`）
+
+> 触发：NGA-WEB-VITE 新增主题/回复搜索功能，需确认官方 `content` 位标志与合集作为搜索范围的实际行为。
+> 账号 uid=39841854；合集 `stid=35925536`（游戏专版/合集）；关键词取合集内主题标题片段「独立游」；`__output=8`。
+> 临时探针置于 `NGA-WEB-VITE/.tmp/probe-collection-*.mjs`（已删除，不入仓）。
+
+### 9.28.1 content 位标志（官方口径）
+
+`commonSpec.js:1204-1249` 的 `sop` 累加与 Kotlin `SearchContent` 对齐如下：
+
+| 位 | 含义 | 官方按钮 / 分支 |
+|---:|---|---|
+| `1` | 主楼正文检索 | `stc` 分支，`sop \|= 1`；Kotlin `TOPIC_CONTENT(1)` |
+| `4` | 主题标题检索 | `st` / `stc` 分支非回复路径 `sop \|= 4` |
+| `8` | 回复正文检索 | `sr` 分支 `sop \|= 8`；Kotlin `REPLY_CONTENT(8)` |
+| `32` | 仅精华 | `re` 复选框同时传 `recommend=1` 且 `sop \|= 32` |
+
+三个官方按钮实际值：**标题 `4`**、**标题+正文 `1|4=5`**、**回复 `8`**；合集精华区 `content=36`（`32|4`）与之自洽。
+实测同一关键词下 `content=1` 与 `content=5` 返回 tid 完全一致，`content=4` 返回更少（仅标题命中），
+`content=8` 返回行带 `__P`（回复摘要）。
+
+### 9.28.2 合集作为搜索范围的限制
+
+| 请求 | 结果 |
+|---|---|
+| `stid=<STID>&key=&content=5` | ✅ `__ROWS=716`，行 `fid`=541、`parent[2]`=合集名 |
+| `fid=<FID>&key=&content=5`（父版面） | ✅ `__ROWS=772`，`parent[2]` 含多个合集名 → 合集范围是**子集** |
+| `fid=<STID>&key=&content=5` | ✅ 返回与 `stid=<STID>` 完全一致的 tid；但**无 `key` 的纯列表仍报 56** |
+| `stid=<STID>&fid=<FID>&key=&content=5` | ⚠️ `__ROWS=772`，与仅传 `fid` 一致 → **`stid` 被静默忽略** |
+| `fid=<FID>,<STID>&key=&content=5` | ⚠️ 同上，`stid` 被忽略 |
+| `fid=<STID>,<FID>` / `fid=<STID>,<STID2>` | ❌ `56:版面ID<STID>不存在`（合集 id 排首位） |
+| 仅 `key=&content=5`（无范围） | ✅ 全站 `__ROWS=10524`，行无 `parent` |
+
+**限制归纳**：
+
+1. 合集只能作为**单个、独占**的搜索范围，必须走独立 `stid=`；
+2. 不可与 `fid` 混用——同时出现时 `stid` 静默失效，用户会误以为在合集内搜索；
+3. 合集 id 不能塞进 `fid` 列表（首位报错、非首位静默忽略）；
+4. 合集搜索只返回该合集内的主题（子集），且无匹配时返回 `2048:没有符合条件的结果` 错误而非空列表；
+5. 回复搜索与精华限定在合集下均可用：`content=8` → `__ROWS=26` 且每行带 `__P`；`content=36` → `__ROWS=9`。
+
+> **客户端要点**：范围二选一——多选 `fid`（≤5）**或**单选 `stid`，二者互斥；
+> 实现见 `NGA-WEB-VITE/src/api/search.ts`。本实测只修正「搜索上下文」的结论，
+> §9.23 关于**纯列表**必须用独立 `stid=` 的结论不变。
+
+### 9.28.3 搜索无结果是 HTTP 410 + 业务错误，不是空列表
+
+六种范围形态（普通版面 `content=4/5/8`、合集 `content=4/8`、无范围）用不可能命中的关键词实测，
+响应完全一致：
+
+| 项 | 值 |
+|---|---|
+| HTTP 状态 | **410** |
+| `error`（`__output=8` 对象形态） | `{"0":"2048:没有符合条件的结果","1":"","2":""}` |
+| `data.__MESSAGE` | `{"0":2048,"1":"没有符合条件的结果","2":"","3":410}` |
+| `data.__ROWS` | `null`；`__T` 为空；**无 `__F`** |
+
+**客户端要点**：
+
+1. 非 2xx **不能提前抛「HTTP 410」丢弃响应体**——NGA 把业务错误放在 4xx 响应体内；
+   先解析，再由 `parseEnvelope` 取官方文案。
+2. `__output=8` 的 `error` 对象**没有 `__MESSAGE` 字段**，必须读 `error.0`
+   （`2048:没有符合条件的结果`，带错误码）；`data.__MESSAGE.1` 是不带码的同一文案。
+   直接 `JSON.stringify(error)` 会把整个对象当作错误文案展示，属于错误行为。
+3. 无错误体的非 2xx 响应才回退到 `HTTP <status>` 文案；非 JSON 响应同理。
+4. 实现见 `NGA-WEB-VITE/src/api/http.ts`（`rawRequest` 的 `hasErrorPayload` +
+   `parseEnvelope` 的 `error.0` 分支）。与 9.25.3「不可依赖状态码区分错误」一致。
+
+### 9.29 合集列表 `__F` 的父版面语义（`[实测]` 2026-12-09）
+
+`thread.php?stid=<STID>` 的 `__F.fid` / `__F.name` 为**父版面** id/名，
+`__F.set_topic_subject` / `__F.set_topic_tid` 才是**合集**名/id；普通版面列表的 `__F.name` 则是版面名。
+实测 stid=35925536 → `541 / 游戏专版/合集 / 独立游戏`，stid=39827852 → `781 / 合集事务 / 考研讨论`，
+与官方 HTML 导航（版面 → 合集）一致。详见 `TopicListApi.md` §4.2；
+客户端需要「版面 + 合集」两级面包屑时按此取值，实现见 `NGA-WEB-VITE/src/views/TopicListView.vue`。
+
