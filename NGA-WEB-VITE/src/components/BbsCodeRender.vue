@@ -54,17 +54,6 @@ export default defineComponent({
       return children.map((c) => (c.type === 'text' ? c.content : '')).join('')
     }
 
-    function renderImg(srcRaw: string, params: Record<string, string>): VNode {
-      const src = toProxyUrl(srcRaw.trim())
-      if (!src) return h('span', { class: 'bb-muted' }, '[图片]')
-      return h('img', {
-        src,
-        class: 'bb-img',
-        alt: params.dscp ?? srcRaw,
-        loading: 'lazy',
-      })
-    }
-
     /** 列表：children 按 `*` 自闭合标签分组为 li */
     function renderList(node: TagNode): VNode {
       const ordered = node.params.value === '1'
@@ -104,10 +93,15 @@ export default defineComponent({
         }
         case 'font':
           return h('span', { style: { fontFamily: value } }, kids)
-        case 'align': {
-          const map: Record<string, string> = { l: 'left', r: 'right', c: 'center' }
-          return h('div', { style: { textAlign: map[value] ?? value } }, kids)
-        }
+    case 'align': {
+      const map: Record<string, string> = { l: 'left', r: 'right', c: 'center' }
+      return h('div', { style: { textAlign: map[value] ?? value } }, kids)
+    }
+    case 'left':
+    case 'right':
+      // [l]/[r] 浮动块（官方 bbscode.js:3394 → <span class="left|right">），
+      // 用于图片靠边排版（如 tid=37938704 主楼 `[r] [img]...[/img][/r]`）
+      return h('div', { style: { display: 'block', float: node.name } }, kids)
         case 'span':
           return h('span', kids)
         case 'url': {
@@ -129,8 +123,26 @@ export default defineComponent({
             kids,
           )
         }
-        case 'img':
-          return renderImg(value || textOf(node.children), p)
+    case 'img': {
+      // [img]./x[/img] 无参；[img=W,H]./x[/img] 为显示尺寸（宽,高，官方编辑器产物），
+      // 参数不是 URL——URL 恒取 children 文本
+      const dims = /^(\d+)[,x](\d+)$/i.exec(value)
+      const srcRaw = dims ? textOf(node.children) : value || textOf(node.children)
+      const src = toProxyUrl(srcRaw.trim())
+      if (!src) return h('span', { class: 'bb-muted' }, '[图片]')
+      const style: Record<string, string> = {}
+      if (dims) {
+        if (Number(dims[1]) > 0) style.width = `${dims[1]}px`
+        if (Number(dims[2]) > 0) style.height = `${dims[2]}px`
+      }
+      return h('img', {
+        src,
+        class: 'bb-img',
+        alt: p.dscp ?? srcRaw,
+        style,
+        loading: 'lazy',
+      })
+    }
         case 'attach': {
           const src = value || textOf(node.children)
           const name = p.filename ?? decodeURIComponent(src.split('/').pop() ?? src)
