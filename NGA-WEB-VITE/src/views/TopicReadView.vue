@@ -38,7 +38,13 @@ function pageParam(r = route): number | string | undefined {
 async function scrollToAnchor(hash: string) {
   if (!hash) return
   await nextTick()
-  const el = document.getElementById(hash.slice(1))
+  const raw = hash.slice(1)
+  // 官方链接是 `#pid<pid>Anchor`，本站锚点是 `#P<pid>` / `#F<lou>`；前者换算成后者
+  let el = document.getElementById(raw)
+  if (!el) {
+    const m = /^(?:P|pid)(\d+)/i.exec(raw)
+    if (m) el = document.getElementById(`P${m[1]}`)
+  }
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
@@ -63,7 +69,12 @@ async function load() {
     // 展示页码以服务端归一结果为准（page=e 会换算为实际末页）
     const p = detail.value.page
     if (pageParam() !== p) {
-      void router.replace({ query: { ...route.query, page: String(p) } })
+      // ⚠️ 必须带回 `hash`：不带 hash 的 replace 会把 `#P<pid>` 抹掉，
+      // 于是「路由 hash 高亮楼层 pid」失效（用户实测问题，2026-12-10）。
+      void router.replace({
+        query: { ...route.query, page: String(p) },
+        hash: route.hash || undefined,
+      })
     }
     document.title = `${detail.value.subject || '主题详情'} · NGA-Next Web`
     await scrollToAnchor(route.hash)
@@ -85,8 +96,9 @@ function authoridParam(): number | undefined {
 /** query.pid 存在时先走官方 to=1 定位，换算页码后落到锚点（用户批准的新增要求） */
 async function syncLoad() {
   const pidRaw = route.query.pid
-  const hasHashAnchor = route.hash.includes('P') || route.hash.includes('F')
-  if (typeof pidRaw === 'string' && pidRaw && !hasHashAnchor) {
+  // 只要带 pid 就重新定位：不能因当前 hash 已有锚点就跳过，
+  // 否则在页内点第二个 pid 时高亮会停在旧楼层（用户实测问题，2026-12-10）。
+  if (typeof pidRaw === 'string' && pidRaw) {
     const pid = Number(pidRaw)
     if (Number.isFinite(pid) && pid > 0) {
       loading.value = true
@@ -163,9 +175,14 @@ function jumpPid(pid: number) {
   void router.push({ query: { ...route.query, pid: String(pid) } })
 }
 
-/** 当前路由 hash 指向的楼层 pid（`#P<pid>`）；用于高亮该楼层的 pid */
+/**
+ * 当前路由 hash 指向的楼层 pid。
+ *
+ * 兼容两种写法：本站自己的 `#P<pid>`，以及官方链接的 `#pid<pid>Anchor`
+ * （用户从官方站点复制地址时常见）。
+ */
 const activePid = computed(() => {
-  const m = /^#P(\d+)$/i.exec(route.hash)
+  const m = /^#(?:P|pid)(\d+)/i.exec(route.hash)
   return m ? Number(m[1]) : undefined
 })
 

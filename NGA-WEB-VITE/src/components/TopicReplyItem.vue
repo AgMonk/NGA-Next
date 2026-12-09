@@ -115,6 +115,8 @@ function subTime(sub: ReplyItem): string {
 }
 function goSubUser(sub: ReplyItem) {
   if (sub.authorid < 0 || !sub.authorid) return
+  // 已注销的子项作者同样没有可用主页
+  if (props.detail.users[sub.authorid]?.accountStatus?.code === 'discard') return
   void router.push({ name: 'user-center', params: { uid: String(sub.authorid) } })
 }
 
@@ -134,8 +136,13 @@ function copyText(text: string, label: string) {
   notImplemented(`${label}（本地复制已执行，目标功能未开放）`)
 }
 
+/** 已注销账号没有可用主页（点进去只会报「用户不存在」），用户名/头像一律不可点 */
+const isDiscarded = computed(() => user.value?.accountStatus?.code === 'discard')
+/** 作者列可跳用户中心的唯一条件：非匿名、有 uid、未注销 */
+const canGoUser = computed(() => !isAnonymous.value && !!props.item.authorid && !isDiscarded.value)
+
 function goUser() {
-  if (isAnonymous.value || !props.item.authorid) return
+  if (!canGoUser.value) return
   void router.push({ name: 'user-center', params: { uid: String(props.item.authorid) } })
 }
 
@@ -187,12 +194,16 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           v-if="user.avatarUrl"
           :src="user.avatarUrl"
           class="avatar"
-          :class="settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square'"
+          :class="[settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square', { 'avatar-static': !canGoUser }]"
           :alt="user.username"
           loading="lazy"
           @click="goUser"
         />
-        <span class="author-name u-link" @click="goUser">{{ user.username }}</span>
+        <span
+          class="author-name"
+          :class="{ 'u-link': canGoUser, 'name-static': !canGoUser }"
+          @click="goUser"
+        >{{ user.username }}</span>
         <!-- 账号状态：已注销 / 锁定(注|广|安) / NUKED（__U.bit_data 的位判定） -->
         <el-tooltip v-if="user.accountStatus" :content="user.accountStatus.title" placement="top">
           <span class="acct-badge" :class="`acct-${user.accountStatus.code}`">{{ user.accountStatus.label }}</span>
@@ -470,6 +481,15 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   font-weight: 600;
   color: var(--nga-txt1, #f0edf2);
   word-break: break-all;
+}
+/* 不可点击（匿名 / 已注销）：去掉手型与悬浮反馈，保留普通文本观感 */
+.avatar-static,
+.name-static {
+  cursor: default;
+}
+.name-static:hover {
+  text-decoration: none;
+  opacity: 1;
 }
 .u-link {
   cursor: pointer;
