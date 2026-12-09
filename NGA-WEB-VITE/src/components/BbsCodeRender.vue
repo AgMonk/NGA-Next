@@ -20,7 +20,7 @@ import { defineComponent, h, type PropType, type VNode } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElImage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
-import { fetchReplyLocation } from '@/api/topicRead'
+import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
 import { toProxyUrl } from '@/utils/imageUrl'
 import { smileUrlOf } from '@/utils/smiles'
 import { notImplemented } from '@/utils/placeholder'
@@ -242,19 +242,25 @@ export default defineComponent({
             },
             kids,
           )
-        case 'uid':
-          return h(
-            'a',
-            {
-              class: 'bb-link',
-              href: `/user/${value}`,
-              onClick: (e: MouseEvent) => {
-                e.preventDefault()
-                void router.push({ name: 'user-center', params: { uid: value } })
-              },
-            },
-            kids,
-          )
+    case 'uid': {
+      // 匿名 uid（[uid=#anony_xxx]名[/uid] / 参数形态）：无用户中心可跳，显示中文匿名名
+      if (value.startsWith('#anony_')) {
+        const name = anonymousNameOf(value) ?? textOf(node.children) ?? value
+        return h('span', { class: 'bb-at' }, name)
+      }
+      return h(
+        'a',
+        {
+          class: 'bb-link',
+          href: `/user/${value}`,
+          onClick: (e: MouseEvent) => {
+            e.preventDefault()
+            void router.push({ name: 'user-center', params: { uid: value } })
+          },
+        },
+        kids,
+      )
+    }
         case 'smile': {
           // 查 bbscode-smiles 映射（[s::1] / [s:a2:干杯]）；未命中降级为占位文本
           const url = smileUrlOf(node.rawParams)
@@ -306,6 +312,9 @@ export default defineComponent({
         // 预设回复模板套 quote（ts-nga-local BbsCodeNode.ts:247-248 同款）：
         // 官方客户端回复的 `[b]Reply to xxx[/b]` 头部以 quote 块呈现
         bbcode = bbcode.replace(/(\[b]Reply to.+?\[\/b])/g, '[quote]$1[/quote]')
+        // 匿名 uid 模板转中文匿名名（ts-nga-local BbsCodeNode.ts:244 同款）：
+        // `[uid]#anony_xxx[/uid]` → 匿名中文名（无链接，匿名 uid 不可跳用户中心）
+        bbcode = bbcode.replace(/\[uid]\s*(#anony_[^\]]*?)\s*\[\/uid]/gi, (_m, g1: string) => anonymousNameOf(g1.trim()) ?? '')
         // 真实换行 → NL 占位（\x07）：parser 仅把 \x07 识别为 newline 节点，裸 \n 会
         // 落入 TextNode 且被 HTML 空白折叠（<br> 由 parse 内部 preprocess 归一）
         bbcode = bbcode.replace(/\r\n?/g, '\n').replace(/\n/g, '\x07')

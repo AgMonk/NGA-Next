@@ -15,6 +15,7 @@
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { UserFilled } from '@element-plus/icons-vue'
 import type { ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
 import { isImageAttach, levelNameOf, type CustomLevel } from '@/api/topicRead'
 import { notImplemented } from '@/utils/placeholder'
@@ -163,9 +164,6 @@ function onMoreCommand(cmd: string) {
   notImplemented(cmd)
 }
 
-/** 作者头像地址 */
-const avatarUrl = computed(() => user.value?.avatarUrl)
-
 /** IP 属地：开启设置后按需订阅（缓存命中同步回调，未命中入队串行查询） */
 if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   const key = String(props.item.authorid)
@@ -181,15 +179,17 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
     <!-- 左：作者列 -->
     <div class="author-col">
       <template v-if="!isAnonymous && user">
-        <img
-          v-if="avatarUrl"
-          :src="avatarUrl"
-          class="avatar"
-          :class="settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square'"
-          :alt="user.username"
-          loading="lazy"
-          @click="goUser"
-        />
+        <template v-if="user.avatarUrl">
+          <img
+            :src="user.avatarUrl"
+            class="avatar"
+            :class="settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square'"
+            :alt="user.username"
+            loading="lazy"
+            @click="goUser"
+          />
+        </template>
+        <el-avatar v-else :icon="UserFilled" :size="72" class="avatar avatar-square avatar-placeholder" />
         <span class="author-name u-link" @click="goUser">{{ user.username }}</span>
         <span v-if="groupName" class="muted">{{ groupName }}<template v-if="user.memberid">({{ user.memberid }})</template></span>
         <span v-if="reputationValue !== undefined" class="muted">
@@ -205,6 +205,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </span>
       </template>
       <template v-else>
+        <el-avatar :icon="UserFilled" :size="72" class="avatar avatar-square avatar-placeholder" />
         <span class="author-name">{{ displayName }}</span>
         <span v-if="isAnonymous" class="muted">匿名</span>
         <span v-else class="muted">（用户信息缺失）</span>
@@ -428,6 +429,10 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 .avatar {
   border-radius: 6px;
   cursor: pointer;
+}
+.avatar-placeholder {
+  background: var(--el-fill-color-dark, #3a4457);
+  color: var(--nga-txt2, #8a93a6);
 }
 .avatar-square {
   width: 72px;
