@@ -497,26 +497,40 @@ export async function fetchTopic(
   tid: number,
   page?: number | string,
   authorid?: number,
+  anonymPid?: number,
 ): Promise<TopicDetail> {
-  const detail = await requestTopic(tid, page, authorid)
+  const detail = await requestTopic(tid, page, authorid, anonymPid)
   if (page !== 'e') return detail
   if (detail.totalPages > 1) {
     // 服务端已归一：页对不上时补一次真实末页
-    return detail.page === detail.totalPages ? detail : requestTopic(tid, detail.totalPages, authorid)
+    return detail.page === detail.totalPages ? detail : requestTopic(tid, detail.totalPages, authorid, anonymPid)
   }
   // totalPages<=1：要么确实单页，要么这次响应没带出总页数（截断/降级），用第 1 页复核
-  const probe = await requestTopic(tid, 1, authorid)
-  if (probe.totalPages > 1) return requestTopic(tid, probe.totalPages, authorid)
+  const probe = await requestTopic(tid, 1, authorid, anonymPid)
+  if (probe.totalPages > 1) return requestTopic(tid, probe.totalPages, authorid, anonymPid)
   return probe
 }
 
-/** 单次取页：JSON 优先，形态类失败降级 HTML */
+/**
+ * 单次取页：JSON 优先，形态类失败降级 HTML
+ *
+ * `anonymPid`：楼层「只看(匿名)」——官方楼层菜单对匿名楼把「只看作者」换成
+ * `read.php?tid=&pid=&opt=512`（read.js 菜单 23 的 `type & 262144` 分支）。
+ * 实测（2026-12-10）：该形态返回**该匿名回复本身**（`__ROWS=1`，正文与楼层号正常），
+ * 非匿名 pid 同样只回一条，故只在匿名楼层提供此入口。
+ */
 async function requestTopic(
   tid: number,
   page?: number | string,
   authorid?: number,
+  anonymPid?: number,
 ): Promise<TopicDetail> {
-  const params: Record<string, string | number | undefined> = { tid, page, authorid }
+  const params: Record<string, string | number | undefined> = {
+    tid,
+    page,
+    authorid,
+    ...(anonymPid ? { pid: anonymPid, opt: 512 } : {}),
+  }
   try {
     const data = await phpRequest<Record<string, unknown>>('read.php', params)
     return normalizeTopicRead(data, 'json')
@@ -524,7 +538,7 @@ async function requestTopic(
     // 仅传输/形态类失败才降级：非 JSON、空响应、HTTP 状态码；业务 error（官方文案）不降级
     const retriable = e instanceof NgaApiError && /^(非 JSON|HTTP |空响应)/.test(e.message)
     if (!retriable) throw e
-    return fetchTopicFromHtml(tid, page, authorid)
+    return fetchTopicFromHtml(tid, page, authorid, anonymPid)
   }
 }
 
@@ -610,8 +624,15 @@ export async function fetchTopicFromHtml(
   tid: number,
   page?: number | string,
   authorid?: number,
+  anonymPid?: number,
 ): Promise<TopicDetail> {
-  const html = await readPageHtml({ tid, page, authorid, __inchst: 'UTF8' })
+  const html = await readPageHtml({
+    tid,
+    page,
+    authorid,
+    ...(anonymPid ? { pid: anonymPid, opt: 512 } : {}),
+    __inchst: 'UTF8',
+  })
   const doc = new DOMParser().parseFromString(html, 'text/html')
 
   // 主题级：__CURRENT_TID / __PAGE / postArg.setDefault

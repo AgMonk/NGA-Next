@@ -3,6 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      全局 Referrer-Policy：外链图片（B 站 i0.hdslb.com 等）对任何站外 Referer 直接 403，
+      楼层正文里 `[img]http://i0.hdslb.com/...gif[/img]` 因此整片空白（实测：无 Referer 200、
+      Referer=localhost/bbs.nga.cn 均 403）。站内请求不需要浏览器 Referer（上游 Referer 由
+      nginx 注入），故整站不发 Referer，缩略图与预览层一起修复。
+    -->
+    <meta name="referrer" content="no-referrer" />
     <title>NGA-Next Web</title>
   </head>
   <body>

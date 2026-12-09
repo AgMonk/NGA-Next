@@ -38,6 +38,8 @@ const emit = defineEmits<{
   (e: 'jump-pid', pid: number): void
   /** 「只看」筛选（作者 uid） */
   (e: 'filter-author', uid: number): void
+  /** 「只看(匿名)」筛选（本楼 pid，走官方 `read.php?tid=&pid=&opt=512`） */
+  (e: 'filter-anonymous', pid: number): void
   /** IP 属地查询完成（父组件写入响应式缓存） */
   (e: 'ip-loc', uid: string, loc: string | null): void
 }>()
@@ -160,17 +162,66 @@ function goUser() {
   void router.push({ name: 'user-center', params: { uid: String(props.item.authorid) } })
 }
 
-/** 用户下拉：只看为只读筛选（站内 authorid），其余占位 */
+/**
+ * 用户下拉（对齐 ts-nga-local ReplyToolIcon 的 userMenu）：
+ * - 只看：无筛选作者时按 `authorid` 筛选本主题（站内 query，见 TopicReadView）；
+ * - 只看(匿名)：匿名楼专用，走官方 `read.php?tid=&pid=&opt=512`（父组件换算成 query）；
+ * - 用户主题/用户回复：`/user/:uid/topics|replies` → `thread.php?authorid=`；
+ * - 本版主题/本版精华/本版回复：同两条路由 + `fid`/`recommend=1`
+ *   （`thread.php?authorid=&fid=&recommend=1` / `&searchpost=1&fid=`，实测 2026-12-10）。
+ *
+ * 匿名楼没有用户主页，也没有「该用户在全站的发言」，故匿名楼只给「只看(匿名)」。
+ */
 function onUserCommand(cmd: string) {
-  if (cmd === '只看') {
-    if (isAnonymous.value || !props.item.authorid) {
-      notImplemented('只看(匿名)')
-      return
-    }
-    emit('filter-author', props.item.authorid)
+  const uid = props.item.authorid
+  // 匿名楼：官方同款——「只看作者」退化为只看该匿名回复
+  if (cmd === '只看' && isAnonymous.value) {
+    emit('filter-anonymous', props.item.pid)
     return
   }
-  notImplemented(cmd)
+  switch (cmd) {
+    case '只看':
+      if (!uid) return
+      emit('filter-author', uid)
+      return
+    case '只看(匿名)':
+      emit('filter-anonymous', props.item.pid)
+      return
+    case '用户主题':
+    case '用户回复': {
+      if (isAnonymous.value || !uid) return
+      void router.push({
+        name: cmd === '用户主题' ? 'user-topics' : 'user-replies',
+        params: { uid: String(uid) },
+      })
+      return
+    }
+    case '本版主题':
+    case '本版精华':
+    case '本版回复': {
+      if (isAnonymous.value || !uid) return
+      const fidValue = props.detail.fid
+      // 版面 id 缺失（HTML 降级未解出）时退化为全站发言，避免跳到 /forum/undefined
+      if (!fidValue) {
+        void router.push({
+          name: cmd === '本版回复' ? 'user-replies' : 'user-topics',
+          params: { uid: String(uid) },
+        })
+        return
+      }
+      void router.push({
+        name: cmd === '本版回复' ? 'user-replies' : 'user-topics',
+        params: { uid: String(uid) },
+        query: {
+          fid: String(fidValue),
+          ...(cmd === '本版精华' ? { recommend: '1' } : {}),
+        },
+      })
+      return
+    }
+    default:
+      notImplemented(cmd)
+  }
 }
 
 /** 分享下拉：本地复制 */
@@ -304,13 +355,21 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           <span class="op-icon clickable" title="只看与查询发言">👤</span>
           <template #dropdown>
             <el-dropdown-menu>
+              <!-- 匿名楼的「只看」= 只看该匿名回复（官方同款），此处的只看(匿名)对普通楼层无意义 -->
               <el-dropdown-item command="只看">只看</el-dropdown-item>
-              <el-dropdown-item command="只看(匿名)">只看(匿名)</el-dropdown-item>
-              <el-dropdown-item divided command="用户主题">用户主题</el-dropdown-item>
-              <el-dropdown-item command="用户回复">用户回复</el-dropdown-item>
-              <el-dropdown-item command="本版主题">本版主题</el-dropdown-item>
-              <el-dropdown-item command="本版精华">本版精华</el-dropdown-item>
-              <el-dropdown-item command="本版回复">本版回复</el-dropdown-item>
+              <el-dropdown-item
+                command="只看(匿名)"
+                :disabled="!isAnonymous"
+                :title="isAnonymous ? undefined : '仅匿名楼层可用'"
+              >只看(匿名)</el-dropdown-item>
+              <!-- 匿名用户没有主页与全站发言，用户主题/回复类入口只对实名楼层开放 -->
+              <template v-if="!isAnonymous">
+                <el-dropdown-item divided command="用户主题">用户主题</el-dropdown-item>
+                <el-dropdown-item command="用户回复">用户回复</el-dropdown-item>
+                <el-dropdown-item command="本版主题">本版主题</el-dropdown-item>
+                <el-dropdown-item command="本版精华">本版精华</el-dropdown-item>
+                <el-dropdown-item command="本版回复">本版回复</el-dropdown-item>
+              </template>
             </el-dropdown-menu>
           </template>
         </el-dropdown>

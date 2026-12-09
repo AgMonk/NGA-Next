@@ -25,6 +25,12 @@ export function attachProxyUrl(path: string): string {
   return `/static/attach/${full}`
 }
 
+/** https 页面把外部 `http://` 地址升级为 `https://`（混合内容会被浏览器直接拦截） */
+function upgradeScheme(url: string): string {
+  if (typeof location === 'undefined' || location.protocol !== 'https:') return url
+  return url.replace(/^http:\/\//i, 'https://')
+}
+
 /** 绝对/相对 URL → 站内代理地址；已站内化的原样返回 */
 export function toProxyUrl(url: string | undefined | null): string | undefined {
   if (!url) return undefined
@@ -38,7 +44,8 @@ export function toProxyUrl(url: string | undefined | null): string | undefined {
     // img4.nga.178.com / img4.nga.cn（静态资源）
     const mRes = /^https?:\/\/img4\.nga\.(?:178\.com|cn)\/(.*)$/i.exec(u)
     if (mRes) return `/static/res/${mRes[1]}`
-    return u
+    // 站外资源：https 页面上把 http 图片升级，否则被当成混合内容拦截
+    return upgradeScheme(u)
   }
   return attachProxyUrl(u)
 }

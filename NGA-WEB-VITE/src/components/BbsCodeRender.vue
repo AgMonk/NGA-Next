@@ -216,6 +216,8 @@ export default defineComponent({
         case 'img': {
           // [img]./x[/img] 无参；[img=W,H]./x[/img] 为显示尺寸（宽,高，官方编辑器产物），
           // 参数不是 URL——URL 恒取 children 文本。点击查看大图（el-image 预览层）。
+          // 站外图床（如 i0.hdslb.com 的 GIF）对任何站外 Referer 返回 403，靠 index.html 的
+          // `<meta name="referrer" content="no-referrer">` 压制 Referer（缩略图 + 预览层一起生效）。
           const dims = /^(\d+)[,x](\d+)$/i.exec(value)
           const srcRaw = imageSrcOf(node)
           const src = toProxyUrl(srcRaw)

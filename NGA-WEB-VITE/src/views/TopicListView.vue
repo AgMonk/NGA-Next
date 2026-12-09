@@ -1,7 +1,16 @@
 ﻿<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
-import { fetchForumList, normalizeTopicRows, type ForumListData, type ForumTarget, type OrderBy, type TopicRow } from '@/api/topicList'
+import {
+  fetchAuthorTopics,
+  fetchForumList,
+  normalizeTopicRows,
+  type AuthorReplyExcerpt,
+  type ForumListData,
+  type ForumTarget,
+  type OrderBy,
+  type TopicRow,
+} from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
 import { resolveUidByUsername } from '@/api/user'
@@ -13,11 +22,15 @@ import ForumIcon from '@/components/ForumIcon.vue'
 import SubForumsDialog from '@/components/SubForumsDialog.vue'
 import PrivilegeDialog from '@/components/PrivilegeDialog.vue'
 import TopicSearchDialog from '@/components/TopicSearchDialog.vue'
+import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import { toSearchQuery, type SearchScopeOption, type TopicSearchParams } from '@/api/search'
 import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 import { useForumNamesStore } from '@/stores/forumNames'
 import { useFavorForumsStore } from '@/stores/favorForums'
 import { favorAdd, favorDel, parseSubForums, type SubForumEntry } from '@/api/forum'
+
+/** 表格行：作者回复检索会多带 `__P`（命中的那条回复） */
+type Row = TopicRow & { __P?: AuthorReplyExcerpt }
 
 const route = useRoute()
 const router = useRouter()
@@ -32,6 +45,21 @@ const fid = computed(() => String(route.params.fid ?? ''))
 const stid = computed(() => String(route.params.stid ?? ''))
 /** 是否为合集主题 */
 const isSet = computed(() => !!stid.value)
+
+/* ── 作者发言列表模式（楼层「用户」下拉：用户主题/用户回复/本版主题/本版精华/本版回复）── */
+/** 作者 uid（`/user/:uid/topics|replies`）；普通版面/合集页为空 */
+const authorUid = computed(() => String(route.params.uid ?? ''))
+/** 回复视角（searchpost=1）：行是「该用户回复过的主题」 */
+const isAuthorReplies = computed(() => route.name === 'user-replies')
+const isAuthorMode = computed(
+  () => !!authorUid.value && (route.name === 'user-topics' || route.name === 'user-replies'),
+)
+/** 作者模式限定的版面（本版主题/本版精华/本版回复带 fid） */
+const authorFid = computed(() => (typeof route.query.fid === 'string' ? route.query.fid : ''))
+/** 作者模式「仅精华」 */
+const authorRecommend = computed(() => route.query.recommend === '1')
+/** 作者模式版面名（作者检索响应不带 __F，按 fid 单独查一次） */
+const authorForumName = ref('')
 /** 定位参数：合集用 stid，否则用 fid */
 const target = computed<ForumTarget>(() =>
   isSet.value ? { stid: stid.value } : { fid: fid.value },
@@ -53,13 +81,18 @@ const parentCrumbTo = computed<RouteLocationRaw>(() => ({
 const currentCrumbTo = computed<RouteLocationRaw>(() => (isSet.value
   ? { name: 'topic-list-set', params: { stid: stid.value }, query: {} }
   : { name: 'topic-list', params: { fid: fid.value }, query: {} }))
-const topics = ref<TopicRow[]>([])
-const total = ref(0)
+const topics = ref<Row[]>([])
+/** 版面列表的默认页大小（服务端 `__T__ROWS_PAGE` 缺失时兜底） */
+const PAGE_SIZE = 35
+/** 总条数：作者回复检索不返回 __ROWS → null（分页按已知页推下界） */
+const total = ref<number | null>(0)
 // 官方默认按最后回复降序展示（thread.php 不带 order_by 的自然序）
 const page = ref(Number(route.query.page ?? 1) || 1)
 const orderBy = ref<OrderBy>((route.query.order_by as OrderBy) || 'lastpostdesc')
 // 精华区模式（thread.php?recommend=1）
 const recommend = ref(route.query.recommend === '1')
+/** 服务端页大小（`__T__ROWS_PAGE`）：作者检索/回复检索不一定等于版面的 35 */
+const pageSize = ref(PAGE_SIZE)
 // 子版面列表与弹窗（__F.sub_forums）
 const subForums = ref<SubForumEntry[]>([])
 const subDialogVisible = ref(false)
@@ -139,9 +172,11 @@ async function toggleFavor() {
 const loading = ref(false)
 const errorText = ref('')
 
-const PAGE_SIZE = 35
-
 async function load() {
+  if (isAuthorMode.value) {
+    await loadAuthor()
+    return
+  }
   if (!targetId.value) return
   if (!accounts.active) {
     errorText.value = '请先在右上角导入账号 Cookie'
@@ -157,6 +192,7 @@ async function load() {
     const rows: TopicRow[] = normalizeTopicRows(data.__T)
     topics.value = dedupByTid(rows)
     total.value = data.__ROWS ?? 0
+    pageSize.value = Number(data.__T__ROWS_PAGE) > 0 ? Number(data.__T__ROWS_PAGE) : 35
     const f = data.__F as {
       name?: string
       fid?: number | string
@@ -195,8 +231,78 @@ async function load() {
   }
 }
 
+/**
+ * 作者发言列表：`thread.php?authorid=<uid>[&searchpost=1][&fid=][&recommend=1]`。
+ *
+ * 与版面列表的差异（实测 2026-12-10）：
+ * - 响应 `__F` 为空对象，版面名无从取得 → 有 fid 时另查一次版面名（失败不阻塞）；
+ * - 回复检索不返回 `__ROWS`（total=null），分页按「已知页 + 是否满页」推下界；
+ * - 回复检索每行带 `__P`（命中的那条回复），表格里渲染摘要 + 「跳转到该回复」。
+ */
+async function loadAuthor() {
+  if (!accounts.active) {
+    errorText.value = '请先在右上角导入账号 Cookie'
+    return
+  }
+  loading.value = true
+  errorText.value = ''
+  try {
+    const data = await fetchAuthorTopics({
+      uid: authorUid.value,
+      replies: isAuthorReplies.value,
+      fid: authorFid.value || undefined,
+      recommend: authorRecommend.value,
+      page: page.value,
+      orderBy: orderBy.value,
+    })
+    topics.value = dedupByTid(data.rows) as Row[]
+    total.value = data.total
+    pageSize.value = data.pageSize
+    subForums.value = []
+    parentFid.value = ''
+    parentName.value = ''
+    forumName.value = authorForumName.value || (authorFid.value ? `版面 ${authorFid.value}` : '')
+    const label = isAuthorReplies.value ? '回复过的话题' : '发布的主题'
+    document.title = `UID ${authorUid.value} ${label}${authorFid.value ? ` · ${forumName.value}` : ''} · NGA-Next Web`
+    if (authorFid.value) void loadAuthorForumName(authorFid.value)
+    void fetchMissingStidNames()
+  } catch (e) {
+    if (e instanceof NgaRateLimitError) errorText.value = e.message
+    else if (e instanceof NgaApiError) errorText.value = `加载失败：${e.message}`
+    else errorText.value = `加载失败：${String(e)}`
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 作者模式的版面名（响应不带 __F；只读一次，失败用「版面 <fid>」兜底） */
+let authorForumNameFid = ''
+async function loadAuthorForumName(fidValue: string) {
+  if (authorForumNameFid === fidValue) return
+  authorForumNameFid = fidValue
+  try {
+    const d = await fetchForumList({ fid: fidValue }, 1)
+    const f = d.__F as { name?: string } | undefined
+    const name = decodeHtmlEntities(f?.name)
+    if (!name) return
+    authorForumName.value = name
+    forumName.value = name
+    const label = isAuthorReplies.value ? '回复过的话题' : '发布的主题'
+    document.title = `UID ${authorUid.value} ${label} · ${name} · NGA-Next Web`
+  } catch {
+    // 版面名只是展示信息：取不到就保留「版面 <fid>」
+  }
+}
+
 function syncQuery() {
-  router.replace({
+  if (isAuthorMode.value) {
+    // 作者模式：fid/recommend 属于筛选条件，翻页/排序时原样保留
+    void router.replace({
+      query: { ...route.query, page: String(page.value), order_by: orderBy.value },
+    })
+    return
+  }
+  void router.replace({
     query: {
       page: String(page.value),
       order_by: orderBy.value,
@@ -206,11 +312,22 @@ function syncQuery() {
 }
 
 function toggleRecommend() {
+  if (isAuthorMode.value) {
+    // 作者模式：仅精华靠 query 表达（与「本版精华」同一入口），由路由变化触发重新加载
+    const q: Record<string, string | undefined> = { ...route.query, page: '1' }
+    if (authorRecommend.value) delete q.recommend
+    else q.recommend = '1'
+    void router.push({ query: q })
+    return
+  }
   recommend.value = !recommend.value
   page.value = 1
   syncQuery()
-  load()
+  void load()
 }
+
+/** 作者模式：仅精华开关的展示态（作者模式看 query，版面模式看本地状态） */
+const recommendOn = computed(() => (isAuthorMode.value ? authorRecommend.value : recommend.value))
 
 // 合集名映射（indexForums stid→name）预加载
 forumNames.ensureLoaded()
@@ -345,6 +462,49 @@ function openTopic(row: {
   void router.push({ name: 'topic-read', params: { tid: String(tidTarget) } })
 }
 
+/** 作者回复视角的命中回复（`__P.content` 为 BBCode 原文，交给 BbsCodeRender 渲染） */
+function replyContent(row: { __P?: AuthorReplyExcerpt }): string {
+  return row.__P?.content ? String(row.__P.content) : ''
+}
+
+/** 命中回复的 pid（跳转用；无效返回 undefined） */
+function replyPid(row: { __P?: AuthorReplyExcerpt }): number | undefined {
+  const pid = Number(row.__P?.pid)
+  return Number.isFinite(pid) && pid > 0 ? pid : undefined
+}
+
+/** 表格行的最小形状（el-table 作用域插槽给的是 DefaultRow，此处只约束用到的字段） */
+interface RowLike {
+  tid?: number
+  fid?: number
+  quote_from?: number
+  type?: number | string
+  topic_misc?: string | number
+  topic_misc_var?: Record<string, number>
+  __P?: AuthorReplyExcerpt
+}
+
+/**
+ * 行标题点击。
+ *
+ * 作者回复视角有 `__P`（命中的那条回复）→ 带 `pid` 进详情页，由 `to=1` 换算页码并高亮；
+ * 其余（主题视角/入口行）走普通 `openTopic`。
+ */
+function openRowTopic(row: RowLike): void {
+  const pid = isAuthorReplies.value ? replyPid(row) : undefined
+  const tid = topicTid(row)
+  if (pid && tid) {
+    void router.push({ name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } })
+    return
+  }
+  openTopic(row)
+}
+
+/** 「跳转到该回复」：与点标题同一条 to=1 路径 */
+function openReply(row: RowLike): void {
+  openRowTopic(row)
+}
+
 /** 入口行样式（版面镜像/合集入口）：row-style 内联样式，不依赖 CSS 特异性 */
 function rowClass({ row }: { row: { type?: number | string } }): string {
   return entryRow(row) ? 'entry-row' : ''
@@ -433,12 +593,50 @@ function cellStyle({ row }: { row: { type?: number | string } }): Record<string,
   return entryRow(row) ? { background: 'rgba(60, 181, 226, 0.08)' } : {}
 }
 
-watch([page, orderBy], () => {
-  syncQuery()
-  load()
+/**
+ * 分页总数：作者回复检索不返回 `__ROWS`（total=null），el-pagination 需要 total 才能算页数，
+ * 故按「已知页 + 1」给出下界——始终留一页可翻，翻到空页即到底。
+ *
+ * 不按「本页是否满页」判断：实测回复检索存在首页 19 条、次页 20 条（服务端过滤/去重）的情形，
+ * 满页判定会把真实的下一页藏起来。
+ */
+const pagerTotal = computed(() => {
+  if (total.value !== null) return total.value
+  return (page.value + 1) * pageSize.value
 })
-watch(targetId, () => { load(); if (accounts.active) void favorStore.fetch() })
-onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
+
+/** 翻页：改状态 → 同步 query → 重新请求（版面与作者模式同一套手感） */
+function onPageChange(p: number) {
+  page.value = p
+  syncQuery()
+  void load()
+}
+
+/** 排序切换：回到第 1 页再请求 */
+function onOrderChange(v: string | number | boolean | undefined) {
+  orderBy.value = (v as OrderBy) || 'lastpostdesc'
+  page.value = 1
+  syncQuery()
+  void load()
+}
+
+// 作者模式：uid / 限定版面 / 仅精华变化（含从「本版主题」切到「本版精华」）时重建状态并加载
+watch(
+  () => [authorUid.value, authorFid.value, authorRecommend.value].join('|'),
+  () => {
+    if (!isAuthorMode.value) return
+    page.value = Number(route.query.page ?? 1) || 1
+    orderBy.value = (route.query.order_by as OrderBy) || 'lastpostdesc'
+    void load()
+  },
+)
+// 版面/合集切换：作者模式由上方作者 watcher 负责（同一组件实例复用时避免重复请求）
+watch(targetId, () => {
+  if (isAuthorMode.value) return
+  void load()
+  if (accounts.active) void favorStore.fetch()
+})
+onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
 </script>
 
 <template>
@@ -446,26 +644,48 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
     <div class="toolbar">
       <div class="crumb-bar">
         <el-breadcrumb separator="/">
-          <!-- 合集页：父版面（__F.fid / __F.name） → 合集（set_topic_subject），两级均可点击 -->
-          <el-breadcrumb-item v-if="isSet && parentFid">
-            <router-link class="crumb-link" :to="parentCrumbTo">
-              <span class="crumb-forum">
-                <ForumIcon :fid="parentFid" />
-                {{ parentName }}
-              </span>
-            </router-link>
-          </el-breadcrumb-item>
-          <el-breadcrumb-item>
-            <router-link class="crumb-link" :to="currentCrumbTo">
-              <span class="crumb-forum">
-                <ForumIcon v-if="!isSet" :fid="fid" />
-                {{ forumName }}
-              </span>
-            </router-link>
-          </el-breadcrumb-item>
+          <!-- 作者模式：用户 →（版面）→ 发布的主题 / 回复过的话题 -->
+          <template v-if="isAuthorMode">
+            <el-breadcrumb-item>
+              <router-link class="crumb-link" :to="{ name: 'user-center', params: { uid: authorUid } }">
+                UID {{ authorUid }}
+              </router-link>
+            </el-breadcrumb-item>
+            <el-breadcrumb-item v-if="authorFid">
+              <router-link class="crumb-link" :to="{ name: 'topic-list', params: { fid: authorFid }, query: {} }">
+                <span class="crumb-forum">
+                  <ForumIcon :fid="authorFid" />
+                  {{ forumName || `版面 ${authorFid}` }}
+                </span>
+              </router-link>
+            </el-breadcrumb-item>
+            <el-breadcrumb-item>
+              {{ isAuthorReplies ? '回复过的话题' : '发布的主题' }}
+              <span v-if="authorRecommend && !isAuthorReplies" class="crumb-tag">仅精华</span>
+            </el-breadcrumb-item>
+          </template>
+          <template v-else>
+            <!-- 合集页：父版面（__F.fid / __F.name） → 合集（set_topic_subject），两级均可点击 -->
+            <el-breadcrumb-item v-if="isSet && parentFid">
+              <router-link class="crumb-link" :to="parentCrumbTo">
+                <span class="crumb-forum">
+                  <ForumIcon :fid="parentFid" />
+                  {{ parentName }}
+                </span>
+              </router-link>
+            </el-breadcrumb-item>
+            <el-breadcrumb-item>
+              <router-link class="crumb-link" :to="currentCrumbTo">
+                <span class="crumb-forum">
+                  <ForumIcon v-if="!isSet" :fid="fid" />
+                  {{ forumName }}
+                </span>
+              </router-link>
+            </el-breadcrumb-item>
+          </template>
         </el-breadcrumb>
         <!-- 收藏按钮放在面包屑尾部；tooltip 挂外层 span，禁用态仍可显示提示 -->
-        <el-tooltip :content="favorTip" placement="top">
+        <el-tooltip v-if="!isAuthorMode" :content="favorTip" placement="top">
           <span class="favor-btn-wrap">
             <el-button
               class="favor-icon-btn"
@@ -485,19 +705,25 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
       </div>
       <div class="spacer" />
       <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
-      <el-button size="small" @click="searchDialogVisible = true">搜索</el-button>
+      <el-button v-if="!isAuthorMode" size="small" @click="searchDialogVisible = true">搜索</el-button>
       <el-button
-        v-if="subForums.length"
+        v-if="!isAuthorMode && subForums.length"
         size="small"
         @click="subDialogVisible = true"
       >
         子版面（{{ subForums.length }}）
       </el-button>
-      <el-button size="small" :type="recommend ? 'primary' : 'default'" @click="toggleRecommend">
-        {{ recommend ? '返回全部' : '精华区' }}
+      <!-- 精华切换：回复视角没有「精华」概念，只在主题视角出现 -->
+      <el-button
+        v-if="!isAuthorReplies"
+        size="small"
+        :type="recommendOn ? 'primary' : 'default'"
+        @click="toggleRecommend"
+      >
+        {{ recommendOn ? '返回全部' : '精华区' }}
       </el-button>
-      <el-button size="small" @click="privDialogVisible = true">权限信息</el-button>
-      <el-dropdown trigger="click" @command="onShare">
+      <el-button v-if="!isAuthorMode" size="small" @click="privDialogVisible = true">权限信息</el-button>
+      <el-dropdown v-if="!isAuthorMode" trigger="click" @command="onShare">
         <el-button size="small">分享</el-button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -506,20 +732,21 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <el-radio-group v-model="orderBy" size="small" style="margin-left: 12px">
+      <el-radio-group :model-value="orderBy" size="small" style="margin-left: 12px" @change="onOrderChange">
         <el-radio-button value="postdatedesc">发帖时间</el-radio-button>
         <el-radio-button value="lastpostdesc">最后回复</el-radio-button>
       </el-radio-group>
     </div>
 
-    <div v-if="!errorText && total > 0" class="pager top-pager">
+    <div v-if="!errorText && pagerTotal > 0" class="pager top-pager">
       <el-pagination
-        v-model:current-page="page"
-        :page-size="PAGE_SIZE"
-        :total="total"
+        :current-page="page"
+        :page-size="pageSize"
+        :total="pagerTotal"
         layout="prev, pager, next"
         size="small"
         background
+        @current-change="onPageChange"
       />
     </div>
 
@@ -538,9 +765,9 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
         <template #default="{ row }">
           <div class="subj-row">
             <!-- 服务端对部分合集子主题行返回 subject:false（NGA 数据源问题），回退显示所属合集名 -->
-            <span class="subject nga-link" :class="titleClass(row)" @click="openTopic(row)">
+            <span class="subject nga-link" :class="titleClass(row)" @click="openRowTopic(row)">
               {{ rowSubject(row) }}
-              <span v-if="row.recommend && !recommend" class="nga-highlight tag">精</span>
+              <span v-if="row.recommend && !recommendOn" class="nga-highlight tag">精</span>
             </span>
             <span v-if="badges(row).length" class="status-badges">
               <span
@@ -553,6 +780,18 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
             <span v-if="collectionName(row)" class="collection-name">
               {{ collectionName(row) }}
             </span>
+          </div>
+          <!-- 作者回复视角：`__P` 是命中的那条回复，渲染 BBCode 并给「跳转到该回复」 -->
+          <div v-if="isAuthorReplies && replyContent(row)" class="reply-block">
+            <div class="reply-block-head">
+              <span class="muted">回复 {{ replyPid(row) ? `#${row.__P.pid}` : '' }}</span>
+              <el-button link type="primary" size="small" class="reply-jump" @click.stop="openReply(row)">
+                跳转到该回复
+              </el-button>
+            </div>
+            <div class="reply-body">
+              <BbsCodeRender :bbcode="replyContent(row)" />
+            </div>
           </div>
         </template>
       </el-table-column>
@@ -591,11 +830,12 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
 
     <div class="pager">
       <el-pagination
-        v-model:current-page="page"
-        :page-size="PAGE_SIZE"
-        :total="total"
-        layout="prev, pager, next, total"
+        :current-page="page"
+        :page-size="pageSize"
+        :total="pagerTotal"
+        :layout="total !== null ? 'prev, pager, next, total' : 'prev, pager, next'"
         background
+        @current-change="onPageChange"
       />
     </div>
 
@@ -657,6 +897,40 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
 :deep(.el-breadcrumb__inner a.crumb-link:hover) {
   color: var(--nga-color-link);
   text-decoration: underline;
+}
+/* 面包屑尾部的状态标记（如「仅精华」） */
+.crumb-tag {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--nga-color-highlight, #efb973);
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 3px;
+}
+/* 作者回复视角的命中回复块（与搜索页同款：左侧竖线 + 浅底） */
+.reply-block {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--el-border-color);
+  background: var(--el-fill-color-lighter);
+  border-radius: 3px;
+}
+.reply-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.reply-jump {
+  font-size: 12px;
+  padding: 0;
+  height: auto;
+}
+.reply-body {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--nga-txt1, #f0edf2);
+  word-break: break-word;
 }
 .subject {
   font-size: 14px;

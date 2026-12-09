@@ -3,7 +3,8 @@
  * 主题详情页（只读 + 写操作占位）
  *
  * 数据：`read.php?tid=&page=&authorid=&__output=8`（截断降级 HTML 解析，见 api/topicRead.ts）。
- * 路由：`/topic/:tid`；query `page`（数字或 `e`=末页）、`authorid`（只看作者）；
+ * 路由：`/topic/:tid`；query `page`（数字或 `e`=末页）、`authorid`（只看作者）、
+ * `anonym`（只看匿名：该楼 pid，走官方 `read.php?tid=&pid=&opt=512`）；
  * query `pid` 触发官方 `to=1` 定位（换算页码后站内跳转，nga-web.conf 302→JSON 已就绪）。
  * 锚点：`#P<pid>` 定位楼层、`#F<lou>` 定位楼层号。
  */
@@ -139,7 +140,7 @@ async function load() {
     const requested = pageParam()
     // `page=e` 的末页换算已收敛到 fetchTopic（服务端未归一/降级丢总页数时会复核第 1 页），
     // 这里拿到的一定是真实页码，不会再出现"地址栏变 page=1"。
-    detail.value = await fetchTopic(tid, requested, authoridParam())
+    detail.value = await fetchTopic(tid, requested, authoridParam(), anonymParam())
     // 展示页码以服务端归一结果为准（page=e 会换算为实际末页）
     const p = detail.value.page
     if (pageParam() !== p) {
@@ -151,8 +152,8 @@ async function load() {
       })
     }
     document.title = `${detail.value.subject || '主题详情'} · NGA-Next Web`
-    // 记录已加载的「tid|实际页|作者筛选」，供 syncLoad 识别"只是 URL 归一"的重复导航
-    loadedKey = pageKey(tid, p, authoridParam())
+    // 记录已加载的「tid|实际页|作者筛选|只看匿名」，供 syncLoad 识别"只是 URL 归一"的重复导航
+    loadedKey = pageKey(tid, p, authoridParam(), anonymParam())
     await scrollToAnchor(route.hash)
   } catch (e) {
     errorText.value = e instanceof Error ? e.message : String(e)
@@ -169,8 +170,22 @@ function authoridParam(): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
-/** 「同一份数据」的标识：tid + 实际页码 + 作者筛选 */
-const pageKey = (tid: number, page: number, authorid?: number) => `${tid}|${page}|${authorid ?? ''}`
+/**
+ * `query.anonym`：楼层「只看(匿名)」的锚点回复 pid。
+ *
+ * 官方楼层菜单对匿名楼把「只看作者」换成 `read.php?tid=&pid=&opt=512`
+ * （read.js 菜单 23 的 `type & 262144` 分支），故这里把 pid 作为请求参数下传。
+ */
+function anonymParam(): number | undefined {
+  const raw = route.query.anonym
+  if (typeof raw !== 'string' || raw === '') return undefined
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : undefined
+}
+
+/** 「同一份数据」的标识：tid + 实际页码 + 作者筛选 + 只看匿名 */
+const pageKey = (tid: number, page: number, authorid?: number, anonym?: number) =>
+  `${tid}|${page}|${authorid ?? ''}|${anonym ?? ''}`
 /** 最近一次成功加载的 pageKey（用于跳过 URL 归一引起的重复请求） */
 let loadedKey = ''
 
@@ -206,7 +221,8 @@ async function syncLoad() {
   const tid = Number(route.params.tid)
   const wanted = pageParam()
   const author = authoridParam()
-  if (detail.value && typeof wanted === 'number' && loadedKey === pageKey(tid, wanted, author)) return
+  const anonym = anonymParam()
+  if (detail.value && typeof wanted === 'number' && loadedKey === pageKey(tid, wanted, author, anonym)) return
   await load()
 }
 
@@ -227,7 +243,10 @@ function changePage(p: number | 'e') {
 }
 
 function filterAuthor(uid: number | string) {
-  void router.push({ query: { ...route.query, authorid: String(uid), page: 'e' } })
+  // 只看作者与只看(匿名) 互斥：两者都是「只看」，同时存在会互相打架
+  const q: Record<string, string | undefined> = { ...route.query, authorid: String(uid), page: 'e' }
+  delete q.anonym
+  void router.push({ query: q })
 }
 
 /**
@@ -303,6 +322,34 @@ function onFilterAuthor(uid: number) {
 }
 
 /**
+ * 楼层「只看(匿名)」：带上该楼 pid，由 `fetchTopic` 以官方
+ * `read.php?tid=&pid=&opt=512` 形态取「只看该匿名回复」的视图。
+ *
+ * 匿名筛选与作者筛选互斥（都是「只看」，同时存在会各自过滤），故进入时清掉 authorid；
+ * `page` 回到 1（筛选视角的页码与全量楼层不对应）。
+ */
+function onFilterAnonymous(pid: number) {
+  cancelAnchorWatch()
+  const box = scrollBox()
+  if (box) box.scrollTop = 0
+  else window.scrollTo(0, 0)
+  const q: Record<string, string | undefined> = { ...route.query, anonym: String(pid), page: '1', pid: undefined }
+  delete q.authorid
+  void router.push({ query: q })
+}
+
+/** 取消只看(匿名)：与取消只看作者同一套手感（回第 1 页 + 回顶 + 清 hash） */
+function clearAnonymousFilter() {
+  cancelAnchorWatch()
+  const box = scrollBox()
+  if (box) box.scrollTop = 0
+  else window.scrollTo(0, 0)
+  const q = { ...route.query }
+  delete q.anonym
+  void router.push({ query: { ...q, page: '1' }, hash: undefined })
+}
+
+/**
  * 作者 IP 属地缓存（showIpLoc 开启时）：`ip-loc` 事件由楼层组件经
  * `utils/ipLoc.ts` 的串行队列回调写入，响应式驱动各楼层展示。
  */
@@ -373,6 +420,9 @@ onUnmounted(() => cancelAnchorWatch())
         <el-button v-if="authoridParam()" size="small" type="warning" plain @click="clearAuthorFilter">
           取消只看（{{ authoridParam() }}）
         </el-button>
+        <el-button v-if="anonymParam()" size="small" type="warning" plain @click="clearAnonymousFilter">
+          取消只看（匿名）
+        </el-button>
         <el-button size="small" @click="jumpToFloor">楼层跳转</el-button>
         <el-button size="small" @click="showLevels">声望</el-button>
         <el-dropdown trigger="click" @command="(c: string) => (c === 'bbscode' ? shareBbscode() : shareOfficial())">
@@ -415,6 +465,7 @@ onUnmounted(() => cancelAnchorWatch())
           :active-pid="activePid"
           @jump-pid="jumpPid"
           @filter-author="onFilterAuthor"
+          @filter-anonymous="onFilterAnonymous"
           @ip-loc="onIpLoc"
         />
         <div v-if="!detail.items.length && !loading" class="muted empty">本页无可见楼层</div>

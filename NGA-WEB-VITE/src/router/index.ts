@@ -51,6 +51,27 @@ const router = createRouter({
       meta: { title: '用户中心' },
     },
     {
+      /**
+       * 用户发言列表（楼层「用户」下拉的 用户主题 / 本版主题 / 本版精华）：
+       * `thread.php?authorid=<uid>[&fid=][&recommend=1]`，见 api/topicList.ts fetchAuthorTopics。
+       * query：`fid`（限定版面）、`recommend=1`（仅精华）、`page`、`order_by`。
+       */
+      path: '/user/:uid/topics',
+      name: 'user-topics',
+      component: () => import('@/views/TopicListView.vue'),
+      meta: { title: '用户主题' },
+    },
+    {
+      /**
+       * 用户回复过的话题（楼层「用户」下拉的 用户回复 / 本版回复）：
+       * `thread.php?authorid=<uid>&searchpost=1[&fid=]`，每行附 `__P` 命中回复。
+       */
+      path: '/user/:uid/replies',
+      name: 'user-replies',
+      component: () => import('@/views/TopicListView.vue'),
+      meta: { title: '用户回复' },
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/SettingsView.vue'),
