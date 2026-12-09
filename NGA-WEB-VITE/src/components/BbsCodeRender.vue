@@ -155,7 +155,8 @@ export default defineComponent({
         case 'td':
           return h('td', { style: p.width ? { width: `${p.width}px` } : undefined }, kids)
         case 'code':
-          return h('pre', { class: 'bb-code' }, textOf(node.children))
+          // rawContent 分支内 \x07（换行占位）还原为换行；pre 包裹下正常显示
+          return h('pre', { class: 'bb-code' }, textOf(node.children).replace(/\x07/g, '\n'))
         case 'collapse':
           return h('details', { class: 'bb-collapse' }, [
             h('summary', value || '折叠内容'),
@@ -288,11 +289,14 @@ export default defineComponent({
         // 预设回复模板套 quote（ts-nga-local BbsCodeNode.ts:247-248 同款）：
         // 官方客户端回复的 `[b]Reply to xxx[/b]` 头部以 quote 块呈现
         bbcode = bbcode.replace(/(\[b]Reply to.+?\[\/b])/g, '[quote]$1[/quote]')
+        // 真实换行 → NL 占位（\x07）：parser 仅把 \x07 识别为 newline 节点，裸 \n 会
+        // 落入 TextNode 且被 HTML 空白折叠（<br> 由 parse 内部 preprocess 归一）
+        bbcode = bbcode.replace(/\r\n?/g, '\n').replace(/\n/g, '\x07')
       }
       return h(
         'span',
         { class: 'bbs-render' },
-        renderNodes(props.nodes ?? (bbcode ? parse(bbcode).children : [])),
+        renderNodes(props.nodes ?? (bbcode ? parse({ source: bbcode, options: { preserveHtmlEntities: true } }).children : [])),
       )
     }
   },

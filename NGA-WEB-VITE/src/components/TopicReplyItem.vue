@@ -190,7 +190,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
       </template>
       <template v-else>
         <span class="author-name">{{ displayName }}</span>
-        <span class="muted">匿名</span>
+        <span v-if="isAnonymous" class="muted">匿名</span>
+        <span v-else class="muted">（用户信息缺失）</span>
       </template>
     </div>
 
@@ -277,9 +278,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 
       <h3 v-if="item.subject" class="reply-subject">{{ item.subject }}</h3>
 
-      <!-- 正文：降级 HTML（净化后）或 BBCode 渲染 -->
-      <div v-if="item.contentHtml" class="reply-content html-mode" v-html="item.contentHtml" />
-      <div v-else-if="item.content" class="reply-content">
+      <!-- 正文：统一 BBCode 渲染（HTML 降级模式的 postcontent 内容同为 BBCode 源码） -->
+      <div v-if="item.content" class="reply-content">
         <BbsCodeRender :bbcode="item.content" />
       </div>
       <div v-else class="reply-content muted">（无正文）</div>

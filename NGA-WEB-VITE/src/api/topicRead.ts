@@ -23,7 +23,6 @@ import { NgaApiError, phpRequest, rawRequest, readPageHtml, quoteBareKeys } from
 import { decodeNgaText, decodeUnicodeEscapes, stripUnsafeHtml } from '@/utils/html'
 import { avatarUrlsOf, toProxyUrl } from '@/utils/imageUrl'
 import { titleStyleFromBit1, typeBadges, unpackTopicMisc, type TitleStyle, type TypeBadge } from '@/utils/topicMisc'
-
 /* ==================== 类型 ==================== */
 
 export interface AttachItem {
@@ -77,10 +76,8 @@ export interface ReplyItem {
   lou: number
   authorid: number
   subject?: string
-  /** BBCode 原文（JSON 模式） */
+  /** BBCode 原文（JSON 模式与 HTML 降级模式统一走 BBCode 解析渲染） */
   content?: string
-  /** 官方渲染后 HTML（降级模式） */
-  contentHtml?: string
   postdate?: string
   postTimestamp?: number
   /** 最后编辑时间（alterinfo E 段） */
@@ -498,13 +495,51 @@ function scriptMatcher(root: Element, id: string, re: RegExp): string | undefine
   return undefined
 }
 
-/** 降级 HTML 里的 <img src> 统一改写为站内代理地址 */
-function rewriteImgSrc(html: string): string {
-  return html.replace(/(<img\b[^>]*?\bsrc\s*=\s*)("([^"]*)"|'([^']*)')/gi, (_m, lead: string, _q: string, dq?: string, sq?: string) => {
-    const src = dq ?? sq ?? ''
-    const proxied = toProxyUrl(src) ?? src
-    return `${lead}"${proxied}"`
-  })
+/**
+ * 平衡括号提取 `marker(参数)` 的参数串（引号感知）。
+ *
+ * HTML 模式 `userInfo.setAll(JSON)` 的 JSON 内含 `);` 序列（签名/正文），朴素
+ * 非贪婪正则 `\)\s*;` 会越过 JSON 边界吸进后续脚本（实测截到 51966 字符）导致
+ * JSON.parse 失败、用户上下文全空（表现为「全部显示匿名」）。按括号深度 +
+ * 字符串状态扫描才能正确截断（实测 14222 字符 parse 成功）。
+ */
+function extractBalancedArgs(html: string, marker: string): string | undefined {
+  const start = html.indexOf(marker)
+  if (start < 0) return undefined
+  let i = start + marker.length
+  // 跳过到首个 '('
+  while (i < html.length && html[i] !== '(') i++
+  if (i >= html.length) return undefined
+  i++ // 进括号
+  const begin = i
+  let depth = 1
+  let inStr = false
+  let quote = ''
+  for (; i < html.length; i++) {
+    const ch = html[i]
+    if (inStr) {
+      if (ch === '\\') { i++; continue }
+      if (ch === quote) inStr = false
+    } else if (ch === '"' || ch === "'") {
+      inStr = true
+      quote = ch
+    } else if (ch === '(' || ch === '[' || ch === '{') {
+      depth++
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      depth--
+      if (depth === 0) return html.slice(begin, i)
+    }
+  }
+  return undefined
+}
+
+/** 降级 HTML 楼层正文提取：`postcontent<lou>` 内容为 **BBCode 源码 + `<br/>` 换行**（实测 2026-12-09），
+ * 夹杂少量官方已渲染标签（a/table 等）。去脚本后 `<br>` 归一为 `\n`、实体两遍解码，交 BBCode 解析器渲染。 */
+function extractHtmlContent(el: Element | null): string | undefined {
+  if (!el) return undefined
+  const raw = stripUnsafeHtml(el.innerHTML).replace(/<br\s*\/?>/gi, '\n')
+  const text = decodeNgaText(raw)
+  return text || undefined
 }
 
 const ATTACH_EXT_IMAGE = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'])
@@ -549,13 +584,12 @@ export async function fetchTopicFromHtml(
     .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0)
 
-  // 用户上下文：userInfo.setAll(JSON)（真实制表符 → \t 转义后 JSON.parse）
+  // 用户上下文：userInfo.setAll(JSON)——平衡括号提取（朴素正则会被 JSON 内 ");" 截断/越界）
   let ctx: UserContext = { users: {}, anonymous: {}, groups: {}, medals: {} }
-  const setAllJson = /commonui\.userInfo\.setAll\(([\s\S]*?)\)\s*;/.exec(html)?.[1]
-  const userText = (setAllJson ?? '').trim()
-  if (userText) {
+  const setAllJson = extractBalancedArgs(html, 'commonui.userInfo.setAll')
+  if (setAllJson) {
     try {
-      ctx = normalizeUserContext(JSON.parse(userText.replace(/\t/g, '\\t')))
+      ctx = normalizeUserContext(JSON.parse(setAllJson.replace(/\t/g, '\\t')))
     } catch {
       // 用户数据异常：不阻塞主体渲染
     }
@@ -588,15 +622,14 @@ export async function fetchTopicFromHtml(
     }
     const authorid = Number(params[6]) || 0
     const ts = Number(params[7]) || undefined
-    const contentEl = doc.getElementById(`postcontent${lou}`)
-    const contentHtml = contentEl ? stripUnsafeHtml(rewriteImgSrc(contentEl.innerHTML)) : undefined
+    const content = extractHtmlContent(doc.getElementById(`postcontent${lou}`))
     items.push({
       pid: Number(params[3]) || 0,
       tid: setTid,
       lou,
       authorid,
       subject: doc.getElementById(`postsubject${lou}`)?.innerText?.trim() || undefined,
-      contentHtml,
+      content,
       postdate: doc.getElementById(`postdate${lou}`)?.innerText?.trim() || undefined,
       postTimestamp: ts,
       lastEditTime: lastEditTimeOf(alterParams?.[0]),
