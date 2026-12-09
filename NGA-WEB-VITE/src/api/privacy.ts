@@ -3,8 +3,8 @@
  *
  * 两套独立数据：
  * 1. 屏蔽用户（发帖人）：`ucp get_block_word` / `set_block_word`（AccountApi.md §6/7）。
- *    配置为三行文本 `1\n<屏蔽关键词>\n<屏蔽用户>`；本模块只改第三行，
- *    读写时原样保留关键词，避免误清用户的关键词配置。
+ *    配置为三行文本 `1\n<屏蔽关键词>\n<屏蔽用户>`；写入为整份覆盖，
+ *    调用方（`SettingsView`）只修改其中一行、另一行原样带回。
  *    ⚠️ 用 `__output=8`：官方 JS 的 3 返回整页 HTML 包装（客户端 HTTP 层无法解析），
  *    实测 8 返回纯 JSON（`data["0"]` 为配置串；写入时 `data["1"]` 为版本号）。
  * 2. 私信黑名单：`message list_block` / `add_block` / `del_block`（MessageApi.md §7/8/9）。

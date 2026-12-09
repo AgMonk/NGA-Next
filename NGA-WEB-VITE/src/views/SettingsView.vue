@@ -8,7 +8,7 @@
  *     时间戳过滤（`<= 水位` 视为已清空）；服务端数据保留不动。
  *   - 清空远程：在「清本地」基础上，额外请求服务端清空提醒（`noti del`，
  *     不可逆）。
- * - 「隐私」：屏蔽用户（`ucp get/set_block_word` 第三行）与私信黑名单
+ * - 「隐私」：屏蔽关键词与屏蔽用户（`ucp get/set_block_word` 第二/三行）及私信黑名单
  *   （`message list/add/del_block`），均按生效账号读取，写操作二次确认。
  *
  * 行为设置项存于 `src/stores/settings.ts`（localStorage 持久化，跨标签页同步）；
@@ -56,7 +56,7 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-/* ==================== 隐私：屏蔽用户 / 私信黑名单 ==================== */
+/* ==================== 隐私：屏蔽关键词 / 屏蔽用户 / 私信黑名单 ==================== */
 
 interface BlockedPoster {
   key: string
@@ -67,6 +67,9 @@ interface BlockedPoster {
 }
 
 const config = ref<BlockConfig>({ keywords: '', users: '' })
+
+/** 配置第二行：空格分隔的屏蔽关键词（官方 _sf 按空白切分，故 token 内不含空格） */
+const keywordTokens = computed(() => config.value.keywords.split(/\s+/).filter(Boolean))
 
 /** 配置第三行：空格分隔的「UID/用户名」「用户名」「UID」 */
 const blockedPosters = computed<BlockedPoster[]>(() => config.value.users
@@ -96,7 +99,7 @@ async function loadBlock() {
   try {
     config.value = await fetchBlockConfig(accounts.activeUid)
   } catch (e) {
-    ElMessage.error(`屏蔽用户加载失败：${errText(e)}`)
+    ElMessage.error(`屏蔽配置加载失败：${errText(e)}`)
   } finally {
     blockLoading.value = false
   }
@@ -121,11 +124,11 @@ function loadPrivacy() {
   void loadPm()
 }
 
-/** 整份写回第三行：关键词原样保留，避免误清用户的屏蔽词配置 */
-async function saveUsers(users: string) {
+/** set_block_word 是整份覆盖：只改传入的一行，另一行原样保留 */
+async function saveConfig(keywords: string, users: string) {
   busy.value = true
   try {
-    const msg = await setBlockConfig({ ...config.value, users })
+    const msg = await setBlockConfig({ keywords, users })
     ElMessage.success(msg)
     await loadBlock()
   } catch (e) {
@@ -133,6 +136,38 @@ async function saveUsers(users: string) {
   } finally {
     busy.value = false
   }
+}
+
+async function addKeyword() {
+  let value: string | undefined
+  try {
+    const r = await ElMessageBox.prompt('输入关键词，空格分隔可批量添加', '添加屏蔽关键词', {
+      confirmButtonText: '添加',
+      cancelButtonText: '取消',
+      inputValidator: (v) => (v && v.trim() ? true : '不能为空'),
+    })
+    value = r.value?.trim()
+  } catch {
+    return
+  }
+  if (!value) return
+  const incoming = value.split(/\s+/).filter(Boolean)
+  const current = keywordTokens.value
+  const added = incoming.filter((k) => !current.includes(k))
+  if (!added.length) {
+    ElMessage.info('关键词已存在')
+    return
+  }
+  await saveConfig([...current, ...added].join(' '), config.value.users)
+}
+
+async function removeKeyword(keyword: string) {
+  try {
+    await ElMessageBox.confirm(`确定删除屏蔽关键词「${keyword}」？`, '删除关键词', { type: 'warning' })
+  } catch {
+    return
+  }
+  await saveConfig(keywordTokens.value.filter((k) => k !== keyword).join(' '), config.value.users)
 }
 
 async function addPoster() {
@@ -153,7 +188,7 @@ async function addPoster() {
     ElMessage.info('该用户已在屏蔽列表中')
     return
   }
-  await saveUsers([...tokens, value].join(' '))
+  await saveConfig(config.value.keywords, [...tokens, value].join(' '))
 }
 
 async function removePoster(u: BlockedPoster) {
@@ -163,7 +198,7 @@ async function removePoster(u: BlockedPoster) {
     return
   }
   const users = config.value.users.split(/\s+/).filter((t) => t && t !== u.raw).join(' ')
-  await saveUsers(users)
+  await saveConfig(config.value.keywords, users)
 }
 
 /** 有 UID 直接进用户中心；仅用户名时按用户名反查（复用主题列表页同一能力） */
@@ -267,6 +302,50 @@ watch(() => accounts.activeUid, () => {
 
         <div class="setting-item">
           <div class="setting-head">
+            <span class="setting-label">屏蔽关键词</span>
+            <div class="setting-actions">
+              <el-button size="small" :loading="blockLoading" :disabled="!accounts.active" @click="loadBlock">
+                刷新
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="!accounts.active || busy"
+                @click="addKeyword"
+              >
+                添加
+              </el-button>
+            </div>
+          </div>
+          <p class="setting-desc">
+            命中关键词的帖子将被屏蔽；支持空格分隔批量添加。与屏蔽用户共用同一份账号配置，
+            <b>两项分别写入、互不影响</b>；删除为服务端写操作，不可撤销。
+          </p>
+          <div v-loading="blockLoading" class="block-list">
+            <div v-for="(k, i) in keywordTokens" :key="`${k}-${i}`" class="block-row">
+              <span class="block-name keyword">{{ k }}</span>
+              <el-button
+                class="row-action"
+                link
+                size="small"
+                type="danger"
+                :disabled="busy"
+                @click="removeKeyword(k)"
+              >
+                删除
+              </el-button>
+            </div>
+            <el-empty
+              v-if="!blockLoading && !keywordTokens.length"
+              class="privacy-empty"
+              description="暂无屏蔽关键词"
+              :image-size="50"
+            />
+          </div>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-head">
             <span class="setting-label">屏蔽用户</span>
             <div class="setting-actions">
               <el-button size="small" :loading="blockLoading" :disabled="!accounts.active" @click="loadBlock">
@@ -283,7 +362,7 @@ watch(() => accounts.activeUid, () => {
             </div>
           </div>
           <p class="setting-desc">
-            来自账号的屏蔽发帖人配置；支持用户名、UID 或「UID/用户名」。此处只维护用户名单，
+            来自账号的屏蔽发帖人配置；支持用户名、UID 或「UID/用户名」。写入时
             <b>屏蔽关键词原样保留</b>；取消屏蔽为服务端写操作，不可撤销。
           </p>
           <div v-loading="blockLoading" class="block-list">
@@ -419,6 +498,13 @@ watch(() => accounts.activeUid, () => {
 .block-name:hover {
   color: var(--nga-color-link);
   text-decoration: underline;
+}
+.block-name.keyword {
+  cursor: default;
+}
+.block-name.keyword:hover {
+  color: var(--nga-txt0);
+  text-decoration: none;
 }
 .block-uid {
   margin-left: auto;
