@@ -151,17 +151,6 @@ function shareBbscode() {
   copyText(`[tid=${detail.value.tid}]${detail.value.subject}[/tid]`, '论坛代码')
 }
 
-function backToList() {
-  const d = detail.value
-  if (window.history.length > 1) {
-    router.back()
-  } else if (d?.stid) {
-    void router.push({ name: 'topic-list-set', params: { stid: String(d.stid) } })
-  } else if (d?.fid) {
-    void router.push({ name: 'topic-list', params: { fid: String(d.fid) } })
-  }
-}
-
 function jumpPid(pid: number) {
   void router.push({ query: { ...route.query, pid: String(pid) } })
 }
@@ -214,7 +203,6 @@ watch(route, () => void syncLoad(), { immediate: true })
         </el-breadcrumb-item>
         <el-breadcrumb-item>{{ detail.subject || `主题 ${detail.tid}` }}</el-breadcrumb-item>
       </el-breadcrumb>
-      <el-button v-if="detail" size="small" text class="back-btn" @click="backToList">返回</el-button>
     </div>
 
     <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="err" />
