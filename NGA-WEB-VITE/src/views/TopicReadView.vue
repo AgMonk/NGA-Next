@@ -230,10 +230,20 @@ function filterAuthor(uid: number | string) {
   void router.push({ query: { ...route.query, authorid: String(uid), page: 'e' } })
 }
 
+/**
+ * 取消只看：回到无筛选的第 1 页。
+ *
+ * 只看视角下页码是「该作者的第 N 页」，与全量楼层对不上（第 4 页可能是全量第 1 页），
+ * 沿用旧页码会让人以为筛选还在；同时清掉锚点、先回顶（与翻页同一套手感）。
+ */
 function clearAuthorFilter() {
+  cancelAnchorWatch()
+  const box = scrollBox()
+  if (box) box.scrollTop = 0
+  else window.scrollTo(0, 0)
   const q = { ...route.query }
   delete q.authorid
-  void router.push({ query: q })
+  void router.push({ query: { ...q, page: '1' }, hash: undefined })
 }
 
 /** 楼层跳转：楼层号 → 页码 + #F 锚点 */
