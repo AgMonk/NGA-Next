@@ -999,5 +999,22 @@ else if(y.id!=y.fid) z={fid:0, stid:y.id, name:y.name, lock:2}
 本节与 9.18（GB18030 解码策略）**正交**：9.18 解决字节层编码，9.27 解决字符层实体转义，
 两者都要做，顺序为「先按 charset 解码字节 → 再反转义实体」。
 
+### 9.26.5 账号下拉的展开方式：hover，不绑定跳转
 
+账号切换器下拉用 **hover 展开**（Element Plus `el-dropdown` 的 `trigger="hover"`，
+亦是该组件的默认值），**不用点击展开**。
 
+**起因**：原实现是 `trigger="click"`，而触发器上同时挂着「进入我的用户中心」的
+`@click`。于是「展开账号列表」与「跳用户中心」被**强制绑定**——想看一眼账号列表，
+就必须先跳走。
+
+**客户端要点**（参考实现 `NGA-WEB-VITE/src/components/AccountSwitcher.vue`）：
+
+- 展开下拉靠 **hover**，故「展开」不再是点击的副作用，点击可专用于「进入用户中心」；
+- 触发器点击时**显式收起面板**（`el-dropdown` 实例的 `handleClose()`）——hover 状态下
+  面板会留在新页面上；
+- 下拉内容 `teleported`（挂到 `body`），故点击菜单项**不冒泡**到触发器，不会误跳转；
+  菜单项内的 ⭐/🗑 图标另需 `@click.stop` 阻断冒泡与「切换账号」命令；
+- `enterable` 默认 `true`，鼠标移入面板不会关闭面板，可从容点选；
+- 面板底部放一行**只读作用域说明**（`disabled` 的 `el-dropdown-item`），
+  说明「切换仅作用于当前标签页」——原触发器的 `title` 提示在 hover 展开时会与面板重叠。

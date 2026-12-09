@@ -25,6 +25,20 @@ const favorStore = useFavorForumsStore()
 const notices = useNoticesStore()
 const importVisible = ref(false)
 const cookieText = ref('')
+/** el-dropdown 实例：用于点击触发器时主动收起面板 */
+const dropdownRef = ref<{ handleClose?: () => void }>()
+
+/**
+ * 点击触发器：进入**我的**用户中心，并收起下拉面板。
+ *
+ * 这是显式的主动动作（hover 展开下拉不再依赖点击），故保留跳转；
+ * 面板需手动收起，否则 hover 状态下会停留在新页面上。
+ */
+function onTriggerClick() {
+  dropdownRef.value?.handleClose?.()
+  if (!store.active) return
+  void router.push({ name: 'user-center', params: { uid: store.active.uid } })
+}
 
 function openImport() {
   cookieText.value = ''
@@ -102,15 +116,25 @@ watch(
 
 <template>
   <div class="account-switcher">
-    <el-dropdown trigger="click" @command="onCommand">
+    <!--
+      **hover 展开**：原为 `trigger="click"`，而触发器上挂着「跳用户中心」的
+      @click —— 于是「展开下拉」与「跳用户中心」被迫绑定：想看账号列表就得先
+      跳走。改为 hover 展开后，展开下拉不再需要点击，故点击不再「必定跳转」。
+
+      - 展开下拉：鼠标悬停即展开（`enterable` 默认 true，鼠标移入面板不会关闭）；
+      - 点击触发器：仍是显式的「进入我的用户中心」动作（非展开下拉的副作用），
+        并主动收起面板，避免面板停留在新页面上；
+      - 下拉内容 `teleported`（挂到 body），故点击菜单项不冒泡到触发器，
+        不会误跳转；⭐/🗑 图标另有 `@click.stop` 阻断冒泡与切换命令。
+    -->
+    <el-dropdown ref="dropdownRef" trigger="hover" :hide-timeout="300" @command="onCommand">
       <span
         class="trigger"
-        title="切换账号仅作用于当前标签页"
-        @click="store.active && router.push({ name: 'user-center', params: { uid: store.active.uid } })"
+        @click="onTriggerClick"
       >
         <el-icon class="avatar"><User /></el-icon>
         <span class="label">{{ store.active ? store.active.label : '未登录' }}</span>
-        <el-icon class="caret" @click.stop="void 0"><CaretBottom /></el-icon>
+        <el-icon class="caret"><CaretBottom /></el-icon>
       </span>
       <template #dropdown>
         <el-dropdown-menu>
@@ -147,6 +171,11 @@ watch(
           </el-dropdown-item>
           <el-dropdown-item v-if="store.hasTabChoice" divided command="__noop" @click.prevent>
             <span class="hint" @click="store.followDefault()">恢复跟随默认账号</span>
+          </el-dropdown-item>
+          <!-- 作用域提示：说明切换只作用于本标签页（原靠触发器的 title 提示，
+               改为 hover 展开后 title 会与面板同时出现，故移入面板内） -->
+          <el-dropdown-item divided command="__noop" disabled>
+            <span class="scope-hint">切换仅作用于当前标签页</span>
           </el-dropdown-item>
         </el-dropdown-menu>
       </template>
@@ -202,6 +231,11 @@ watch(
 }
 .hint {
   color: var(--nga-color-link);
+}
+/* 作用域提示（面板底部）：灰色只读说明 */
+.scope-hint {
+  color: var(--nga-txt2);
+  font-size: 12px;
 }
 /* 下拉项：账号名 + 星标（默认账号）+ 删除图标 */
 .acc-item {
