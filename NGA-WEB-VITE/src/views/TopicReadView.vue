@@ -156,6 +156,8 @@ async function load() {
       })
     }
     document.title = `${detail.value.subject || '主题详情'} · NGA-Next Web`
+    // 记录已加载的「tid|实际页|作者筛选」，供 syncLoad 识别"只是 URL 归一"的重复导航
+    loadedKey = pageKey(tid, p, authoridParam())
     await scrollToAnchor(route.hash)
   } catch (e) {
     errorText.value = e instanceof Error ? e.message : String(e)
@@ -172,7 +174,14 @@ function authoridParam(): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
-/** query.pid 存在时先走官方 to=1 定位，换算页码后落到锚点（用户批准的新增要求） */
+/** 「同一份数据」的标识：tid + 实际页码 + 作者筛选 */
+const pageKey = (tid: number, page: number, authorid?: number) => `${tid}|${page}|${authorid ?? ''}`
+/** 最近一次成功加载的 pageKey（用于跳过 URL 归一引起的重复请求） */
+let loadedKey = ''
+
+/**
+ * query.pid 存在时先走官方 to=1 定位，换算页码后落到锚点（用户批准的新增要求）
+ */
 async function syncLoad() {
   const pidRaw = route.query.pid
   // 只要带 pid 就重新定位：不能因当前 hash 已有锚点就跳过，
@@ -197,11 +206,29 @@ async function syncLoad() {
       }
     }
   }
+  // URL 归一（`page=e` → 实际页码）会再触发一次 watch；数据已是同一页时直接跳过，
+  // 否则每次末页跳转都要多发一次 read.php 请求（列表点回复数进末页时最明显）。
+  const tid = Number(route.params.tid)
+  const wanted = pageParam()
+  const author = authoridParam()
+  if (detail.value && typeof wanted === 'number' && loadedKey === pageKey(tid, wanted, author)) return
   await load()
 }
 
+/**
+ * 翻页：**先把滚动容器瞬时拉回顶部，再切路由发请求**。
+ *
+ * 否则新一页渲染时浏览器会沿用上一页的滚动位置（还可能撞上锚点校正），
+ * 用户看到的是"翻到新页却停在半中间"。瞬时（非平滑）是为了让请求发出前
+ * 页面已经回顶，不出现"先看到旧页中部、再滑上去"的闪动。
+ */
 function changePage(p: number | 'e') {
-  void router.push({ query: { ...route.query, page: String(p) } })
+  cancelAnchorWatch()
+  const box = scrollBox()
+  if (box) box.scrollTop = 0
+  else window.scrollTo(0, 0)
+  // 翻页不再沿用 pid（否则到新页又会被 to=1 定位拉回旧楼层）
+  void router.push({ query: { ...route.query, page: String(p), pid: undefined } })
 }
 
 function filterAuthor(uid: number | string) {

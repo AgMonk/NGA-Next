@@ -350,6 +350,25 @@ function rowClass({ row }: { row: { type?: number | string } }): string {
   return entryRow(row) ? 'entry-row' : ''
 }
 
+/** 主题详情页目标 tid（入口行没有，返回 undefined） */
+function topicTid(row: { tid?: number; quote_from?: number; type?: number | string; topic_misc?: string | number; topic_misc_var?: Record<string, number> }): number | undefined {
+  if (entryRow(row)) return undefined
+  const tid = row.quote_from && Number(row.quote_from) > 0 ? row.quote_from : row.tid
+  return tid && Number(tid) > 0 ? Number(tid) : undefined
+}
+
+/**
+ * 点「回复」数：直接以末页（`page=e`）打开主题。
+ *
+ * 回复数代表最新讨论量，用户点它就是要看最新回复，所以落到末页而不是第 1 页；
+ * `page=e` 由详情页换算成真实末页（`TopicReadView.load` 有兜底）。
+ */
+function openLastPage(row: { tid?: number; quote_from?: number; type?: number | string; topic_misc?: string | number; topic_misc_var?: Record<string, number> }): void {
+  const tid = topicTid(row)
+  if (!tid) return
+  void router.push({ name: 'topic-read', params: { tid: String(tid) }, query: { page: 'e' } })
+}
+
 /** 分享：复制当前版面/合集的 BBCode 链接或纯网址 */
 async function onShare(kind: 'bbscode' | 'url') {
   // 合集走 stid=，普通版面走 fid=（官方 common.js:5835 同款约定）
@@ -505,7 +524,16 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
     </div>
 
     <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass" :row-style="rowStyle" :cell-style="cellStyle">
-      <el-table-column label="回复" width="80" prop="replies" align="center" />
+      <el-table-column label="回复" width="80" align="center">
+        <template #default="{ row }">
+          <!-- 点回复数 → 末页（page=e）打开主题；入口行没有主题，按普通文本显示 -->
+          <span
+            :class="topicTid(row) ? 'nga-link replies-link' : 'replies-plain'"
+            :title="topicTid(row) ? '打开主题末页' : undefined"
+            @click.stop="openLastPage(row)"
+          >{{ row.replies ?? 0 }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="主题" min-width="55%">
         <template #default="{ row }">
           <div class="subj-row">
@@ -665,6 +693,13 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
   white-space: normal;
   word-break: break-word;
   line-height: 1.5;
+}
+/* 回复数：可点（→ 末页），入口行则按普通数字显示 */
+.replies-link {
+  cursor: pointer;
+}
+.replies-plain {
+  color: var(--nga-txt2);
 }
 .status-badges {
   display: inline-flex;
