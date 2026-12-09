@@ -53,6 +53,12 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?func=item&act=info&raw=3'
 ```
 **响应结构示意（`[实测]` 2026-12-07：成功）**：`types=1,1` 返回 `{ "data": { "0": { "1_1": { "name": "激活码/推荐码", "icon": "1_1.gif", "dscp": "使用后账号可不受注册时间/发帖总数限制" } } }, "time": <ts> }`——键为 `<type>_<sub_type>` 格式，与 Kotlin `SingleData<LinkedHashMap<String, ItemTypeInfo>>`（`ItemApi.kt:42`）解析约定吻合；`ItemTypeInfo.kt:17-36` 别名为 `icon/0`、`name/1`、`dscp/2`、`permission_buy_store`。JS 读取 `r.data[0]` 或 `r.data`（`userItem.js:1099`），未逐字段校验。
+
+**`types` 参数格式（`[实测]` 2026-12-09）**：必须**成对逗号分隔** `<type>,<sub_type>[,<type>,<sub_type>...]`。实测 `types=2,260,2,423` 返回 `{"2_260":{...},"2_423":{...}}` 两个条目；`types=2,260,423`（奇数个）报 `{"0":"参数错误"}`。即多个道具需重复 type，而非只列 sub_type。（`ItemApi.md` 此前记「Kotlin `@Join` 分隔符未确认」——**分隔符为逗号已确认**。）
+
+**输出形态（`[实测]` 2026-12-09）**：`__output=8` 返回**纯 JSON**（`text/javascript; charset=GBK`），可直接 `JSON.parse`；`__output=11` 返回 `data` 为数组且元素带 `/*$js$*/` 前缀的字符串（**不可直接当 JSON 用**）；`raw=3` 返回 HTML 包裹 `window.script_muti_get_var_store=...`。客户端推荐 `__output=8`。
+
+**徽章元信息（`[实测]` 2026-12-09）**：`types=2,<subType>` 取徽章（type=2）元信息，实测 `2_260` → `{name:"一周年", dscp:"徽章注释: 连续签到一年", icon:"260.gif", permission_buy_store:"用户组为\`Titan\`"}`。`dscp` 带「徽章注释: 」前缀（前端展示可剥离）；`icon` 为**文件名**（`260.gif`），实际路径为 `img4.nga.cn/ngabbs/medal/260.gif`（徽章在 `medal/` 目录，非徽章道具在 `nga_classic/items/`，与 `ts-nga-local/src/network/types/Item.ts` `buildItemTypeInfo` 的目录规则一致）。徽章 ID 来源见 `UserApi.md` §3 的 `medal` 字段。
 **错误**：`userItem._get` 检查 `r.error`；带 `renewTime` 时按 `now` 延迟重试（`userItem.js:778-784`），否则展示错误（`lib.js:367-399`）。
 
 ---
@@ -86,6 +92,32 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?func=item&act=store&raw=3'
 ```
 **响应结构示意（`[实测]` 2026-12-07：成功）**：`page=1&actDscp=buy` 返回商店道具列表（`data["0"]` 数字键对象，每项实测字段 `id/t_index/uid/count/price/time/trade_bit/bit/type/sub_type`）。JS `_list` 读取 `itemInfo`、`currentPage`、`morePage`（`userItem.js:1037-1044,1052-1056`）；Kotlin `ItemDataDeserializer.kt:30-57` 映射为 `ItemData`，`price` 除以 1000 填充 `money`（第 45-48 行）。`ItemInfo.kt:20-74` 给出同名字段别名。
+
+**帖子礼物（对贴道具 type=5）的商店查询（`[实测]` 2026-12-09）**：官方 JS `read.js` 的「送礼物」按钮走 `commonui.atItemBuyUse(e, tid, pid)` → `_ITEM.storeBuyAndUse(1, 5, subTypes, useArg, title)`（`userItem.js:936-946`），即在 `act=store` 请求中额外带 **`useArg`** 表单字段：
+
+| 名称 | 类型 | 必填 | 位置 | 说明 | 验证状态 |
+|---|---|---|---|---|---|
+| `useArg` | string | 是（帖子礼物场景） | body | **`<tid>\t<pid>\t0`**（tab 分隔，末位为 recommend 值） | `[实测]` 2026-12-09 |
+| `type` | int | 是 | body | `5`（对贴） | `[实测]` |
+| `sub_type` | string | 是 | body | 礼物子类型集合，实测用 `9,10,11,12,13,14,15,16,17,18,19,20`（官方 JS `read.js` 的「礼物类」分组） | `[实测]` |
+| `actDscp` | string | 否 | body | 实测 `buyanduse` 与中文标题均可（服务端不校验） | `[实测]` |
+
+实测 `type=5&sub_type=9..20&useArg=37938704\t890303056\t0&actDscp=buyanduse` 返回 9 个可售礼物条目（`id/t_index/uid/count/price/time/trade_bit/bit/type/sub_type` + `itemInfo`）：
+
+| 商店条目 id | type/sub_type | 名称 | `price`（1/1000 铜币） | 显示价 `floor(price/1000)` | `trade_bit` |
+|---|---|---|---|---|---|
+| 1352607 | 5/20 | 红包 | 10330 | 10 | 1 |
+| 79513 | 5/17 | 祖传DNA | 10247 | 10 | 1 |
+| 79512 | 5/16 | 祝福 | 10247 | 10 | 1 |
+| 79511 | 5/15 | 张嘴吃药 | 10247 | 10 | 1 |
+| 79510 | 5/14 | 求交往 | 10247 | 10 | 1 |
+| 79509 | 5/13 | 给跪 | 10247 | 10 | 1 |
+| 79508 | 5/12 | 肥皂 | 10247 | 10 | 1 |
+| 79507 | 5/11 | 查水表 | 10247 | 10 | 1 |
+| 79506 | 5/10 | 便当 | 10248 | 10 | 1 |
+
+**价格单位**：`price` 为 1/1000 铜币（官方 `_get_price` = `floor(price/1000)`，`userItem.js:1085-1087`），显示 10 即 10 铜币。`trade_bit&1` 表示该商品以 **N 币**计价（`userItem.js:227-228`：`(d.trade_bit&1) ? price+'N' : price/10000+'G'`）——**与 `ucp userinfo` 的 `money` 字段（铜币）不是同一货币**，详见 `UserApi.md` §3。
+**返回的 `id` 是「商店条目 ID」**（≠ 道具类型 ID），必须原样作为 `buy_and_use` 的 `id` 入参。
 **错误**：`userItem.js:778-784` 的 `renewTime` 重试与 `error` 展示；通用规则 `lib.js:367-399`。
 
 ---
@@ -478,7 +510,25 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?func=item&act=buy_and_use&raw=3'
 ```
 **响应结构示意（静态推导，未实测；不代表成功）**：Kotlin 声明 `NgaResponse<List<String>>`（`ItemApi.kt:116`）。
-**错误**：同第 2 节。
+
+**帖子礼物赠送实测闭环（`[实测]` 2026-12-09，PASS）**：**赠送方**账号（uid 25020670）向 `pid=890303056`（tid=37938704，作者为收礼方 uid 39841854）赠送帖子礼物：
+
+```bash
+curl -sS -X POST \
+  -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
+  -H 'Referer: https://bbs.nga.cn' \
+  --data-urlencode 'id=79513' \
+  --data-urlencode $'arg=37938704\t890303056\t0' \
+  'https://bbs.nga.cn/nuke.php?func=item&act=buy_and_use&raw=3&__output=8'
+```
+
+- **成功响应**：`{"data":{"0":"操作成功"},"time":<ts>}`（`__output=8` 纯 JSON；`__output=11` 为 `data:["操作成功"]`）。
+- **`arg` 格式确认**：对贴道具为 **`<tid>\t<pid>\t<recommend>`**（tab 分隔；末位 `0` 中立，官方 `read.js` `atItemBuyUse` 拼装 `tid+'\t'+(pid?pid:0)+'\t0'`）。`id` 必须取 `act=store` 返回的**商店条目 ID**（本例 `79513` = 5/17 祖传DNA），不是道具类型 ID。
+- **⚠️ 商店列表内条目并非全部可购**：同批 9 个条目中 `id=1352607`（5/20 红包）与 `id=79512`（5/16 祝福）实测报 `{"0":"暂停销售 等待补货"}`（两轮复核一致）——**服务端按条目维护在售/补货状态**，客户端不可假定列表内全部条目都能买，须逐条以服务端返回为准。
+- **⚠️ 同一帖不可重复赠送**：首次赠送成功后，再次对**同一 tid/pid** 赠送（即便换 `id`）报 `{"0":"你不能对此贴使用更多道具了"}`（实测 `79513` 二次赠送即此错误）。因此「某条目报此错」应与「暂停销售」区分：前者是**该帖已收过道具**，后者是**该商品未在售**。
+- **副作用闭环**：赠送成功后，**收礼方**账号的 `noti get_all` 分组 `"0"` 立即出现一条 `0:15`（道具评价/帖子礼物）条目，`1`/`2` 为赠送者 uid/名，`3` 为收礼方 uid，`6`/`7` 为被赠帖 tid/pid（详见 `NoticeApi.md` §1）。
+- **扣费确认**：赠送前后赠送方 `ucp userinfo` 的 `money` 不变（`85778`），道具为「购买即使用」形态（不进库存），扣费体现在 N 币/铜币计价而非 `money` 字段——**`money` 是否扣减本轮未确认**。
+**错误**：同第 2 节；另有 `{"0":"暂停销售 等待补货"}`（条目未在售）与 `{"0":"你不能对此贴使用更多道具了"}`（该帖已收过道具）两种业务错误。
 
 ---
 

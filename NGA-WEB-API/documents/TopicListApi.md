@@ -259,6 +259,10 @@ curl -sS \
 
 
 `[实测]` 2026-12-08（vite 客户端）：`__output=11` 返回 `{"data":["<h4 class=til>版面层级</h4>...", ...]}`——**data 为 HTML 字符串数组**（UTF-8 转义正确），拼接后即为完整权限页；分段结构：`h4.til`（版面层级 / 满足以下条件可以访问 / 可以发布主题 / 可以发布回复 / 可以无限制发布评论），面包屑含各上级 FID。`__output=1/8` 为 GBK 字节直出（见 `00-conventions.md` 9.18）。客户端按 fid 懒加载缓存即可。
+
+**用户中心链接形态（`[实测]` 2026-12-09）**：权限页 HTML 中的版主/副版主名单是**用户中心链接**，href 为 **`/nuke.php?func=ucp&uid=<UID>`**（**不是** `__lib=ucp`、**不是** `__act=get`）。实测 fid=7（艾泽拉斯议事厅）返回 13 条链接：`月弧`→`/nuke.php?func=ucp&uid=553117`、`完美梦想家`→`uid=1043276`、…（版主 13 人）。该形态与官方 JS `notification.js:79` 的 `_U` 模板（`<a class="b" target="_blank" href="/nuke.php?func=ucp&uid={_FROM_UID}">`）**一致**，也与 `UserApi.md` §4 的 `infoHtml` 链接 `/nuke.php?func=ucp&uid=...` 同源。客户端在 SPA 内渲染这段 HTML 时，应拦截此类链接并改为路由到本站用户中心页（`/user/:uid`），避免整页跳转到 NGA 站点。
+
+**错误**：错误形态实测：fid 不存在时返回 `{"error":["56:版面ID<fid>不存在",null,null],"data":{"__MESSAGE":[56,"版面ID<fid>不存在",null,404]},"time":<ts>}`（HTTP 200，错误信息在 `error[0]` 与 `data.__MESSAGE[1]` 两处）。
 ## 8. 搜索用户发布的主题 `[权威]`（Kotlin 无对应方法）
 
 - 官方 JS：搜索分支 `au` 生成 `/thread.php?__inchst=UTF8&author=<encodeURIComponent(k.value)>`；`commonSpec.js:1205-1211`。

@@ -117,6 +117,24 @@ curl -sS \
 - **范围限定**：UA 匿名化目前仅在 `__lib=ucp&__act=get` 观察到；`thread.php`/`read.php` 的 `__T[].author`、`__U[].username` 在浏览器 UA 下实测返回真实用户名，不受影响。
 
 **`newpm` 字段语义（`[实测]` 2026-12-09，两账号多轮，见 `00-conventions.md` 9.19）**：`data["0"].newpm` **不是**未读私信条数，**也不是**当日可发起新私信的次数/标志。实测取值仅 `0`/`1`；仅查询自己时返回，他人查询（带 Cookie 查另一 uid）该字段缺失。与私信未读会话数（`bit & 2`）不相关：main `newpm=1` 而未读会话 0，bot `newpm=0` 而初始未读会话 2；读完全部未读会话后未读归零、`newpm` 仍为 1。与发起配额无关：`newpm=0`/`1` 账号均能成功 `act=new`，发起前后 `newpm` 不变。仅观察到「收到新私信后 `newpm` 由 0 变 1」的时间相关性。判定为 Discuz 系「是否有新私信」的 **0/1 提醒标志位**（与字段名一致），清零时机未确认（`act=read`/`act=list` 不清零）。客户端不得将其当作「未读私信数」展示。
+
+**`money` 字段语义（`[实测]` 2026-12-09，两账号）**：单位为**铜币**（**不是** N 币、也不是「元」）。官方 JS `commonui.calc_money`（`commonSpec.js`，GBK 解码后原文）给出权威换算：
+
+```js
+commonui.calc_money = function (c){
+  c = parseInt(c,10);
+  var g = Math.floor(c / 10000), s = Math.floor(c / 100) - g * 100, h ='', t = ''
+  c = c - g * 10000 - s * 100;
+  if (g){ t+=g+'金币 '; ... }
+  if (s){ t+=s+'银币 '; ... }
+  if (c){ t+=c+'铜币 '; ... }
+  return "<span title='"+t+"'>"+h+"</span>"
+}
+```
+
+即 **金币 = floor(铜/10000)、银币 = floor(铜/100) - 金币×100、铜币 = 余数**（100 铜 = 1 银，100 银 = 1 金）。实测样本：main（uid 39841854）`money=82719` → `8 金币 27 银币 19 铜币`；银之石（uid 25020670）`money=85778` → `8 金币 57 银币 78 铜币`。官方 `ucp.js:206` 以 `commonui.calc_money(_U.money)` 渲染该字段（标签「钱」）。**注意**：`N 币` 是**道具商店计价单位**（`func=item` 的 `trade_bit&1` 分支，与本字段无关），二者不可混用——前端此前把 `money` 标为「N 币」是**错误标签**。参考前端实现 `ts-nga-local/src/network/types/Money.ts`（`parseMoney`：`gold=floor/10000`、`silver=floor/100 % 100`、`copper=%100`），与官方换算等价。
+
+**`medal` 字段语义（`[实测]` 2026-12-09，两账号 + read.php 交叉验证）**：**逗号分隔的徽章 sub_type ID 列表**（**不是**数字、**不是**徽章数量）。实测样本：main `medal=260`（字符串 `"260"`）；林恩_Lynnsky `medal="423,260"`；银之石 `medal="362,234"`。与 `read.php` 的 `data.__U[uid].medal` 完全一致（同一字段）。徽章的**名称/说明/图标**需另查 `func=item&act=info`（见 `ItemApi.md` §1，`types=2,<subType>[,2,<subType>...]` **成对逗号分隔**），返回 `data["0"]["2_<subType>"] = {name, dscp, icon, permission_buy_store}`；`dscp` 形如「徽章注释: 连续签到一年」，前端展示时剥离「徽章注释:」前缀。`read.php` 的 `data.__U.__MEDALS` 也带徽章表（`{"260":{"0":"260.gif","1":"一周年","2":"连续签到一年","3":260}}`），但仅覆盖该帖出现过的用户，不能替代 `item info`。
 **错误**：按 `lib.js:367-399`；`data.__MESSAGE` 提升为顶层 `message` 是 Kotlin 行为（`00-conventions.md:149-157`）。
 
 ---

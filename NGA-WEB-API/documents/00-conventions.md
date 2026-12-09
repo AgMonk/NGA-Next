@@ -634,3 +634,59 @@ uke.php?__lib=nga_index&__act=get_all_forums&__output=1（官方 JS commonSpec.j
 
 **判定**：`newpm` 是 Discuz 系「是否有新私信」的 **0/1 提醒标志位**（命名 `new` pm 一致），置位时机与收到新私信相关；清零时机未确认（`act=read`/`act=list` 均不清零，可能需网页端特定动作或服务端定时任务）。**客户端不得把它当作「未读私信数」展示**。真正的未读私信数应取 `MessageApi.list` 中 `bit & 2` 的会话计数，或 `NoticeApi.status` 的数字键 `3`（`unreadPm`，实测 main=0/bot=2 与未读会话吻合，但该接口 9.8 节记有延迟同步问题，选取需再评估）。
 **副作用备注**：本轮对两账号各发起 1 条新私信（会话 `5848174`/`5848173`，标题 `NGA-NEWPM-VERIFY-*`），并读取 bot 的 3 个未读会话使其变已读；测试会话残留未删除（`del_topic` 普通账号受限，见 `MessageApi.md#10`）。
+
+---
+
+## 9.20 货币单位、徽章字段与裸 JS 字面量响应（`[实测]` 2026-12-09，四账号，UA=`NGA_WP_JW`）
+
+> 触发：NGA-WEB-VITE「用户中心-基本信息」的 `money` 原显示为「N 币」，且 `medal` 字段未渲染；另需实现「提醒消息」功能。账号：主 39841854、银之石 25020670、bot 63137267、hjg719 993945。临时脚本置于 `NGA-WEB-VITE/.tmp/p1..p26`（不入仓）。
+
+### 9.20.1 `ucp.info` 的 `money` 单位 = **铜币**（非 N 币）
+
+官方 JS `commonui.calc_money`（`commonSpec.js`，GBK 解码）给出权威换算：**金币 = floor(铜/10000)、银币 = floor(铜/100) − 金币×100、铜币 = 余数**（100 铜 = 1 银，100 银 = 1 金）。官方 `ucp.js:206` 以该函数渲染 `money`。
+
+| 账号 | `money` 原值 | 换算 |
+|---|---|---|
+| 39841854 | 82719 | 8 金币 27 银币 19 铜币 |
+| 25020670 | 85778 | 8 金币 57 银币 78 铜币 |
+
+**⚠️ 与「N 币」严格区分**：N 币是**道具商店计价单位**（`func=item` 的 `trade_bit&1` 分支，`userItem.js:227`），与 `ucp userinfo.money`（铜币）**不是同一货币**。前端把该字段标为「N 币」是错误标签，已修正为「货币」并按金/银/铜展示。
+
+### 9.20.2 `ucp.info` 的 `medal` = **逗号分隔的徽章 sub_type ID 列表**
+
+实测：主 `260`；银之石 `362,234`；林恩_Lynnsky `423,260`（与 `read.php` 的 `__U[uid].medal` 一致）。**不是数字、不是数量**。徽章名称/图标须另查 `func=item&act=info`（`types=2,<subType>[,2,<subType>...]`，**成对逗号分隔**——奇数个报「参数错误」），返回 `data["0"]["2_<subType>"] = {name,dscp,icon,permission_buy_store}`，`icon` 为文件名（`260.gif`），实际路径 `img4.nga.cn/ngabbs/medal/<icon>`（徽章在 `medal/` 目录，非徽章道具在 `nga_classic/items/`）。
+
+### 9.20.3 `func=item` 的 `__output=8` 为纯 JSON
+
+`func=item&act=*` 三种输出形态实测（2026-12-09）：
+
+| 形态 | 响应 | 可直接 `JSON.parse` |
+|---|---|---|
+| `__output=8` | 纯 JSON（`text/javascript; charset=GBK`） | ✅ |
+| `__output=11` | `data` 为数组，元素带 `/*$js$*/` 前缀字符串 | ❌ |
+| `raw=3` | HTML 包裹 `window.script_muti_get_var_store=...` | ❌（需解包） |
+
+### 9.20.4 `noti get_all` 响应含**裸 JS 对象字面量**（键名无引号）
+
+`__output=8` 返回 `{"data":{"0":{"0":[{ 9: 1796632090 ,0:1,1:993945,...}]}}}`——**数组元素对象的键名无引号**，严格 `JSON.parse` 报 `Unexpected non-whitespace character`；而 `__output=11` 则是 `data` 数组内含 `/*$js$*/` 前缀字符串。**两种形态都不是合法 JSON**，客户端必须做兼容处理（web-vite 实现见 `src/api/http.ts` 的 `parseLooseJson`：先严格解析，失败则仅在「键位置」给裸标识符补引号，且跳过字符串字面量内部以免破坏含冒号的中文文案）。
+
+分组结构：**`data["0"]` 的数字键是分组位**（对应官方 `notification.js` 的 `_BIT_REPLY=0` / `_BIT_MSG=1` / `_BIT_SYS=2`），同层另有 `unread` / `lasttime` 两个**非分组键**（遍历时须按「值为数组」过滤）。官方分栏还有一条易漏规则：私信组（1）中的类型 10/11/12 会并入 tab 0（`notification.js:238`）。
+
+### 9.20.5 帖子礼物赠送闭环与 `0:15` 提醒
+
+官方 JS「送礼物」按钮链路（`read.js` `commonui.atItemBuyUse` → `_ITEM.storeBuyAndUse(1, 5, subTypes, useArg, title)`）实测确认：
+
+1. `func=item&act=store` 带 `type=5`、`sub_type=9,10,...,20`、`useArg=<tid>\t<pid>\t0` → 返回可售礼物条目（含 `itemInfo`）；
+2. `func=item&act=buy_and_use` 带 `id=<商店条目ID>`、`arg=<tid>\t<pid>\t0` → 赠送成功（`{"data":{"0":"操作成功"}}`）；
+3. **收礼方** `noti get_all` 的分组 `"0"` 立即出现 `0:15` 条目（`1`/`2`=赠送者 uid/名，`3`=收礼方 uid，`6`/`7`=tid/pid）。
+
+**⚠️ 商店列表内条目并非全部可购**：同批 9 个条目中 `id=1352607`（红包）与 `id=79512`（祝福）报「暂停销售 等待补货」（两轮复核一致，服务端按条目维护在售状态），`id=79513`（祖传DNA）首次赠送成功。**⚠️ 同一帖不可重复赠送**：首次成功后再次对同一 tid/pid 赠送（即便换 `id`）报「你不能对此贴使用更多道具了」——两种错误须区分：前者是**商品未在售**，后者是**该帖已收过道具**。价格 `price` 单位为 1/1000 铜币（官方 `_get_price`=`floor(price/1000)`），`trade_bit&1` 表示以 N 币计价（与 9.20.1 的铜币 `money` 不同源）。
+
+### 9.20.6 `view_privilege` HTML 的用户中心链接形态
+
+权限页 HTML 中的版主/副版主名单是用户中心链接，href 为 **`/nuke.php?func=ucp&uid=<UID>`**（**不是** `__lib=ucp`、**不是** `__act=get`）。实测 fid=7 返回 13 条链接（`月弧`→`uid=553117` 等）。该形态与官方 JS `notification.js:79` 的 `_U` 模板一致。SPA 客户端渲染这段 HTML 时应拦截此类链接改为站内路由到 `/user/:uid`。
+
+### 9.20.7 `forum_favor2` 收藏增删的输出形态
+
+`__lib=forum_favor2&__act=forum_favor&action=add|del&fid=<FID>`：`__output=11`（不带 `raw`）返回 `{"data":["操作成功"],"time":<ts>}`，`__output=11&raw=3` 同形态，`__output=8` 返回 `{"data":{"0":"操作成功"},"time":<ts>}`——**三种形态均有效**。实测连续 3 轮 add→del 闭环，收藏列表每次都正确增删（主账号 fid=7 可反复收藏/取消）。**注意**：列表读取（`action=get`）与写操作在同一秒内连续调用时，写操作的响应 `time` 可能与前一次相同——**判断成败应以响应文案与随后的列表复查为准，不能只看时间戳**。
+
