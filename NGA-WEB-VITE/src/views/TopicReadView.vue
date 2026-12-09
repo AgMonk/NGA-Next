@@ -137,14 +137,9 @@ async function load() {
   errorText.value = ''
   try {
     const requested = pageParam()
-    let data = await fetchTopic(tid, requested, authoridParam())
-    // page=e 的兜底：JSON 截断降级 HTML 时服务端可能没把 e 归一成末页
-    // （__PAGE 缺失 → 落到第 1 页），此时用已知末页号再取一次，
-    // 避免 URL 被 replace 回 page=1（用户实测问题，2026-12-09）。
-    if (requested === 'e' && data.totalPages > 1 && data.page !== data.totalPages) {
-      data = await fetchTopic(tid, data.totalPages, authoridParam())
-    }
-    detail.value = data
+    // `page=e` 的末页换算已收敛到 fetchTopic（服务端未归一/降级丢总页数时会复核第 1 页），
+    // 这里拿到的一定是真实页码，不会再出现"地址栏变 page=1"。
+    detail.value = await fetchTopic(tid, requested, authoridParam())
     // 展示页码以服务端归一结果为准（page=e 会换算为实际末页）
     const p = detail.value.page
     if (pageParam() !== p) {
@@ -386,7 +381,7 @@ onUnmounted(() => cancelAnchorWatch())
       </div>
 
       <!-- 分页（顶部）：total 展示总楼层数 -->
-      <div v-if="detail.totalPages > 1" class="pager top-pager">
+      <div v-if="detail.rows > 0" class="pager top-pager">
         <el-pagination
           :current-page="detail.page"
           :page-size="detail.rowsPage"
@@ -396,7 +391,7 @@ onUnmounted(() => cancelAnchorWatch())
           background
           @current-change="(p: number) => changePage(p)"
         />
-        <el-button size="small" link type="primary" @click="changePage('e')">末页</el-button>
+        <el-button v-if="detail.totalPages > 1" size="small" link type="primary" @click="changePage('e')">末页</el-button>
       </div>
 
       <!-- 楼层列表 -->
@@ -416,7 +411,7 @@ onUnmounted(() => cancelAnchorWatch())
       </div>
 
       <!-- 分页（底部） -->
-      <div v-if="detail.totalPages > 1" class="pager">
+      <div v-if="detail.rows > 0" class="pager">
         <el-pagination
           :current-page="detail.page"
           :page-size="detail.rowsPage"
@@ -426,7 +421,7 @@ onUnmounted(() => cancelAnchorWatch())
           background
           @current-change="(p: number) => changePage(p)"
         />
-        <el-button size="small" link type="primary" @click="changePage('e')">末页</el-button>
+        <el-button v-if="detail.totalPages > 1" size="small" link type="primary" @click="changePage('e')">末页</el-button>
       </div>
 
       <!-- 自定义声望等级：表格展示「区间 → 等级名」 -->

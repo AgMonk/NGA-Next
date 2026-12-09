@@ -487,8 +487,31 @@ export async function fetchReplyLocation(pid: number): Promise<ReplyLocation> {
  *
  * `__output=8` 解析失败（服务端偶发截断、非 JSON）时降级为无 `__output` 的
  * HTML 形态并自行解析；官方业务错误（如「权限不够」）不降级、原样抛出。
+ *
+ * `page=e`（末页）在此统一换算成真实页码，**保证不会停在 page=1**：
+ * 1. 直接请求 `e`，服务端通常已把 `__PAGE` 归一成末页；
+ * 2. 若拿到的 `totalPages <= 1`（服务端未归一 / 降级解析丢了 `__ROWS`），
+ *    再取一次第 1 页复核 `__ROWS`：确实多页就跳到末页，确认单页才保留第 1 页。
  */
 export async function fetchTopic(
+  tid: number,
+  page?: number | string,
+  authorid?: number,
+): Promise<TopicDetail> {
+  const detail = await requestTopic(tid, page, authorid)
+  if (page !== 'e') return detail
+  if (detail.totalPages > 1) {
+    // 服务端已归一：页对不上时补一次真实末页
+    return detail.page === detail.totalPages ? detail : requestTopic(tid, detail.totalPages, authorid)
+  }
+  // totalPages<=1：要么确实单页，要么这次响应没带出总页数（截断/降级），用第 1 页复核
+  const probe = await requestTopic(tid, 1, authorid)
+  if (probe.totalPages > 1) return requestTopic(tid, probe.totalPages, authorid)
+  return probe
+}
+
+/** 单次取页：JSON 优先，形态类失败降级 HTML */
+async function requestTopic(
   tid: number,
   page?: number | string,
   authorid?: number,
