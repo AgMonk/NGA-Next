@@ -236,6 +236,28 @@ f.herf = (f[4]&16) ? "/thread.php?stid="+f[0] : commonui.domainSelect(f[0])+"/th
 > **客户端实现要点**：把合集 id 塞进 `fid=` 参数时，服务端返回的是「版面ID不存在」错误而非跳转失败，
 > 用户感知为「点了版面卡片没反应」。合集入口（收藏/全部版面/搜索/子版面弹窗）都必须单独走 `stid` 通道。
 
+### 4.2 `colList` 的 `__F` 字段语义：父版面 + 合集名（`[实测]` 2026-12-09）
+
+`thread.php?stid=<STID>&__output=8` 的 `__F` 与「普通版面列表」含义不同：
+**`__F.fid` / `__F.name` 描述的是合集所在的父版面，合集名在 `__F.set_topic_subject`**。
+
+| 字段 | stid=35925536 | stid=39827852 | 语义 |
+|---|---|---|---|
+| `__F.fid` | `541` | `781` | 父版面 id（官方导航上一级的 `thread.php?fid=` 目标） |
+| `__F.name` | `游戏专版/合集` | `合集事务` | 父版面名（不是合集名） |
+| `__F.set_topic_subject` | `独立游戏` | `考研讨论` | 合集名 |
+| `__F.set_topic_tid` | `35925536` | `39827852` | 合集 id（与请求 stid 一致） |
+| `__T[].fid` | `541` | `781` | 行所属父版面 id，与 `__F.fid` 一致 |
+
+官方 HTML 导航（`thread.php?stid=35925536`）实测为
+`首页 » 游戏综合讨论(fid=414) » 游戏专版/合集(fid=541) » 独立游戏(stid=35925536)`，
+与 `__F.fid=541` / `__F.name=游戏专版/合集` / `__F.set_topic_subject=独立游戏` 一一对应。
+
+> **客户端要点**：合集页做「版面 → 合集」面包屑时，父级取 `__F.fid`/`__F.name`，
+> 当前级取 `__F.set_topic_subject`（不可直接用 `__F.name` 当合集名）。
+> 实现见 `NGA-WEB-VITE/src/views/TopicListView.vue`。注意 indexForums 合集条目的 `fid`
+> 可能不同（如 stid=39827852 的条目 `fid=-7`），面包屑父级应以本接口的 `__F.fid` 为准。
+
 ---
 
 ## 5. `colSearch` — 搜索合集主题
