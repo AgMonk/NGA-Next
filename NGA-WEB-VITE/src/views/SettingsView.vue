@@ -2,20 +2,37 @@
 /**
  * 设置页
  *
- * 按**标签（分区）**组织设置项，当前只有第一个标签「行为」。
- * 「行为」分区的第一个设置项：**清空提醒消息的方式**
- * - 只清本地（默认）：记录当前已有消息的最大时间戳，之后拉取到的消息按该
- *   时间戳过滤（`<= 水位` 视为已清空）；服务端数据保留不动。
- * - 清空远程：在「清本地」基础上，额外请求服务端清空提醒（`noti del`，
- *   不可逆）。
+ * 按**标签（分区）**组织设置项：
+ * - 「行为」：**清空提醒消息的方式**
+ *   - 只清本地（默认）：记录当前已有消息的最大时间戳，之后拉取到的消息按该
+ *     时间戳过滤（`<= 水位` 视为已清空）；服务端数据保留不动。
+ *   - 清空远程：在「清本地」基础上，额外请求服务端清空提醒（`noti del`，
+ *     不可逆）。
+ * - 「隐私」：屏蔽用户（`ucp get/set_block_word` 第三行）与私信黑名单
+ *   （`message list/add/del_block`），均按生效账号读取，写操作二次确认。
  *
- * 设置项本身存于 `src/stores/settings.ts`（localStorage 持久化，跨标签页同步）。
+ * 行为设置项存于 `src/stores/settings.ts`（localStorage 持久化，跨标签页同步）；
+ * 隐私名单是服务端数据，按账号实时拉取、不落本地缓存。
  */
-import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useSettingsStore, type NoticeClearMode } from '@/stores/settings'
+import { useAccountsStore } from '@/stores/accounts'
+import { resolveUidByUsername } from '@/api/user'
+import {
+  fetchBlockConfig,
+  setBlockConfig,
+  fetchPmBlacklist,
+  pmBlacklistAdd,
+  pmBlacklistDel,
+  type BlockConfig,
+  type PmBlockedUser,
+} from '@/api/privacy'
 
 const settings = useSettingsStore()
+const accounts = useAccountsStore()
+const router = useRouter()
 
 /** 当前标签 */
 const activeTab = ref('behavior')
@@ -33,6 +50,184 @@ const clearMode = computed<NoticeClearMode>({
     settings.set('noticeClearMode', mode)
     ElMessage.success(mode === 'remote' ? '清空提醒消息时将同时清空服务器上的提醒' : '清空提醒消息时只清本地')
   },
+})
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/* ==================== 隐私：屏蔽用户 / 私信黑名单 ==================== */
+
+interface BlockedPoster {
+  key: string
+  name: string
+  uid?: string
+  /** 配置中的原始 token，移除时按它精确匹配 */
+  raw: string
+}
+
+const config = ref<BlockConfig>({ keywords: '', users: '' })
+
+/** 配置第三行：空格分隔的「UID/用户名」「用户名」「UID」 */
+const blockedPosters = computed<BlockedPoster[]>(() => config.value.users
+  .split(/\s+/)
+  .filter(Boolean)
+  .map((raw, i) => {
+    const key = `${raw}-${i}`
+    const slash = raw.indexOf('/')
+    if (slash > 0) {
+      const uid = raw.slice(0, slash)
+      if (/^\d+$/.test(uid)) {
+        return { key, uid, name: raw.slice(slash + 1) || `UID ${uid}`, raw }
+      }
+    }
+    if (/^\d+$/.test(raw)) return { key, uid: raw, name: `UID ${raw}`, raw }
+    return { key, name: raw, raw }
+  }))
+
+const pmList = ref<PmBlockedUser[]>([])
+const blockLoading = ref(false)
+const pmLoading = ref(false)
+const busy = ref(false)
+
+async function loadBlock() {
+  if (!accounts.active) return
+  blockLoading.value = true
+  try {
+    config.value = await fetchBlockConfig(accounts.activeUid)
+  } catch (e) {
+    ElMessage.error(`屏蔽用户加载失败：${errText(e)}`)
+  } finally {
+    blockLoading.value = false
+  }
+}
+
+async function loadPm() {
+  if (!accounts.active) return
+  pmLoading.value = true
+  try {
+    pmList.value = await fetchPmBlacklist()
+  } catch (e) {
+    ElMessage.error(`私信黑名单加载失败：${errText(e)}`)
+  } finally {
+    pmLoading.value = false
+  }
+}
+
+/** 进入隐私标签或切换账号时拉取（避免在默认「行为」标签产生额外请求） */
+function loadPrivacy() {
+  if (!accounts.active) return
+  void loadBlock()
+  void loadPm()
+}
+
+/** 整份写回第三行：关键词原样保留，避免误清用户的屏蔽词配置 */
+async function saveUsers(users: string) {
+  busy.value = true
+  try {
+    const msg = await setBlockConfig({ ...config.value, users })
+    ElMessage.success(msg)
+    await loadBlock()
+  } catch (e) {
+    ElMessage.error(errText(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function addPoster() {
+  let value: string | undefined
+  try {
+    const r = await ElMessageBox.prompt('用户名、UID，或「UID/用户名」', '添加屏蔽用户', {
+      confirmButtonText: '添加',
+      cancelButtonText: '取消',
+      inputValidator: (v) => (v && v.trim() ? true : '不能为空'),
+    })
+    value = r.value?.trim()
+  } catch {
+    return
+  }
+  if (!value) return
+  const tokens = config.value.users.split(/\s+/).filter(Boolean)
+  if (tokens.includes(value)) {
+    ElMessage.info('该用户已在屏蔽列表中')
+    return
+  }
+  await saveUsers([...tokens, value].join(' '))
+}
+
+async function removePoster(u: BlockedPoster) {
+  try {
+    await ElMessageBox.confirm(`确定取消屏蔽「${u.name}」？`, '取消屏蔽', { type: 'warning' })
+  } catch {
+    return
+  }
+  const users = config.value.users.split(/\s+/).filter((t) => t && t !== u.raw).join(' ')
+  await saveUsers(users)
+}
+
+/** 有 UID 直接进用户中心；仅用户名时按用户名反查（复用主题列表页同一能力） */
+async function openPoster(u: BlockedPoster) {
+  try {
+    const uid = u.uid ?? await resolveUidByUsername(u.name)
+    await router.push({ name: 'user-center', params: { uid } })
+  } catch (e) {
+    ElMessage.error(errText(e))
+  }
+}
+
+async function addPmBlocked() {
+  let value: string | undefined
+  try {
+    const r = await ElMessageBox.prompt('输入用户 UID 或用户名', '加入私信黑名单', {
+      confirmButtonText: '添加',
+      cancelButtonText: '取消',
+      inputValidator: (v) => (v && v.trim() ? true : '不能为空'),
+    })
+    value = r.value?.trim()
+  } catch {
+    return
+  }
+  if (!value) return
+  busy.value = true
+  try {
+    // 官方 add_block 只接受用户 ID；用户名先按 ucp get 反查
+    const uid = /^\d+$/.test(value) ? value : await resolveUidByUsername(value)
+    if (pmList.value.some((u) => String(u.uid) === uid)) {
+      ElMessage.info('该用户已在私信黑名单中')
+      return
+    }
+    ElMessage.success(await pmBlacklistAdd(uid))
+    await loadPm()
+  } catch (e) {
+    ElMessage.error(errText(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function removePmBlocked(u: PmBlockedUser) {
+  try {
+    await ElMessageBox.confirm(`确定将「${u.username || `UID ${u.uid}`}」移出私信黑名单？`, '移出黑名单', { type: 'warning' })
+  } catch {
+    return
+  }
+  busy.value = true
+  try {
+    ElMessage.success(await pmBlacklistDel(u.uid))
+    await loadPm()
+  } catch (e) {
+    ElMessage.error(errText(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'privacy') loadPrivacy()
+})
+watch(() => accounts.activeUid, () => {
+  if (activeTab.value === 'privacy') loadPrivacy()
 })
 </script>
 
@@ -57,6 +252,108 @@ const clearMode = computed<NoticeClearMode>({
             <b>清空远程</b>：在「只清本地」的基础上，额外请求服务端清空提醒消息——该操作
             <b>不可撤销</b>，其他端（官方客户端等）的提醒也会一并消失。
           </p>
+        </div>
+      </el-tab-pane>
+
+      <!-- 第二个标签：隐私（服务端名单，随生效账号切换） -->
+      <el-tab-pane label="隐私" name="privacy">
+        <el-alert
+          v-if="!accounts.active"
+          type="info"
+          title="请先在右上角导入账号 Cookie，再查看隐私名单"
+          :closable="false"
+          show-icon
+        />
+
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">屏蔽用户</span>
+            <div class="setting-actions">
+              <el-button size="small" :loading="blockLoading" :disabled="!accounts.active" @click="loadBlock">
+                刷新
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="!accounts.active || busy"
+                @click="addPoster"
+              >
+                添加
+              </el-button>
+            </div>
+          </div>
+          <p class="setting-desc">
+            来自账号的屏蔽发帖人配置；支持用户名、UID 或「UID/用户名」。此处只维护用户名单，
+            <b>屏蔽关键词原样保留</b>；取消屏蔽为服务端写操作，不可撤销。
+          </p>
+          <div v-loading="blockLoading" class="block-list">
+            <div v-for="u in blockedPosters" :key="u.key" class="block-row">
+              <span class="block-name" @click="openPoster(u)">{{ u.name }}</span>
+              <span v-if="u.uid" class="block-uid">UID {{ u.uid }}</span>
+              <el-button
+                class="row-action"
+                link
+                size="small"
+                type="danger"
+                :disabled="busy"
+                @click="removePoster(u)"
+              >
+                取消屏蔽
+              </el-button>
+            </div>
+            <el-empty
+              v-if="!blockLoading && !blockedPosters.length"
+              class="privacy-empty"
+              description="暂无屏蔽用户"
+              :image-size="50"
+            />
+          </div>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">私信黑名单</span>
+            <div class="setting-actions">
+              <el-button size="small" :loading="pmLoading" :disabled="!accounts.active" @click="loadPm">
+                刷新
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="!accounts.active || busy"
+                @click="addPmBlocked"
+              >
+                添加
+              </el-button>
+            </div>
+          </div>
+          <p class="setting-desc">
+            屏蔽后对方无法向你发送私信；移出黑名单为服务端写操作，不可撤销。
+          </p>
+          <div v-loading="pmLoading" class="block-list">
+            <div v-for="u in pmList" :key="u.uid" class="block-row">
+              <router-link class="block-name" :to="{ name: 'user-center', params: { uid: String(u.uid) } }">
+                {{ u.username || `UID ${u.uid}` }}
+              </router-link>
+              <span class="block-uid">UID {{ u.uid }}</span>
+              <el-button
+                class="row-action"
+                link
+                size="small"
+                type="danger"
+                :disabled="busy"
+                @click="removePmBlocked(u)"
+              >
+                移出
+              </el-button>
+            </div>
+            <el-empty
+              v-if="!pmLoading && !pmList.length"
+              class="privacy-empty"
+              description="暂无私信黑名单用户"
+              :image-size="50"
+            />
+          </div>
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -93,5 +390,45 @@ const clearMode = computed<NoticeClearMode>({
 }
 .setting-desc b {
   color: var(--nga-txt1);
+}
+.setting-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.block-list {
+  min-height: 48px;
+  margin-top: 10px;
+}
+.block-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: var(--nga-bg1);
+  border: 1px solid var(--nga-border1);
+  border-radius: 4px;
+}
+.block-name {
+  font-size: 13px;
+  color: var(--nga-txt0);
+  cursor: pointer;
+  text-decoration: none;
+}
+.block-name:hover {
+  color: var(--nga-color-link);
+  text-decoration: underline;
+}
+.block-uid {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.row-action {
+  flex-shrink: 0;
+}
+.privacy-empty {
+  padding: 4px 0;
 }
 </style>
