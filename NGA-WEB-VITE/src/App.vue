@@ -6,20 +6,46 @@
  * 与服务端条目做差集得出，见 `src/stores/notices.ts`）。后台每 30 秒轮询一次
  * `noti get_all`，以侧边抽屉呈现提醒消息（不再是独立路由）。
  */
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { Bell, Setting } from '@element-plus/icons-vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Bell, Search, Setting } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { useNoticesStore } from '@/stores/notices'
 import { useThemeStore } from '@/stores/theme'
+import type { TopicSearchRouteQuery } from '@/api/search'
 
 const accounts = useAccountsStore()
 const notices = useNoticesStore()
 const themeStore = useThemeStore()
 
 const drawerVisible = ref(false)
+
+const route = useRoute()
+const router = useRouter()
+/** 是否处于搜索页（搜索 icon 高亮依据） */
+const searchNavActive = computed(() => route.path === '/topic-search')
+
+/**
+ * 顶部搜索 icon：进入搜索页，按当前路由预选范围。
+ *
+ * - 主题列表 `/forum/:fid` → 预选当前版面（子版面在搜索页可再勾选）；
+ * - 合集列表 `/set/:stid` → 预选该合集（stid 独占，实测不能与 fid 混用）；
+ * - 其他路由 → 空范围，由用户在搜索页手动添加。
+ *
+ * **只带范围、不带 key**：搜索页据此不自动发起搜索请求（D7）。
+ */
+function openTopicSearch() {
+  const query: TopicSearchRouteQuery = {}
+  if (route.name === 'topic-list-set' && route.params.stid) {
+    query.stid = String(route.params.stid)
+  } else if (route.name === 'topic-list' && route.params.fid) {
+    query.fid = String(route.params.fid)
+  }
+  void router.push({ name: 'topic-search', query })
+}
 
 /** 轮询：仅在已登录账号时启动 */
 function syncPolling() {
@@ -49,6 +75,16 @@ onBeforeUnmount(() => {
         <router-link to="/favor-forums" class="nav-item">收藏版面</router-link>
         <router-link to="/forums-index" class="nav-item">全部版面</router-link>
         <router-link to="/forum-search" class="nav-item">版面搜索</router-link>
+        <!-- 主题/回复搜索入口：进入搜索页并预选当前范围，不在导航栏直接发请求 -->
+        <button
+          type="button"
+          class="nav-item nav-search"
+          :class="{ 'is-search-active': searchNavActive }"
+          title="主题/回复搜索"
+          @click="openTopicSearch"
+        >
+          <el-icon><Search /></el-icon>
+        </button>
         <!-- 未读数不为 0 时才显示提醒消息入口 -->
         <button
           v-if="notices.unreadCount > 0"
@@ -120,6 +156,22 @@ onBeforeUnmount(() => {
   border-bottom-color: var(--nga-color-primary);
 }
 /* 铃铛入口（提醒消息） */
+/* 主题/回复搜索入口：样式对齐铃铛，处于搜索页时高亮 */
+.nav-search {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+}
+.nav-search:hover,
+.nav-search.is-search-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
+}
 .nav-bell {
   display: inline-flex;
   align-items: center;

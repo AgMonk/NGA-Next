@@ -10,6 +10,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import ForumIcon from '@/components/ForumIcon.vue'
 import SubForumsDialog from '@/components/SubForumsDialog.vue'
 import PrivilegeDialog from '@/components/PrivilegeDialog.vue'
+import TopicSearchDialog from '@/components/TopicSearchDialog.vue'
+import { toSearchQuery, type SearchScopeOption, type TopicSearchParams } from '@/api/search'
 import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 import { useForumNamesStore } from '@/stores/forumNames'
 import { useFavorForumsStore } from '@/stores/favorForums'
@@ -47,6 +49,31 @@ const subForums = ref<SubForumEntry[]>([])
 const subDialogVisible = ref(false)
 // 权限信息弹窗
 const privDialogVisible = ref(false)
+// 主题/回复搜索弹窗（确认后跳转到搜索页执行）
+const searchDialogVisible = ref(false)
+/** 搜索范围候选：当前版面/合集 + 已加载的子版面/子合集；合集按实测为独占模式 */
+const searchScopeOptions = computed<SearchScopeOption[]>(() => {
+  if (isSet.value) {
+    return [{ id: stid.value, name: forumName.value || `合集 ${stid.value}`, kind: 'set' }]
+  }
+  const opts: SearchScopeOption[] = [
+    { id: fid.value, name: forumName.value || `版面 ${fid.value}`, kind: 'forum' },
+  ]
+  for (const s of subForums.value) {
+    opts.push({ id: String(s.id), name: s.name, kind: s.isSet ? 'set' : 'forum' })
+  }
+  return opts
+})
+/** 弹窗默认值：默认勾选当前版面/合集 */
+const searchInitial = computed<TopicSearchParams>(() => ({
+  key: '',
+  type: 'title',
+  recommend: false,
+  scope: isSet.value ? { stid: stid.value, fids: [] } : { fids: fid.value ? [fid.value] : [] },
+}))
+function onSearchSubmit(params: TopicSearchParams) {
+  void router.push({ name: 'topic-search', query: toSearchQuery(params) })
+}
 // 收藏状态（favorForums store 缓存判定）
 const favorStore = useFavorForumsStore()
 const favored = computed(() => favorStore.isFavored(accounts.activeUid, targetId.value))
@@ -322,6 +349,7 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
         {{ favored ? '取消收藏' : '收藏版面' }}
       </el-button>
       <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
+      <el-button size="small" @click="searchDialogVisible = true">搜索</el-button>
       <el-button
         v-if="subForums.length"
         size="small"
@@ -430,6 +458,13 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
     />
 
     <PrivilegeDialog v-model="privDialogVisible" :fid="fid" />
+
+    <TopicSearchDialog
+      v-model="searchDialogVisible"
+      :initial="searchInitial"
+      :options="searchScopeOptions"
+      @submit="onSearchSubmit"
+    />
   </div>
 </template>
 

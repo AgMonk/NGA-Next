@@ -24,6 +24,13 @@ const router = createRouter({
       meta: { title: '版面搜索' },
     },
     {
+      /** 主题/回复搜索页：顶部导航进入只带范围不请求，列表页跳转带完整条件自动请求 */
+      path: '/topic-search',
+      name: 'topic-search',
+      component: () => import('@/views/TopicSearchView.vue'),
+      meta: { title: '主题搜索' },
+    },
+    {
       path: '/user/:uid',
       name: 'user-center',
       component: () => import('@/views/UserCenterView.vue'),
