@@ -5,6 +5,7 @@
 - **`__output=8` 形态**：`__T` 为**对象键**（`{"0":{row},...}`，非数组）；响应**无 Content-Type 声明**，内容为 **GBK 字节直出**——按 GB18030 解码可修复 11 形态下的旧数据 mojibake（服务端在 11 路径把 GBK 字节错转为 `\uXXXX` 转义）。11 与 8 对比实测见 `00-conventions.md` 9.18.1。
 - **行字段补充**（11/8 均实测）：合集子主题行额外携带 `parent`（`{"0":fid,"1":colTid,"2":合集名}`，与 Kotlin `TopicParent` 吻合，`parent[2]` 为服务端直出的合集名）与 `topic_misc_var`（对象 `{"1":bit,"2":stid,"3":entranceId}`，与 Kotlin `TopicMiscVar` 吻合）；部分合集子主题行 **`subject` 为布尔 `false`**（服务端行为，客户端需以 `parent[2]` 回退）；**同一 tid 可能重复出现**（置顶区+列表区各返回一次）。
 - `topic_misc` 解包（vite 客户端 utils 复刻 Kotlin）：base64 变体（5 字节组 = 1 字节字段 id + 4 字节大端值）；字段 1=_BIT1（标题字体位：1红 2蓝 4绿 8橙 16银 32粗 64斜 128下划线）、2=stid、3=sfid；thread.php 的 bit 位语义为 Kotlin `ForumStatus`（1 联合版面、2 用户可选择、4/128/512 合并显示中、256/1024 已屏蔽、16 合集、32 版面镜像）。
+- **`[实测]` 2026-12-09 文本字段的 HTML 实体转义**：服务端对行内文本字段（`subject` 标题、`parent[2]` 合集名）做 HTML 实体转义后下发，客户端须**反转义**再展示，否则出现 `&amp;` `&#39;` 字面量。广扫 153 个版面实测：`subject` 命中 59 处、`parent[2]` 命中 9 处；实体形态含 `&amp;` `&#39;` `&lt;` `&gt;` `&quot;` `&nbsp;` 及二次转义的 `&amp;#8203;`。反转义须**两遍**（命名+数字实体 → 数字实体），语义对齐 Kotlin `StrUtils.decode` 与前端 ts-nga-local `decode`；详见 `00-conventions.md` 9.27 节。
 # TopicListApi（主题列表）
 
 > **对应 Kotlin 文件**：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/TopicListApi.kt`

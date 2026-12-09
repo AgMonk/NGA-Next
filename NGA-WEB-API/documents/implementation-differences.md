@@ -52,6 +52,7 @@
 | T3 | `TopicReadApi.md` | Kotlin `@Query` 参数位置与官方 POST body 不同；`editHistory` Kotlin 用 GET、官方 JS 用 POST | 并列记录，标 `[待确认]` |
 | T4 | `TopicReadApi.md` | `raw=3` 与 `__output=3/11` 是否等价未确认 | 标 `[待确认]`，不合并参数 |
 | T5 | `TopicListApi.md` | `content` bit 位完整语义未确认（含 `36`） | 只记录观察到的 `36`，不推导其他位 |
+| T7 | `TopicListApi.md` | 服务端文本字段（`subject`/`parent[2]`）带 HTML 实体转义；Kotlin `StrUtils.decode` 用 HTML4 实体集（`unescapeHtml4`）且 `decodeUnicode` 仅识别**十进制**数字实体，ts-nga-local `unEscape` 走 DOM `innerHTML`（HTML5 实体集、识别十六进制） | **`[实测]`（2026-12-09）**：两参考实现语义等价（两遍解码：命名+数字 → 数字），客户端照此实现；实体集取**并集**（额外支持 `&apos;` 与 `&#x27;` 十六进制），解码结果与两者一致。详见 `00-conventions.md` 9.27 |
 
 ### 2.4 账号 / 用户 / 道具 / 任务（已汇总）
 
