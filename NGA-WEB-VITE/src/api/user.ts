@@ -236,3 +236,46 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     totalGifts,
   }
 }
+
+/**
+ * 用户名 → uid 反查（用于只有用户名、没有 uid 的用户链接，如主题行 `lastposter`）。
+ *
+ * 契约：`ucp get&username=<URL编码用户名>` 可反查用户对象且 uid 正确
+ * （`UserApi.md` §3 / `00-conventions.md` 9.25.1，实测 2026-12-09）。
+ * ⚠️ 该形态返回的 `username` 被服务端匿名化为 `UID<uid>`，只能取 uid、不能回显用户名，
+ * 故这里只解析 uid，不复用 `fetchUserInfo` 的全量解析与勋章请求。
+ *
+ * `ucp get` 约连续 8 次触发 503（冷却约 90 秒），故按用户名做进程内缓存，
+ * 并对同一用户名的并发点击复用同一个在途请求。
+ */
+const uidByUsername = new Map<string, string>()
+const pendingUidByUsername = new Map<string, Promise<string>>()
+
+export async function resolveUidByUsername(username: string): Promise<string> {
+  const name = username.trim()
+  if (!name) throw new Error('用户名为空')
+  const cached = uidByUsername.get(name)
+  if (cached) return cached
+  const pending = pendingUidByUsername.get(name)
+  if (pending) return pending
+  const task = (async () => {
+    const data = await nukeRequest<Record<string, unknown>>('ucp', 'get', {
+      username: name,
+      __output: 8,
+    })
+    const o = ((data as Record<string, unknown>)?.['0'] ?? data) as Record<string, unknown> | undefined
+    const raw = o?.uid
+    if (raw === undefined || raw === null || !/^\d+$/.test(String(raw))) {
+      throw new Error(`未找到用户「${name}」`)
+    }
+    const uid = String(raw)
+    uidByUsername.set(name, uid)
+    return uid
+  })()
+  pendingUidByUsername.set(name, task)
+  try {
+    return await task
+  } finally {
+    pendingUidByUsername.delete(name)
+  }
+}

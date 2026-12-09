@@ -4,6 +4,7 @@ import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { fetchForumList, normalizeTopicRows, type ForumListData, type ForumTarget, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
+import { resolveUidByUsername } from '@/api/user'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
 import { decodeHtmlEntities } from '@/utils/html'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -334,6 +335,28 @@ async function onShare(kind: 'bbscode' | 'url') {
     ElMessage.error('复制失败（浏览器剪贴板权限）')
   }
 }
+
+/**
+ * 最后回复人 → 用户中心。
+ *
+ * 主题行只给 `lastposter` 用户名（无 uid，已核对 TopicRow / 官方 JS / Kotlin 模型），
+ * 故按用户名反查 uid 后走与「作者」列相同的 `/user/:uid` 站内路由。
+ * 反查缓存与在途复用在 api/user.ts 内处理（ucp get 有频率限制）。
+ */
+const lastPosterBusy = ref('')
+async function openLastPoster(name: string) {
+  if (!name || lastPosterBusy.value) return
+  lastPosterBusy.value = name
+  try {
+    const uid = await resolveUidByUsername(name)
+    await router.push({ name: 'user-center', params: { uid } })
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    lastPosterBusy.value = ''
+  }
+}
+
 /**
  * 打开子版面/合集的主题列表。
  *
@@ -490,7 +513,12 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
       <el-table-column label="最后回复" width="150">
         <template #default="{ row }">
           <el-tooltip :content="`最后回复：${fmtUnixTime(row.lastpost)}`" placement="top">
-            <span class="muted">{{ row.lastposter || '—' }}</span>
+            <span
+              v-if="row.lastposter"
+              class="muted u-link"
+              @click="openLastPoster(row.lastposter)"
+            >{{ row.lastposter }}</span>
+            <span v-else class="muted">—</span>
           </el-tooltip>
           <div class="muted time" :class="{ 'stale-date': isStaleDate(row.lastpost) }">
             <el-tooltip :content="`最后回复：${fmtUnixTime(row.lastpost)}`" placement="top">

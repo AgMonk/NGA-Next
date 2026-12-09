@@ -2,6 +2,7 @@
 import { computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { StarFilled } from '@element-plus/icons-vue'
 import { favorDel, type FavorForum } from '@/api/forum'
 import { useAccountsStore } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
@@ -103,16 +104,21 @@ onMounted(load)
             <!-- 合集收藏条目无 fid，回退用 stid 占位（图标按 id 查表，无图时显示占位块） -->
             <ForumIcon :fid="f.fid ?? f.stid ?? f.id" />
             <div class="forum-name">{{ f.name }}</div>
-            <el-button
-              class="unfavor"
-              link
-              size="small"
-              type="danger"
-              title="取消收藏"
-              @click.stop="unfavor(f)"
-            >
-              取消
-            </el-button>
+            <!-- 与主题列表页收藏按钮同款：星形图标 + tooltip，避免文字挤占版面名 -->
+            <el-tooltip content="取消收藏" placement="top">
+              <span class="unfavor-wrap">
+                <el-button
+                  class="unfavor-icon-btn"
+                  link
+                  size="small"
+                  type="danger"
+                  aria-label="取消收藏"
+                  @click.stop="unfavor(f)"
+                >
+                  <el-icon :size="16"><StarFilled /></el-icon>
+                </el-button>
+              </span>
+            </el-tooltip>
           </div>
           <div class="forum-info" v-if="f.info">{{ f.info }}</div>
           <div class="forum-fid">
@@ -170,13 +176,34 @@ onMounted(load)
 }
 .forum-head {
   display: flex;
-  align-items: center;
+  /* 名称可占两行：图标与取消按钮对齐首行，不随文字块居中 */
+  align-items: flex-start;
   gap: 8px;
 }
 .forum-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
   color: var(--nga-txt0);
   font-size: 15px;
   font-weight: 600;
+  line-height: 1.35;
+  /* 最多两行，超出才省略；单行名称保持原样不截断 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  word-break: break-word;
+}
+.unfavor-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.unfavor-icon-btn.el-button {
+  padding: 4px;
+  height: auto;
 }
 .forum-info {
   margin-top: 6px;
