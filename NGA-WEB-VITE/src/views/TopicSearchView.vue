@@ -11,6 +11,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import TopicSearchForm from '@/components/TopicSearchForm.vue'
+import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import {
   isExecutableQuery,
   parseSearchQuery,
@@ -158,15 +159,18 @@ function rowSubject(row: {
   return (pName && String(pName)) || '[合集子主题]'
 }
 
-/** 回复命中摘要：__P.content 为 BBCode 文本，纯文本化后截断 */
-function replyExcerpt(row: { __P?: { content?: string } }): string {
-  const content = row.__P?.content
-  if (!content) return ''
-  return String(content)
-    .replace(/\[\/?[^\]]+\]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160)
+/**
+ * 回复命中摘要：`__P.content` 为 BBCode 原文，交给 BbsCodeRender 渲染
+ * （纯文本截断会把加粗/引用/表情/图片全丢掉，用户要求渲染原样）。
+ */
+function replyContent(row: { __P?: { content?: string } }): string {
+  return row.__P?.content ? String(row.__P.content) : ''
+}
+
+/** 回复命中的 pid（跳转到该回复用） */
+function replyPid(row: { __P?: { pid?: number } }): number | undefined {
+  const pid = Number(row.__P?.pid)
+  return Number.isFinite(pid) && pid > 0 ? pid : undefined
 }
 
 /**
@@ -185,6 +189,22 @@ function openTopic(row: { tid?: number; tpcurl?: string; __P?: { pid?: number } 
     ...(Number.isFinite(pid) && pid > 0 ? { query: { pid: String(pid) } } : {}),
   })
 }
+
+/** 「跳转到该回复」：与点标题同一条 to=1 路径，语义上明确指向楼层 */
+function openReply(row: { tid?: number; __P?: { pid?: number } }) {
+  openTopic(row)
+}
+
+/**
+ * 分页总数：回复搜索服务端不返回 `__ROWS`（total 为 null），
+ * 但 el-pagination 需要 total 才能算页数。此时按「已知页 + 是否满页」推出下界，
+ * 保证上/下一页与页码可用（末页仍显示为当前页+1，点进去为空即到底）。
+ */
+const pagerTotal = computed(() => {
+  if (total.value !== null) return total.value
+  const hasNext = rows.value.length >= PAGE_SIZE
+  return (page.value + (hasNext ? 1 : 0)) * PAGE_SIZE
+})
 </script>
 
 <template>
@@ -219,8 +239,16 @@ function openTopic(row: { tid?: number; tpcurl?: string; __P?: { pid?: number } 
                 :class="b.kind"
               >{{ b.label }}</span>
             </div>
-            <div v-if="current.type === 'reply' && replyExcerpt(row)" class="reply-excerpt">
-              {{ replyExcerpt(row) }}
+            <div v-if="current.type === 'reply' && replyContent(row)" class="reply-block">
+              <div class="reply-block-head">
+                <span class="muted">回复 {{ replyPid(row) ? `#${row.__P?.pid}` : '' }}</span>
+                <el-button link type="primary" size="small" class="reply-jump" @click.stop="openReply(row)">
+                  跳转到该回复
+                </el-button>
+              </div>
+              <div class="reply-body">
+                <BbsCodeRender :bbcode="replyContent(row)" />
+              </div>
             </div>
           </template>
         </el-table-column>
@@ -253,7 +281,7 @@ function openTopic(row: { tid?: number; tpcurl?: string; __P?: { pid?: number } 
         <el-pagination
           v-model:current-page="page"
           :page-size="PAGE_SIZE"
-          :total="total ?? 0"
+          :total="pagerTotal"
           :layout="total !== null ? 'prev, pager, next, total' : 'prev, pager, next'"
           background
           @current-change="onPageChange"
@@ -322,11 +350,30 @@ function openTopic(row: { tid?: number; tpcurl?: string; __P?: { pid?: number } 
 .st-badge.warn { color: var(--nga-color-danger); border-color: var(--nga-color-danger); }
 .st-badge.info { color: var(--nga-color-primary); border-color: var(--nga-color-primary); }
 .st-badge.mute { color: var(--nga-txt2); border-color: var(--nga-txt2); }
-.reply-excerpt {
-  margin-top: 4px;
+/* 回复命中的正文：渲染 BBCode 原文（引用/加粗/表情/图片都能看到） */
+.reply-block {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--el-border-color);
+  background: var(--el-fill-color-lighter);
+  border-radius: 3px;
+}
+.reply-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.reply-jump {
   font-size: 12px;
-  color: var(--nga-txt2);
-  line-height: 1.5;
+  padding: 0;
+  height: auto;
+}
+.reply-body {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--nga-txt1, #f0edf2);
+  word-break: break-word;
 }
 .author {
   color: var(--nga-txt1);
