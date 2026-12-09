@@ -51,7 +51,15 @@ async function load() {
   loading.value = true
   errorText.value = ''
   try {
-    detail.value = await fetchTopic(tid, pageParam(), authoridParam())
+    const requested = pageParam()
+    let data = await fetchTopic(tid, requested, authoridParam())
+    // page=e 的兜底：JSON 截断降级 HTML 时服务端可能没把 e 归一成末页
+    // （__PAGE 缺失 → 落到第 1 页），此时用已知末页号再取一次，
+    // 避免 URL 被 replace 回 page=1（用户实测问题，2026-12-09）。
+    if (requested === 'e' && data.totalPages > 1 && data.page !== data.totalPages) {
+      data = await fetchTopic(tid, data.totalPages, authoridParam())
+    }
+    detail.value = data
     // 展示页码以服务端归一结果为准（page=e 会换算为实际末页）
     const p = detail.value.page
     if (pageParam() !== p) {
@@ -169,18 +177,30 @@ function onIpLoc(uid: string, loc: string | null) {
   ipLocMap[uid] = loc
 }
 
-/** 声望等级弹窗（__F.custom_level，参考 ts-nga-local showLevels） */
+/**
+ * 自定义声望等级弹窗（__F.custom_level，参考 ts-nga-local showLevels）。
+ *
+ * 服务端给的等级表是「门槛声望值 → 等级名」（按 rank 降序）；单条文案读不出
+ * 区间关系，故以表格展示每个等级对应的**声望区间**：
+ * 最高档为 `rank 及以上`，其余档为 `rank ~ 上一档 rank-1`。
+ */
+const levelsVisible = ref(false)
+const levelRows = computed(() => {
+  const levels = detail.value?.customLevels ?? []
+  return levels.map((l, i) => ({
+    name: l.name,
+    rank: l.rank,
+    range: i === 0 ? `${l.rank} 及以上` : `${l.rank} ~ ${levels[i - 1].rank - 1}`,
+  }))
+})
+
 function showLevels() {
   const levels = detail.value?.customLevels ?? []
   if (!levels.length) {
     ElMessage.warning('当前版面无自定义声望等级')
     return
   }
-  ElMessageBox.alert(
-    levels.map((l) => `${l.name}: ${l.rank}`).join('；'),
-    '自定义声望等级',
-    { closeOnClickModal: true, closeOnPressEscape: true },
-  ).catch(() => undefined)
+  levelsVisible.value = true
 }
 
 watch(route, () => void syncLoad(), { immediate: true })
@@ -275,6 +295,22 @@ watch(route, () => void syncLoad(), { immediate: true })
         />
         <el-button size="small" link type="primary" @click="changePage('e')">末页</el-button>
       </div>
+
+      <!-- 自定义声望等级：表格展示「区间 → 等级名」 -->
+      <el-dialog
+        v-model="levelsVisible"
+        append-to-body
+        :title="detail.reputationName ? `自定义声望等级（${detail.reputationName}）` : '自定义声望等级'"
+        width="480px"
+      >
+        <div class="levels-hint muted">
+          声望值落在哪个区间就显示对应等级（从高往低取第一个满足「声望 ≥ 区间下限」的档位）。
+        </div>
+        <el-table :data="levelRows" size="small" border max-height="52vh">
+          <el-table-column prop="name" label="等级名称" min-width="150" />
+          <el-table-column prop="range" label="声望区间" min-width="160" />
+        </el-table>
+      </el-dialog>
     </template>
   </div>
 </template>
@@ -348,5 +384,9 @@ watch(route, () => void syncLoad(), { immediate: true })
 .st-badge.mute {
   color: var(--nga-txt2);
   border-color: var(--nga-txt2);
+}
+.levels-hint {
+  margin-bottom: 8px;
+  line-height: 1.6;
 }
 </style>

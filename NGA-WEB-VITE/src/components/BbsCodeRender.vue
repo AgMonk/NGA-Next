@@ -7,23 +7,34 @@
  * - media/flash/album/iframe/dice/crypt 等降级为占位文本（本期范围外）；
  * - 未知标签降级为原文文本。
  *
- * 内部链接站内化：tid→`/topic/:tid`、fid→`/forum/:fid`、stid→`/set/:stid`、
- * uid→`/user/:uid`；pid 走 to=1 定位（fetchReplyLocation）后站内跳转。
- * 图片统一走 `/static/attach/`、`/static/res/` 代理（toProxyUrl）。
+ * **站内链接识别**（utils/ngaLink）：`[url]` 与正文裸链只要指向 NGA 站点
+ * （read.php?tid/pid、thread.php?fid/stid、forum.php、nuke.php?func=ucp 等），
+ * 一律改写为本站路由并由 vue-router 站内跳转；非 NGA 域名才在新标签页打开。
+ * `[tid]`/`[fid]`/`[stid]`/`[uid]` 各自的站内路由保持原样；`[pid=pid,tid,page]`
+ * 三段形态直接落到目标页 `#P<pid>`，只有 pid 时走 to=1 定位（fetchReplyLocation）。
+ *
+ * 图片统一走 `/static/attach/`、`/static/res/` 代理（toProxyUrl），点击预览用
+ * Element Plus `el-image` 的预览层（同一楼层内的图片可左右翻页）。
  *
  * 实现为**渲染函数组件**（defineComponent + setup 返回 render）：VNode 数组
  * 无法用 `<component :is>` 渲染（:is 只接受组件定义或标签名），渲染函数形式
  * 天然支持递归 AST。样式用全局选择器（.bbs-render 前缀隔离，无 scoped）。
  * 全部渲染逻辑位于 setup 闭包内（useRouter 须在 setup 上下文调用）。
  */
-import { defineComponent, h, type PropType, type VNode } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, defineComponent, Fragment, h, type PropType, type VNode } from 'vue'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
+import { ElImage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
 import { toProxyUrl } from '@/utils/imageUrl'
+import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
 import { smileUrlOf } from '@/utils/smiles'
-import { showImagePreview } from '@/utils/imagePreview'
 import { notImplemented } from '@/utils/placeholder'
+
+interface RenderOptions {
+  /** 文本节点是否把 NGA 站内裸链识别成链接（链接标签内部关闭，避免嵌套 <a>） */
+  linkify?: boolean
+}
 
 export default defineComponent({
   name: 'BbsCodeRender',
@@ -36,6 +47,57 @@ export default defineComponent({
   setup(props) {
     const router = useRouter()
 
+    /** BBCode 预处理（预设回复模板/匿名名/换行占位），只做一次 */
+    const preparedBbcode = computed(() => {
+      let bbcode = props.bbcode
+      if (!bbcode) return ''
+      // 预设回复模板套 quote（ts-nga-local BbsCodeNode.ts:247-248 同款）：
+      // 官方客户端回复的 `[b]Reply to xxx[/b]` 头部以 quote 块呈现
+      bbcode = bbcode.replace(/(\[b]Reply to.+?\[\/b])/g, '[quote]$1[/quote]')
+      // 匿名 uid 模板转中文匿名名（ts-nga-local BbsCodeNode.ts:244 同款）
+      bbcode = bbcode.replace(/\[uid]\s*(#anony_[^\]]*?)\s*\[\/uid]/gi, (_m, g1: string) => anonymousNameOf(g1.trim()) ?? '')
+      // 防御性兜底：任何位置的裸 `#anony_<hex>`（无论是否在 [uid] 内）都转为中文匿名名，
+      // 覆盖官方客户端各版模板形态（用户报告模板内 #anony_ 残留，2026-12-09）
+      bbcode = bbcode.replace(/#anony_[0-9a-f]{16,}/gi, (m) => anonymousNameOf(m) ?? m)
+      // 真实换行 → NL 占位（\x07）：parser 仅把 \x07 识别为 newline 节点，裸 \n 会
+      // 落入 TextNode 且被 HTML 空白折叠（<br> 由 parse 内部 preprocess 归一）
+      return bbcode.replace(/\r\n?/g, '\n').replace(/\n/g, '\x07')
+    })
+
+    /** 解析后的 AST（props.nodes 优先） */
+    const parsedNodes = computed<BbscodeNode[]>(() => {
+      if (props.nodes) return props.nodes
+      const src = preparedBbcode.value
+      if (!src) return []
+      return parse({ source: src, options: { preserveHtmlEntities: true } }).children
+    })
+
+    /** `[img]` 节点的实际图片地址（含 `[img=W,H]` 尺寸形态） */
+    function imageSrcOf(node: TagNode): string {
+      const value = node.params.value ?? ''
+      const dims = /^(\d+)[,x](\d+)$/i.exec(value)
+      const srcRaw = dims ? textOf(node.children) : value || textOf(node.children)
+      return srcRaw.trim()
+    }
+
+    /** 收集本楼层内的全部图片（渲染顺序）→ el-image 预览可左右翻页 */
+    function collectImages(nodes: BbscodeNode[], out: string[] = []): string[] {
+      for (const n of nodes) {
+        if (n.type !== 'tag') continue
+        if (n.name === 'img') {
+          const src = toProxyUrl(imageSrcOf(n))
+          if (src) out.push(src)
+          continue
+        }
+        // code/urlreplace 内部是原文，不参与图片预览
+        if (n.name === 'code' || n.name === 'urlreplace') continue
+        collectImages(n.children, out)
+      }
+      return out
+    }
+
+    const imageSrcs = computed(() => collectImages(parsedNodes.value))
+
     /** pid → to=1 定位 → 站内跳转到目标页锚点 */
     async function jumpToPid(pid: number) {
       try {
@@ -44,7 +106,7 @@ export default defineComponent({
           name: 'topic-read',
           params: { tid: String(loc.tid) },
           query: { page: String(loc.page) },
-          hash: `#P${pid}`,
+          hash: `#P${loc.pid || pid}`,
         })
       } catch {
         notImplemented('楼层定位')
@@ -53,6 +115,41 @@ export default defineComponent({
 
     function textOf(children: BbscodeNode[]): string {
       return children.map((c) => (c.type === 'text' ? c.content : '')).join('')
+    }
+
+    /** 站内路由链接（普通左键站内跳转，带修饰键交还浏览器开新标签） */
+    function internalAnchor(loc: RouteLocationRaw, children: VNode[] | string): VNode {
+      let href = '#'
+      try {
+        href = router.resolve(loc).href
+      } catch {
+        // 路由解析失败（参数缺失等）：退化为不可跳转文本
+        return h('span', typeof children === 'string' ? [children] : children)
+      }
+      return h(
+        'a',
+        {
+          href,
+          class: 'bb-link',
+          onClick: (e: MouseEvent) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+            e.preventDefault()
+            void router.push(loc)
+          },
+        },
+        typeof children === 'string' ? [h('span', children)] : children,
+      )
+    }
+
+    /** 文本节点渲染：识别 NGA 站内裸链 */
+    function renderText(content: string, linkify: boolean): VNode {
+      if (!linkify) return h('span', content)
+      const segs = splitNgaLinks(content)
+      if (segs.length === 1 && !segs[0].link) return h('span', content)
+      return h(
+        Fragment,
+        segs.map((s) => (s.link ? internalAnchor(s.link, s.text) : h('span', s.text))),
+      )
     }
 
     /** 列表：children 按 `*` 自闭合标签分组为 li */
@@ -94,57 +191,54 @@ export default defineComponent({
         }
         case 'font':
           return h('span', { style: { fontFamily: value } }, kids)
-    case 'align': {
-      const map: Record<string, string> = { l: 'left', r: 'right', c: 'center' }
-      return h('div', { style: { textAlign: map[value] ?? value } }, kids)
-    }
-    case 'left':
-    case 'right':
-      // [l]/[r] 浮动块（官方 bbscode.js:3394 → <span class="left|right">），
-      // 用于图片靠边排版（如 tid=37938704 主楼 `[r] [img]...[/img][/r]`）
-      return h('div', { style: { display: 'block', float: node.name } }, kids)
+        case 'align': {
+          // 官方：[align=left|right|center] → <span style="display:block;text-align:...">
+          const map: Record<string, string> = { l: 'left', r: 'right', c: 'center' }
+          return h('span', { style: { display: 'block', textAlign: map[value] ?? value } }, kids)
+        }
+        case 'left':
+        case 'right':
+          // [l]/[r] 浮动块：官方 bbscode.js:3394 → <span style="display:block" class="left|right">
+          // （类名 left/right 即 float:left/right），用于图片靠边排版
+          // 例：tid=37938704 主楼 `[r] [img]...[/img][/r]`
+          return h('span', { style: { display: 'block', float: node.name } }, kids)
         case 'span':
           return h('span', kids)
         case 'url': {
-          const href = toProxyUrl(value || textOf(node.children)) ?? value
+          const raw = (value || textOf(node.children)).trim()
+          const inner = renderNodes(node.children, { linkify: false })
+          const internal = parseNgaLink(raw)
+          if (internal) return internalAnchor(internal, inner)
+          const href = toProxyUrl(raw) ?? raw
           if (!href) return h('span', { class: 'bb-muted' }, '[链接]')
-          if (/^https?:\/\//i.test(href)) {
-            return h('a', { href, class: 'bb-link', target: '_blank', rel: 'noopener noreferrer' }, kids)
-          }
-          return h(
-            'a',
-            {
-              href,
-              class: 'bb-link',
-              onClick: (e: MouseEvent) => {
-                e.preventDefault()
-                void router.push(href)
-              },
-            },
-            kids,
-          )
+          return h('a', { href, class: 'bb-link', target: '_blank', rel: 'noopener noreferrer' }, inner)
         }
-    case 'img': {
-      // [img]./x[/img] 无参；[img=W,H]./x[/img] 为显示尺寸（宽,高，官方编辑器产物），
-      // 参数不是 URL——URL 恒取 children 文本。点击查看大图（原生预览层，utils/imagePreview）。
-      const dims = /^(\d+)[,x](\d+)$/i.exec(value)
-      const srcRaw = dims ? textOf(node.children) : value || textOf(node.children)
-      const src = toProxyUrl(srcRaw.trim())
-      if (!src) return h('span', { class: 'bb-muted' }, '[图片]')
-      const style: Record<string, string> = {}
-      if (dims) {
-        if (Number(dims[1]) > 0) style.width = `${dims[1]}px`
-        if (Number(dims[2]) > 0) style.height = `${dims[2]}px`
-      }
-      return h('img', {
-        src,
-        class: 'bb-img',
-        alt: p.dscp ?? srcRaw,
-        style,
-        loading: 'lazy',
-        onClick: () => showImagePreview(src),
-      })
-    }
+        case 'img': {
+          // [img]./x[/img] 无参；[img=W,H]./x[/img] 为显示尺寸（宽,高，官方编辑器产物），
+          // 参数不是 URL——URL 恒取 children 文本。点击查看大图（el-image 预览层）。
+          const dims = /^(\d+)[,x](\d+)$/i.exec(value)
+          const srcRaw = imageSrcOf(node)
+          const src = toProxyUrl(srcRaw)
+          if (!src) return h('span', { class: 'bb-muted' }, '[图片]')
+          const style: Record<string, string> = {}
+          if (dims) {
+            if (Number(dims[1]) > 0) style.width = `${dims[1]}px`
+            if (Number(dims[2]) > 0) style.height = `${dims[2]}px`
+          }
+          const index = imageSrcs.value.indexOf(src)
+          return h(ElImage, {
+            src,
+            class: 'bb-img',
+            alt: p.dscp ?? srcRaw,
+            fit: 'scale-down',
+            lazy: true,
+            style,
+            previewSrcList: imageSrcs.value.length ? imageSrcs.value : [src],
+            initialIndex: index > 0 ? index : 0,
+            previewTeleported: true,
+            hideOnClickModal: true,
+          })
+        }
         case 'attach': {
           const src = value || textOf(node.children)
           const name = p.filename ?? decodeURIComponent(src.split('/').pop() ?? src)
@@ -185,79 +279,52 @@ export default defineComponent({
           return h('h4', { class: 'bb-heading' }, kids)
         case 'tid': {
           const tid = value || textOf(node.children)
-          return h(
-            'a',
-            {
-              class: 'bb-link',
-              href: `/topic/${tid}`,
-              onClick: (e: MouseEvent) => {
-                e.preventDefault()
-                void router.push({ name: 'topic-read', params: { tid } })
-              },
-            },
-            kids,
-          )
+          return internalAnchor({ name: 'topic-read', params: { tid } }, renderNodes(node.children, { linkify: false }))
         }
         case 'pid': {
-          const pid = value || textOf(node.children)
-          return h(
-            'a',
-            {
-              class: 'bb-link',
-              href: '#',
-              onClick: (e: MouseEvent) => {
-                e.preventDefault()
-                void jumpToPid(Number(pid))
+          // 官方形态三种：
+          //   [pid=<pid>]            → 走 to=1 定位到所在楼层
+          //   [pid=<pid>,<tid>,<page>] → 直接落到 /topic/<tid>?page=<page>#P<pid>
+          //   [pid=<pid>,<tid>]      → 同上但页码未知，交给 to=1
+          const parts = (value || textOf(node.children))
+            .split(',')
+            .map((s) => Number(s.trim()))
+          const [pid, tid, page] = parts
+          const inner = renderNodes(node.children, { linkify: false })
+          if (Number.isFinite(pid) && pid > 0) {
+            if (Number.isFinite(tid) && tid > 0 && Number.isFinite(page) && page > 0) {
+              return internalAnchor({ name: 'topic-read', params: { tid: String(tid) }, query: { page: String(page) }, hash: `#P${pid}` }, inner)
+            }
+            if (Number.isFinite(tid) && tid > 0) {
+              return internalAnchor({ name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } }, inner)
+            }
+            return h(
+              'a',
+              {
+                class: 'bb-link',
+                href: `#P${pid}`,
+                onClick: (e: MouseEvent) => {
+                  e.preventDefault()
+                  void jumpToPid(pid)
+                },
               },
-            },
-            kids,
-          )
+              inner,
+            )
+          }
+          return h('span', inner)
         }
         case 'fid':
-          return h(
-            'a',
-            {
-              class: 'bb-link',
-              href: `/forum/${value}`,
-              onClick: (e: MouseEvent) => {
-                e.preventDefault()
-                void router.push({ name: 'topic-list', params: { fid: value } })
-              },
-            },
-            kids,
-          )
+          return internalAnchor({ name: 'topic-list', params: { fid: value } }, renderNodes(node.children, { linkify: false }))
         case 'stid':
-          return h(
-            'a',
-            {
-              class: 'bb-link',
-              href: `/set/${value}`,
-              onClick: (e: MouseEvent) => {
-                e.preventDefault()
-                void router.push({ name: 'topic-list-set', params: { stid: value } })
-              },
-            },
-            kids,
-          )
-    case 'uid': {
-      // 匿名/无效 uid（#anony_ 串或负数）：无用户中心可跳，显示文本
-      if (value.startsWith('#anony_') || /^-\d+$/.test(value)) {
-        const name = anonymousNameOf(value) ?? textOf(node.children) ?? value
-        return h('span', { class: 'bb-at' }, name)
-      }
-      return h(
-        'a',
-        {
-          class: 'bb-link',
-          href: `/user/${value}`,
-          onClick: (e: MouseEvent) => {
-            e.preventDefault()
-            void router.push({ name: 'user-center', params: { uid: value } })
-          },
-        },
-        kids,
-      )
-    }
+          return internalAnchor({ name: 'topic-list-set', params: { stid: value } }, renderNodes(node.children, { linkify: false }))
+        case 'uid': {
+          // 匿名/无效 uid（#anony_ 串或负数）：无用户中心可跳，显示文本
+          if (value.startsWith('#anony_') || /^-\d+$/.test(value)) {
+            const name = anonymousNameOf(value) ?? textOf(node.children) ?? value
+            return h('span', { class: 'bb-at' }, name)
+          }
+          return internalAnchor({ name: 'user-center', params: { uid: value } }, renderNodes(node.children, { linkify: false }))
+        }
         case 'smile': {
           // 查 bbscode-smiles 映射（[s::1] / [s:a2:干杯]）；未命中降级为占位文本
           const url = smileUrlOf(node.rawParams)
@@ -292,37 +359,21 @@ export default defineComponent({
       }
     }
 
-    function renderNodes(nodes: BbscodeNode[]): VNode[] {
-      return nodes.map((n) => renderNode(n))
+    function renderNodes(nodes: BbscodeNode[], opts: RenderOptions = {}): VNode[] {
+      return nodes.map((n) => renderNode(n, opts))
     }
 
-    function renderNode(node: BbscodeNode): VNode {
-      if (node.type === 'text') return h('span', node.content)
+    function renderNode(node: BbscodeNode, opts: RenderOptions = {}): VNode {
+      if (node.type === 'text') return renderText(node.content, opts.linkify !== false)
       if (node.type === 'newline') return h('br')
       const out = renderTag(node)
       return typeof out === 'string' ? h('span', out) : out
     }
 
     return () => {
-      let bbcode = props.bbcode
-      if (bbcode) {
-        // 预设回复模板套 quote（ts-nga-local BbsCodeNode.ts:247-248 同款）：
-        // 官方客户端回复的 `[b]Reply to xxx[/b]` 头部以 quote 块呈现
-        bbcode = bbcode.replace(/(\[b]Reply to.+?\[\/b])/g, '[quote]$1[/quote]')
-        // 匿名 uid 模板转中文匿名名（ts-nga-local BbsCodeNode.ts:244 同款）
-        bbcode = bbcode.replace(/\[uid]\s*(#anony_[^\]]*?)\s*\[\/uid]/gi, (_m, g1: string) => anonymousNameOf(g1.trim()) ?? '')
-        // 防御性兜底：任何位置的裸 `#anony_<hex>`（无论是否在 [uid] 内）都转为中文匿名名，
-        // 覆盖官方客户端各版模板形态（用户报告模板内 #anony_ 残留，2026-12-09）
-        bbcode = bbcode.replace(/#anony_[0-9a-f]{16,}/gi, (m) => anonymousNameOf(m) ?? m)
-        // 真实换行 → NL 占位（\x07）：parser 仅把 \x07 识别为 newline 节点，裸 \n 会
-        // 落入 TextNode 且被 HTML 空白折叠（<br> 由 parse 内部 preprocess 归一）
-        bbcode = bbcode.replace(/\r\n?/g, '\n').replace(/\n/g, '\x07')
-      }
-      return h(
-        'span',
-        { class: 'bbs-render' },
-        renderNodes(props.nodes ?? (bbcode ? parse({ source: bbcode, options: { preserveHtmlEntities: true } }).children : [])),
-      )
+      // 根为块级容器 + flow-root：浮动块（[l]/[r]）被限制在楼层正文内，
+      // 不会溢出到卡片外、也不会影响相邻楼层（div 根避免 block-in-inline 分裂）
+      return h('div', { class: 'bbs-render' }, renderNodes(parsedNodes.value))
     }
   },
 })
@@ -330,14 +381,17 @@ export default defineComponent({
 
 <style>
 .bbs-render {
+  display: flow-root;
   line-height: 1.7;
   word-break: break-word;
 }
 .bbs-render .bb-img {
   max-width: 100%;
-  max-height: 60vh;
   border-radius: 3px;
   cursor: zoom-in;
+}
+.bbs-render .bb-img .el-image__inner {
+  max-height: 60vh;
 }
 .bbs-render .bb-smile {
   display: inline-block;

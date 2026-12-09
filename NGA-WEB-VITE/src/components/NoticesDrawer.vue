@@ -15,6 +15,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { NoticeBit, NoticeType, type NoticeItem } from '@/api/notice'
 import { fmtRelative, fmtUnixTime } from '@/utils/format'
+import { notImplemented } from '@/utils/placeholder'
 import { useAccountsStore } from '@/stores/accounts'
 import { noticeKey, useNoticesStore } from '@/stores/notices'
 import { useSettingsStore } from '@/stores/settings'
@@ -97,24 +98,43 @@ function gotoUser(item: NoticeItem) {
 }
 
 /**
- * 打开官方 read.php 定位到指定楼层。
- * 提醒消息只带 tid/pid，本站暂无楼层详情页，故新窗口打开官方楼层链接。
+ * 打开站内主题详情并定位到指定楼层（不再跳官方 bbs.nga.cn）。
+ *
+ * 提醒条目自带 tid 与页码（`page`=官方 `_ABOUT_ID_4`），直接用
+ * `/topic/<tid>?page=<page>#P<pid>` 站内跳转；缺页码时降级为 query.pid，
+ * 由详情页走 to=1 换算页码（api/topicRead.ts fetchReplyLocation）。
  */
-function gotoFloor(pid: number | undefined) {
+function gotoFloor(item: NoticeItem, pid: number | undefined) {
   if (!pid) return
-  window.open(`https://bbs.nga.cn/read.php?pid=${pid}`, '_blank', 'noopener')
+  visible.value = false
+  const tid = item.tid
+  if (!tid) {
+    notImplemented('楼层定位')
+    return
+  }
+  if (item.page && item.page > 0) {
+    void router.push({
+      name: 'topic-read',
+      params: { tid: String(tid) },
+      query: item.page > 1 ? { page: String(item.page) } : {},
+      hash: `#P${pid}`,
+    })
+    return
+  }
+  void router.push({ name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } })
 }
 
-/** 打开官方主题页 */
+/** 打开站内主题页 */
 function gotoTopic(item: NoticeItem) {
   if (!item.tid) return
-  window.open(`https://bbs.nga.cn/read.php?tid=${item.tid}`, '_blank', 'noopener')
+  visible.value = false
+  void router.push({ name: 'topic-read', params: { tid: String(item.tid) } })
 }
 
-/** 私信类条目跳转官方会话页 */
+/** 私信：站内暂无会话页，先占位提示（不跳出站外） */
 function gotoMessage(item: NoticeItem) {
   if (item.bit !== NoticeBit.MSG) return
-  window.open(`https://bbs.nga.cn/nuke.php?func=message#mid=${item.tid ?? ''}`, '_blank', 'noopener')
+  notImplemented('私信会话')
 }
 
 /**
@@ -345,7 +365,7 @@ async function onClear() {
                 v-for="f in floorsOf(item)"
                 :key="f.pid"
                 class="u-link"
-                @click.stop="gotoFloor(f.pid)"
+                @click.stop="gotoFloor(item, f.pid)"
               >{{ f.label }}</a>
               <a v-if="item.tid && item.bit !== NoticeBit.MSG" class="u-link" @click.stop="gotoTopic(item)">查看主题</a>
               <a v-if="item.bit === NoticeBit.MSG" class="u-link" @click.stop="gotoMessage(item)">查看私信</a>

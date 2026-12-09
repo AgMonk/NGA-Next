@@ -597,6 +597,9 @@ export async function fetchTopicFromHtml(
       // 页码数据异常：保持默认
     }
   }
+  // `page=e`（末页）在 HTML 形态下没有 `__PAGE`（截断降级）时会退化成第 1 页，
+  // 导致视图把 URL replace 回 page=1（用户实测问题）。能拿到总页数时以总页数为准。
+  if (page === 'e' && totalPages > 1) curPage = totalPages
   const setDefault = parseParams(/commonui\.postArg\.setDefault\((.+)\)/.exec(html)?.[1]) ?? []
   const fid = Number(setDefault[0]) || 0
   const stid = Number(setDefault[1]) > 0 ? Number(setDefault[1]) : undefined

@@ -181,17 +181,16 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
     <!-- 左：作者列 -->
     <div class="author-col">
       <template v-if="!isAnonymous && user">
-        <template v-if="user.avatarUrl">
-          <img
-            :src="user.avatarUrl"
-            class="avatar"
-            :class="settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square'"
-            :alt="user.username"
-            loading="lazy"
-            @click="goUser"
-          />
-        </template>
-        <el-avatar v-else :icon="UserFilled" :size="72" class="avatar avatar-square avatar-placeholder" />
+        <!-- 无头像的用户不补占位头像（只有匿名用户才用占位头像） -->
+        <img
+          v-if="user.avatarUrl"
+          :src="user.avatarUrl"
+          class="avatar"
+          :class="settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square'"
+          :alt="user.username"
+          loading="lazy"
+          @click="goUser"
+        />
         <span class="author-name u-link" @click="goUser">{{ user.username }}</span>
         <span v-if="groupName" class="muted">{{ groupName }}<template v-if="user.memberid">({{ user.memberid }})</template></span>
         <span v-if="reputationValue !== undefined" class="muted">
@@ -207,7 +206,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </span>
       </template>
       <template v-else>
-        <el-avatar :icon="UserFilled" :size="72" class="avatar avatar-square avatar-placeholder" />
+        <!-- 匿名用户：占位头像 -->
+        <el-avatar v-if="isAnonymous" :icon="UserFilled" :size="72" class="avatar avatar-square avatar-placeholder" />
         <span class="author-name">{{ displayName }}</span>
         <span v-if="isAnonymous" class="muted">匿名</span>
         <span v-else class="muted">（用户信息缺失）</span>
