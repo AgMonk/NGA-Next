@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { fetchForumList, type ForumListData, type OrderBy, type TopicRow } from '@/api/topicList'
+import { fetchForumList, type ForumListData, type ForumTarget, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
@@ -19,7 +19,20 @@ const router = useRouter()
 const accounts = useAccountsStore()
 const forumNames = useForumNamesStore()
 
+/**
+ * 当前定位目标：普通版面用 `route.params.fid`，合集用 `route.params.stid`
+ * （合集必须走独立 stid 参数，见 api/topicList.ts 的 ForumTarget 说明）。
+ */
 const fid = computed(() => String(route.params.fid ?? ''))
+const stid = computed(() => String(route.params.stid ?? ''))
+/** 是否为合集主题 */
+const isSet = computed(() => !!stid.value)
+/** 定位参数：合集用 stid，否则用 fid */
+const target = computed<ForumTarget>(() =>
+  isSet.value ? { stid: stid.value } : { fid: fid.value },
+)
+/** 用于展示与收藏判定的标识 */
+const targetId = computed(() => (isSet.value ? stid.value : fid.value))
 const forumName = ref('')
 const topics = ref<TopicRow[]>([])
 const total = ref(0)
@@ -35,7 +48,7 @@ const subDialogVisible = ref(false)
 const privDialogVisible = ref(false)
 // 收藏状态（favorForums store 缓存判定）
 const favorStore = useFavorForumsStore()
-const favored = computed(() => favorStore.isFavored(accounts.activeUid, fid.value))
+const favored = computed(() => favorStore.isFavored(accounts.activeUid, targetId.value))
 const favorBusy = ref(false)
 
 async function toggleFavor() {
@@ -43,23 +56,23 @@ async function toggleFavor() {
   // 取消收藏为破坏性操作，需二次确认（与「收藏版面」页保持一致）
   if (favored.value) {
     try {
-      await ElMessageBox.confirm(`确定取消收藏「${forumName.value || `fid ${fid.value}`}」？`, '取消收藏', {
-        type: 'warning',
-      })
+      await ElMessageBox.confirm(
+        `确定取消收藏「${forumName.value || `fid ${targetId.value}`}」？`,
+        '取消收藏',
+        { type: 'warning' },
+      )
     } catch {
       return
     }
   }
   favorBusy.value = true
   try {
-    // 合集（t 前缀）用 stid=，普通/个人版面（含负 fid=-uid）用 fid=（ucp.js:385 个人版面权威形态；
-    // stid= 与 fid=t<stid> 双形态实测均有效；负 fid 曾被误判为合集传 stid=，个人版面收藏会出错）
-    const target = fid.value.startsWith('t')
-      ? { stid: fid.value.replace(/^t/, '') }
-      : { fid: fid.value }
+    // 合集用 stid=，普通/个人版面（含负 fid=-uid）用 fid=
+    // （ucp.js:385 个人版面权威形态；负 fid 曾被误判为合集传 stid=，个人版面收藏会出错）
+    const favTarget = isSet.value ? { stid: stid.value } : { fid: fid.value }
     const msg = favored.value
-      ? await favorDel(target)
-      : await favorAdd(target)
+      ? await favorDel(favTarget)
+      : await favorAdd(favTarget)
     favorStore.invalidate(accounts.activeUid)
     void favorStore.fetch()
     ElMessage.success(msg)
@@ -83,7 +96,7 @@ const errorText = ref('')
 const PAGE_SIZE = 35
 
 async function load() {
-  if (!fid.value) return
+  if (!targetId.value) return
   if (!accounts.active) {
     errorText.value = '请先在右上角导入账号 Cookie'
     return
@@ -92,14 +105,14 @@ async function load() {
   errorText.value = ''
   try {
     const data: ForumListData = recommend.value
-      ? await fetchForumList(fid.value, page.value, orderBy.value, true)
-      : await fetchForumList(fid.value, page.value, orderBy.value)
+      ? await fetchForumList(target.value, page.value, orderBy.value, true)
+      : await fetchForumList(target.value, page.value, orderBy.value)
     // __output=8 的 __T 可能是对象键形态（{"0":row,...}），归一为数组
     const rawT = data.__T
     const rows: TopicRow[] = Array.isArray(rawT) ? rawT : (Object.values(rawT ?? {}) as TopicRow[])
     topics.value = dedupByTid(rows)
     total.value = data.__ROWS ?? 0
-    forumName.value = data.__F?.name ?? `fid ${fid.value}`
+    forumName.value = data.__F?.name ?? (isSet.value ? `stid ${stid.value}` : `fid ${fid.value}`)
     // 子版面列表（含合集条目；bit 判定可配置/合并状态）
     subForums.value = parseSubForums((data.__F as { sub_forums?: unknown } | undefined)?.sub_forums)
     // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
@@ -240,9 +253,9 @@ function rowClass({ row }: { row: { type?: number | string } }): string {
 
 /** 分享：复制当前版面/合集的 BBCode 链接或纯网址 */
 async function onShare(kind: 'bbscode' | 'url') {
-  // 合集（stid 入口，fid 带 t 前缀/负数合集）与普通版面的分享链接形态
-  const link = fid.value.startsWith('t')
-    ? `https://bbs.nga.cn/thread.php?stid=${fid.value.replace(/^t/, '')}`
+  // 合集走 stid=，普通版面走 fid=（官方 common.js:5835 同款约定）
+  const link = isSet.value
+    ? `https://bbs.nga.cn/thread.php?stid=${stid.value}`
     : `https://bbs.nga.cn/thread.php?fid=${fid.value}`
   const text =
     kind === 'bbscode'
@@ -255,6 +268,20 @@ async function onShare(kind: 'bbscode' | 'url') {
     ElMessage.error('复制失败（浏览器剪贴板权限）')
   }
 }
+/**
+ * 打开子版面/合集的主题列表。
+ *
+ * 子版面条目（`__F.sub_forums`）的 key 前缀 `t` 表示合集，其 `id` 即 stid
+ * （实测 2026-12-09），必须走独立的 stid 路由。
+ */
+function openSubForum(e: SubForumEntry) {
+  router.push(
+    e.isSet
+      ? { name: 'topic-list-set', params: { stid: String(e.id) }, query: {} }
+      : { name: 'topic-list', params: { fid: String(e.id) }, query: {} },
+  )
+}
+
 function rowStyle({ row }: { row: { type?: number | string } }): Record<string, string> {
   // EP striped 行背景为 td 级 var(--el-fill-color-lighter)：tr 级覆盖该变量（继承到 td）
   return entryRow(row) ? { '--el-fill-color-lighter': 'var(--nga-bg2)' } : {}
@@ -268,7 +295,7 @@ watch([page, orderBy], () => {
   syncQuery()
   load()
 })
-watch(fid, () => { load(); if (accounts.active) void favorStore.fetch() })
+watch(targetId, () => { load(); if (accounts.active) void favorStore.fetch() })
 onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
 </script>
 
@@ -397,7 +424,7 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
       :fid="fid"
       :sub-forums="subForums"
       @changed="load"
-      @open="(e) => router.push({ name: 'topic-list', params: { fid: String(e.id) }, query: {} })"
+      @open="openSubForum"
     />
 
     <PrivilegeDialog v-model="privDialogVisible" :fid="fid" />

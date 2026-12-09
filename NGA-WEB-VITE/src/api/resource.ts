@@ -12,12 +12,20 @@
 import { nukeRequest } from './http'
 
 export interface ForumEntry {
-  fid: number
+  /** 版面 id（合集条目可能缺失，仅有 stid） */
+  fid?: number
+  /** 合集 id（存在即表示该条目是合集） */
   stid?: number
   name: string
   nameS?: string
   info?: string
-  /** 位标志：16=合集（0x10），其余位见 common.js f[4] 语义 */
+  /**
+   * 位标志（其余位见 common.js f[4] 语义）。
+   *
+   * ⚠️ 实测 2026-12-09：合集条目**不带 `bit` 字段**（162 条 bit 缺失、
+   * 284 条合集全部无 bit），故不能用 `bit & 16` 判定合集——
+   * 判据只能是 `stid` 是否存在。
+   */
   bit?: number
   [k: string]: unknown
 }
@@ -42,12 +50,19 @@ function toList(v: unknown): unknown[] {
 function parseEntry(raw: unknown): ForumEntry | null {
   if (!raw || typeof raw !== 'object') return null
   const o = raw as Record<string, unknown>
-  const fid = Number(o.fid ?? o['0'])
+  const fidRaw = o.fid ?? o['0']
+  const stidRaw = o.stid
+  const fid = fidRaw === undefined || fidRaw === null ? undefined : Number(fidRaw)
+  const stid = stidRaw === undefined || stidRaw === null ? undefined : Number(stidRaw)
   const name = String(o.name ?? o['1'] ?? '')
-  if (!Number.isFinite(fid) || !name) return null
+  // 合集条目可能只有 stid 没有 fid（实测 2026-12-09：`{stid, name}`），
+  // 此时不能因 fid 缺失而丢弃该条目。
+  const hasFid = fid !== undefined && Number.isFinite(fid)
+  const hasStid = stid !== undefined && Number.isFinite(stid)
+  if (!name || (!hasFid && !hasStid)) return null
   return {
-    fid,
-    stid: o.stid !== undefined && o.stid !== null ? Number(o.stid) : undefined,
+    fid: hasFid ? fid : undefined,
+    stid: hasStid ? stid : undefined,
     name,
     nameS: o.nameS ? String(o.nameS) : undefined,
     info: o.info ? String(o.info) : undefined,

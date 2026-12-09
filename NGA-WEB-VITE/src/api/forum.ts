@@ -13,15 +13,20 @@
  */
 
 export interface FavorForum {
-  /** 收藏项 id */
+  /** 收藏项 id（版面=版面 id；合集=合集 id） */
   id: number | string
-  /** 版面 ID */
-  fid: number | string
+  /**
+   * 版面 id（可负：个人版面 = -uid）。
+   *
+   * ⚠️ **合集收藏时服务端不返回该字段**（实测 2026-12-09：合集条目为
+   * `{id, stid, name}`），故为可选。
+   */
+  fid?: number | string
   /** 版面名 */
   name: string
   /** 备注（普通版面收藏为空/null） */
   info?: string | null
-  /** 合集 stid（仅合集收藏预期存在） */
+  /** 合集 stid（仅合集收藏存在；收藏合集时 `fid` 缺失而本字段=合集 id） */
   stid?: number | string
 }
 
@@ -37,7 +42,14 @@ export async function fetchFavorForums(): Promise<FavorForum[][]> {
 }
 
 export interface ForumSearchItem {
-  fid: number
+  /**
+   * 版面 id。
+   *
+   * ⚠️ 合集条目的 `fid` 是**父版面 id**、`stid` 才是合集 id
+   * （实测 2026-12-09）；部分合集条目也可能没有 `fid`。
+   */
+  fid?: number
+  /** 合集 id（存在即表示该条目是合集，须走 stid 路由） */
   stid?: number
   name: string
   descrip?: string | null

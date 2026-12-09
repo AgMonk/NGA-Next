@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { favorDel, type FavorForum } from '@/api/forum'
 import { useAccountsStore } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
+import { forumRouteOf } from '@/utils/forumLink'
 import ForumIcon from '@/components/ForumIcon.vue'
 
 const router = useRouter()
@@ -13,8 +14,14 @@ const store = useFavorForumsStore()
 
 const groups = computed<FavorForum[][]>(() => store.cached(accounts.activeUid) ?? [])
 
+/**
+ * 打开主题列表。
+ *
+ * 合集条目服务端返回 `fid` 缺失、`stid`=合集 id（实测 2026-12-09），
+ * 必须走独立的 stid 路由，否则 thread.php 报「56:版面ID<stid>不存在」。
+ */
 function open(f: FavorForum) {
-  router.push({ name: 'topic-list', params: { fid: String(f.stid ?? f.fid) } })
+  router.push(forumRouteOf(f))
 }
 
 /** 账号导入/切换后自动加载（有账号缓存则走缓存） */
@@ -33,7 +40,8 @@ async function unfavor(f: FavorForum) {
     return
   }
   try {
-    const target = f.stid ? { stid: f.stid } : { fid: f.fid }
+    // 合集收藏条目的 `fid` 缺失、`stid`=合集 id（实测 2026-12-09）
+    const target = f.stid ? { stid: f.stid } : { fid: f.fid ?? '' }
     await favorDel(target)
     store.drop(accounts.activeUid) // 变更后缓存失效重拉
     await store.fetch(true)
@@ -79,7 +87,8 @@ onMounted(load)
       <div class="forum-grid">
         <div v-for="f in g" :key="f.id" class="forum-card" @click="open(f)">
           <div class="forum-head">
-            <ForumIcon :fid="f.fid" />
+            <!-- 合集收藏条目无 fid，回退用 stid 占位（图标按 id 查表，无图时显示占位块） -->
+            <ForumIcon :fid="f.fid ?? f.stid ?? f.id" />
             <div class="forum-name">{{ f.name }}</div>
             <el-button
               class="unfavor"
@@ -93,7 +102,10 @@ onMounted(load)
             </el-button>
           </div>
           <div class="forum-info" v-if="f.info">{{ f.info }}</div>
-          <div class="forum-fid">fid {{ f.fid }}</div>
+          <div class="forum-fid">
+            <template v-if="f.stid">stid {{ f.stid }}</template>
+            <template v-else>fid {{ f.fid }}</template>
+          </div>
         </div>
       </div>
     </section>

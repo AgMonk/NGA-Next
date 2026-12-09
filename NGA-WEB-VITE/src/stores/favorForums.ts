@@ -20,11 +20,27 @@ export const useFavorForumsStore = defineStore('favorForums', () => {
     return uid ? byAccount.value[uid] : undefined
   }
 
-  /** 当前账号是否已收藏某版面/合集（基于缓存判定；缓存未加载返回 undefined） */
+  /**
+   * 当前账号是否已收藏某版面/合集（基于缓存判定；缓存未加载返回 undefined）。
+   *
+   * 收藏接口的条目形态（实测 2026-12-09）：
+   * - 版面：`fid`=版面 id、`stid` 缺失
+   * - 合集：`fid` **缺失**、`stid`=合集 id
+   * 故判定须分别比对，合集条目的 `String(f.fid)` 会得到 "undefined"，
+   * 不能直接参与等值比较。
+   */
   function isFavored(uid: string | undefined, fid: number | string): boolean | undefined {
     const groups = cached(uid)
     if (!groups) return undefined
-    return groups.some((g) => g.some((f) => String(f.fid) === String(fid) || (f.stid && String(f.stid) === String(fid))))
+    const key = String(fid)
+    if (!key || key === 'undefined') return undefined
+    return groups.some((g) =>
+      g.some(
+        (f) =>
+          (f.fid !== undefined && f.fid !== null && String(f.fid) === key) ||
+          (f.stid !== undefined && f.stid !== null && String(f.stid) === key),
+      ),
+    )
   }
 
   /** 变更后使缓存失效（下次进入页面重新拉取） */

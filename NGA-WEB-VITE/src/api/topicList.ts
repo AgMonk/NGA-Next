@@ -42,15 +42,37 @@ export interface ForumListData {
 
 export type OrderBy = 'postdatedesc' | 'lastpostdesc'
 
+/**
+ * 版面/合集定位参数。
+ *
+ * **合集必须用独立的 `stid=` 参数**（实测 2026-12-09）：
+ * - `thread.php?fid=<fid>` → 普通版面 ✓
+ * - `thread.php?stid=<stid>` → 合集 ✓（`__F.name` = 「游戏专版/合集」）
+ * - `thread.php?fid=t<stid>` → ❌ 服务端报「2048:参数错误 (fid)」
+ * - `thread.php?fid=<stid>` → ❌ 服务端报「56:版面ID<stid>不存在」
+ *
+ * 官方 JS 同款约定：`common.js:5835` `f.herf = (f[4]&16) ? "/thread.php?stid="+f[0] : ...+"/thread.php?fid="+f[0]`
+ */
+export interface ForumTarget {
+  /** 普通版面 id（可负：个人版面 = -uid） */
+  fid?: string | number
+  /** 合集 id（stid） */
+  stid?: string | number
+}
+
 export async function fetchForumList(
-  fid: string | number,
+  target: string | number | ForumTarget,
   page = 1,
   orderBy?: OrderBy,
   recommend = false,
 ): Promise<ForumListData> {
   // 精华区：recommend=1（TopicListApi.md §2，Kotlin 形态实测有效，响应结构同 forumList）
+  const t: ForumTarget =
+    typeof target === 'object' && target !== null
+      ? target
+      : { fid: target }
   return threadRequest<ForumListData>({
-    fid,
+    ...(t.stid !== undefined && t.stid !== null ? { stid: t.stid } : { fid: t.fid }),
     page,
     order_by: orderBy,
     ...(recommend ? { recommend: 1 } : {}),

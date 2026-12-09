@@ -10,6 +10,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { flattenEntries, type ForumEntry, type ForumGroup } from '@/api/resource'
 import { useForumsIndexStore } from '@/stores/forumsIndex'
+import { forumRouteOf, isForumSet } from '@/utils/forumLink'
 import ForumIcon from '@/components/ForumIcon.vue'
 
 const router = useRouter()
@@ -50,8 +51,14 @@ const filtered = computed<ForumGroup[]>(() => {
 
 const total = computed(() => flattenEntries(groups.value).length)
 
+/**
+ * 打开主题列表。
+ *
+ * 全部版面接口的合集条目 `fid`=**父版面 id**、`stid`=合集 id（实测 2026-12-09），
+ * 必须走独立的 stid 路由，否则 thread.php 报「56:版面ID<stid>不存在」。
+ */
 function open(e: ForumEntry) {
-  router.push({ name: 'topic-list', params: { fid: String(e.stid || e.fid) } })
+  router.push(forumRouteOf(e))
 }
 
 onMounted(load)
@@ -74,16 +81,17 @@ onMounted(load)
         <div class="entry-grid">
           <div
             v-for="e in s.forums"
-            :key="`${e.stid ?? ''}${e.fid}`"
+            :key="`${e.stid ?? ''}${e.fid ?? ''}`"
             class="entry-card"
-            :class="{ 'is-set': !!(e.bit && e.bit & 16) }"
+            :class="{ 'is-set': isForumSet(e) }"
             @click="open(e)"
           >
-            <ForumIcon :fid="e.fid" />
+            <!-- 合集条目的 fid 是父版面 id，图标取父版面 -->
+            <ForumIcon :fid="e.fid ?? e.stid ?? 0" />
             <div class="entry-main">
               <div class="entry-name">
                 {{ e.name }}
-                <span v-if="e.bit && e.bit & 16" class="set-tag">合集</span>
+                <span v-if="isForumSet(e)" class="set-tag">合集</span>
               </div>
               <div v-if="e.info" class="entry-info">{{ e.info }}</div>
             </div>

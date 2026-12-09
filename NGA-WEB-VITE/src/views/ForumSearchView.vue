@@ -11,6 +11,7 @@ import { useRouter } from 'vue-router'
 import { searchForums, type ForumSearchItem } from '@/api/forum'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
+import { forumRouteOf } from '@/utils/forumLink'
 import ForumIcon from '@/components/ForumIcon.vue'
 
 const router = useRouter()
@@ -43,8 +44,14 @@ async function doSearch() {
   }
 }
 
+/**
+ * 打开主题列表。
+ *
+ * 合集条目 `fid`=父版面 id、`stid`=合集 id（实测 2026-12-09），
+ * 必须走独立的 stid 路由，否则 thread.php 报「56:版面ID<stid>不存在」。
+ */
 function openForum(f: ForumSearchItem) {
-  router.push({ name: 'topic-list', params: { fid: String(f.stid || f.fid) } })
+  router.push(forumRouteOf(f))
 }
 </script>
 
@@ -68,8 +75,9 @@ function openForum(f: ForumSearchItem) {
     <el-empty v-else-if="searched && results.length === 0 && !searching" description="无匹配版面" />
 
     <div v-else-if="results.length" class="result-list">
-      <div v-for="f in results" :key="`${f.fid}-${f.stid ?? ''}`" class="result-item" @click="openForum(f)">
-        <ForumIcon :fid="f.fid" />
+      <div v-for="f in results" :key="`${f.fid ?? ''}-${f.stid ?? ''}`" class="result-item" @click="openForum(f)">
+        <!-- 合集条目的 fid 是父版面 id，图标取父版面 -->
+        <ForumIcon :fid="f.fid ?? f.stid ?? 0" />
         <div class="result-main">
           <div class="result-name">
             {{ f.name }}
