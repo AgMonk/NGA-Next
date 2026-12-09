@@ -115,6 +115,8 @@ curl -sS \
 - **503 是频率限制而非 UA 拒绝**：`__lib=ucp&__act=get` 连续请求（约 8 次/分钟级）触发 503 空响应，冷却约 90 秒恢复；UA 差异需在限流窗口外对照。
 - 响应结构与静态推导一致：`NgaResponse<SingleData<UserDetail>>`，`data["0"]` 含 39 字段（`username/uid/more_info/userForum/reputation/...`）。
 - **范围限定**：UA 匿名化目前仅在 `__lib=ucp&__act=get` 观察到；`thread.php`/`read.php` 的 `__T[].author`、`__U[].username` 在浏览器 UA 下实测返回真实用户名，不受影响。
+
+**`newpm` 字段语义（`[实测]` 2026-12-09，两账号多轮，见 `00-conventions.md` 9.19）**：`data["0"].newpm` **不是**未读私信条数，**也不是**当日可发起新私信的次数/标志。实测取值仅 `0`/`1`；仅查询自己时返回，他人查询（带 Cookie 查另一 uid）该字段缺失。与私信未读会话数（`bit & 2`）不相关：main `newpm=1` 而未读会话 0，bot `newpm=0` 而初始未读会话 2；读完全部未读会话后未读归零、`newpm` 仍为 1。与发起配额无关：`newpm=0`/`1` 账号均能成功 `act=new`，发起前后 `newpm` 不变。仅观察到「收到新私信后 `newpm` 由 0 变 1」的时间相关性。判定为 Discuz 系「是否有新私信」的 **0/1 提醒标志位**（与字段名一致），清零时机未确认（`act=read`/`act=list` 不清零）。客户端不得将其当作「未读私信数」展示。
 **错误**：按 `lib.js:367-399`；`data.__MESSAGE` 提升为顶层 `message` 是 Kotlin 行为（`00-conventions.md:149-157`）。
 
 ---
@@ -450,6 +452,8 @@ curl -sS -X POST \
 ```
 **响应结构示意（静态推导，未实测；不代表成功）**：`data[0]` 是 JS 函数定义字符串，前端 `eval` 后调用（`ucp.js:403-407`）；不应把该字符串当作普通 JSON 对象。
 **错误**：`d.error[0]` 直接告警（`ucp.js:408-409`），与 `lib.js:367-377` 一致。
+
+**`userForum` 字段语义与个人版面访问形态（`[实测]` 2026-12-09，见 `00-conventions.md` 9.19）**：`info` 响应的 `userForum` 为**数字键对象 `{0: fid, 1: 名称}`**（如 `{"0":-993945,"1":"松下村塾"}`，fid=-uid；无个人版面时为空字符串 `""`）。个人版面主题列表官方形态为 **`thread.php?fid=<负数 fid>`**（`ucp.js:385`）——**负 fid 属于 `fid=` 形态，不是合集 `stid=`**（通用层 `-547859` 的「负数含义未确认」就此定论）。`[实测]`（UA=`NGA_WP_JW`）`thread.php?fid=-993945&__output=8&page=1&order_by=lastpostdesc` 返回 200，`__F.name="松下村塾"`、`__T` 35 行/`__ROWS=112`——web-vite `fetchForumList` 现有 `fid=` 传参对个人版面直接可用；客户端收藏（`forum_favor2`）对负 fid 同样必须用 `fid=`，不得沿用合集的 `stid=` 编码。
 
 ---
 

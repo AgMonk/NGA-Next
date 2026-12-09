@@ -64,6 +64,7 @@
 | A5 | `UserApi.md` | `recentTopic` 仅有注释块证据 | 标 `[待确认]`，不作为已确认官方契约 |
 | A6 | `MissionApi.md` | 任务用户侧接口与 `check_in` 均无官方 JS 确认 | 标 `[次要]`/`[待确认]` |
 | A7 | `ItemApi.md` | Kotlin `@Join` 分隔符与 `ItemUseArg` 格式未独立验证 | 标 `[次要]`/`[待确认]` |
+| A8 | `UserApi.md` / NGA-WEB-VITE | `NGA-WEB-VITE/src/views/UserCenterView.vue:64` 把 `newpm` 显示为「未读私信」 | **`[实测]`（2026-12-09）证伪**：`newpm` 仅为「是否有新私信」0/1 标志，非未读数、非发起配额（见 `00-conventions.md` 9.19、UserApi.md #3）。客户端已移除该展示项 |
 
 ## 3. 待确认项汇总
 

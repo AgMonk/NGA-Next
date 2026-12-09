@@ -616,3 +616,21 @@ curl -sS \
 - **img4/img 域**：转发端点仅代理 bbs 域（proxy/cache_attach/bbs_index_data.js、icon 图片 404）；静态资源需本地 nginx 直连 img4 并注入 Referer=https://img4.nga.cn + UA（浏览器跨域直连被 RST）
 - **新版面数据接口（vite 实测新增）**：
 uke.php?__lib=nga_index&__act=get_all_forums&__output=1（官方 JS commonSpec.js:357 注释行保留；约 42KB，data["0"].all 分类分组，条目 id/name/info/nameS/bit，bit&16=合集）——**img4 域 proxy/cache_attach/bbs_index_data.js 的等价服务端接口，bbs 域可达**
+
+---
+
+## 9.19 `ucp.info` 的 `newpm` 字段语义证伪（`[实测]` 2026-12-09，两账号，UA=`NGA_WP_JW`）
+
+> 触发：NGA-WEB-VITE「用户中心-基本信息」把 `newpm` 映射为「未读私信」，怀疑实为「当日可发起新私信次数/标志」。账号：主 39841854、bot 63137267。脚本与快照 `.tmp/newpm-*.js`、`.tmp/{n,x,r}-*.txt`。常量：消息未读位 `bit & 2`（`message.js:26,629`、`PriMessageStatus.kt:18`）。
+
+| 验证项 | 结果 | 结论 |
+|---|---|---|
+| 取值域 | 两账号多轮采样均仅 `0`/`1` | 布尔标志位，非计数 |
+| 可见性 | 查自己返回 `newpm`；A 带 Cookie 查 B 的 uid 时**无该字段** | 私有状态（非公开配额） |
+| vs 未读私信会话数 | main `newpm=1` 而未读会话 `0`；bot `newpm=0` 而初始未读会话 `2` | **不是未读私信数** |
+| 读完全部未读后 | bot 未读会话 `3→0`（逐条 `act=read`），`newpm` 仍为 `1` | 非实时未读数，非未读会话标志 |
+| vs 发起新私信配额 | `newpm=0`（bot）与 `newpm=1`（main）均 `act=new` **成功**；发起前后 `newpm` 不变 | **不是当日可发起标志/次数** |
+| 收到新私信后 | main 向 bot 发新会话后，bot `newpm` 由 `0→1` | 与「有新私信到达」时间相关 |
+
+**判定**：`newpm` 是 Discuz 系「是否有新私信」的 **0/1 提醒标志位**（命名 `new` pm 一致），置位时机与收到新私信相关；清零时机未确认（`act=read`/`act=list` 均不清零，可能需网页端特定动作或服务端定时任务）。**客户端不得把它当作「未读私信数」展示**。真正的未读私信数应取 `MessageApi.list` 中 `bit & 2` 的会话计数，或 `NoticeApi.status` 的数字键 `3`（`unreadPm`，实测 main=0/bot=2 与未读会话吻合，但该接口 9.8 节记有延迟同步问题，选取需再评估）。
+**副作用备注**：本轮对两账号各发起 1 条新私信（会话 `5848174`/`5848173`，标题 `NGA-NEWPM-VERIFY-*`），并读取 bot 的 3 个未读会话使其变已读；测试会话残留未删除（`del_topic` 普通账号受限，见 `MessageApi.md#10`）。
