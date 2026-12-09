@@ -256,7 +256,8 @@ export async function fetchIpLoc(uid: string | number): Promise<string | null> {
  * ⚠️ 该形态返回的 `username` 被服务端匿名化为 `UID<uid>`，只能取 uid、不能回显用户名，
  * 故这里只解析 uid，不复用 `fetchUserInfo` 的全量解析与勋章请求。
  *
- * `ucp get` 约连续 8 次触发 503（冷却约 90 秒），故按用户名做进程内缓存，
+ * `ucp get` 连发过密会 503（冷却约 90 秒；`[实测]` 2026-12-10 600ms 间隔仍会触发，
+ * 客户端逐楼查询改为 1s 一次，见 `utils/ipLoc.ts`），故按用户名做进程内缓存，
  * 并对同一用户名的并发点击复用同一个在途请求。
  */
 const uidByUsername = new Map<string, string>()
