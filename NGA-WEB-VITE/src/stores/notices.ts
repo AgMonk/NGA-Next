@@ -18,10 +18,17 @@
  * **轮询**：后台每 30 秒拉一次 `get_all`（`time_limit=1` 全量），与本地已读集合
  * 做差集得到未读数。轮询只在页面可见时进行（`document.hidden` 时暂停），
  * 避免无谓请求。
+ *
+ * **清空提醒（本地水位）**：设置项「清空提醒消息方式」默认「只清本地」——
+ * 服务端的提醒是**无法真正删除**的（`noti del` 为不可逆写操作），故本地清空
+ * 采取「水位过滤」：清空时记录**当前已有消息的最大时间戳**（`item.time`，unix 秒）
+ * 存入 localStorage，之后拉取到的消息按该水位过滤——`time <= 水位` 的条目视为
+ * 已清空、不再展示。服务端仍会持续返回这批旧消息（`get_all` 恒返回全量），
+ * 故过滤必须在客户端完成。水位按账号隔离。
  */
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { allNotices, fetchNotices, type NoticeData, type NoticeItem } from '@/api/notice'
+import { allNotices, clearNotices, fetchNotices, type NoticeData, type NoticeItem } from '@/api/notice'
 import { useAccountsStore } from '@/stores/accounts'
 
 /** 轮询间隔（毫秒） */
@@ -31,6 +38,8 @@ export const POLL_INTERVAL = 30_000
 export const MAX_READ_KEYS = 500
 
 const LS_PREFIX = 'nga-web-vite:notices:'
+/** 本地清空水位（按账号隔离） */
+const LS_CLEARED_PREFIX = 'nga-web-vite:notices-cleared:'
 
 /**
  * 条目唯一 key。
@@ -86,6 +95,26 @@ function trimReadMap(map: Map<string, number>): Map<string, number> {
   return new Map(entries)
 }
 
+/** 读取某账号的本地清空水位（0 = 未清空过） */
+function loadClearedAt(uid: string): number {
+  try {
+    const raw = localStorage.getItem(LS_CLEARED_PREFIX + uid)
+    const n = Number(raw)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  } catch {
+    return 0
+  }
+}
+
+/** 保存某账号的本地清空水位 */
+function saveClearedAt(uid: string, ts: number) {
+  try {
+    localStorage.setItem(LS_CLEARED_PREFIX + uid, String(ts))
+  } catch {
+    // 存储失败时仅本次会话生效
+  }
+}
+
 export const useNoticesStore = defineStore('notices', () => {
   const accounts = useAccountsStore()
 
@@ -93,6 +122,8 @@ export const useNoticesStore = defineStore('notices', () => {
   const byAccount = ref<Record<string, NoticeData>>({})
   /** 已读记录表（按账号隔离）：key → 排序权重 */
   const readKeys = ref<Record<string, Map<string, number>>>({})
+  /** 本地清空水位（按账号隔离）：清空时刻已有消息的最大时间戳 */
+  const clearedAt = ref<Record<string, number>>({})
   const loading = ref(false)
   const error = ref('')
   /** 上次拉取时间戳 */
@@ -110,10 +141,21 @@ export const useNoticesStore = defineStore('notices', () => {
     return readKeys.value[id]
   }
 
+  /** 确保某账号的本地清空水位已载入内存（幂等） */
+  function ensureClearedAt(id: string): number {
+    if (clearedAt.value[id] === undefined) clearedAt.value[id] = loadClearedAt(id)
+    return clearedAt.value[id]
+  }
+
   /** 当前账号的全部条目（时间倒序） */
   const items = computed<NoticeItem[]>(() => {
     const d = byAccount.value[uid()]
-    return d ? allNotices(d) : []
+    if (!d) return []
+    const all = allNotices(d)
+    // 本地清空水位过滤：<= 水位的条目视为已清空（服务端仍会返回这批旧消息）
+    const watermark = clearedAt.value[uid()] ?? 0
+    if (!watermark) return all
+    return all.filter((i) => (i.time ?? 0) > watermark)
   })
 
   /** 当前账号的未读条目 */
@@ -139,6 +181,7 @@ export const useNoticesStore = defineStore('notices', () => {
     const id = uid()
     if (!id) return
     ensureLoaded(id)
+    ensureClearedAt(id)
     if (loading.value) return
     if (byAccount.value[id] && !force) return
     loading.value = true
@@ -181,6 +224,55 @@ export const useNoticesStore = defineStore('notices', () => {
     saveReadMap(id, trimmed)
   }
 
+  /**
+   * 清空**本地**提醒消息（服务端数据保留）。
+   *
+   * 做法：记录当前已有消息的**最大时间戳**（水位），之后拉取到的消息按水位过滤
+   * （`time <= 水位` 视为已清空）。同时清掉本地拉取缓存与已读标记——消息既已
+   * 清空，旧标记失去意义。
+   *
+   * @returns 记录的水位（0 = 无可清空的消息，水位保持原值）
+   */
+  function clearLocal(): number {
+    const id = uid()
+    if (!id) return 0
+    const maxTime = items.value.reduce((m, i) => Math.max(m, i.time ?? 0), 0)
+    // 水位只增不减：避免「清空时无消息」把水位归零，导致旧消息重新冒出
+    const watermark = Math.max(maxTime, ensureClearedAt(id))
+    clearedAt.value = { ...clearedAt.value, [id]: watermark }
+    saveClearedAt(id, watermark)
+
+    // 本地缓存一并清掉（下次拉取重新取回，但会按水位过滤掉旧消息）
+    const next = { ...byAccount.value }
+    delete next[id]
+    byAccount.value = next
+    const keys = { ...readKeys.value }
+    delete keys[id]
+    readKeys.value = keys
+    try {
+      localStorage.removeItem(LS_PREFIX + id)
+    } catch {
+      // 存储不可用时忽略
+    }
+    return watermark
+  }
+
+  /**
+   * 清空提醒消息：**本地**清空 + 请求服务端清空（`noti del`）。
+   *
+   * ⚠️ 服务端清空是**不可逆**写操作，故只在设置项选「清空远程」时才走这条路径。
+   * 本地先清（保证界面立即一致），服务端失败时抛出错误（本地已清空）。
+   */
+  async function clearRemote(): Promise<string> {
+    clearLocal()
+    try {
+      return await clearNotices()
+    } catch (e) {
+      // 本地已清空，服务端失败需明确区分，避免用户误以为整条操作都没生效
+      throw new Error(`本地已清空，但服务器清空失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
   /** 账号切换时清空缓存（各账号数据独立） */
   function drop(uidToDrop: string) {
     const next = { ...byAccount.value }
@@ -189,9 +281,17 @@ export const useNoticesStore = defineStore('notices', () => {
     const keys = { ...readKeys.value }
     delete keys[uidToDrop]
     readKeys.value = keys
+    const marks = { ...clearedAt.value }
+    delete marks[uidToDrop]
+    clearedAt.value = marks
     // 同步清理持久化记录，避免该账号重新导入时旧已读标记被读回
     try {
       localStorage.removeItem(LS_PREFIX + uidToDrop)
+    } catch {
+      // 存储不可用时忽略
+    }
+    try {
+      localStorage.removeItem(LS_CLEARED_PREFIX + uidToDrop)
     } catch {
       // 存储不可用时忽略
     }
@@ -207,6 +307,13 @@ export const useNoticesStore = defineStore('notices', () => {
     if (e.key === null) {
       // localStorage.clear()：清空所有账号的已读记录
       readKeys.value = {}
+      clearedAt.value = {}
+      return
+    }
+    if (e.key.startsWith(LS_CLEARED_PREFIX)) {
+      // 其他标签页清空提醒：水位变化，需重新读入
+      const id = e.key.slice(LS_CLEARED_PREFIX.length)
+      clearedAt.value = { ...clearedAt.value, [id]: loadClearedAt(id) }
       return
     }
     if (!e.key.startsWith(LS_PREFIX)) return
@@ -243,11 +350,15 @@ export const useNoticesStore = defineStore('notices', () => {
     window.addEventListener('storage', onStorage)
   }
 
-  // 账号切换：载入该账号的已读记录（否则未读数会短暂按「全部未读」计算）
+  // 账号切换：载入该账号的已读记录与本地清空水位
+  // （否则未读数会短暂按「全部未读」计算，且旧消息会绕过水位过滤重现）
   watch(
     () => accounts.activeUid,
     (id) => {
-      if (id) ensureLoaded(id)
+      if (id) {
+        ensureLoaded(id)
+        ensureClearedAt(id)
+      }
     },
     { immediate: true },
   )
@@ -257,6 +368,7 @@ export const useNoticesStore = defineStore('notices', () => {
     items,
     unreadItems,
     unreadCount,
+    clearedAt,
     loading,
     error,
     lastFetchedAt,
@@ -265,6 +377,8 @@ export const useNoticesStore = defineStore('notices', () => {
     isRead,
     markRead,
     markAllRead,
+    clearLocal,
+    clearRemote,
     drop,
     startPolling,
     stopPolling,

@@ -13,10 +13,11 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { clearNotices, NoticeBit, NoticeType, type NoticeItem } from '@/api/notice'
+import { NoticeBit, NoticeType, type NoticeItem } from '@/api/notice'
 import { fmtRelative, fmtUnixTime } from '@/utils/format'
 import { useAccountsStore } from '@/stores/accounts'
 import { noticeKey, useNoticesStore } from '@/stores/notices'
+import { useSettingsStore } from '@/stores/settings'
 
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>()
@@ -24,6 +25,7 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>()
 const router = useRouter()
 const accounts = useAccountsStore()
 const store = useNoticesStore()
+const settings = useSettingsStore()
 
 const visible = computed({
   get: () => props.modelValue,
@@ -237,17 +239,34 @@ function onMarkAllRead() {
   ElMessage.success('已全部标记为已读')
 }
 
+/**
+ * 清空提醒消息。
+ *
+ * 行为由设置项「清空提醒消息方式」决定（设置页 → 行为）：
+ * - **只清本地**（默认）：记录此时已有消息的最大时间戳，之后拉取到的消息按该
+ *   时间戳过滤；服务端数据保留。
+ * - **清空远程**：在本地清空的基础上，额外请求服务端清空提醒（不可逆）。
+ */
 async function onClear() {
+  const remote = settings.clearRemoteNotices
+  const tip = remote
+    ? '确定清空所有提醒消息？将同时清空服务器上的提醒，该操作不可撤销。'
+    : '确定清空本地提醒消息？服务器上的提醒将被保留。'
   try {
-    await ElMessageBox.confirm('确定清空所有提醒消息？该操作不可撤销。', '清空提醒', {
+    await ElMessageBox.confirm(tip, '清空提醒', {
       type: 'warning',
     })
   } catch {
     return
   }
   try {
-    const msg = await clearNotices()
-    ElMessage.success(msg)
+    if (remote) {
+      const msg = await store.clearRemote()
+      ElMessage.success(msg)
+    } else {
+      store.clearLocal()
+      ElMessage.success('已清空本地提醒消息')
+    }
     await store.refresh()
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : String(e))
@@ -284,7 +303,14 @@ async function onClear() {
         <div class="spacer" />
         <el-button size="small" :disabled="!store.unreadCount" @click="onMarkAllRead">全部已读</el-button>
         <el-button size="small" :loading="store.loading" @click="store.refresh()">刷新</el-button>
-        <el-button size="small" type="danger" plain :disabled="store.loading || !accounts.active" @click="onClear">
+        <el-button
+          size="small"
+          type="danger"
+          plain
+          :disabled="store.loading || !accounts.active"
+          :title="settings.clearRemoteNotices ? '清空本地，并清空服务器上的提醒' : '只清本地，服务器上的提醒保留'"
+          @click="onClear"
+        >
           清空
         </el-button>
       </div>

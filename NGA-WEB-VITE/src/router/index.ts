@@ -29,6 +29,12 @@ const router = createRouter({
       meta: { title: '用户中心' },
     },
     {
+      path: '/settings',
+      name: 'settings',
+      component: () => import('@/views/SettingsView.vue'),
+      meta: { title: '设置' },
+    },
+    {
       path: '/forum/:fid',
       name: 'topic-list',
       component: () => import('@/views/TopicListView.vue'),

@@ -7,7 +7,7 @@
  * `noti get_all`，以侧边抽屉呈现提醒消息（不再是独立路由）。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { Bell } from '@element-plus/icons-vue'
+import { Bell, Setting } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
@@ -60,6 +60,10 @@ onBeforeUnmount(() => {
           <el-icon><Bell /></el-icon>
           <span class="badge">{{ notices.unreadCount > 99 ? '99+' : notices.unreadCount }}</span>
         </button>
+        <!-- 设置入口（行为等设置项） -->
+        <router-link to="/settings" class="nav-item nav-gear" title="设置">
+          <el-icon><Setting /></el-icon>
+        </router-link>
       </nav>
       <div class="spacer" />
       <ThemeSwitcher />
@@ -139,6 +143,11 @@ onBeforeUnmount(() => {
   font-size: 11px;
   line-height: 16px;
   text-align: center;
+}
+/* 设置入口 */
+.nav-gear {
+  display: inline-flex;
+  align-items: center;
 }
 .spacer {
   flex: 1;
