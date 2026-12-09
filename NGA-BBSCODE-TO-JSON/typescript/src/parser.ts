@@ -56,7 +56,10 @@ export interface ParseOutput {
 
 function preprocessSmiles(text: string): string {
   let result = text.replace(/\[s:(\d+(?::\d+)*)\]/gi, '[smile=$1]');
-  result = result.replace(/\[s:([a-z0-9]+):([^\]]+)\]/gi, '[smile=$1:$2]');
+  // 表情名不含 '['：`[^\]]+` 会越过表情名吞到下一个 ']'（如
+  // `[s:ac:哭笑]<br/>[img]./x.jpg[/img]` 会把中间的 <br/>[img] 全部当作表情参数，
+  // 导致后续标签丢失——实测 2026-12-09 tid=48057453 主楼）
+  result = result.replace(/\[s:([a-z0-9]+):([^[\]]+)\]/gi, '[smile=$1:$2]');
   return result;
 }
 
@@ -175,8 +178,13 @@ function parseNodes(
         }
 
         const innerContent = text.substring(innerStart, closePos);
-        const closeTagLen = `[/${rawTagName}]`.length;
-        const closeTagEnd = closePos + closeTagLen;
+        // 自闭合标签（smile/* 等）没有闭标记 [/${rawTagName}]：findCloseTag 对其
+        // 返回 innerStart，若仍按闭标记长度跳过会吞掉后续真实内容（每个表情
+        // 吞 8 字符——实测 2026-12-09 tid=48057453 主楼 `[s:ac:哭笑]<br/>[img]./x`
+        // 的 `<br/>[img]./` 被吞，图片残留为文本且数量减少）
+        const closeTagEnd = cfg.selfClosing
+          ? innerStart
+          : closePos + `[/${rawTagName}]`.length;
 
         const tagNode = buildTagNode(
           canonicalName, rawParams, innerContent, cfg, ctx, warnings

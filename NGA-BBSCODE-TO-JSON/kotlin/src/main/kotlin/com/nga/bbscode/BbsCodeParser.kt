@@ -314,12 +314,15 @@ private fun parseNodes(text: String, depth: Int, maxDepth: Int): List<BbsNode> {
                 }
 
                 val innerContent = text.substring(innerStart, closePos)
-                val closeTagLen = "[/$rawTagName]".length
+                // 自闭合标签（smile/* 等）没有闭标记 [/$rawTagName]：findCloseTag 对其
+                // 返回 innerStart，若仍按闭标记长度跳过会吞掉后续真实内容（每个表情
+                // 吞 8 字符——实测 2026-12-09 tid=48057453 主楼图片残留为文本）
+                val closeTagEnd = if (cfg.selfClosing) innerStart else closePos + "[/$rawTagName]".length
 
                 val tagNode = buildTagNode(canonicalName, rawParams, innerContent, cfg, depth, maxDepth)
                 nodes.add(tagNode)
 
-                i = closePos + closeTagLen
+                i = closeTagEnd
                 continue
             }
         }
