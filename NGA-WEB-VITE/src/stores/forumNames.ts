@@ -10,6 +10,7 @@ import { ref } from 'vue'
 import { flattenEntries, type ForumEntry } from '@/api/resource'
 import { threadRequest } from '@/api/http'
 import { useForumsIndexStore } from '@/stores/forumsIndex'
+import { decodeHtmlEntities } from '@/utils/html'
 import { defineStore } from 'pinia'
 
 export const useForumNamesStore = defineStore('forumNames', () => {
@@ -49,7 +50,7 @@ export const useForumNamesStore = defineStore('forumNames', () => {
     pending.add(stid)
     try {
       const data = await threadRequest<{ __F?: { name?: string; set_topic_subject?: string } }>({ stid })
-      const name = data.__F?.set_topic_subject || data.__F?.name
+      const name = decodeHtmlEntities(data.__F?.set_topic_subject || data.__F?.name)
       if (name) stidNames.value[stid] = name
       return name
     } catch {

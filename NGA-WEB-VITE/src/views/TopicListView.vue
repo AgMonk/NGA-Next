@@ -1,10 +1,11 @@
 ﻿<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { fetchForumList, type ForumListData, type ForumTarget, type OrderBy, type TopicRow } from '@/api/topicList'
+import { fetchForumList, normalizeTopicRows, type ForumListData, type ForumTarget, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
+import { decodeHtmlEntities } from '@/utils/html'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ForumIcon from '@/components/ForumIcon.vue'
 import SubForumsDialog from '@/components/SubForumsDialog.vue'
@@ -107,16 +108,15 @@ async function load() {
     const data: ForumListData = recommend.value
       ? await fetchForumList(target.value, page.value, orderBy.value, true)
       : await fetchForumList(target.value, page.value, orderBy.value)
-    // __output=8 的 __T 可能是对象键形态（{"0":row,...}），归一为数组
-    const rawT = data.__T
-    const rows: TopicRow[] = Array.isArray(rawT) ? rawT : (Object.values(rawT ?? {}) as TopicRow[])
+    // __output=8 的 __T 可能是对象键形态（{"0":row,...}），归一为数组并对文本字段反转义
+    const rows: TopicRow[] = normalizeTopicRows(data.__T)
     topics.value = dedupByTid(rows)
     total.value = data.__ROWS ?? 0
-    forumName.value = data.__F?.name ?? (isSet.value ? `stid ${stid.value}` : `fid ${fid.value}`)
+    forumName.value = decodeHtmlEntities(data.__F?.name) || (isSet.value ? `stid ${stid.value}` : `fid ${fid.value}`)
     // 子版面列表（含合集条目；bit 判定可配置/合并状态）
     subForums.value = parseSubForums((data.__F as { sub_forums?: unknown } | undefined)?.sub_forums)
     // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
-    const setSubject = (data.__F as { set_topic_subject?: string } | undefined)?.set_topic_subject
+    const setSubject = decodeHtmlEntities((data.__F as { set_topic_subject?: string } | undefined)?.set_topic_subject)
     const setTid = (data.__F as { set_topic_tid?: number } | undefined)?.set_topic_tid
     if (setSubject && setTid) forumNames.setStidName(setTid, setSubject)
     // 行内 _STID 未命中的合集：按需查询（去重）
@@ -159,7 +159,7 @@ function titleClass(row: { topic_misc?: string | number }): string {
 /** 标题显示：服务端对部分合集子主题行返回 subject:false（布尔，11 形态）或字符串 "false"（8 形态 GBK 序列化），回退 parent 合集名 */
 function rowSubject(row: {
   subject?: unknown
-  parent?: { '0'?: number; '1'?: number; '2'?: string } | number[]
+  parent?: { '0'?: number; '1'?: number; '2'?: string } | (number | string)[]
 }): string {
   if (typeof row.subject === 'string' && row.subject && row.subject !== 'false') return row.subject
   const p = row.parent
@@ -202,7 +202,7 @@ function collectionName(row: {
   jdata?: unknown
   topic_misc?: string | number
   topic_misc_var?: Record<string, number>
-  parent?: { '0'?: number; '1'?: number; '2'?: string } | number[]
+  parent?: { '0'?: number; '1'?: number; '2'?: string } | (number | string)[]
 }): string {
   const p = row.parent
   const pName = Array.isArray(p) ? p[2] : p?.['2']
@@ -210,8 +210,10 @@ function collectionName(row: {
   if (row.jdata) {
     try {
       const j = typeof row.jdata === 'string' ? JSON.parse(row.jdata) : row.jdata
-      const name = (j as { name?: string; subject?: string })?.name
-        ?? (j as { subject?: string })?.subject
+      const name = decodeHtmlEntities(
+        (j as { name?: string; subject?: string })?.name
+        ?? (j as { subject?: string })?.subject,
+      )
       if (name) return name
     } catch {
       // 非 JSON 形态忽略

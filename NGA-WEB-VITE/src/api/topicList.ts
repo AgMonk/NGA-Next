@@ -5,6 +5,7 @@
  * 响应 data：__ROWS 总数 / __T 主题行 / __T__ROWS_PAGE 每页 35 / __F 版面信息。
  */
 import { nukeRequest, threadRequest } from './http'
+import { decodeHtmlEntities } from '@/utils/html'
 
 export interface TopicRow {
   tid: number
@@ -14,7 +15,7 @@ export interface TopicRow {
   /** 服务端解好的杂项变量：{1:bit(ForumStatus), 2:stid, 3:entranceId}（仅部分行返回） */
   topic_misc_var?: Record<string, number>
   /** 合集内主题的上级信息（仅合集子主题行返回）：[0]=fid [1]=合集tid [2]=合集名（Kotlin TopicParent） */
-  parent?: { '0'?: number; '1'?: number; '2'?: string } | number[]
+  parent?: { '0'?: number; '1'?: number; '2'?: string } | (number | string)[]
   author: string
   authorid: number
   subject: string
@@ -41,6 +42,45 @@ export interface ForumListData {
 }
 
 export type OrderBy = 'postdatedesc' | 'lastpostdesc'
+
+/**
+ * 服务端对文本字段（标题、作者、合集名等）做 HTML 实体转义后下发，
+ * 客户端需反转义再展示，否则页面出现 `&amp;` `&#39;` 字面量。
+ *
+ * 实测（2026-12-09）：153 个版面扫描，`subject` 命中 59 处、`parent[2]`（合集名）命中 9 处，
+ * 实体形态含 `&amp;` `&#39;` `&lt;` `&quot;` 与二次转义的 `&amp;#8203;`。
+ *
+ * 语义对齐：Kotlin `StrUtils.decode`（unescapeHtml4 + decodeUnicode）、
+ * 前端 ts-nga-local `decode`（unEscape + decodeUnicode）。
+ */
+
+/** 主题行文本字段反转义（返回新行，不改写入参） */
+export function decodeTopicRow(row: TopicRow): TopicRow {
+  const out: TopicRow = { ...row }
+  if (typeof out.subject === 'string') out.subject = decodeHtmlEntities(out.subject)
+  if (typeof out.author === 'string') out.author = decodeHtmlEntities(out.author)
+  if (typeof out.lastposter === 'string') out.lastposter = decodeHtmlEntities(out.lastposter)
+  // 合集名：数组形态 [2] / 对象键形态 "2"
+  if (Array.isArray(out.parent)) {
+    const p = [...out.parent]
+    if (typeof p[2] === 'string') p[2] = decodeHtmlEntities(p[2])
+    out.parent = p
+  } else if (out.parent && typeof out.parent['2'] === 'string') {
+    out.parent = { ...out.parent, '2': decodeHtmlEntities(out.parent['2']) }
+  }
+  return out
+}
+
+/**
+ * `__T` 归一为行数组：服务端形态为数组（`__output=11`）或对象键（`__output=8`），
+ * 并对文本字段做实体反转义。
+ */
+export function normalizeTopicRows(raw: unknown): TopicRow[] {
+  const rows: TopicRow[] = Array.isArray(raw)
+    ? raw
+    : (Object.values((raw ?? {}) as Record<string, unknown>) as TopicRow[])
+  return rows.map(decodeTopicRow)
+}
 
 /**
  * 版面/合集定位参数。
