@@ -2,7 +2,7 @@
 /**
  * 应用外壳
  *
- * 顶部导航的「提醒消息」入口**仅在有未读消息时显示**（未读数由本地已读集合
+ * 顶部导航的「提醒消息」入口**只要本地持有提醒消息即显示**（未读数由本地已读集合
  * 与服务端条目做差集得出，见 `src/stores/notices.ts`）。后台每 30 秒轮询一次
  * `noti get_all`，以侧边抽屉呈现提醒消息（不再是独立路由）。
  */
@@ -17,14 +17,14 @@ import { useNoticesStore } from '@/stores/notices'
 import { useThemeStore } from '@/stores/theme'
 import type { TopicSearchRouteQuery } from '@/api/search'
 
+const route = useRoute()
+const router = useRouter()
 const accounts = useAccountsStore()
 const notices = useNoticesStore()
 const themeStore = useThemeStore()
 
 const drawerVisible = ref(false)
 
-const route = useRoute()
-const router = useRouter()
 /** 版面导航：三个路由入口（收进导航栏的版面图标按钮） */
 const forumNavs = [
   { path: '/favor-forums', label: '收藏版面' },
@@ -112,16 +112,16 @@ onBeforeUnmount(() => {
         >
           <el-icon><Search /></el-icon>
         </button>
-        <!-- 未读数不为 0 时才显示提醒消息入口 -->
+        <!-- 本地持有提醒消息即显示入口（角标为未读数） -->
         <button
-          v-if="notices.unreadCount > 0"
+          v-if="notices.items.length > 0"
           type="button"
           class="nav-item nav-bell"
           title="提醒消息"
           @click="drawerVisible = true"
         >
           <el-icon><Bell /></el-icon>
-          <span class="badge">{{ notices.unreadCount > 99 ? '99+' : notices.unreadCount }}</span>
+          <span v-if="notices.unreadCount > 0" class="badge">{{ notices.unreadCount > 99 ? '99+' : notices.unreadCount }}</span>
         </button>
         <!-- 设置入口（行为等设置项） -->
         <router-link to="/settings" class="nav-item nav-gear" title="设置">
@@ -183,6 +183,16 @@ onBeforeUnmount(() => {
   border-bottom-color: var(--nga-color-primary);
 }
 /* 铃铛入口（提醒消息） */
+.nav-bell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
 /* 版面导航入口（图标按钮）：样式对齐铃铛，处于版面路由时高亮 */
 .nav-forums {
   display: inline-flex;
@@ -198,10 +208,6 @@ onBeforeUnmount(() => {
 .nav-forums.is-forum-active {
   color: var(--nga-color-primary);
   border-bottom-color: var(--nga-color-primary);
-}
-/* 下拉菜单项当前路由高亮：面板 teleport 到 body，但 span 由本组件渲染（slot 内容），scoped 规则可命中 */
-.is-current {
-  color: var(--nga-color-primary);
 }
 /* 主题/回复搜索入口：样式对齐铃铛，处于搜索页时高亮 */
 .nav-search {
@@ -219,15 +225,9 @@ onBeforeUnmount(() => {
   color: var(--nga-color-primary);
   border-bottom-color: var(--nga-color-primary);
 }
-.nav-bell {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  cursor: pointer;
-  font-family: inherit;
+/* 下拉菜单项当前路由高亮：面板 teleport 到 body，但 span 由本组件渲染（slot 内容），scoped 规则可命中 */
+.is-current {
+  color: var(--nga-color-primary);
 }
 .nav-bell:hover {
   color: var(--nga-color-primary);
