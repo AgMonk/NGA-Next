@@ -21,6 +21,7 @@ import { notImplemented } from '@/utils/placeholder'
 import { fmtUnixTime } from '@/utils/format'
 import { useSettingsStore } from '@/stores/settings'
 import { lookupIpLoc } from '@/utils/ipLoc'
+import { formatFromClient } from '@/utils/fromClient'
 
 const props = defineProps<{
   item: ReplyItem
@@ -73,6 +74,8 @@ const ipLoc = computed(() => {
 const timeText = computed(() =>
   props.item.postTimestamp ? fmtUnixTime(props.item.postTimestamp) : props.item.postdate ?? '—',
 )
+/** 来源客户端可读化（Kotlin FromClient 映射；未映射 type 返回空串不显示） */
+const clientText = computed(() => formatFromClient(props.item.fromClient))
 const imageAttachs = computed(() => props.item.attachments.filter(isImageAttach))
 const fileAttachs = computed(() => props.item.attachments.filter((a) => !isImageAttach(a)))
 
@@ -266,7 +269,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           回复 #{{ item.replyTo }}
         </span>
         <span class="muted">{{ timeText }}</span>
-        <span v-if="item.fromClient" class="muted client">{{ item.fromClient }}</span>
+        <span v-if="clientText" class="muted client" :title="item.fromClient">{{ clientText }}</span>
         <el-tooltip v-if="item.attachments.length" content="附件列表" placement="top">
           <span class="muted clickable">附件({{ item.attachments.length }})</span>
         </el-tooltip>
