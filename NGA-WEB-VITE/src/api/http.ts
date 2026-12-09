@@ -61,6 +61,25 @@ function accountHeader(): Record<string, string> {
   }
 }
 
+/**
+ * 非 2xx 响应体是否携带 NGA 业务错误。
+ *
+ * NGA 把「没有符合条件的结果」等业务错误放在 4xx 响应体里（如搜索无结果：
+ * HTTP 410 + `error.0` = `2048:没有符合条件的结果`），必须先解析再由
+ * parseEnvelope 提取官方文案，不能只看状态码。
+ */
+function hasErrorPayload(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') return false
+  const p = payload as Record<string, unknown>
+  if (p.error !== undefined) return true
+  if (p.code !== undefined && p.code !== 0 && p.code !== '0') return true
+  const data = p.data
+  if (data && typeof data === 'object' && (data as Record<string, unknown>).__MESSAGE !== undefined) {
+    return true
+  }
+  return false
+}
+
 export async function rawRequest(
   path: string,
   params: Record<string, string | number | undefined>,
@@ -84,7 +103,9 @@ export async function rawRequest(
   })
 
   if (resp.status === 503) throw new NgaRateLimitError()
-  if (!resp.ok) throw new NgaApiError(`HTTP ${resp.status}`)
+  // 非 2xx 不再提前抛错：业务错误（如 410 + 2048「没有符合条件的结果」）在响应体里，
+  // 需先解析交给 parseEnvelope 取官方文案；无错误体时才回退到 HTTP 状态码。
+  const status = resp.status
 
   const buf = await resp.arrayBuffer()
   if (buf.byteLength === 0) throw new NgaApiError('空响应（可能为该端点不支持的输出模式）')
@@ -108,9 +129,11 @@ export async function rawRequest(
       text = decodeBuffer(buf, alt)
       payload = parseLooseJson(stripJsVarStore(sanitizeForParse(text)))
     } catch {
+      if (!resp.ok) throw new NgaApiError(`HTTP ${status}`)
       throw new NgaApiError(`非 JSON 响应（前 120 字符）：${text.slice(0, 120)}`)
     }
   }
+  if (!resp.ok && !hasErrorPayload(payload)) throw new NgaApiError(`HTTP ${status}`)
   return payload
 }
 
@@ -213,7 +236,9 @@ function sanitizeForParse(text: string): string {
 /**
  * 解析 nuke.php 系 JSON 响应（__output=11/8/12/14）。
  * 形态优先级：error → code/result 信封 → data 信封 → 原样。
- * error 形态：对象（含 __MESSAGE）或数组（["错误文本"]）。
+ * error 形态：数组（["错误文本"]）、对象（`{"0":"错误文本",...}`，见 `__output=8`）
+ * 或对象内的 `__MESSAGE`。`__output=8` 的对象形态没有 `__MESSAGE`，必须读 `error.0`
+ * 才能拿到官方文案（如 `2048:没有符合条件的结果`），否则会把整个对象 JSON 化。
  */
 export function parseEnvelope<T = unknown>(payload: unknown): T {
   const p = payload as EnvelopeCode & EnvelopeData
@@ -223,7 +248,10 @@ export function parseEnvelope<T = unknown>(payload: unknown): T {
     let msg: string
     if (typeof err === 'string') msg = err
     else if (Array.isArray(err)) msg = String(err[0] ?? JSON.stringify(err))
-    else if (err && typeof err === 'object' && err.__MESSAGE !== undefined) {
+    else if (err && typeof err === 'object' && err['0'] !== undefined) {
+      // __output=8：{"0":"2048:没有符合条件的结果","1":"","2":""}
+      msg = String(err['0'])
+    } else if (err && typeof err === 'object' && err.__MESSAGE !== undefined) {
       const m = err.__MESSAGE as { 1?: string } | string
       msg = typeof m === 'string' ? m : String(m?.['1'] ?? JSON.stringify(m))
     } else msg = JSON.stringify(err)
