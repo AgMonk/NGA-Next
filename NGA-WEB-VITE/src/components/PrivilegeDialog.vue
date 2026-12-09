@@ -5,14 +5,17 @@
  * 内容为官方接口返回的 HTML（h4.til 分段：版面层级/访问条件/回复权限等），
  * 经 v-html 渲染；来源为 NGA 服务端官方数据。
  *
- * **链接路由化**：官方 HTML 中的用户链接形如
- * `<a href='/nuke.php?func=ucp&uid=553117'>月弧</a>`（实测 2026-12-09）。
- * 组件拦截这类链接的点击，改为 vue-router 跳转到本站用户中心页
- * （`/user/:uid`），其余链接交由浏览器默认处理。
+ * **用户中心链接站内化**：官方 HTML 中的用户链接形如
+ * `<a href='/nuke.php?func=ucp&uid=553117'>月弧</a>`（实测 2026-12-09，
+ * 权限页只下发 uid 形态）。加载后由 `rewriteUserCenterLinks` 把这类链接的
+ * href 改写为本站用户中心路由 `/user/:uid`（并加 `data-nga-uid` 标记）：
+ * - 普通左键 → 拦截并 vue-router 站内跳转，不整页刷新、不跳站外
+ * - Ctrl/⌘/Shift+点击、中键 → 走浏览器原生行为，落在站内地址上
  */
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchForumPrivilege } from '@/api/topicList'
+import { rewriteUserCenterLinks } from '@/utils/userLinks'
 
 const props = defineProps<{ fid: string; modelValue: boolean }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>()
@@ -23,40 +26,59 @@ const html = ref('')
 const loading = ref(false)
 const errorText = ref('')
 
+/**
+ * 官方 HTML → 站内化后的 HTML：用户中心链接的 href 换成 `/user/:uid`。
+ * 用 router.resolve 生成路径，路由 base 变化时自动跟随。
+ */
+const renderedHtml = computed(() =>
+  rewriteUserCenterLinks(html.value, (uid) =>
+    router.resolve({ name: 'user-center', params: { uid } }).href,
+  ),
+)
+
+async function loadPrivilege() {
+  loading.value = true
+  errorText.value = ''
+  html.value = ''
+  try {
+    html.value = await fetchForumPrivilege(props.fid)
+  } catch (e) {
+    errorText.value = `加载失败：${e instanceof Error ? e.message : String(e)}`
+  } finally {
+    loading.value = false
+  }
+}
+
 watch(
   () => props.modelValue,
   async (v) => {
     visible.value = v
-    if (v && !html.value) {
-      loading.value = true
-      errorText.value = ''
-      try {
-        html.value = await fetchForumPrivilege(props.fid)
-      } catch (e) {
-        errorText.value = `加载失败：${e instanceof Error ? e.message : String(e)}`
-      } finally {
-        loading.value = false
-      }
-    }
+    if (v && !html.value) await loadPrivilege()
   },
 )
 
-/** 从 href 中解析用户中心 uid（`/nuke.php?func=ucp&uid=123`，含相对/绝对形态） */
-function ucpUidOf(href: string | null | undefined): string | null {
-  if (!href) return null
-  const m = href.match(/[?&]func=ucp\b[^#]*?[?&]uid=(\d+)/i) ?? href.match(/[?&]uid=(\d+)[^#]*[?&]func=ucp\b/i)
-  return m ? m[1] : null
-}
+// 切换版面时清空缓存：同一路由 /forum/:fid 复用组件实例，
+// 不清会显示上一个版面的权限信息。
+watch(
+  () => props.fid,
+  () => {
+    html.value = ''
+    errorText.value = ''
+    if (visible.value) void loadPrivilege()
+  },
+)
 
 /**
- * 点击代理：命中用户中心链接时改为站内路由。
+ * 点击代理：命中站内化的用户中心链接时改为 vue-router 跳转。
  * 用事件委托而非逐个绑定，因为内容是 v-html 注入的。
+ * 带修饰键的点击交还浏览器（新标签页打开站内地址）。
  */
 function onContentClick(e: MouseEvent) {
   const target = (e.target as HTMLElement | null)?.closest?.('a') as HTMLAnchorElement | null
   if (!target) return
-  const uid = ucpUidOf(target.getAttribute('href'))
+  const uid = target.getAttribute('data-nga-uid')
   if (!uid) return
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
   e.preventDefault()
   e.stopPropagation()
   emit('update:modelValue', false)
@@ -73,8 +95,8 @@ function onContentClick(e: MouseEvent) {
   >
     <div v-loading="loading" class="priv-body">
       <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" />
-      <!-- 内容来自 NGA 官方接口的 HTML 片段 -->
-      <div v-else-if="html" class="nga-html" @click="onContentClick" v-html="html" />
+      <!-- 内容来自 NGA 官方接口的 HTML 片段；用户中心链接已改写为站内路由 -->
+      <div v-else-if="renderedHtml" class="nga-html" @click="onContentClick" v-html="renderedHtml" />
     </div>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">关闭</el-button>
