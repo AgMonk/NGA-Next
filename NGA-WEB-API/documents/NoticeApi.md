@@ -175,6 +175,13 @@ curl -sS -X POST \
 **响应结构示意（静态推导，未实测；不代表成功）**：JS 只在 `doRequestIfErr` 通过时返回 `true`；Kotlin 声明 `NgaResponse<List<String>>`（`NoticeApi.kt:71`）。
 **错误**：`error` / 无 `data` 按 `lib.js:367-399` 处理；JS 在错误时直接 `return`，不执行 `closeBox()`（`notification.js:301-305`）。
 
+**客户端使用形态（2026-12-09，`00-conventions.md` 9.24 节）**：NGA-WEB-VITE 的「设置 → 行为 → 清空提醒消息方式」提供两个取值——
+- **只清本地**（默认）：**不调用**本接口；客户端记录"当前已有消息的最大时间戳"（field `9`）作为水位，后续拉取到的消息按 `time > 水位` 过滤
+  （服务端 `get_all` 恒返回全量，无服务端增量/删除能力，故过滤只能在客户端做）；
+- **清空远程**：在本地清空之上**调用**本接口（`__lib=noti&__act=del`，客户端走 `__output=8`），**不可逆**。
+
+因本接口的成功响应形态与副作用**仍未实测（P3）**，客户端只按"发请求 + 报错透传"处理，不以响应内容判定服务端是否真的清空。
+
 ---
 
 ## 4. 设置单条回复提醒 `enable` `[权威]` `[次要]`
@@ -212,5 +219,5 @@ curl -sS -X POST \
 1. ~~`__act=if` 仅见 Kotlin，官方 JS 未发现；`status` 接口真实性、字段名与 `__output=8` 均待确认。~~ **`[静态确认]`（9.16 节，2026-12-08）**：官方 JS `notice` 模块**零调用**（实际在用的是 `noti` 模块），且 Kotlin `status()` 标注 `@Deprecated("不推荐使用, 直接使用list查询")`——官方 JS 零证据 + Kotlin 自身已废弃，**静态结项不测**。
 2. ~~`time_limit` 的单位与取值范围：JS 使用 `1` / `'lastgettime'`，Kotlin 使用 `Long` 且默认 `0`；二者是否兼容待确认。~~ **`[静态确认]`（9.16 节）**：Kotlin 中 `time_limit` 是 **`list` 的 offset 偏移量参数**（`list(@Query("time_limit") offset: Long = 0)`，翻页偏移语义），非 `status` 专属——`noti list` 的 `time_limit=0` 取最新，正值向后偏移。
 3. `raw=3` 与 `__output=3/8` 的服务端解析差异；本文不把 `raw=3` 等价为 `__output=11`。
-4. ~~`clear`、`enable` 两个写操作未执行实测，成功响应与业务错误码未验证。~~ `[实测]`（9.8 节）`enable`（`set_post_tag` + `no_hint` toggle）已闭环成功；`clear` 维持 **P3 不测**（不可逆清空全部提醒）。
+4. ~~`clear`、`enable` 两个写操作未执行实测，成功响应与业务错误码未验证。~~ `[实测]`（9.8 节）`enable`（`set_post_tag` + `no_hint` toggle）已闭环成功；`clear` 维持 **P3 不测**（不可逆清空全部提醒）——客户端默认「只清本地」，仅在用户显式选「清空远程」时才调用（见 §3 客户端使用形态、`00-conventions.md` 9.24 节）。
 5. Kotlin `NoticeApi.kt:57` 标记 `status` 为 `@Deprecated`，但官方 JS 无对应实现；废弃状态是否源自服务端变化待确认。
