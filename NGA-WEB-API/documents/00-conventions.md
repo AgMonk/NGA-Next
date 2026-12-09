@@ -883,6 +883,75 @@ else if(y.id!=y.fid) z={fid:0, stid:y.id, name:y.name, lock:2}
 - 参考实现：`NGA-WEB-VITE/src/stores/settings.ts`、`src/stores/notices.ts`
   （`clearLocal` / `clearRemote`）、`src/components/NoticesDrawer.vue`。
 
+
+---
+
+## 9.25 权限页用户中心链接的站内化与错误状态码修正（`[实测]` 2026-12-09，UA=`NGA_WP_JW`）
+
+> 触发：NGA-WEB-VITE「权限信息」弹窗里的用户中心链接需跳转到本项目内用户中心页。
+> 账号：主 39841854。临时脚本置于 `NGA-WEB-VITE/.tmp/priv-*.mjs`（不入仓）。
+
+### 9.25.1 权限页用户中心链接形态复测（10 个版面）
+
+权限页 HTML（`view_privilege`）中的 href **只有一种形态**：`/nuke.php?func=ucp&uid=<UID>`。
+扫描 fid = `7`/`463`/`321`/`-61285727`/`2`/`-993945`/`857`/`5`/`1031`/`-1` 共 10 个版面：
+
+| fid | 链接条数 | 形态 |
+|---|---:|---|
+| `7` | 13 | `/nuke.php?func=ucp&uid=<UID>` |
+| `463` | 7 | 同上 |
+| `321` | 6 | 同上 |
+| `-61285727` | 2 | 同上 |
+| `2`/`-993945`/`857`/`5` | 0 | 无版主名单，故无链接 |
+
+补充三点此前未记录的细节：
+
+1. **href 用单引号**：`href='/nuke.php?func=ucp&uid=553117'`，**不带** `target="_blank"`
+   （与官方 JS `notification.js:79` 的 `_U` 模板不同——那一处带 `target` 与 `class="b"`）。
+   客户端做字符串/DOM 改写须兼容单引号。
+2. **不下发 `username` 形态**：`func=ucp&username=<NAME>`（官方 JS `bbscode.js:842` 的 `[@名字]`）
+   只出现在帖子正文，权限页的版主/副版主一律给 uid。
+3. **`ucp get` 可按 username 反查 uid**：`__lib=ucp&__act=get&username=<URL编码用户名>`
+   返回该用户对象且 `uid` 正确（实测 `username=月弧` → `uid=553117`），`__output=11`/`8` 均有效。
+   ⚠️ 返回的 `username` 字段被服务端**匿名化**为 `UID<uid>`（`"UID553117"`），
+   故该途径只能用于取 uid，不能用于回显用户名。
+
+### 9.25.2 客户端改写方式：改 href，而非只拦点击
+
+SPA 内渲染这段 HTML 时，若只做「点击拦截」，链接的 href 仍是站外地址，则
+「复制链接地址 / 在新标签页打开 / 右键→在新标签页打开」拿到的仍是 `nuke.php` 地址，
+且中键/修饰键点击会整页跳到 bbs.nga.cn。
+
+**正确做法**：渲染前把这类 `<a>` 的 href **改写为站内路由** `/user/:uid`，
+再用事件委托把普通左键交给 vue-router（无整页刷新），带修饰键的点击交还浏览器
+（此时地址已是站内地址，行为符合预期）。参考实现：
+`NGA-WEB-VITE/src/utils/userLinks.ts`（`ucpUidOf` / `rewriteUserCenterLinks`）
+与 `src/components/PrivilegeDialog.vue`。
+
+判定用户中心链接时必须要求 **`func=ucp`**：同族的 `__lib=ucp&__act=get` 是 **API 形态**
+（不是页面链接），不能误判为用户中心页。
+
+### 9.25.3 错误形态修正：版面不存在是 **HTTP 404**（非 200）
+
+`view_privilege` 的错误状态码此前记为 200，本轮实测为：
+
+| 情形 | HTTP 状态 | 响应体（`__output=11`） |
+|---|---:|---|
+| fid 不存在（如 `999999999`/`1031`/`-1`） | **404** | `{"error":["56:版面ID<fid>不存在",null,null],"data":{"__MESSAGE":[56,"版面ID<fid>不存在",null,404]},"time":<ts>}` |
+| fid 不存在（`__output=8`） | **404** | `{"error":{"0":"56:版面ID<fid>不存在","1":"","2":""},...,"encode":"gbk",...}` |
+| **缺 `fid` 参数** | **200** | `{"error":["参数错误"],"time":<ts>}` |
+| 缺 `fid`（`__output=8`） | **200** | `{"error":{"0":"参数错误"},"time":<ts>}` |
+| 正常 fid | 200 | `{"data":["<HTML>"],"time":<ts>}` |
+
+**客户端要点**：**不可依赖 HTTP 状态码区分两类错误**——「缺参数」是 200 +「参数错误」，
+「版面不存在」是 404 +「56:版面ID\<fid\>不存在」；两者真正的错误文案都在响应体的
+`error[0]`（数组形态）或 `error.0`（对象形态）里。NGA-WEB-VITE 的 `parseEnvelope`
+已按响应体取文案，故错误提示仍正确。详见 `TopicListApi.md` §7 与 `implementation-differences.md` T6。
+
+> 附带实测（与本次改动无关，但为免误记）：连续高频请求 `view_privilege` 会触发
+> **HTTP 410 +「56:服务器忙,请稍后刷新」**（响应体 `error[0]`），冷却后恢复。
+> 该限流是请求频率触发，与 fid 是否存在无关。
+
 ## 9.26 多账号的标签页作用域与默认账号（客户端实现约定，2026-12-09）
 
 > 本节记录**客户端侧**的账号作用域约定（不涉及 NGA 服务端契约，服务端始终只认

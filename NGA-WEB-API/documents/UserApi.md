@@ -116,6 +116,8 @@ curl -sS \
 - 响应结构与静态推导一致：`NgaResponse<SingleData<UserDetail>>`，`data["0"]` 含 39 字段（`username/uid/more_info/userForum/reputation/...`）。
 - **范围限定**：UA 匿名化目前仅在 `__lib=ucp&__act=get` 观察到；`thread.php`/`read.php` 的 `__T[].author`、`__U[].username` 在浏览器 UA 下实测返回真实用户名，不受影响。
 
+**按 `username` 反查 uid（`[实测]` 2026-12-09，见 `00-conventions.md` 9.25.1）**：`__lib=ucp&__act=get&username=<URL编码用户名>` 可用——实测 `username=月弧` 返回 `uid=553117` 的用户对象，`__output=11` 与 `__output=8` 均有效（`__output=8` 为 GBK 字节直出，HTTP 层按 GB18030 解码）。⚠️ 返回的 `username` 字段被服务端**匿名化**为 `UID<uid>`（`"UID553117"`），故该途径**只能用于取 uid**，不能用于回显用户名。用途：官方 HTML 中的 `func=ucp&username=<NAME>` 形态链接可据此解析出 uid 再站内化（权限页实测不下发该形态，仅帖子正文 `[@名字]` 会）。
+
 **`newpm` 字段语义（`[实测]` 2026-12-09，两账号多轮，见 `00-conventions.md` 9.19）**：`data["0"].newpm` **不是**未读私信条数，**也不是**当日可发起新私信的次数/标志。实测取值仅 `0`/`1`；仅查询自己时返回，他人查询（带 Cookie 查另一 uid）该字段缺失。与私信未读会话数（`bit & 2`）不相关：main `newpm=1` 而未读会话 0，bot `newpm=0` 而初始未读会话 2；读完全部未读会话后未读归零、`newpm` 仍为 1。与发起配额无关：`newpm=0`/`1` 账号均能成功 `act=new`，发起前后 `newpm` 不变。仅观察到「收到新私信后 `newpm` 由 0 变 1」的时间相关性。判定为 Discuz 系「是否有新私信」的 **0/1 提醒标志位**（与字段名一致），清零时机未确认（`act=read`/`act=list` 不清零）。客户端不得将其当作「未读私信数」展示。
 
 **`money` 字段语义（`[实测]` 2026-12-09，两账号）**：单位为**铜币**（**不是** N 币、也不是「元」）。官方 JS `commonui.calc_money`（`commonSpec.js`，GBK 解码后原文）给出权威换算：

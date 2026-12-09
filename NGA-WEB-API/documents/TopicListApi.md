@@ -282,7 +282,15 @@ curl -sS \
 
 **用户中心链接形态（`[实测]` 2026-12-09）**：权限页 HTML 中的版主/副版主名单是**用户中心链接**，href 为 **`/nuke.php?func=ucp&uid=<UID>`**（**不是** `__lib=ucp`、**不是** `__act=get`）。实测 fid=7（艾泽拉斯议事厅）返回 13 条链接：`月弧`→`/nuke.php?func=ucp&uid=553117`、`完美梦想家`→`uid=1043276`、…（版主 13 人）。该形态与官方 JS `notification.js:79` 的 `_U` 模板（`<a class="b" target="_blank" href="/nuke.php?func=ucp&uid={_FROM_UID}">`）**一致**，也与 `UserApi.md` §4 的 `infoHtml` 链接 `/nuke.php?func=ucp&uid=...` 同源。客户端在 SPA 内渲染这段 HTML 时，应拦截此类链接并改为路由到本站用户中心页（`/user/:uid`），避免整页跳转到 NGA 站点。
 
-**错误**：错误形态实测：fid 不存在时返回 `{"error":["56:版面ID<fid>不存在",null,null],"data":{"__MESSAGE":[56,"版面ID<fid>不存在",null,404]},"time":<ts>}`（HTTP 200，错误信息在 `error[0]` 与 `data.__MESSAGE[1]` 两处）。
+**用户中心链接形态复测（`[实测]` 2026-12-09，10 个版面扫描）**：上条结论经复测确认，并补充以下三点：
+
+1. **形态唯一**：扫描 fid = `7`/`463`/`321`/`-61285727`/`2`/`-993945`/`857`/`5` 等 10 个版面，权限页 HTML 中出现的 href **只有 `/nuke.php?func=ucp&uid=<UID>` 一种**（`fid=7` 13 条、`fid=463` 7 条、`fid=321` 6 条、`fid=-61285727` 2 条；无版主的版面 0 条）。**未出现** `func=ucp&username=<NAME>` 形态——版主/副版主一律下发 uid。官方 JS `bbscode.js:842` 的 `username` 形态只用于帖子正文 `[@名字]`，权限页不用。
+2. **href 用单引号**：`href='/nuke.php?func=ucp&uid=553117'`（非双引号），且**不带** `target="_blank"`（与 `notification.js` 的 `_U` 模板不同）。客户端做字符串/DOM 改写时须兼容单引号。
+3. **`ucp get` 支持按 username 反查 uid**（`[实测]` 2026-12-09）：`__lib=ucp&__act=get&username=<URL编码用户名>` 返回该用户对象且 `uid` 正确（实测 `username=月弧` → `uid=553117`），`__output=11`/`8` 均有效。**注意**：返回的 `username` 字段被服务端匿名化为 `UID<uid>`（`"UID553117"`），故 username 反查只能用于取 uid，不能用于回显用户名。若未来遇到 `username` 形态链接，可据此解析出 uid 再站内化。
+
+**客户端实现要点（NGA-WEB-VITE）**：权限页 HTML 需在渲染前把用户中心链接的 href **改写为站内路由** `/user/:uid`（而非仅在点击时拦截），这样「复制链接地址 / 在新标签页打开 / 右键→在新标签页打开」拿到的也是站内地址。实现见 `NGA-WEB-VITE/src/utils/userLinks.ts`（`rewriteUserCenterLinks`）与 `src/components/PrivilegeDialog.vue`。
+
+**错误**：错误形态实测：**fid 不存在时返回 HTTP 404**（非 200），响应体为 `{"error":["56:版面ID<fid>不存在",null,null],"data":{"__MESSAGE":[56,"56:版面ID<fid>不存在",null,404]},"time":<ts>}`；`__output=8` 同为 404（响应为 GBK 字节直出，`error` 为对象形态 `{"0":"56:版面ID<fid>不存在",...}`）。**缺 `fid` 参数时为 HTTP 200**，响应体 `{"error":["参数错误"],"time":<ts>}`（`__output=8` 同为 200，`error` 为对象形态 `{"0":"参数错误"}`）。⚠️ 见 `00-conventions.md` 9.25.3 与 `implementation-differences.md` 的 T6：既有文档曾记「HTTP 200」，实测为 404，客户端不可依赖状态码区分「参数错误」与「版面不存在」——两种情形的错误文案都在响应体的 `error[0]` / `error.0` 里。
 ## 8. 搜索用户发布的主题 `[权威]`（Kotlin 无对应方法）
 
 - 官方 JS：搜索分支 `au` 生成 `/thread.php?__inchst=UTF8&author=<encodeURIComponent(k.value)>`；`commonSpec.js:1205-1211`。
