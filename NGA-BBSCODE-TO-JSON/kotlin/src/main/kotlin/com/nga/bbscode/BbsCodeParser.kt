@@ -71,7 +71,11 @@ object TagRegistry {
         TagConfig("color"),
         TagConfig("size"),
         TagConfig("font"),
-        TagConfig("align", aliases = setOf("l", "r")),
+        // [l]/[r] 是独立的浮动块标签（官方 bbscode.js:3394 → <span class="left|right">），
+        // 与 [align=xxx]（text-align）语义不同，不能作为 align 的别名归一（2026-12-09 修复）
+        TagConfig("left", aliases = setOf("l")),
+        TagConfig("right", aliases = setOf("r")),
+        TagConfig("align"),
         TagConfig("span"),
 
         // 链接

@@ -44,7 +44,11 @@ export const TAG_CONFIGS: TagConfig[] = [
   { name: 'color', allowParams: true },
   { name: 'size', allowParams: true },
   { name: 'font', allowParams: true },
-  { name: 'align', aliases: ['l', 'r'], allowParams: true },
+  // [l]/[r] 是独立的浮动块标签（官方 bbscode.js:3394 → <span class="left|right">），
+  // 与 [align=xxx]（text-align）语义不同，不能作为 align 的别名归一（2026-12-09 修复）
+  { name: 'left', aliases: ['l'] },
+  { name: 'right', aliases: ['r'] },
+  { name: 'align', allowParams: true },
   { name: 'span', allowParams: true },
 
   // ===== 链接 =====
