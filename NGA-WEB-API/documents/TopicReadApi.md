@@ -375,6 +375,7 @@ curl -sS -X POST \
 - 官方 JS 形态（`__lib`/`__act` 与业务字段全在 body、`raw=3`）实测可用。
 - **`[实测]`（9.17 节）**：**Kotlin `@Query` 位置 + `raw=3` 完全有效**（`topic_recommend&__act=add&value=1&tid&pid&raw=3` 全 query → `"你对这个帖子表示支持","1":1,"2":4`，toggle `"你取消了对这个帖子的支持","1":-1,"2":17`）；**纯 query 无 raw 返回 HTML 框架页但 toggle 实际生效**（功能可用、响应不可解析，见 9.17 通用规律）。
 - **`[实测]`（9.17 节）**：**hidden 帖禁止赞踩**——`"不能支持或反对这个帖子"`（report 可执行但赞踩不行）。
+- **`[实测]`（2026-12-09，与 noti 联动）**：楼层赞数 `score`（= `readReply` 的 `score` 字段，Kotlin `ReplyInfo.agreeCount`）每被赞 1 次 +1；**被赞者的 noti 收到 `0:17`（UPVOTE）提醒，且服务端「每累计满 10 个赞」才推一条**——实测 `pid=884136912` 赞数 9→10 时新增 1 条 type 17，`pid=890303056` 赞数 11→12 时不新增。详见 `NoticeApi.md` §1 的 type 17 语义表。**客户端应把 type 17 呈现为「（累积又）获得了 10 个赞」。**
 
 ---
 
