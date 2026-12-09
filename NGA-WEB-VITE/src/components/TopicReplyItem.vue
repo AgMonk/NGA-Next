@@ -120,6 +120,8 @@ function goSubUser(sub: ReplyItem) {
 /** 源码：只读弹窗展示 BBCode 原文 */
 const sourceVisible = ref(false)
 const sourceText = ref('')
+/** 附件弹窗（「附件(N)」字样触发，正文下方不再直接展示附件） */
+const attachVisible = ref(false)
 
 function showSource() {
   sourceText.value = props.item.content ?? '（HTML 降级模式无 BBCode 源码）'
@@ -287,10 +289,10 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           回复 #{{ item.replyTo }}
         </span>
         <span class="muted">{{ timeText }}</span>
+        <span v-if="item.attachments.length" class="muted clickable attach-toggle" @click="attachVisible = true">
+          附件({{ item.attachments.length }})
+        </span>
         <span v-if="clientText" class="muted client" :title="item.fromClient">{{ clientText }}</span>
-        <el-tooltip v-if="item.attachments.length" content="附件列表" placement="top">
-          <span class="muted clickable">附件({{ item.attachments.length }})</span>
-        </el-tooltip>
       </div>
 
       <h3 v-if="item.subject" class="reply-subject">{{ item.subject }}</h3>
@@ -368,13 +370,21 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           </div>
         </div>
       </div>
+    </div>
 
+    <!-- 源码弹窗（只读） -->
+    <el-dialog v-model="sourceVisible" append-to-body title="BBCode 源码" width="640px">
+      <div class="source-text">{{ sourceText }}</div>
+    </el-dialog>
+
+    <!-- 附件弹窗：图片（点击预览大图）+ 文件下载 -->
+    <el-dialog v-model="attachVisible" append-to-body title="附件列表" width="640px">
       <div v-if="imageAttachs.length" class="attach-images">
         <el-image
           v-for="(a, i) in imageAttachs"
           :key="i"
           :src="a.url"
-          :preview-src-list="[a.url]"
+          :preview-src-list="imageAttachs.map((x) => x.url)"
           :initial-index="i"
           fit="contain"
           class="attach-img"
@@ -395,11 +405,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           <span v-if="a.description" class="muted">　{{ a.description }}</span>
         </a>
       </div>
-    </div>
-
-    <!-- 源码弹窗（只读） -->
-    <el-dialog v-model="sourceVisible" append-to-body title="BBCode 源码" width="640px">
-      <div class="source-text">{{ sourceText }}</div>
+      <div v-if="!imageAttachs.length && !fileAttachs.length" class="muted">（无附件）</div>
     </el-dialog>
   </div>
 </template>
@@ -589,11 +595,18 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 .jump {
   color: var(--nga-color-primary, #3cb5e2);
 }
+/* 「附件(N)」触发字样：可点提示 */
+.attach-toggle {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.attach-toggle:hover {
+  color: var(--nga-color-link, #80c0c0);
+}
 .attach-images {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 8px;
 }
 .attach-img {
   width: 180px;
