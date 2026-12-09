@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useAccountsStore } from '@/stores/accounts'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -59,6 +60,56 @@ const router = createRouter({
 
 router.afterEach((to) => {
   document.title = `${to.meta.title ?? ''} · NGA-Next Web`
+})
+
+/**
+ * 账号守卫：保证**路由跳转不造成账号切换**。
+ *
+ * 背景：账号现按**标签页**隔离（`stores/accounts.ts`），生效账号由
+ * 「本标签页显式选择 → 默认账号 → 列表首个」派生，**路由不参与解析**。
+ * 但路由层仍可能间接触发账号变化（如组件在跳转回调里误调 `switchTo`，
+ * 或未来有人把 `route.params.uid` 当作账号写入），那会造成「点个链接就换号」。
+ *
+ * 做法分两层：
+ *
+ * 1. **预防**（主）：`beforeEach` 调 `beginNavigation()` 标记跳转进行中，
+ *    此期间 store 拒绝**程序化**账号切换（`switchTo` 且 source 为 `auto`），
+ *    从源头杜绝用错账号发请求；`afterEach` 调 `endNavigation()` 关闭窗口。
+ *    用户手势（source 为 `user`）不受影响，照常生效。
+ *
+ * 2. **兜底**（次）：`endNavigation` 再比对跳转前的绑定快照，若跳转期间绑定
+ *    仍被改动（绕过 store API 的直接写入等），回滚到跳转前的绑定。
+ *
+ * 注：vue-router 的 `afterEach` 对**中止/重复**的导航也会触发，故用
+ * **布尔**窗口标记（而非深度计数）——重定向时 `beforeEach` 可能触发多次而
+ * `afterEach` 只触发一次，计数会错位。
+ *
+ * ⚠️ 导航**抛错**时 `afterEach` 不会触发（vue-router 走 `triggerError`），
+ * 故额外用 `onError` 关闭窗口，否则窗口会永久打开、导致程序化切换一直被拒。
+ */
+let guardSnapshot: string | undefined
+
+/** 关闭跳转窗口并做兜底回滚（幂等，可被 afterEach / onError 重复调用） */
+function closeNavigationWindow() {
+  const store = useAccountsStore()
+  store.endNavigation(guardSnapshot)
+  guardSnapshot = undefined
+}
+
+router.beforeEach(() => {
+  const store = useAccountsStore()
+  store.beginNavigation()
+  guardSnapshot = store.tabUid
+  return true
+})
+
+router.afterEach(() => {
+  closeNavigationWindow()
+})
+
+router.onError(() => {
+  // 导航抛错：afterEach 不触发，需在此关闭窗口
+  closeNavigationWindow()
 })
 
 export default router

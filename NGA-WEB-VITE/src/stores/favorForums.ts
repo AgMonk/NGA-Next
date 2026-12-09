@@ -4,7 +4,7 @@
  * favorList 数据随账号不同（收藏是账号维度），缓存键为 uid；
  * 切换账号读取各自缓存，fetch(force=true) 强制刷新当前账号数据。
  */
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { fetchFavorForums as apiFetch, type FavorForum } from '@/api/forum'
 import { useAccountsStore } from '@/stores/accounts'
 import { defineStore } from 'pinia'
@@ -79,6 +79,22 @@ export const useFavorForumsStore = defineStore('favorForums', () => {
   function drop(uid: string) {
     delete byAccount.value[uid]
   }
+
+  /**
+   * 账号被删除（含**其他标签页**删除，凭据列表跨标签页共享）时清理其缓存。
+   *
+   * 缓存是内存级、按 uid 隔离的；账号消失后其缓存不再有主，
+   * 故按「账号列表中已消失的 uid」清理，避免残留占用内存。
+   */
+  watch(
+    () => useAccountsStore().accounts.map((a) => a.uid),
+    (uids) => {
+      const alive = new Set(uids)
+      for (const uid of Object.keys(byAccount.value)) {
+        if (!alive.has(uid)) drop(uid)
+      }
+    },
+  )
 
   return { byAccount, loading, error, cached, isFavored, invalidate, fetch, drop }
 })

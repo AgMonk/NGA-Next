@@ -4,8 +4,13 @@
  *
  * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；
  * 道具、关注、私信、拉黑、发言跳转为占位（未实现）。
+ *
+ * ⚠️ **路由参数 uid ≠ 生效账号**：`route.params.uid` 是「正在查看的用户」，
+ * 而请求用的 Cookie 来自**生效账号**（本标签页绑定的账号，见
+ * `stores/accounts.ts`）。故访问他人主页**不会**切换生效账号，
+ * 「路由跳转不造成账号切换」在此成立。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchUserInfo, type UserInfo } from '@/api/user'
 import { fmtUnixTime } from '@/utils/format'
@@ -14,6 +19,7 @@ import { useAccountsStore } from '@/stores/accounts'
 const route = useRoute()
 const accounts = useAccountsStore()
 
+/** 被查看的用户（路由参数）——与生效账号无关 */
 const uid = computed(() => String(route.params.uid ?? ''))
 const info = ref<UserInfo>()
 const loading = ref(false)
@@ -80,6 +86,17 @@ const descriptions = computed<Array<{ label: string; value: string; to?: string 
 })
 
 onMounted(load)
+
+// 路由参数变化（/user/A → /user/B，同一组件复用）：重新加载被查看的用户
+watch(uid, load)
+
+// 生效账号变化：本标签页切换账号后，请求用的 Cookie 变了，需重拉
+watch(
+  () => accounts.activeUid,
+  () => {
+    void load()
+  },
+)
 </script>
 
 <template>

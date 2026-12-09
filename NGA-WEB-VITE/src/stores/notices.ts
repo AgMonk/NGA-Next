@@ -363,6 +363,28 @@ export const useNoticesStore = defineStore('notices', () => {
     { immediate: true },
   )
 
+  /**
+   * 账号被删除（含**其他标签页**删除，凭据列表跨标签页共享）时清理其本地数据。
+   *
+   * 已读记录与清空水位持久化在 localStorage，若不清理会在该账号被重新导入时
+   * 读回旧的已读标记。故此处按「账号列表中已消失的 uid」主动清理。
+   */
+  watch(
+    () => accounts.accounts.map((a) => a.uid),
+    (uids) => {
+      const alive = new Set(uids)
+      for (const id of Object.keys(byAccount.value)) {
+        if (!alive.has(id)) drop(id)
+      }
+      for (const id of Object.keys(readKeys.value)) {
+        if (!alive.has(id)) drop(id)
+      }
+      for (const id of Object.keys(clearedAt.value)) {
+        if (!alive.has(id)) drop(id)
+      }
+    },
+  )
+
   return {
     byAccount,
     items,

@@ -1,8 +1,19 @@
 ﻿<script setup lang="ts">
+/**
+ * 账号切换器（右上角）
+ *
+ * **账号作用域**：账号按**标签页**隔离——本组件切换的账号只影响当前标签页
+ * （见 `stores/accounts.ts`），其他标签页保持各自的账号。
+ * 「默认账号」是跨标签页共享的，新开标签页时生效。
+ *
+ * 下拉项内两个图标按钮：
+ * - ⭐ 设为/取消默认账号（跨标签页共享，影响新开标签页）；
+ * - 🗑 删除该账号凭据（凭据列表跨标签页共享，故对所有标签页生效）。
+ */
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CaretBottom, Delete, User } from '@element-plus/icons-vue'
+import { CaretBottom, Delete, Star, StarFilled, User } from '@element-plus/icons-vue'
 import { nukeRequest } from '@/api/http'
 import { useAccountsStore, parseCookieText } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
@@ -59,7 +70,24 @@ async function doRemove(uid: string) {
 /** 下拉项命令：切换账号（「导入新账号…」用 __noop 占位，不走此处理） */
 function onCommand(command: string | number | object) {
   if (command === '__noop') return
-  store.switchTo(String(command))
+  // 切换的是**本标签页**的账号（sessionStorage），不影响其他标签页
+  store.switchTo(String(command), 'user')
+}
+
+/**
+ * 设为/取消默认账号。
+ *
+ * 默认账号跨标签页共享：新开标签页时作为初始账号；已在本标签页手动切换过
+ * 账号的标签页不受影响（它们跟随的是自己的显式选择）。
+ */
+function onToggleDefault(uid: string) {
+  if (store.isDefault(uid)) {
+    store.clearDefault()
+    ElMessage.info('已取消默认账号')
+  } else {
+    store.setDefault(uid)
+    ElMessage.success('已设为默认账号（新开标签页将使用该账号）')
+  }
 }
 
 // 账号切换：提醒消息按账号隔离，切换后立即拉取该账号数据并重启轮询
@@ -75,7 +103,11 @@ watch(
 <template>
   <div class="account-switcher">
     <el-dropdown trigger="click" @command="onCommand">
-      <span class="trigger" @click="store.active && router.push({ name: 'user-center', params: { uid: store.active.uid } })">
+      <span
+        class="trigger"
+        title="切换账号仅作用于当前标签页"
+        @click="store.active && router.push({ name: 'user-center', params: { uid: store.active.uid } })"
+      >
         <el-icon class="avatar"><User /></el-icon>
         <span class="label">{{ store.active ? store.active.label : '未登录' }}</span>
         <el-icon class="caret" @click.stop="void 0"><CaretBottom /></el-icon>
@@ -90,9 +122,18 @@ watch(
           >
             <span class="acc-item">
               <span class="acc-label">{{ a.label }}（UID {{ a.uid }}）</span>
+              <!-- 设为默认账号：⭐ 实心表示当前默认账号 -->
+              <el-icon
+                class="acc-star"
+                :class="{ 'is-default': a.uid === store.defaultUid }"
+                :title="a.uid === store.defaultUid ? '取消默认账号' : '设为默认账号（新开标签页使用）'"
+                @click.stop="onToggleDefault(a.uid)"
+              >
+                <StarFilled v-if="a.uid === store.defaultUid" />
+                <Star v-else />
+              </el-icon>
               <!-- 删除该账号：图标按钮，阻止冒泡避免同时触发下拉的切换命令 -->
               <el-icon
-                v-if="a.uid === store.activeUid"
                 class="acc-del"
                 title="删除该账号凭据"
                 @click.stop="doRemove(a.uid)"
@@ -103,6 +144,9 @@ watch(
           </el-dropdown-item>
           <el-dropdown-item divided command="__noop" @click.prevent>
             <span class="hint" @click="openImport">导入新账号…</span>
+          </el-dropdown-item>
+          <el-dropdown-item v-if="store.hasTabChoice" divided command="__noop" @click.prevent>
+            <span class="hint" @click="store.followDefault()">恢复跟随默认账号</span>
           </el-dropdown-item>
         </el-dropdown-menu>
       </template>
@@ -159,7 +203,7 @@ watch(
 .hint {
   color: var(--nga-color-link);
 }
-/* 下拉项：账号名 + 删除图标 */
+/* 下拉项：账号名 + 星标（默认账号）+ 删除图标 */
 .acc-item {
   display: flex;
   align-items: center;
@@ -172,6 +216,15 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.acc-star {
+  color: var(--nga-txt2);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.acc-star:hover,
+.acc-star.is-default {
+  color: var(--nga-color-warning, #efb973);
 }
 .acc-del {
   color: var(--nga-txt2);

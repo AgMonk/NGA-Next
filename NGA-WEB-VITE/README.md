@@ -19,6 +19,23 @@ NGA Web 第三方客户端（Vite + Vue3 + Element Plus），依据 `NGA-WEB-API
 - 多账号 Cookie 三元组存浏览器 localStorage，请求经 `X-Nga-Account` header 传递
 - 详见 `nginx/nginx.conf.example`（含 njs 脚本与无 njs 降级说明）
 
+## 多账号：按标签页隔离
+
+账号状态按**作用域**分三层，故同一浏览器可让不同标签页使用不同账号：
+
+| 数据 | 存储 | 作用域 | 键名 |
+|---|---|---|---|
+| 账号凭据列表 | `localStorage` | 跨标签页共享 | `nga-web-vite:accounts` |
+| 默认账号 | `localStorage` | 跨标签页共享 | `nga-web-vite:default-uid` |
+| 本标签页选择的账号 | `sessionStorage` | **按标签页隔离** | `nga-web-vite:active-uid` |
+
+- **生效账号**解析顺序：本标签页显式选择 → 默认账号 → 账号列表首个；
+- 右上角账号下拉里切换账号**只影响当前标签页**；⭐ 按钮设置**默认账号**
+  （新开标签页时生效，跨标签页共享）；
+- **路由跳转不造成账号切换**：账号与路由解耦——`/user/:uid` 的 `uid` 是「正在查看的
+  用户」，请求用的 Cookie 来自生效账号；路由守卫会在跳转期间拒绝程序化的账号切换。
+- 详见 `NGA-WEB-API/documents/00-conventions.md` §9.26。
+
 ## 目录
 
 ```
@@ -27,12 +44,12 @@ src/
 │   ├── http.ts     # 内核：/nga/ 前缀、X-Nga-Account、__output、错误形态、503 限流
 │   ├── forum.ts    # ForumApi（本期：收藏版面列表 favorList）
 │   └── topicList.ts# TopicListApi（本期：版面主题列表 forumList）
-├── stores/accounts.ts   # 多账号 store（导入/切换/删除，localStorage 持久化）
-├── components/AccountSwitcher.vue  # 账号切换器（右上角）
+├── stores/accounts.ts   # 多账号 store（导入/切换/删除/设默认；标签页隔离 + 默认账号）
+├── components/AccountSwitcher.vue  # 账号切换器（右上角，含默认账号标记）
 ├── views/
 │   ├── FavorForumsView.vue  # 收藏版面页（分组卡片）
 │   └── TopicListView.vue    # 主题列表页（排序/分页）
-├── router/
+├── router/          # 路由 + 账号守卫（跳转不造成账号切换）
 └── styles/theme.css # 官方配色还原（token 说明见文件头注释）
 ```
 
@@ -57,6 +74,7 @@ src/
 ## 本期范围（P0）
 
 - [x] 多账号：Cookie 导入 / 切换 / 删除
+- [x] 多标签页多账号（标签页隔离）+ 默认账号设置
 - [x] 收藏版面展示（分组卡片，点击进主题列表）
 - [x] 版面主题列表（发帖时间/最后回复排序，分页）
 - [ ] BBCode 渲染、阅读页、发帖回复（P1）
