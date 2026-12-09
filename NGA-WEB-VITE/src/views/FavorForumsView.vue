@@ -5,14 +5,27 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { favorDel, type FavorForum } from '@/api/forum'
 import { useAccountsStore } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
-import { forumRouteOf } from '@/utils/forumLink'
+import { forumRouteOf, isForumSet } from '@/utils/forumLink'
 import ForumIcon from '@/components/ForumIcon.vue'
 
 const router = useRouter()
 const accounts = useAccountsStore()
 const store = useFavorForumsStore()
 
-const groups = computed<FavorForum[][]>(() => store.cached(accounts.activeUid) ?? [])
+/**
+ * 服务端按收藏夹分组返回，页面改按「版面 / 合集」两类展示。
+ * 合集判据统一用 isForumSet（只看 stid），与跳转路由同一口径。
+ */
+const items = computed<FavorForum[]>(() => (store.cached(accounts.activeUid) ?? []).flat())
+const sections = computed(() => {
+  const forums = items.value.filter((f) => !isForumSet(f))
+  const sets = items.value.filter(isForumSet)
+  return [
+    { key: 'forum', title: `版面（${forums.length}）`, items: forums },
+    { key: 'set', title: `合集（${sets.length}）`, items: sets },
+  ]
+})
+const hasItems = computed(() => sections.value.some((s) => s.items.length > 0))
 
 /**
  * 打开主题列表。
@@ -78,14 +91,14 @@ onMounted(load)
     <el-alert v-if="store.error" type="warning" :title="store.error" show-icon :closable="false" />
 
     <el-empty
-      v-else-if="!store.loading && groups.every((g) => g.length === 0)"
-      description="暂无收藏版面"
+      v-else-if="!store.loading && !hasItems"
+      description="暂无收藏版面或合集"
     />
 
-    <section v-for="(g, gi) in groups" :key="gi" class="group" v-show="g.length > 0">
-      <h3 class="group-title">{{ g.length }} 个版面 · 分组 {{ gi + 1 }}</h3>
+    <section v-for="s in sections" :key="s.key" class="group" v-show="s.items.length > 0">
+      <h3 class="group-title">{{ s.title }}</h3>
       <div class="forum-grid">
-        <div v-for="f in g" :key="f.id" class="forum-card" @click="open(f)">
+        <div v-for="f in s.items" :key="`${s.key}-${f.id}`" class="forum-card" @click="open(f)">
           <div class="forum-head">
             <!-- 合集收藏条目无 fid，回退用 stid 占位（图标按 id 查表，无图时显示占位块） -->
             <ForumIcon :fid="f.fid ?? f.stid ?? f.id" />

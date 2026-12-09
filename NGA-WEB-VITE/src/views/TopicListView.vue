@@ -7,6 +7,7 @@ import { useAccountsStore } from '@/stores/accounts'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
 import { decodeHtmlEntities } from '@/utils/html'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Star, StarFilled } from '@element-plus/icons-vue'
 import ForumIcon from '@/components/ForumIcon.vue'
 import SubForumsDialog from '@/components/SubForumsDialog.vue'
 import PrivilegeDialog from '@/components/PrivilegeDialog.vue'
@@ -92,6 +93,8 @@ function onSearchSubmit(params: TopicSearchParams) {
 const favorStore = useFavorForumsStore()
 const favored = computed(() => favorStore.isFavored(accounts.activeUid, targetId.value))
 const favorBusy = ref(false)
+/** 图标化收藏按钮的提示文案：合集/版面分别表述 */
+const favorTip = computed(() => `${favored.value ? '取消收藏' : '收藏'}${isSet.value ? '合集' : '版面'}`)
 
 async function toggleFavor() {
   if (favorBusy.value) return
@@ -367,34 +370,46 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
 <template>
   <div v-loading="loading" class="topic-list">
     <div class="toolbar">
-      <el-breadcrumb separator="/">
-        <!-- 合集页：父版面（__F.fid / __F.name） → 合集（set_topic_subject），两级均可点击 -->
-        <el-breadcrumb-item v-if="isSet && parentFid">
-          <router-link class="crumb-link" :to="parentCrumbTo">
-            <span class="crumb-forum">
-              <ForumIcon :fid="parentFid" />
-              {{ parentName }}
-            </span>
-          </router-link>
-        </el-breadcrumb-item>
-        <el-breadcrumb-item>
-          <router-link class="crumb-link" :to="currentCrumbTo">
-            <span class="crumb-forum">
-              <ForumIcon v-if="!isSet" :fid="fid" />
-              {{ forumName }}
-            </span>
-          </router-link>
-        </el-breadcrumb-item>
-      </el-breadcrumb>
+      <div class="crumb-bar">
+        <el-breadcrumb separator="/">
+          <!-- 合集页：父版面（__F.fid / __F.name） → 合集（set_topic_subject），两级均可点击 -->
+          <el-breadcrumb-item v-if="isSet && parentFid">
+            <router-link class="crumb-link" :to="parentCrumbTo">
+              <span class="crumb-forum">
+                <ForumIcon :fid="parentFid" />
+                {{ parentName }}
+              </span>
+            </router-link>
+          </el-breadcrumb-item>
+          <el-breadcrumb-item>
+            <router-link class="crumb-link" :to="currentCrumbTo">
+              <span class="crumb-forum">
+                <ForumIcon v-if="!isSet" :fid="fid" />
+                {{ forumName }}
+              </span>
+            </router-link>
+          </el-breadcrumb-item>
+        </el-breadcrumb>
+        <!-- 收藏按钮放在面包屑尾部；tooltip 挂外层 span，禁用态仍可显示提示 -->
+        <el-tooltip :content="favorTip" placement="top">
+          <span class="favor-btn-wrap">
+            <el-button
+              class="favor-icon-btn"
+              link
+              size="small"
+              :disabled="favorBusy || !accounts.active"
+              :aria-label="favorTip"
+              @click="toggleFavor"
+            >
+              <el-icon :size="16">
+                <StarFilled v-if="favored === true" />
+                <Star v-else />
+              </el-icon>
+            </el-button>
+          </span>
+        </el-tooltip>
+      </div>
       <div class="spacer" />
-      <el-button
-        size="small"
-        :type="favored ? 'warning' : 'default'"
-        :loading="favorBusy"
-        @click="toggleFavor"
-      >
-        {{ favored ? '取消收藏' : '收藏版面' }}
-      </el-button>
       <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
       <el-button size="small" @click="searchDialogVisible = true">搜索</el-button>
       <el-button
@@ -527,9 +542,24 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
 .spacer {
   flex: 1;
 }
+/* 面包屑与收藏图标同一行；不新增 breadcrumb-item，避免出现多余分隔符 */
+.crumb-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.favor-btn-wrap {
+  display: inline-flex;
+}
+.favor-icon-btn.el-button {
+  padding: 4px;
+  height: auto;
+}
 .crumb-forum {
   display: inline-flex;
   align-items: center;
+  /* 合集级无图标：与带 40px 图标的父级统一高度，避免文字上下错位 */
+  height: 40px;
   gap: 6px;
 }
 /* EP 给面包屑内 a 默认设 cursor:text，这里恢复为可点击链接 */
