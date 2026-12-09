@@ -18,7 +18,7 @@ import { useRouter } from 'vue-router'
 import type { ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
 import { isImageAttach, levelNameOf, type CustomLevel } from '@/api/topicRead'
 import { notImplemented } from '@/utils/placeholder'
-import { fmtUnixTime } from '@/utils/format'
+import { fmtUnixTimeSec } from '@/utils/format'
 import { useSettingsStore } from '@/stores/settings'
 import { lookupIpLoc } from '@/utils/ipLoc'
 import { formatFromClient } from '@/utils/fromClient'
@@ -72,7 +72,8 @@ const ipLoc = computed(() => {
   return props.ipLocMap?.[String(props.item.authorid)] ?? undefined
 })
 const timeText = computed(() =>
-  props.item.postTimestamp ? fmtUnixTime(props.item.postTimestamp) : props.item.postdate ?? '—',
+  // 发布时间精确到秒（HTML 降级模式 postdate 为官方字符串，通常已含秒）
+  props.item.postTimestamp ? fmtUnixTimeSec(props.item.postTimestamp) : props.item.postdate ?? '—',
 )
 /** 来源客户端可读化（Kotlin FromClient 映射；未映射 type 返回空串不显示） */
 const clientText = computed(() => formatFromClient(props.item.fromClient))
@@ -177,7 +178,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         <span class="author-name u-link" @click="goUser">{{ user.username }}</span>
         <span v-if="groupName" class="muted">{{ groupName }}<template v-if="user.memberid">({{ user.memberid }})</template></span>
         <span v-if="reputationValue !== undefined" class="muted">
-          {{ detail.reputationName ?? '声望' }} {{ reputationLevel ? `${reputationLevel}(${reputationValue})` : reputationValue }}
+          {{ reputationLevel ? `${reputationLevel}(${reputationValue})` : reputationValue }}
         </span>
         <span v-if="ipLoc" class="muted ip-loc">IP 属地:{{ ipLoc }}</span>
         <span class="muted">威望 {{ user.prestige }}</span>
@@ -199,10 +200,10 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
     <div class="body-col">
       <div class="reply-head">
         <span class="lou" :id="`F${item.lou}`">#{{ item.lou }}</span>
-        <span v-if="item.pid > 0" class="muted pid-text">pid:{{ item.pid }}</span>
+        <span v-if="item.pid > 0" class="lou lou-pid">{{ item.pid }}</span>
         <span v-if="item.punished" class="st-badge warn">主题内被处罚</span>
         <span v-for="b in item.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
-        <el-tooltip v-if="item.lastEditTime" :content="`最后编辑：${fmtUnixTime(item.lastEditTime)}`" placement="top">
+        <el-tooltip v-if="item.lastEditTime" :content="`最后编辑：${fmtUnixTimeSec(item.lastEditTime)}`" placement="top">
           <span class="muted clickable" @click="notImplemented('编辑历史')">编辑</span>
         </el-tooltip>
         <span class="spacer" />
@@ -284,6 +285,14 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
       </div>
       <div v-else class="reply-content muted">（无正文）</div>
 
+      <!-- 作者签名（设置开启时）：虚线分隔 + BBCode 渲染 -->
+      <div v-if="settings.showSignature && !isAnonymous && user?.signature" class="signature">
+        <div class="sig-sep" />
+        <div class="sig-body">
+          <BbsCodeRender :bbcode="user.signature" />
+        </div>
+      </div>
+
       <div v-if="imageAttachs.length" class="attach-images">
         <el-image
           v-for="(a, i) in imageAttachs"
@@ -338,7 +347,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   text-align: center;
 }
 .avatar {
@@ -367,7 +376,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 }
 .muted {
   color: var(--nga-txt2, #8a93a6);
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.35;
 }
 .ip-loc {
   color: var(--nga-txt3, #6b7280);
@@ -396,8 +406,10 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   font-weight: 700;
   color: var(--nga-color-primary, #3cb5e2);
 }
-.pid-text {
-  font-family: monospace;
+/* 楼层号旁的 pid：无前缀，字体与楼层号一致 */
+.lou-pid {
+  font-size: 13px;
+  opacity: 0.85;
 }
 .spacer {
   flex: 1;
@@ -437,6 +449,18 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 }
 .reply-content {
   margin-top: 6px;
+}
+.signature {
+  margin-top: 10px;
+}
+.sig-sep {
+  border-top: 1px dashed var(--el-border-color);
+  opacity: 0.7;
+}
+.sig-body {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--nga-txt2, #8a93a6);
 }
 .attach-images {
   display: flex;

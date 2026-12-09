@@ -67,6 +67,8 @@ export interface TopicUser {
   prestige: number
   postCount?: number
   medals: MedalInfo[]
+  /** 用户签名（BBCode，设置开启「显示签名」时渲染） */
+  signature?: string
 }
 
 export interface ReplyItem {
@@ -327,6 +329,7 @@ function normalizeUserContext(__U: unknown): UserContext {
       prestige: (Number(u.rvrc) || 0) / 10,
       postCount: Number(u.postnum) || undefined,
       medals: medalIds.map((id) => ctx.medals[id]).filter(Boolean),
+      signature: typeof u.signature === 'string' && u.signature ? decodeNgaText(u.signature) : undefined,
     }
   }
   return ctx

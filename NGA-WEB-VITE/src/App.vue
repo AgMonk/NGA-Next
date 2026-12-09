@@ -136,6 +136,9 @@ onBeforeUnmount(() => {
       <router-view />
     </el-main>
 
+    <!-- 全局回到顶部：el-main 为滚动容器（el-container 布局），target 指向它 -->
+    <el-backtop target=".app-main" :right="28" :bottom="32" />
+
     <NoticesDrawer v-model="drawerVisible" />
   </el-container>
 </template>

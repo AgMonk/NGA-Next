@@ -34,6 +34,8 @@ export interface Settings {
   showIpLoc: boolean
   /** 作者头像显示方式：方形裁切 / 完整图片 */
   avatarDisplay: AvatarDisplay
+  /** 主题详情页正文下方显示作者签名（虚线分隔） */
+  showSignature: boolean
 }
 
 const LS_KEY = 'nga-web-vite:settings'
@@ -43,6 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   noticeClearMode: 'local',
   showIpLoc: false,
   avatarDisplay: 'square',
+  showSignature: false,
 }
 
 /** 读取已保存的设置（非法值回退默认） */
@@ -55,6 +58,7 @@ function load(): Settings {
       noticeClearMode: parsed?.noticeClearMode === 'remote' ? 'remote' : 'local',
       showIpLoc: parsed?.showIpLoc === true,
       avatarDisplay: parsed?.avatarDisplay === 'full' ? 'full' : 'square',
+      showSignature: parsed?.showSignature === true,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -72,6 +76,9 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 详情页作者头像：方形（默认）/ 完整 */
   const avatarDisplay = computed(() => settings.value.avatarDisplay)
+
+  /** 详情页是否显示作者签名 */
+  const showSignature = computed(() => settings.value.showSignature === true)
 
   function persist() {
     try {
@@ -101,5 +108,5 @@ export const useSettingsStore = defineStore('settings', () => {
     })
   }
 
-  return { settings, clearRemoteNotices, showIpLoc, avatarDisplay, set, reset }
+  return { settings, clearRemoteNotices, showIpLoc, avatarDisplay, showSignature, set, reset }
 })

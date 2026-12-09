@@ -9,6 +9,15 @@ export function fmtUnixTime(sec?: number | string | null): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+/** unix 秒 → 'YYYY-MM-DD HH:mm:ss'（楼层发布时间精确到秒）；<0 或无效返回 '—' */
+export function fmtUnixTimeSec(sec?: number | string | null): string {
+  const n = Number(sec)
+  if (!Number.isFinite(n) || n <= 0) return '—'
+  const d = new Date(n * 1000)
+  const p = (x: number) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
 /** 相对时间（1 小时内 x 分钟前 / 24 小时内 x 小时前 / 30 天内 x 天前 / 其余 yy-mm-dd HH:mm 短日期） */
 export function fmtRelative(sec?: number | string | null): string {
   const n = Number(sec)

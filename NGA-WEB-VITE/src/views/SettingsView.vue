@@ -69,6 +69,14 @@ const avatarDisplay = computed<AvatarDisplay>({
   },
 })
 
+/** 主题详情页是否显示作者签名（正文下方，虚线分隔） */
+const showSignature = computed<boolean>({
+  get: () => settings.settings.showSignature,
+  set: (v) => {
+    settings.set('showSignature', v === true)
+  },
+})
+
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
@@ -332,6 +340,17 @@ watch(() => accounts.activeUid, () => {
           <p class="setting-desc">
             <b>方形</b>：按 72×72 固定尺寸裁切显示（默认）。
             <b>完整</b>：显示完整头像图片（保留原始比例），限制最大宽 160px、最大高 200px。
+          </p>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">显示签名</span>
+            <el-switch v-model="showSignature" />
+          </div>
+          <p class="setting-desc">
+            开启后，主题详情页每层正文的下方显示该楼层作者的签名（以虚线与正文分隔）。
+            签名来自 <code>read.php</code> 用户上下文的 <code>signature</code> 字段，按 BBCode 渲染。
           </p>
         </div>
       </el-tab-pane>

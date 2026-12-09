@@ -316,7 +316,6 @@ export default defineComponent({
 .bbs-render .bb-smile {
   display: inline-block;
   vertical-align: text-bottom;
-  height: 1.4em;
 }
 .bbs-render .bb-link {
   color: var(--nga-color-link, #80c0c0);
