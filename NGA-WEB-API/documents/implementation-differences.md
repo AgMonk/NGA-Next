@@ -68,6 +68,7 @@
 | A4 | `AccountApi.md` / `UserApi.md` / `ItemApi.md` | 多处 Kotlin 用 GET/query，官方 JS 走 POST 表单 | 按实现分别记录请求方法，标 `[待确认]` |
 | A5 | `UserApi.md` | `recentTopic` 仅有注释块证据 | 标 `[待确认]`，不作为已确认官方契约 |
 | A6 | `MissionApi.md` | 任务用户侧接口与 `check_in` 均无官方 JS 确认 | 标 `[次要]`/`[待确认]` |
+| A7 | `AccountApi.md` / `UserApi.md` | `__U[uid].bit` / `bit_data` 的账号状态判定顺序：ts-nga-local `buildAccountStatus` 用 `find((it & bitData) === it)` 按枚举顺序取首个命中，`NUKE(1<<22)` 排在 `LOCK((1<<22)\|(1<<23))` 之前，会把「锁定(注)」误判成 NUKED | **`[实测]`（2026-12-09）**：位语义本身无误（`ucp get` 的 `bit` 与同页 `__U.bit_data` 完全一致，如 uid 64830256 → 38806016、62576158 → 173289989），只需改判定顺序。web-vite `utils/accountStatus.ts` 与 `api/user.ts: accountStatusOf` 统一为「位 24 已注销优先 → `0xE00000` 锁定字段精确组合匹配：仅 22=NUKED、(22\|23)=锁定(注)、(21\|23)=锁定(广)、仅 23=锁定(安)、(21\|22)=锁定(安)」，两处结果一致；参考实现的 `find` 顺序差异登记于此，不回改参考项目 |
 | A7 | `ItemApi.md` | Kotlin `@Join` 分隔符与 `ItemUseArg` 格式未独立验证 | 标 `[次要]`/`[待确认]` |
 | A8 | `UserApi.md` / NGA-WEB-VITE | `NGA-WEB-VITE/src/views/UserCenterView.vue:64` 把 `newpm` 显示为「未读私信」 | **`[实测]`（2026-12-09）证伪**：`newpm` 仅为「是否有新私信」0/1 标志，非未读数、非发起配额（见 `00-conventions.md` 9.19、UserApi.md #3）。客户端已移除该展示项 |
 

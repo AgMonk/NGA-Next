@@ -1174,3 +1174,17 @@ SPA 内渲染这段 HTML 时，若只做「点击拦截」，链接的 href 仍�
 - **code → 图片 URL 映射表**由官方 `bbscode.js` 表驱动；提取版：`NGA-BBSCODE-SMILES/data/groups.json`（`scripts/parse_smiles.py` 生成，GitHub Actions 随上游 `bbscode.js` 变更同步）。字段：`code`（编辑器输出的完整 UBB）、`url`（基址硬编码 `https://img4.nga.cn/ngabbs/...`）、`note`。
 - 图片域：`img4.nga.cn/ngabbs/post/smile/<file>`（站内代理形态 `/static/res/ngabbs/post/smile/<file>`）。
 - web-vite 实现：`src/utils/smiles.ts` 查 `smiles-data.ts`（映射快照）→ `/static/res/` 代理；未命中的新表情降级为占位文本。
+
+### 9.31 楼层定位一律走 `to=1`，不信任自带的 `page`（`[实测]` 2026-12-09）
+
+BBCode `[pid=<pid>,<tid>,<page>]`、提醒消息条目（`nuke.php?__lib=noti` 的 `_ABOUT_ID_4` 等）里出现的页码都是**生成链接时的页码快照**，楼层增删后即失效；服务端 `read.php?pid=<pid>&to=1` 才是权威定位（302 → `location: /read.php?tid=<TID>&page=<N>#pid<PID>Anchor`，中转链路转成 200 JSON，见 9.30 与 `TopicReadApi.md` §7）。
+
+- `[实测]` `?pid=748810782`（快照 `page=3034`）→ `page=3034#P748810782`；`?pid=719419482` → `page=1#P719419482`。
+- web-vite 结论：`BbsCodeRender` 的 `[pid]` 分支、`utils/ngaLink.ts` 的 `read.php?pid` 分支、`NoticesDrawer` 的楼层跳转**全部只传 `pid`**，由详情页 `fetchReplyLocation` 换算真实页码后 `router.replace` 成 `?page=<N>#P<pid>`。
+
+### 9.32 账号状态位（`__U[uid].bit` / `bit_data`）的判定顺序（`[实测]` 2026-12-09）
+
+`bit_data` 与 `nuke.php?__lib=ucp&__act=get` 返回的 `bit` 完全一致（uid 64830256 → 38806016、62576158 → 173289989），位语义按 ts-nga-local `AccountStatus`：位 24=已注销、22=NUKED、22|23=锁定(注)、21|23=锁定(广)、23=锁定(安)、21|22=锁定(安)、20=已激活、29=关联。
+
+- **判定顺序**：位 24 优先 → 再对 `0xE00000`（位 21/22/23）做**精确组合**匹配。参考实现 `buildAccountStatus` 用 `find((it & bitData) === it)` 顺序匹配，`NUKE(1<<22)` 在 `LOCK(22|23)` 之前命中，会把「锁定(注)」误判为 NUKED，客户端不照搬。
+- web-vite 实现：`src/utils/accountStatus.ts`（楼层徽章）与 `src/api/user.ts: accountStatusOf`（用户中心）同序，两处文案一致。详见 `implementation-differences.md` A7。
