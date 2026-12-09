@@ -40,12 +40,21 @@ export interface ItemTypeInfo {
   icon: string
   /** 购买权限说明 */
   permission?: string
-  /** 图标完整 URL（徽章走 `ngabbs/medal/`，其余走 `ngabbs/nga_classic/items/`） */
+  /** 图标同源 URL（徽章走 `ngabbs/medal/`，其余走 `ngabbs/nga_classic/items/`） */
   url: string
 }
 
-/** 图标 CDN 前缀（徽章与普通道具分目录，参考 ts-nga-local `Item.ts` buildItemTypeInfo） */
-const ICON_BASE = 'https://img4.nga.cn/ngabbs/'
+/**
+ * 图标同源前缀：走 nginx 反代而非直连 CDN。
+ *
+ * 部署形态（nginx/nginx.conf.example）：
+ * - `/static/res/` → img4.nga.cn（Referer=img4，UA 注入）——道具/勋章图标
+ * - `/static/attach/` → img.nga.cn——头像/附件
+ *
+ * 直连 `https://img4.nga.cn/` 会被浏览器跨域/防盗链拦截，
+ * 与 ForumIcon（`/static/res/ngabbs/...`）保持同一约定。
+ */
+const ICON_BASE = '/static/res/ngabbs/'
 
 /**
  * 道具图标 URL：徽章（type=2）在 `medal/` 目录，其余在 `nga_classic/items/`。
