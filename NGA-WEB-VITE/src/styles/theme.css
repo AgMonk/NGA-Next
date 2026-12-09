@@ -1,48 +1,172 @@
 /**
- * NGA 官方配色还原
+ * NGA 官方配色还原 —— 主题变量层
  *
- * 来源：NGA-OFFICIAL-JS data/*.js 内联样式实测值 + 官方暗色主题底色。
- * 官方 __COLOR token 的十六进制值由服务端 common.css 提供（未归档），
- * 以下映射依据 JS 内联可观察值确定：
- *   - 主蓝   border0 / logo 填充 / 强调      #3cb5e2   (commonSpec.js:1629, color:#3cb5e2)
- *   - 链接青 block_txt 链接色                #80c0c0   (color:'#80C0C0' ×4)
- *   - 金色   高亮/重要背景                   #efb973   (background:#efb973)
- *   - 文本   主文本                          #f0edf2   (color:#f0edf2 ×3)
- *   - 次文本                                 #b6b9c7   (color:#b6b9c7 ×2)
- *   - 深底   页面/弹窗底                     #0f1a26 系 (background:#000/#444 暗色语境)
+ * 配色来源：NGA 服务端下发的 `__COLOR` 色板（官方 `js_color*.js`），
+ * 实测值见 `themes.ts` 的 `OFFICIAL_PALETTES`。每套主题对应官方「界面色调」一档：
+ * 青(绿) / 默认(黄) / 紫 / 黑。
+ *
+ * **机制**：`:root` 只放「结构变量」（Element Plus 映射与派生量），
+ * 各主题的**原始色值**放在 `[data-theme="<key>"]` 作用域里，
+ * 由 `themes.ts` 切换 `<html data-theme>` 属性即可整体换肤。
  */
-:root {
-  /* NGA 官方色板 */
-  --nga-color-primary: #3cb5e2;        /* border0：主蓝，选中/强调/logo */
-  --nga-color-primary-hover: #6ac6ea;  /* 主蓝悬停 */
-  --nga-color-link: #80c0c0;           /* 官方链接青 */
-  --nga-color-highlight: #efb973;      /* 官方金色：置顶/精华/高亮 */
-  --nga-color-success: #80c080;        /* 官方绿系 (color:#80C080) */
-  --nga-color-danger: #c58080;         /* 官方红系 (color:#C58080) */
-  --nga-color-warn: #ffd280;           /* 官方橙 (color:#FFD280) */
 
-  /* 底色阶（官方暗色主题） */
-  --nga-bg0: #0f1a26;                  /* 页面底 */
-  --nga-bg1: #16212e;                  /* 面板/卡片底 */
-  --nga-bg2: #1f2e3e;                  /* 表头/悬浮底 */
-  --nga-bg3: #24384a;                  /* 更亮层 */
+/* ---------- 默认主题（绿色款 = 官方「青」） ---------- */
+:root,
+[data-theme='teal'] {
+  /* 官方原始色板 */
+  --nga-o-bg0: #f5faf9;
+  --nga-o-bg1: #f0f7f5;
+  --nga-o-bg2: #ecf5f3;
+  --nga-o-bg3: #e6f1ee;
+  --nga-o-bg4: #e1efeb;
+  --nga-o-gbg0: #202425;
+  --nga-o-gbg1: #3a3e3f;
+  --nga-o-gbg2: #565a5b;
+  --nga-o-gbg3: #d4d8d9;
+  --nga-o-border0: #274349;
+  --nga-o-border0-h: #79a2a0;
+  --nga-o-border1: #5d8790;
+  --nga-o-border2: #afc6cf;
+  --nga-o-border3: #c8d7de;
+  --nga-o-link: #1a3959;
+  --nga-o-link-h: #2c5787;
+  --nga-o-txt: #10273f;
+  --nga-o-txt2: #58697b;
+  --nga-o-warn: #ff9c00;
+  --nga-o-danger: #f5541e;
+  --nga-o-invert1: #f5faf9;
+  --nga-o-invert2: #bbb;
+}
+
+/* ---------- 官方「默认」黄 ---------- */
+[data-theme='default'] {
+  --nga-o-bg0: #fffcee;
+  --nga-o-bg1: #fff8e7;
+  --nga-o-bg2: #fff6df;
+  --nga-o-bg3: #fff3d5;
+  --nga-o-bg4: #fff0cd;
+  --nga-o-gbg0: #27231c;
+  --nga-o-gbg1: #423d35;
+  --nga-o-gbg2: #5f5951;
+  --nga-o-gbg3: #dfd6cb;
+  --nga-o-border0: #591804;
+  --nga-o-border0-h: #bc735e;
+  --nga-o-border1: #a98466;
+  --nga-o-border2: #e6c3a8;
+  --nga-o-border3: #eacfbb;
+  --nga-o-link: #1a3959;
+  --nga-o-link-h: #2c5787;
+  --nga-o-txt: #10273f;
+  --nga-o-txt2: #58697b;
+  --nga-o-warn: #ff9c00;
+  --nga-o-danger: #f5541e;
+  --nga-o-invert1: #fffcee;
+  --nga-o-invert2: #bbb;
+}
+
+/* ---------- 官方「紫」 ---------- */
+[data-theme='purple'] {
+  --nga-o-bg0: #f9f3f4;
+  --nga-o-bg1: #f7eff1;
+  --nga-o-bg2: #f4e9ec;
+  --nga-o-bg3: #f1e2e6;
+  --nga-o-bg4: #efdde2;
+  --nga-o-gbg0: #292223;
+  --nga-o-gbg1: #453b3d;
+  --nga-o-gbg2: #615759;
+  --nga-o-gbg3: #e2d4d6;
+  --nga-o-border0: #4a2731;
+  --nga-o-border0-h: #a27884;
+  --nga-o-border1: #915c60;
+  --nga-o-border2: #cfafae;
+  --nga-o-border3: #dec8c7;
+  --nga-o-link: #4c333b;
+  --nga-o-link-h: #75515c;
+  --nga-o-txt: #75515c;
+  --nga-o-txt2: #7b6d71;
+  --nga-o-warn: #ff9c00;
+  --nga-o-danger: #f5541e;
+  --nga-o-invert1: #f9f3f4;
+  --nga-o-invert2: #bbb;
+}
+
+/* ---------- 官方「黑」 ---------- */
+[data-theme='dark'] {
+  --nga-o-bg0: #1a1a1a;
+  --nga-o-bg1: #1d1d1d;
+  --nga-o-bg2: #212121;
+  --nga-o-bg3: #252422;
+  --nga-o-bg4: #292826;
+  --nga-o-gbg0: #bfbfbf;
+  --nga-o-gbg1: #adadad;
+  --nga-o-gbg2: #9a9a9a;
+  --nga-o-gbg3: #404040;
+  --nga-o-border0: #ba9d95;
+  --nga-o-border0-h: #91766f;
+  --nga-o-border1: #80776f;
+  --nga-o-border2: #504b46;
+  --nga-o-border3: #45423f;
+  --nga-o-link: #acb2bd;
+  --nga-o-link-h: #959ba6;
+  --nga-o-txt: #bdbec3;
+  --nga-o-txt2: #8f8f92;
+  --nga-o-warn: #b28556;
+  --nga-o-danger: #a56059;
+  --nga-o-invert1: #1f1d1c;
+  --nga-o-invert2: #525252;
+}
+
+/* ---------- 结构变量（由原始色板派生） ---------- */
+:root {
+  /* 强调色：官方 border0（主色 / 选中 / logo） */
+  --nga-color-primary: var(--nga-o-border0);
+  --nga-color-primary-hover: var(--nga-o-border0-h);
+  /* 链接色：官方 link */
+  --nga-color-link: var(--nga-o-link);
+  --nga-color-link-hover: var(--nga-o-link-h);
+  /* 高亮色：官方 border5（橙） */
+  --nga-color-highlight: var(--nga-o-warn);
+  /* 危险色：官方 border6（红） */
+  --nga-color-danger: var(--nga-o-danger);
+  /* 成功色：官方绿色系（青/绿主题下与主色接近，此处取官方绿 #80c080） */
+  --nga-color-success: #80c080;
+  /* 警告色 */
+  --nga-color-warn: var(--nga-o-warn);
+
+  /* 底色阶 */
+  --nga-bg0: var(--nga-o-bg0); /* 页面底 */
+  --nga-bg1: var(--nga-o-bg1); /* 面板/卡片底 */
+  --nga-bg2: var(--nga-o-bg2); /* 表头/悬浮底 */
+  --nga-bg3: var(--nga-o-bg3); /* 更亮层 */
+  --nga-bg4: var(--nga-o-bg4); /* 最深层 */
+
+  /* 灰阶（官方 gbg*） */
+  --nga-gray0: var(--nga-o-gbg0);
+  --nga-gray1: var(--nga-o-gbg1);
+  --nga-gray2: var(--nga-o-gbg2);
+  --nga-gray3: var(--nga-o-gbg3);
 
   /* 边框阶 */
-  --nga-border1: #243c50;              /* border2：UI 边框 */
-  --nga-border2: #2c4a63;              /* border3：弱边框 */
+  --nga-border1: var(--nga-o-border2); /* UI 边框 */
+  --nga-border2: var(--nga-o-border3); /* 弱边框 */
+  --nga-border-strong: var(--nga-o-border1);
 
   /* 文本阶 */
-  --nga-txt0: #f0edf2;                 /* 主文本 */
-  --nga-txt1: #b6b9c7;                 /* 次文本 */
-  --nga-txt2: #8090a0;                 /* 弱文本 */
+  --nga-txt0: var(--nga-o-txt); /* 主文本 */
+  --nga-txt1: var(--nga-o-txt2); /* 次文本 */
+  --nga-txt2: var(--nga-o-gbg2); /* 弱文本 */
+
+  /* 反色文本（官方 inverttxt*，用于深底上的文字） */
+  --nga-invert1: var(--nga-o-invert1);
+  --nga-invert2: var(--nga-o-invert2);
 
   /* Element Plus 映射：以官方色板覆盖默认主题 */
   --el-color-primary: var(--nga-color-primary);
-  --el-color-primary-light-3: #2e8fb3;
-  --el-color-primary-light-5: #246f8c;
-  --el-color-primary-light-7: #1b4f66;
-  --el-color-primary-light-8: #173c50;
-  --el-color-primary-light-9: #142c3c;
+  --el-color-primary-light-3: var(--nga-o-border0-h);
+  --el-color-primary-light-5: var(--nga-o-border1);
+  --el-color-primary-light-7: var(--nga-o-border2);
+  --el-color-primary-light-8: var(--nga-o-border3);
+  --el-color-primary-light-9: var(--nga-o-bg4);
   --el-color-primary-dark-2: var(--nga-color-primary-hover);
   --el-color-success: var(--nga-color-success);
   --el-color-danger: var(--nga-color-danger);
@@ -70,11 +194,13 @@
   --el-border-color-extra-light: var(--nga-border2);
   --el-border-color-hover: var(--nga-border2);
 
-  --el-font-family: "Helvetica Neue", Helvetica, Verdana, Tahoma, Arial,
-    "PingFang SC", "Hiragino Sans GB", "Heiti SC", "Microsoft YaHei", sans-serif;
+  --el-mask-color: color-mix(in srgb, var(--nga-bg0) 80%, transparent);
+
+  --el-font-family: 'Helvetica Neue', Helvetica, Verdana, Tahoma, Arial,
+    'PingFang SC', 'Hiragino Sans GB', 'Heiti SC', 'Microsoft YaHei', sans-serif;
 }
 
-/* 全局基调 */
+/* ---------- 全局基调 ---------- */
 html,
 body,
 #app {
@@ -86,9 +212,10 @@ body {
   background: var(--nga-bg0);
   color: var(--nga-txt0);
   font-family: var(--el-font-family);
+  transition: background-color 0.15s, color 0.15s;
 }
 
-/* 官方链接青 */
+/* 官方链接色 */
 a,
 .nga-link {
   color: var(--nga-color-link);
@@ -96,21 +223,23 @@ a,
 }
 a:hover,
 .nga-link:hover {
-  color: var(--nga-color-primary-hover);
+  color: var(--nga-color-link-hover);
 }
 
-/* 官方金色高亮标记 */
+/* 官方高亮标记 */
 .nga-highlight {
   color: var(--nga-color-highlight);
 }
 
-/* Element Plus 细节对齐：表格/卡片融入暗色底 */
+/* ---------- Element Plus 细节对齐 ---------- */
 .el-table {
   --el-table-bg-color: var(--nga-bg1);
   --el-table-tr-bg-color: var(--nga-bg1);
   --el-table-header-bg-color: var(--nga-bg2);
   --el-table-border-color: var(--nga-border1);
   --el-table-row-hover-bg-color: var(--nga-bg2);
+  --el-table-text-color: var(--nga-txt0);
+  --el-table-header-text-color: var(--nga-txt0);
 }
 
 .el-card {
@@ -122,4 +251,28 @@ a:hover,
   --el-menu-bg-color: var(--nga-bg1);
   --el-menu-hover-bg-color: var(--nga-bg2);
   --el-menu-border-color: var(--nga-border1);
+  --el-menu-text-color: var(--nga-txt1);
+  --el-menu-hover-text-color: var(--nga-txt0);
+}
+
+/* 弹层（抽屉/对话框）跟随主题底色 */
+.el-drawer,
+.el-dialog {
+  background: var(--nga-bg1);
+}
+.el-drawer__header,
+.el-dialog__title {
+  color: var(--nga-txt0);
+}
+.el-drawer__body {
+  color: var(--nga-txt0);
+}
+
+/* 消息提示 */
+.el-message {
+  background: var(--nga-bg2);
+  border-color: var(--nga-border1);
+}
+.el-message__content {
+  color: var(--nga-txt0);
 }

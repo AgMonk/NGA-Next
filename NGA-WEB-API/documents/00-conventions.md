@@ -740,4 +740,46 @@ uke.php?__lib=nga_index&__act=get_all_forums&__output=1（官方 JS commonSpec.j
 `__lib=message&__act=message&act=reply&mid=<MID>&content=<TEXT>`（bot → main 的既有会话 `mid=5848173`）返回 `{"data":{"0":"操作成功"}}`，**收礼/收信方 noti 立刻新增一条 type 11**（实测 type10/11 由 15 条增至 16 条）。可用于验证「后台轮询 → 新消息 → 未读数递增」链路。
 **副作用备注**：该次操作在 main 的 `NGA-NEWPM-VERIFY-20261209` 会话中留下 1 条测试私信（会话 `posts` 由 1 增至 2），会话未删除（`del_topic` 普通账号受限，见 `MessageApi.md#10`）。
 
+---
+
+## 9.22 官方主题配色体系（`[实测]` 2026-12-09，四账号）
+
+> 触发：NGA-WEB-VITE 增加 UI 主题选择功能（用官方配色，默认绿色款）。
+
+### 9.22.1 主题表与「绿色款」的对应
+
+官方「界面色调」共 4 档（`common.js` 设置面板），色板由服务端随页面注入的 `__STYLE` 表指定：
+
+| 档位 | 官方标签 | 样式 CSS | 色板 JS | `border0`（主色） | `bg0`（底色） |
+|---|---|---|---|---|---|
+| 0 | 默认 | `css_default.css` | `js_color.js` | `#591804` | `#fffcee`（米黄） |
+| 1 | 青 | `css_default1.css` | `js_color1.js` | `#274349` | `#f5faf9`（**淡绿**） |
+| 2 | 紫 | `css_default2.css` | `js_color2.js` | `#4a2731` | `#f9f3f4`（淡紫） |
+| 3 | 黑 | `css_default3.css` | `js_color3.js` | `#ba9d95` | `#1a1a1a`（暗底） |
+
+**「绿色款」= 官方第 1 档「青」**：`bg0:#f5faf9` 淡绿基调，是 **nga.178.com 域名下的默认配色**（社区俗称「绿色版」；`bbs.nga.cn` 默认仍是第 0 档黄色）。故**默认主题取第 1 档**。
+
+### 9.22.2 取色板的方法
+
+`__COLOR` 由服务端下发，**不在官方 JS 仓库内**，需从页面注入处取：
+
+1. 取任意页面的 `<script>` 段 → 得 `__IMG_STYLE`（实测 `http://img4.nga.cn/ngabbs/nga_classic`）与 `__STYLE` 表（含各档 CSS/JS 文件名）；
+2. `GET <__IMG_STYLE>/js_color*.js` → 内容为 `var __COLOR={ bg0:'#…', border0:'#…', … }`（每套 60–63 个 token）。
+
+**⚠️ 转发端点（`47.120.45.174:9081`）只代理 bbs 域，不代理 img4 静态资源**；但 `img4.nga.cn` 在部分网络环境可直连（本次实测可达）。
+
+### 9.22.3 黑色档的语义反转（换肤关键）
+
+前三套是**浅底深字**，黑色档是**暗底浅字**：`gbg*` 在前三套为深色渐变（`#27231c`→`#dfd6cb`），黑色档变为浅色渐变（`#bfbfbf`→`#404040`）；`inverttxt*` 同理。**客户端换肤必须按「主底色 + 主文本」成对映射**，不能把一套 token 原样套到所有档位。
+
+### 9.22.4 客户端实现约定
+
+- 结构变量（`--nga-bg0`/`--nga-txt0`/`--el-color-primary` 等）由原始色板**派生**，不直接写死；
+- 各档原始色值放在 `[data-theme='<key>']` 作用域，切换只需改 `<html data-theme>`；
+- 选择持久化在 localStorage，跨标签页用 `storage` 事件同步；
+- Element Plus 的 `--el-*` 变量需随主题一并覆盖（否则按钮/表格仍是默认蓝）。
+
+**参考实现**：`NGA-WEB-VITE/src/styles/themes.ts`（色板常量）、`src/styles/theme.css`（变量作用域）、`src/stores/theme.ts`（选择与持久化）、`src/components/ThemeSwitcher.vue`（选择器）。
+
+
 

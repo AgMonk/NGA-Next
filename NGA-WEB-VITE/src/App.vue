@@ -10,11 +10,14 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Bell } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { useNoticesStore } from '@/stores/notices'
+import { useThemeStore } from '@/stores/theme'
 
 const accounts = useAccountsStore()
 const notices = useNoticesStore()
+const themeStore = useThemeStore()
 
 const drawerVisible = ref(false)
 
@@ -24,7 +27,11 @@ function syncPolling() {
   else notices.stopPolling()
 }
 
-onMounted(syncPolling)
+onMounted(() => {
+  // 首屏即应用已保存的界面主题（官方配色）
+  themeStore.init()
+  syncPolling()
+})
 onBeforeUnmount(() => {
   notices.stopPolling()
   notices.disposeStorageListener()
@@ -55,6 +62,7 @@ onBeforeUnmount(() => {
         </button>
       </nav>
       <div class="spacer" />
+      <ThemeSwitcher />
       <AccountSwitcher />
     </el-header>
     <el-main class="app-main">
@@ -127,7 +135,7 @@ onBeforeUnmount(() => {
   padding: 0 4px;
   border-radius: 8px;
   background: var(--nga-color-danger);
-  color: #fff;
+  color: var(--nga-invert1);
   font-size: 11px;
   line-height: 16px;
   text-align: center;

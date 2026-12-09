@@ -15,6 +15,7 @@
 | 5 | BBCode Markdown 脚本 `bbscodeMd` | GET | `/common_res/js_bbscode_md.js` | `[权威]`（Kotlin 未覆盖） | 静态脚本 |
 | 6 | 合并数据脚本 `combine` | GET | `/proxy/cache_attach/js_combine_data.js` | `[权威]`（Kotlin 未覆盖） | 静态脚本 |
 | 7 | Service Worker 脚本 `service` | GET | `/js_service.js` | `[权威]`（Kotlin 未覆盖） | 非数据 API |
+| 7.1 | 官方主题色板 `js_color` | GET | `/ngabbs/nga_classic/js_color*.js` | `[权威]`（Kotlin 未覆盖） | **已实测**（4 套官方配色） |
 | 8 | B 站视频转换 `urlConvBili` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
 | 9 | 游戏信息 `authYs4funGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
 | 10 | 头像编辑信息 `setAvatarGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=3`；**已实测** |
@@ -164,6 +165,51 @@ curl -sS 'https://bbs.nga.cn/js_service.js?778549'
 ```
 **响应结构示意（静态推导，未实测）**：`__VERSION`、`__ACTION_HANDLER`，监听 `install` / `activate` / `message`；`message` 支持 `eval`、`ping` 和自定义 handler（`service.js:1-38`）。
 **错误**：无标准错误信封。
+
+---
+
+## 7.1 官方主题色板 `js_color` `[权威]`（Kotlin 未覆盖）
+
+**来源**：`[权威]` 官方页面（`read.php` 等）注入的 `__STYLE` 表（实测取自 `read.php?tid=37938704` 的 `<script>` 段）与 `__IMG_STYLE` 常量；`[权威]` `common.js` 的设置面板「界面色调」单选项（`common.js` 内 `[ '界面色调', $(style), '默认 ', $(style0), '黄 ', $(style1), '青 ', $(style2), '紫 ', $(style3), '黑 ' ]`）与 `__SETTING.useStyle`（按 `bits.style0..style3` 位选档，`common.js:26069-26300`）。
+
+**主题表（`[实测]` 2026-12-09，取自官方页面注入的 `__STYLE`）**：
+
+| 档位 | 官方标签 | 样式 CSS | 色板 JS | 主色 `border0` | 底色 `bg0` |
+|---|---|---|---|---|---|
+| 0 | 默认 | `css_default.css` | `js_color.js` | `#591804` | `#fffcee`（米黄） |
+| 1 | 青 | `css_default1.css` | `js_color1.js` | `#274349` | `#f5faf9`（**淡绿**） |
+| 2 | 紫 | `css_default2.css` | `js_color2.js` | `#4a2731` | `#f9f3f4`（淡紫） |
+| 3 | 黑 | `css_default3.css` | `js_color3.js` | `#ba9d95` | `#1a1a1a`（暗底） |
+
+**⚠️ 「绿色款」= 官方第 1 档「青」**：`js_color1.js` 的 `bg0:#f5faf9` 为淡绿基调，是 **nga.178.com 域名下的默认配色**（社区俗称「绿色版」；`bbs.nga.cn` 默认仍是第 0 档黄色）。社区背景亦印证：178 域名发布时「把基础颜色变成绿色」，而 nga 域名因备案不同保持黄色。
+
+**色板 JS 路径**（`__IMG_STYLE` 实测值 `http://img4.nga.cn/ngabbs/nga_classic`）：
+
+| 名称 | 类型 | 必填 | 位置 | 说明 | 来源 | 验证状态 |
+|---|---|---|---|---|---|---|
+| `__IMG_STYLE` | string | — | 页面注入 | 主题资源基址，实测 `http://img4.nga.cn/ngabbs/nga_classic` | `[权威]` 官方页面 `<script>` | `[实测]` 2026-12-09 |
+| `js_color*.js` | 静态 JS | — | GET | 色板脚本，内容为 `var __COLOR={ bg0:'#…', border0:'#…', … }`（每套 60–63 个 token） | `[权威]` `__STYLE` 表 | `[实测]` 2026-12-09 |
+
+**请求示例（`[实测]`）**：
+```bash
+curl -sS 'https://img4.nga.cn/ngabbs/nga_classic/js_color1.js'
+```
+
+**响应结构示意（`[实测]` 2026-12-09）**：`js_color.js` 62 个 token、`js_color1.js` 60 个、`js_color2.js` 60 个、`js_color3.js` 63 个。核心 token 分组：
+
+| 组 | token |
+|---|---|
+| 底色阶 | `bg0`（页面底）、`bg1`（面板）、`bg2`（表头/悬浮）、`bg3`、`bg4`、`bg5`、`bg6` |
+| 边框阶 | `border0`（主色/强调）、`border0_h`、`border1`–`border7`、`border5`（橙）、`border6`（红） |
+| 文本 | `txt`、`txt2`、`txt3`、`txt4` |
+| 链接 | `link`、`link_h`、`link2`、`link2_h` |
+| 灰阶 | `gbg0`–`gbg8` |
+| 反色 | `inverttxt1`–`inverttxt5` |
+| 引用/其他 | `quote0bg`–`quote4border`、`uitxt1`–`uitxt6`、`shaw1`、`shaw2` |
+
+**⚠️ 黑色档（`js_color3.js`）语义反转**：前三套是**浅底深字**，黑色档是**暗底浅字**——`gbg*` 在前三套是深色渐变（`#27231c`→`#dfd6cb`），在黑色档变为浅色渐变（`#bfbfbf`→`#404040`）；`inverttxt*` 亦然。**客户端换肤时必须按「主底色 + 主文本」成对映射，不能直接复用一套 token 到所有档位**。
+
+**错误**：无标准错误信封（静态 JS 资源）。
 
 ---
 
