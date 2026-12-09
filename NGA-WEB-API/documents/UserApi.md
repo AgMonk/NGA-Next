@@ -139,7 +139,7 @@ commonui.calc_money = function (c){
 **`medal` 字段语义（`[实测]` 2026-12-09，两账号 + read.php 交叉验证）**：**逗号分隔的徽章 sub_type ID 列表**（**不是**数字、**不是**徽章数量）。实测样本：main `medal=260`（字符串 `"260"`）；林恩_Lynnsky `medal="423,260"`；银之石 `medal="362,234"`。与 `read.php` 的 `data.__U[uid].medal` 完全一致（同一字段）。徽章的**名称/说明/图标**需另查 `func=item&act=info`（见 `ItemApi.md` §1，`types=2,<subType>[,2,<subType>...]` **成对逗号分隔**），返回 `data["0"]["2_<subType>"] = {name, dscp, icon, permission_buy_store}`；`dscp` 形如「徽章注释: 连续签到一年」，前端展示时剥离「徽章注释:」前缀。`read.php` 的 `data.__U.__MEDALS` 也带徽章表（`{"260":{"0":"260.gif","1":"一周年","2":"连续签到一年","3":260}}`），但仅覆盖该帖出现过的用户，不能替代 `item info`。
 
 **`ipLoc` 字段语义（`[实测]` 2026-12-09，uid=39841854 → `"广西"`）**：`data["0"].ipLoc` 为**IP 属地（省级）**字符串，官方客户端在用户卡中展示；字段缺失时表示无属地数据（如匿名/无记录）。Kotlin `UserDetail.kt:48` 有 `@JsonAlias("ipLoc") ipLocation` 别名。主题详情页逐楼展示 IP 属地时应注意 `ucp` 限流（约 8 连发/90s）：客户端需串行 + 内存缓存。
-**`[实测]` 2026-12-10：去掉 `__output` 并不能规避 503**——`__lib=ucp&__act=get&uid=<UID>&__inchst=UTF8`（无 `__output`）与带 `__output=8` 的连发曲线完全一致：均前 4 次 200、第 5 次起 503，6 秒后的下一轮同样第 5 次起 503；且无 `__output` 返回的是 **HTML 外壳页（约 1899 字节、`text/html; charset=GBK`）**，`<body>` 内容只有一个裸 `Array`，既无 `script_muti_get_var_store` 包装也无 `ipLoc`/`uid` 字段，**无法用于取属地**。结论：限流只与 `__lib=ucp&__act=get` 端点有关，与 `__output` 无关，逐楼取属地必须保留 `__output=8` 并靠客户端节流。
+**`[实测]` 2026-12-10：去掉 `__output` 并不能规避 503**——`__lib=ucp&__act=get&uid=<UID>&__inchst=UTF8`（无 `__output`）与带 `__output=8` 的连发曲线完全一致：均前 4 次 200、第 5 次起 503，6 秒后的下一轮同样第 5 次起 503；且无 `__output` 返回的是 **HTML 外壳页（约 1899 字节、`text/html; charset=GBK`）**，`<body>` 内容只有一个裸 `Array`，既无 `script_muti_get_var_store` 包装也无 `ipLoc`/`uid` 字段，**无法用于取属地**。结论：限流只与 `__lib=ucp&__act=get` 端点有关，与 `__output` 无关。**要避开该限流应改用 `func=ucp` 的 HTML 形态**（见 §4 实测：30 次连发无 503 且带 `ipLoc`），web-vite 已切换。
 **错误**：按 `lib.js:367-399`；`data.__MESSAGE` 提升为顶层 `message` 是 Kotlin 行为（`00-conventions.md:149-157`）。
 
 ---
@@ -167,6 +167,12 @@ curl -sS \
 ```
 **响应结构示意（静态推导，未实测）**：服务端返回 HTML；Kotlin 捕获 `__UCPUSER ={...}` 并包装为 `{"data":{"0":{...}},"time":<unix_seconds>}`（`UserInfoResponseInterceptor.kt:26-34`），再按 `SingleData<UserDetail>` 解析。原 HTML 与 JSON 字段未经官方 JS 请求验证。
 **错误**：按 `lib.js:367-399`；HTML 模式解析失败时 Kotlin 注入 `"null"`（`UserInfoResponseInterceptor.kt:26`），这不是服务端响应。
+
+**`[实测]` 2026-12-10：该形态不受 `ucp get` 的频率限制**（参考项目 `ts-nga-local/src/network/types/User.ts:174` 正是用 `var __UCPUSER =(.+);` 解析此形态）：
+- **无限流**：`nuke.php?uid=<UID>&func=ucp` 30 次**无间隔**连发全部 200（单次约 210ms，总计 6.4s）；对照同端点 JSON 形态（`__lib=ucp&__act=get&__output=8`）连发第 5 次即 503，去掉 `__output` 亦为第 5 次起 503。
+- **响应**：`text/html; charset=GBK`，约 11.5–13KB（同一 uid 的 JSON 形态仅 952B，约 12 倍）；正文含 `var __UCPUSER ={...};`（单行 JSON，可按花括号配平截取，不可用 `.+;` 正则，签名里含 `;`/`}`）。
+- **字段**：该 JSON 含 `ipLoc`（实测 `uid=666120` → `"北京"`、`uid=65715782` → `"浙江省"`），与 JSON 形态同值；另含 `uid/username/group/memberid/bit/regdate/sign/...`。
+- **客户端取舍**：web-vite 逐楼取 IP 属地改用此 HTML 形态（3 路并发，20 楼约 0.9s 填满、19 个请求全 200），失败时才回退 JSON 形态；实现见 `api/user.ts: fetchIpLoc` + `utils/ipLoc.ts`。
 
 ---
 
