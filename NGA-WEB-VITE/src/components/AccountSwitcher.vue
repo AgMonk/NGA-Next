@@ -1,15 +1,17 @@
 ﻿<script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CaretBottom, User } from '@element-plus/icons-vue'
 import { nukeRequest } from '@/api/http'
 import { useAccountsStore, parseCookieText } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
+import { useNoticesStore } from '@/stores/notices'
 
 const router = useRouter()
 const store = useAccountsStore()
 const favorStore = useFavorForumsStore()
+const notices = useNoticesStore()
 const importVisible = ref(false)
 const cookieText = ref('')
 
@@ -46,8 +48,18 @@ function doImport() {
 async function doRemove(uid: string) {
   await ElMessageBox.confirm('确定删除该账号凭据？', '删除账号', { type: 'warning' })
   store.remove(uid)
-    favorStore.drop(uid)
+  favorStore.drop(uid)
+  notices.drop(uid)
 }
+
+// 账号切换：提醒消息按账号隔离，切换后立即拉取该账号数据并重启轮询
+watch(
+  () => store.activeUid,
+  () => {
+    if (store.active) notices.startPolling()
+    else notices.stopPolling()
+  },
+)
 </script>
 
 <template>

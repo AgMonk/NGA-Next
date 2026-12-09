@@ -1,0 +1,376 @@
+<script setup lang="ts">
+/**
+ * 提醒消息抽屉（NoticeApi.md）
+ *
+ * 数据：`noti get_all`（`src/api/notice.ts`），服务端按位分组返回三类：
+ * 回复/评论/提及/道具评价、私信会话、系统（关键词监视/IP 变化/点赞）。
+ *
+ * **未读状态在本地管理**（`src/stores/notices.ts`）：服务端 `get_all` 是「拉取即已读」
+ * （响应 `unread` 立即归零），拿不到服务端未读数，故客户端用已读 key 集合做差集。
+ *
+ * **以抽屉而非路由呈现**：由顶部导航的铃铛入口唤起。
+ */
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { clearNotices, NoticeBit, NoticeType, type NoticeItem } from '@/api/notice'
+import { fmtRelative, fmtUnixTime } from '@/utils/format'
+import { useAccountsStore } from '@/stores/accounts'
+import { noticeKey, useNoticesStore } from '@/stores/notices'
+
+const props = defineProps<{ modelValue: boolean }>()
+const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>()
+
+const router = useRouter()
+const accounts = useAccountsStore()
+const store = useNoticesStore()
+
+const visible = computed({
+  get: () => props.modelValue,
+  set: (v) => emit('update:modelValue', v),
+})
+
+/** 当前分组筛选（'all' | 0 | 1 | 2） */
+const filter = ref<'all' | number>('all')
+
+const tabs = [
+  { key: 'all' as const, label: '全部' },
+  { key: NoticeBit.REPLY, label: '回复与评论' },
+  { key: NoticeBit.MSG, label: '私信' },
+  { key: NoticeBit.SYS, label: '系统' },
+]
+
+const items = computed<NoticeItem[]>(() => {
+  if (filter.value === 'all') return store.items
+  return store.items.filter((i) => i.bit === filter.value)
+})
+
+function countOf(bit: 'all' | number): number {
+  if (bit === 'all') return store.items.length
+  return store.items.filter((i) => i.bit === bit).length
+}
+
+/** 未读 key 集合（当前账号） */
+function isRead(item: NoticeItem): boolean {
+  // store 内部维护已读集合；这里通过 unreadItems 反查避免重复暴露实现
+  return !store.unreadItems.some((u) => noticeKey(u) === noticeKey(item))
+}
+
+/** 打开抽屉时刷新一次 */
+async function onOpen() {
+  await store.refresh()
+}
+
+/** 跳转到触发者用户中心（uid 缺失时为系统消息，无跳转） */
+function gotoUser(item: NoticeItem) {
+  if (!item.fromUid) return
+  visible.value = false
+  router.push({ name: 'user-center', params: { uid: String(item.fromUid) } })
+}
+
+/**
+ * 打开官方 read.php 定位到指定楼层。
+ * 提醒消息只带 tid/pid，本站暂无楼层详情页，故新窗口打开官方楼层链接。
+ */
+function gotoFloor(pid: number | undefined) {
+  if (!pid) return
+  window.open(`https://bbs.nga.cn/read.php?pid=${pid}`, '_blank', 'noopener')
+}
+
+/** 打开官方主题页 */
+function gotoTopic(item: NoticeItem) {
+  if (!item.tid) return
+  window.open(`https://bbs.nga.cn/read.php?tid=${item.tid}`, '_blank', 'noopener')
+}
+
+/** 私信类条目跳转官方会话页 */
+function gotoMessage(item: NoticeItem) {
+  if (item.bit !== NoticeBit.MSG) return
+  window.open(`https://bbs.nga.cn/nuke.php?func=message#mid=${item.tid ?? ''}`, '_blank', 'noopener')
+}
+
+/**
+ * 渲染提醒文案（对齐官方 notification.js 的 TPL 模板语义，改为纯文本）。
+ *
+ * 触发者名已单独渲染在文案之前，故此处只输出「动作 + 对象」部分，避免重复。
+ *
+ * ⚠️ type 17（_TYPE_UPVOTE）官方文案是「获得了支持或反对」，但**实际含义是
+ * 「累积又获得了 10 个赞」**——实测 2026-12-09：楼层赞数（`score`）9→10 时
+ * 才产生一条 type 17 通知，11→12 不再产生。即服务端**每累计 10 个赞**才推一条。
+ */
+function textOf(item: NoticeItem): string {
+  switch (item.type) {
+    case NoticeType.REPLY_TOPIC:
+      return `回复了你的主题《${item.title ?? ''}》`
+    case NoticeType.REPLY_REPLY:
+      return `回复了你在《${item.title ?? ''}》中的发言`
+    case NoticeType.COMMENT_TOPIC:
+      return `评论了你的主题《${item.title ?? ''}》`
+    case NoticeType.COMMENT_REPLY:
+      return `评论了你在《${item.title ?? ''}》中的发言`
+    case NoticeType.MENTION_TOPIC:
+      return `在主题《${item.title ?? ''}》中提到了你`
+    case NoticeType.MENTION_REPLY:
+      return `在主题《${item.title ?? ''}》的发言中提到了你`
+    case NoticeType.RECOMMEND_POST:
+      return `评价了你在《${item.title ?? ''}》中的发言并使用了道具`
+    case NoticeType.KEYWORD_WATCH_TOPIC:
+      return `发布的主题《${item.title ?? ''}》触发了关键词监视`
+    case NoticeType.KEYWORD_WATCH_REPLY:
+      return `在主题《${item.title ?? ''}》中的发言触发了关键词监视`
+    case NoticeType.KEYWORD_WATCH:
+      return `FID:${item.tid ?? ''} 中的发帖触发了关键词监视`
+    case NoticeType.IP_CHANGE:
+      return '你的帐号可能记录到新的 IP'
+    case NoticeType.MESSAGE_NEW:
+      return '发起了新的私信会话'
+    case NoticeType.MESSAGE_REPLY:
+      return '回复了你的私信'
+    case NoticeType.MESSAGE_ADD:
+      return '邀请了新用户加入私信会话'
+    case NoticeType.REPORT_TOPIC:
+      return `举报了《${item.title ?? ''}》${item.text2 ? `（${item.text2}）` : ''}`
+    case NoticeType.REPORT_REPLY:
+      return `举报了《${item.title ?? ''}》中的发言${item.text2 ? `（${item.text2}）` : ''}`
+    case NoticeType.UPVOTE:
+      return `你的主题《${item.title ?? ''}》累积又获得了 10 个赞`
+    default:
+      return `产生了一条提醒（类型 ${item.type}）`
+  }
+}
+
+/** 分组标签 */
+function bitLabel(item: NoticeItem): string {
+  if (item.bit === NoticeBit.MSG) return '私信'
+  if (item.bit === NoticeBit.SYS) return '系统'
+  return '回复'
+}
+
+/**
+ * 触发者显示名。
+ * 服务端系统消息的 `2` 字段为 `#SYSTEM#`（占位名，无对应 uid），此处统一显示「系统」。
+ */
+function actorName(item: NoticeItem): string {
+  if (!item.fromUid) return '系统'
+  return item.fromUname ?? `UID:${item.fromUid}`
+}
+
+/** 该条目可跳转的楼层目标 */
+function floorsOf(item: NoticeItem): Array<{ label: string; pid: number }> {
+  switch (item.type) {
+    case NoticeType.REPLY_TOPIC:
+      // 回复我的主题：field7 = 对方的回复楼层
+      return item.pid ? [{ label: '查看对方回复', pid: item.pid }] : []
+    case NoticeType.REPLY_REPLY:
+      // 回复我的回复：field7 = 对方回复楼层，field8 = 我的被回复楼层
+      return [
+        ...(item.pid ? [{ label: '查看对方回复', pid: item.pid }] : []),
+        ...(item.pid2 ? [{ label: '查看我的回复', pid: item.pid2 }] : []),
+      ]
+    case NoticeType.COMMENT_TOPIC:
+    case NoticeType.MENTION_TOPIC:
+      return item.pid ? [{ label: '查看楼层', pid: item.pid }] : []
+    case NoticeType.COMMENT_REPLY:
+    case NoticeType.MENTION_REPLY:
+      return [
+        ...(item.pid ? [{ label: '查看对方回复', pid: item.pid }] : []),
+        ...(item.pid2 ? [{ label: '查看我的回复', pid: item.pid2 }] : []),
+      ]
+    case NoticeType.RECOMMEND_POST:
+    case NoticeType.UPVOTE:
+      // field7 = 我被评价/被赞的那个楼层
+      return item.pid ? [{ label: '查看该楼层', pid: item.pid }] : []
+    default:
+      return []
+  }
+}
+
+/** 一键全部已读 */
+function onMarkAllRead() {
+  store.markAllRead()
+  ElMessage.success('已全部标记为已读')
+}
+
+async function onClear() {
+  try {
+    await ElMessageBox.confirm('确定清空所有提醒消息？该操作不可撤销。', '清空提醒', {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    const msg = await clearNotices()
+    ElMessage.success(msg)
+    await store.refresh()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  }
+}
+</script>
+
+<template>
+  <el-drawer
+    v-model="visible"
+    title="提醒消息"
+    size="480px"
+    direction="rtl"
+    @open="onOpen"
+  >
+    <div class="notices-drawer">
+      <div class="toolbar">
+        <el-radio-group v-model="filter" size="small">
+          <el-radio-button v-for="t in tabs" :key="String(t.key)" :value="t.key">
+            {{ t.label }}（{{ countOf(t.key) }}）
+          </el-radio-button>
+        </el-radio-group>
+      </div>
+
+      <div class="toolbar-actions">
+        <span class="unread-hint">
+          未读 <b>{{ store.unreadCount }}</b> 条
+        </span>
+        <div class="spacer" />
+        <el-button size="small" :disabled="!store.unreadCount" @click="onMarkAllRead">全部已读</el-button>
+        <el-button size="small" :loading="store.loading" @click="store.refresh()">刷新</el-button>
+        <el-button size="small" type="danger" plain :disabled="store.loading || !accounts.active" @click="onClear">
+          清空
+        </el-button>
+      </div>
+
+      <el-alert v-if="store.error" type="warning" :title="store.error" show-icon :closable="false" />
+
+      <el-empty v-if="!store.loading && items.length === 0" description="暂无提醒消息" />
+
+      <ul v-else class="notice-list">
+        <li
+          v-for="(item, i) in items"
+          :key="noticeKey(item) + '-' + i"
+          class="notice-item"
+          :class="{ unread: !isRead(item) }"
+        >
+          <span class="bit-tag" :class="`bit-${item.bit}`">{{ bitLabel(item) }}</span>
+          <div class="notice-main">
+            <div class="notice-text">
+              <a v-if="item.fromUid" class="u-link" @click="gotoUser(item)">{{ actorName(item) }}</a>
+              <span v-else>{{ actorName(item) }}</span>
+              <span class="notice-body">{{ textOf(item) }}</span>
+            </div>
+            <div class="notice-meta">
+              <span :title="item.time ? fmtUnixTime(item.time) : ''">{{ fmtRelative(item.time) }}</span>
+              <a
+                v-for="f in floorsOf(item)"
+                :key="f.pid"
+                class="u-link"
+                @click="gotoFloor(f.pid)"
+              >{{ f.label }}</a>
+              <a v-if="item.tid && item.bit !== NoticeBit.MSG" class="u-link" @click="gotoTopic(item)">查看主题</a>
+              <a v-if="item.bit === NoticeBit.MSG" class="u-link" @click="gotoMessage(item)">查看私信</a>
+            </div>
+          </div>
+        </li>
+      </ul>
+    </div>
+  </el-drawer>
+</template>
+
+<style scoped>
+.notices-drawer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.toolbar {
+  margin-bottom: 10px;
+}
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.toolbar-actions .spacer {
+  flex: 1;
+}
+.unread-hint {
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.unread-hint b {
+  color: var(--nga-color-danger);
+}
+.notice-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--nga-border1);
+  border-radius: 6px;
+  overflow: hidden;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+.notice-item {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--nga-bg1);
+  border-bottom: 1px solid var(--nga-border1);
+}
+.notice-item:last-child {
+  border-bottom: none;
+}
+.notice-item.unread {
+  background: var(--nga-bg2);
+  box-shadow: inset 3px 0 0 var(--nga-color-danger);
+}
+.bit-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid;
+  height: 18px;
+}
+.bit-tag.bit-0 {
+  color: var(--nga-color-primary);
+  border-color: var(--nga-color-primary);
+}
+.bit-tag.bit-1 {
+  color: var(--nga-color-highlight);
+  border-color: var(--nga-color-highlight);
+}
+.bit-tag.bit-2 {
+  color: var(--nga-txt2);
+  border-color: var(--nga-txt2);
+}
+.notice-main {
+  flex: 1;
+  min-width: 0;
+}
+.notice-text {
+  font-size: 13px;
+  color: var(--nga-txt0);
+  line-height: 1.7;
+}
+.notice-body {
+  margin-left: 4px;
+}
+.notice-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.u-link {
+  color: var(--el-color-primary);
+  cursor: pointer;
+  text-decoration: none;
+}
+.u-link:hover {
+  text-decoration: underline;
+}
+</style>

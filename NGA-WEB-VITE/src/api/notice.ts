@@ -65,9 +65,16 @@ export interface NoticeItem {
   title?: string
   /** 主题 tid */
   tid?: number
-  /** 楼层 pid */
+  /**
+   * 楼层 pid。语义随类型而变（实测 2026-12-09）：
+   * - type 1（回复主题）/2（回复楼层）/3/4/7/8（评论·提及）：**对方**的回复楼层
+   * - type 15（道具评价·帖子礼物）/17（点赞）：**我**被赞/被送礼的那个楼层
+   */
   pid?: number
-  /** 另一 pid（评论类指向被评论楼层） */
+  /**
+   * 另一 pid（仅 type 2/3/4 等「回复我的回复」类存在）：**我**的被回复楼层。
+   * 实测 type 2：`7`=对方回复(作者 67285828)、`8`=我的被回复楼层(作者 39841854)。
+   */
   pid2?: number
   /** 时间戳（unix 秒） */
   time?: number
@@ -106,7 +113,10 @@ function str(v: unknown): string | undefined {
  * `timeLimit` 语义（官方 `notification.js:158`）：
  * - `'lastgettime'`：仅返回上次拉取之后的新消息（自动弹窗场景）
  * - `1`：返回全部（主动打开场景）
- * 缺省为 `1`（全量）。
+ *
+ * ⚠️ 实测（2026-12-09）：**两种取值返回的条目集合相同**（服务端并未按
+ * `lastgettime` 过滤，`lasttime` 也始终刷新为当前时间）。因此客户端**不能**
+ * 依赖 `time_limit=lastgettime` 做增量拉取，未读判定必须由本地状态承担。
  */
 export async function fetchNotices(timeLimit: 1 | 'lastgettime' = 1): Promise<NoticeData> {
   const data = await nukeRequest<Record<string, unknown>>('noti', 'get_all', {
