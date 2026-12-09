@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { fetchForumList, normalizeTopicRows, type ForumListData, type ForumTarget, type OrderBy, type TopicRow } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
@@ -37,6 +37,20 @@ const target = computed<ForumTarget>(() =>
 /** 用于展示与收藏判定的标识 */
 const targetId = computed(() => (isSet.value ? stid.value : fid.value))
 const forumName = ref('')
+/**
+ * 合集页的父版面（thread.php?stid=X 的 __F.fid / __F.name），用于面包屑「版面」级。
+ * 官方导航同款：fid=541「游戏专版/合集」 → stid=35925536「独立游戏」（实测 2026-12-09）。
+ * 普通版面页不需要父级，parentFid 为空。
+ */
+const parentFid = ref('')
+const parentName = ref('')
+/** 面包屑跳转目标：点当前层级回到列表第一页；合集多一级父版面 */
+const parentCrumbTo = computed<RouteLocationRaw>(() => ({
+  name: 'topic-list', params: { fid: parentFid.value }, query: {},
+}))
+const currentCrumbTo = computed<RouteLocationRaw>(() => (isSet.value
+  ? { name: 'topic-list-set', params: { stid: stid.value }, query: {} }
+  : { name: 'topic-list', params: { fid: fid.value }, query: {} }))
 const topics = ref<TopicRow[]>([])
 const total = ref(0)
 // 官方默认按最后回复降序展示（thread.php 不带 order_by 的自然序）
@@ -139,12 +153,32 @@ async function load() {
     const rows: TopicRow[] = normalizeTopicRows(data.__T)
     topics.value = dedupByTid(rows)
     total.value = data.__ROWS ?? 0
-    forumName.value = decodeHtmlEntities(data.__F?.name) || (isSet.value ? `stid ${stid.value}` : `fid ${fid.value}`)
+    const f = data.__F as {
+      name?: string
+      fid?: number | string
+      set_topic_subject?: string
+      set_topic_tid?: number
+      sub_forums?: unknown
+    } | undefined
+    const fName = decodeHtmlEntities(f?.name)
+    const setSubject = decodeHtmlEntities(f?.set_topic_subject)
+    if (isSet.value) {
+      // 合集：__F 描述的是父版面（fid/name），真正的合集名在 set_topic_subject
+      parentFid.value = f?.fid ? String(f.fid) : ''
+      parentName.value = fName || (parentFid.value ? `版面 ${parentFid.value}` : '版面')
+      forumName.value = setSubject || fName || `stid ${stid.value}`
+    } else {
+      parentFid.value = ''
+      parentName.value = ''
+      forumName.value = fName || `fid ${fid.value}`
+    }
+    // 标签页标题：显示版面/合集名称（router afterEach 默认写的是「主题列表」，此处覆盖；
+    // 离开本页时 afterEach 会按目标路由 meta.title 重置，无残留）
+    document.title = `${forumName.value} · NGA-Next Web`
     // 子版面列表（含合集条目；bit 判定可配置/合并状态）
-    subForums.value = parseSubForums((data.__F as { sub_forums?: unknown } | undefined)?.sub_forums)
+    subForums.value = parseSubForums(f?.sub_forums)
     // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
-    const setSubject = decodeHtmlEntities((data.__F as { set_topic_subject?: string } | undefined)?.set_topic_subject)
-    const setTid = (data.__F as { set_topic_tid?: number } | undefined)?.set_topic_tid
+    const setTid = f?.set_topic_tid
     if (setSubject && setTid) forumNames.setStidName(setTid, setSubject)
     // 行内 _STID 未命中的合集：按需查询（去重）
     void fetchMissingStidNames()
@@ -304,6 +338,8 @@ async function onShare(kind: 'bbscode' | 'url') {
  * （实测 2026-12-09），必须走独立的 stid 路由。
  */
 function openSubForum(e: SubForumEntry) {
+  // 跳转前后复用同一 TopicListView 实例，须显式关闭弹窗，否则新页面仍显示弹窗
+  subDialogVisible.value = false
   router.push(
     e.isSet
       ? { name: 'topic-list-set', params: { stid: String(e.id) }, query: {} }
@@ -332,11 +368,22 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
   <div v-loading="loading" class="topic-list">
     <div class="toolbar">
       <el-breadcrumb separator="/">
+        <!-- 合集页：父版面（__F.fid / __F.name） → 合集（set_topic_subject），两级均可点击 -->
+        <el-breadcrumb-item v-if="isSet && parentFid">
+          <router-link class="crumb-link" :to="parentCrumbTo">
+            <span class="crumb-forum">
+              <ForumIcon :fid="parentFid" />
+              {{ parentName }}
+            </span>
+          </router-link>
+        </el-breadcrumb-item>
         <el-breadcrumb-item>
-          <span class="crumb-forum">
-            <ForumIcon :fid="fid" />
-            {{ forumName }}
-          </span>
+          <router-link class="crumb-link" :to="currentCrumbTo">
+            <span class="crumb-forum">
+              <ForumIcon v-if="!isSet" :fid="fid" />
+              {{ forumName }}
+            </span>
+          </router-link>
         </el-breadcrumb-item>
       </el-breadcrumb>
       <div class="spacer" />
@@ -484,6 +531,14 @@ onMounted(() => { load(); if (accounts.active) void favorStore.fetch() })
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+/* EP 给面包屑内 a 默认设 cursor:text，这里恢复为可点击链接 */
+:deep(.el-breadcrumb__inner a.crumb-link) {
+  cursor: pointer;
+}
+:deep(.el-breadcrumb__inner a.crumb-link:hover) {
+  color: var(--nga-color-link);
+  text-decoration: underline;
 }
 .subject {
   font-size: 14px;
