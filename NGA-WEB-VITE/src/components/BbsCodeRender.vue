@@ -18,11 +18,11 @@
  */
 import { defineComponent, h, type PropType, type VNode } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElImage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
 import { toProxyUrl } from '@/utils/imageUrl'
 import { smileUrlOf } from '@/utils/smiles'
+import { showImagePreview } from '@/utils/imagePreview'
 import { notImplemented } from '@/utils/placeholder'
 
 export default defineComponent({
@@ -126,7 +126,7 @@ export default defineComponent({
         }
     case 'img': {
       // [img]./x[/img] 无参；[img=W,H]./x[/img] 为显示尺寸（宽,高，官方编辑器产物），
-      // 参数不是 URL——URL 恒取 children 文本。点击查看大图（el-image 预览层挂 body）。
+      // 参数不是 URL——URL 恒取 children 文本。点击查看大图（原生预览层，utils/imagePreview）。
       const dims = /^(\d+)[,x](\d+)$/i.exec(value)
       const srcRaw = dims ? textOf(node.children) : value || textOf(node.children)
       const src = toProxyUrl(srcRaw.trim())
@@ -136,16 +136,13 @@ export default defineComponent({
         if (Number(dims[1]) > 0) style.width = `${dims[1]}px`
         if (Number(dims[2]) > 0) style.height = `${dims[2]}px`
       }
-      return h(ElImage, {
+      return h('img', {
         src,
         class: 'bb-img',
         alt: p.dscp ?? srcRaw,
         style,
-        fit: 'scale-down',
-        lazy: true,
-        previewSrcList: [src],
-        previewTeleported: true,
-        hideOnClickModal: true,
+        loading: 'lazy',
+        onClick: () => showImagePreview(src),
       })
     }
         case 'attach': {
