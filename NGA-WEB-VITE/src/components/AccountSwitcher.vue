@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CaretBottom, User } from '@element-plus/icons-vue'
+import { CaretBottom, Delete, User } from '@element-plus/icons-vue'
 import { nukeRequest } from '@/api/http'
 import { useAccountsStore, parseCookieText } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
@@ -46,10 +46,20 @@ function doImport() {
 }
 
 async function doRemove(uid: string) {
-  await ElMessageBox.confirm('确定删除该账号凭据？', '删除账号', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm('确定删除该账号凭据？', '删除账号', { type: 'warning' })
+  } catch {
+    return
+  }
   store.remove(uid)
   favorStore.drop(uid)
   notices.drop(uid)
+}
+
+/** 下拉项命令：切换账号（「导入新账号…」用 __noop 占位，不走此处理） */
+function onCommand(command: string | number | object) {
+  if (command === '__noop') return
+  store.switchTo(String(command))
 }
 
 // 账号切换：提醒消息按账号隔离，切换后立即拉取该账号数据并重启轮询
@@ -64,7 +74,7 @@ watch(
 
 <template>
   <div class="account-switcher">
-    <el-dropdown trigger="click" @command="store.switchTo">
+    <el-dropdown trigger="click" @command="onCommand">
       <span class="trigger" @click="store.active && router.push({ name: 'user-center', params: { uid: store.active.uid } })">
         <el-icon class="avatar"><User /></el-icon>
         <span class="label">{{ store.active ? store.active.label : '未登录' }}</span>
@@ -78,7 +88,18 @@ watch(
             :command="a.uid"
             :class="{ 'is-active': a.uid === store.activeUid }"
           >
-            {{ a.label }}（UID {{ a.uid }}）
+            <span class="acc-item">
+              <span class="acc-label">{{ a.label }}（UID {{ a.uid }}）</span>
+              <!-- 删除该账号：图标按钮，阻止冒泡避免同时触发下拉的切换命令 -->
+              <el-icon
+                v-if="a.uid === store.activeUid"
+                class="acc-del"
+                title="删除该账号凭据"
+                @click.stop="doRemove(a.uid)"
+              >
+                <Delete />
+              </el-icon>
+            </span>
           </el-dropdown-item>
           <el-dropdown-item divided command="__noop" @click.prevent>
             <span class="hint" @click="openImport">导入新账号…</span>
@@ -86,10 +107,6 @@ watch(
         </el-dropdown-menu>
       </template>
     </el-dropdown>
-
-    <el-button v-if="store.active" link size="small" type="danger" @click="doRemove(store.active.uid)">
-      删除
-    </el-button>
 
     <el-dialog v-model="importVisible" title="导入账号（Cookie）" width="480px">
       <el-alert
@@ -141,5 +158,27 @@ watch(
 }
 .hint {
   color: var(--nga-color-link);
+}
+/* 下拉项：账号名 + 删除图标 */
+.acc-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.acc-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acc-del {
+  color: var(--nga-txt2);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.acc-del:hover {
+  color: var(--nga-color-danger);
 }
 </style>
