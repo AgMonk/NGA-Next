@@ -8,5 +8,6 @@
 // biome-ignore lint: disable
 export {}
 declare global {
+  const ElImage: typeof import('element-plus/es').ElImage
   const ElMessageBox: typeof import('element-plus/es').ElMessageBox
 }
