@@ -46,7 +46,7 @@ function firstAvatar(avatarUrl?: string[] | string): string | undefined {
   return first || undefined
 }
 
-const descriptions = computed(() => {
+const descriptions = computed<Array<{ label: string; value: string; to?: string }>>(() => {
   const d = info.value
   if (!d) return []
   return [
@@ -61,7 +61,8 @@ const descriptions = computed(() => {
     { label: '关注', value: String(d.followNum) },
     { label: '被关注', value: String(d.followByNum) },
     { label: 'N 币', value: String(d.money) },
-    { label: '未读私信', value: String(d.newpm) },
+    { label: '激活状态', value: d.accountStatus },
+    { label: '个人版面', value: d.userForum?.name ?? '', to: d.userForum ? `/forum/${d.userForum.fid}` : undefined },
   ].filter((x) => x.value)
 })
 
@@ -99,7 +100,8 @@ onMounted(load)
       <h3>基本信息</h3>
       <el-descriptions :column="3" border size="small">
         <el-descriptions-item v-for="d in descriptions" :key="d.label" :label="d.label">
-          {{ d.value }}
+          <router-link v-if="d.to" :to="d.to" class="forum-link">{{ d.value }}</router-link>
+          <template v-else>{{ d.value }}</template>
         </el-descriptions-item>
       </el-descriptions>
 
@@ -213,6 +215,13 @@ h3 {
 .muted {
   color: var(--nga-txt2);
   font-size: 12px;
+}
+.forum-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+.forum-link:hover {
+  text-decoration: underline;
 }
 .avatars {
   display: flex;

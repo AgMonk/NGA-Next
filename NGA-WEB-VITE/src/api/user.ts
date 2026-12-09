@@ -27,8 +27,12 @@ export interface UserInfo {
   username: string
   groupName: string
   groupId: number
-  /** 认证状态 */
+  /** 认证状态（原始数值） */
   verified: number
+  /** 账号激活状态文案（由 bit / verified 映射，参考 ts-nga-local AccountStatus） */
+  accountStatus: string
+  /** 个人版面：{fid, name}，无则 undefined */
+  userForum?: { fid: string; name: string }
   /** 头衔/荣誉 */
   title?: string
   honor?: string
@@ -60,6 +64,30 @@ interface RawBuff {
   '9'?: string
   '4'?: number
   '5'?: number
+}
+
+/**
+ * 激活状态：按 bit 位判定（官方 activeInfo 的 bit 分支 / ts-nga-local AccountStatus）。
+ * bit 缺失时退化为 verified 数值分支（1=激活码、4=手机、5=微信、0=未激活、负数=各类锁定）。
+ */
+function accountStatusOf(bit: number, verified: number): string {
+  if (bit & (1 << 24)) return '已注销'
+  const lock = bit & 0xe00000 // 位 21/22/23 组合
+  if (lock) {
+    if (lock === (1 << 22)) return 'NUKED'
+    if (lock === ((1 << 22) | (1 << 23))) return '锁定(注)'
+    if (lock === ((1 << 21) | (1 << 23))) return '锁定(广)'
+    if (lock === (1 << 23)) return '锁定(安)'
+    if (lock === ((1 << 21) | (1 << 22))) return '锁定(安)'
+  }
+  if (bit & (1 << 20)) return '已激活'
+  if (bit & (1 << 29)) return '关联'
+  if (verified === 0) return '未激活'
+  if (verified === 1) return '已激活'
+  if (verified === 4) return '已激活(手机)'
+  if (verified === 5) return '已激活(微信)'
+  if (verified < 0) return '锁定'
+  return ''
 }
 
 export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
@@ -99,6 +127,14 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     if (mi?.type === 9) totalGifts = mi.data
   }
 
+  // userForum：{0: fid, 1: 名称}，HTTP 层已按 GB18030 解码，无需再做百分号解码
+  const rawForum = (o.userForum ?? {}) as Record<string, unknown>
+  const userForum = typeof rawForum === 'object' && rawForum['1']
+    ? { fid: String(rawForum['0'] ?? ''), name: String(rawForum['1']) }
+    : undefined
+
+  const verified = Number(o.verified ?? o.yz ?? 0)
+
   const avatars: string[] = []
   if (o.avatar) {
     // avatar 字段：| 分隔多头像；首段为完整路径，后续段（如 ".a/xxx"）是同目录下的变体文件名
@@ -123,7 +159,9 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     username: String(o.username ?? ''),
     groupName: String(o.group ?? ''),
     groupId: Number(o.groupid ?? 0),
-    verified: Number(o.verified ?? o.yz ?? 0),
+    verified,
+    accountStatus: accountStatusOf(Number(o.bit ?? 0), verified),
+    userForum,
     title: o.title ? String(o.title) : undefined,
     honor: o.honor ? String(o.honor) : undefined,
     regdate: Number(o.regdate ?? 0),

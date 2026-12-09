@@ -42,8 +42,9 @@ async function toggleFavor() {
   if (favorBusy.value) return
   favorBusy.value = true
   try {
-    // 合集（负 fid 或 t 前缀）用 stid=，普通版面用 fid=（stid= 与 fid=t<stid> 双形态实测均有效）
-    const target = fid.value.startsWith('-') || fid.value.startsWith('t')
+    // 合集（t 前缀）用 stid=，普通/个人版面（含负 fid=-uid）用 fid=（ucp.js:385 个人版面权威形态；
+    // stid= 与 fid=t<stid> 双形态实测均有效；负 fid 曾被误判为合集传 stid=，个人版面收藏会出错）
+    const target = fid.value.startsWith('t')
       ? { stid: fid.value.replace(/^t/, '') }
       : { fid: fid.value }
     const msg = favored.value
