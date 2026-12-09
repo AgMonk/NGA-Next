@@ -297,14 +297,17 @@ export async function phpRequest<T = unknown>(
 }
 
 /**
- * 请求 PHP 页面的 HTML 形态（不带 `__output`，服务端返回 `text/html; charset=GBK`）。
+ * 请求任意 PHP 页的 HTML 形态（不带 `__output`，服务端返回 `text/html; charset=GBK`）。
  *
- * 用途：`read.php` 偶发固定字节截断响应（`00-conventions.md` 9.5，与 `__output` 无关），
- * JSON 形态解析失败时降级为 HTML 自行解析（用户要求，2026-12-09）。
- * 标记齐全：`commonui.postArg.setDefault/proc`、`commonui.userInfo.setAll`、
- * `postcontent/postsubject/postdate<lou>`、`__PAGE = {..}`（实测 2026-12-09）。
+ * 用途：
+ * - `read.php` 偶发固定字节截断响应（`00-conventions.md` 9.5，与 `__output` 无关），
+ *   JSON 形态解析失败时降级为 HTML 自行解析（用户要求，2026-12-09）；
+ * - `nuke.php?func=ucp&uid=<UID>` 用户页 HTML 形态：`[实测]` 2026-12-10
+ *   **不受 `__lib=ucp&__act=get` 的频率限制**（30 次连发全 200，单次约 210ms、
+ *   约 12KB GBK），逐楼取 IP 属地走它比 JSON 形态稳。
  */
-export async function readPageHtml(
+export async function htmlRequest(
+  path: string,
   params: Record<string, string | number | undefined>,
 ): Promise<string> {
   const query = new URLSearchParams()
@@ -312,7 +315,7 @@ export async function readPageHtml(
     if (v !== undefined && v !== null && String(v) !== '') query.set(k, String(v))
   }
   const qs = query.toString()
-  const url = qs ? `${BASE}/read.php?${qs}` : `${BASE}/read.php`
+  const url = qs ? `${BASE}/${path}?${qs}` : `${BASE}/${path}`
   const resp = await fetch(url, { headers: { ...accountHeader() } })
   if (resp.status === 503) throw new NgaRateLimitError()
   if (!resp.ok) throw new NgaApiError(`HTTP ${resp.status}`)
@@ -323,6 +326,13 @@ export async function readPageHtml(
   const cs = /charset=([\w-]+)/i.exec(ct)?.[1]?.toLowerCase() ?? ''
   const enc = cs.includes('utf') ? 'utf-8' : 'gb18030'
   return decodeBuffer(buf, enc)
+}
+
+/** read.php 的 HTML 形态（降级解析用） */
+export async function readPageHtml(
+  params: Record<string, string | number | undefined>,
+): Promise<string> {
+  return htmlRequest('read.php', params)
 }
 
 /** thread.php 请求 */

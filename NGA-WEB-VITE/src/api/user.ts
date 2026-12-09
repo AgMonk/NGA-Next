@@ -13,7 +13,7 @@
  * **medal 语义（实测 2026-12-09）**：逗号分隔的徽章 sub_type 列表（如 `260` / `423,260`），
  * 需再用 `func=item&act=info&types=2,<subType>,...` 取名称与图标。
  */
-import { nukeRequest } from './http'
+import { htmlRequest, nukeRequest } from './http'
 import { fetchMedalInfo, type ItemTypeInfo } from './item'
 
 /** 货币换算：铜币 → 金/银/铜（官方 commonui.calc_money 规则） */
@@ -238,11 +238,58 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
 }
 
 /**
- * 轻量 IP 属地查询：单次 `ucp get` 只解析 `ipLoc`，不走勋章等全量解析
- * （全量路径每个 uid 额外发 item 请求，主题页逐楼查询会触发 ucp 限流）。
- * 字段实测（2026-12-09，uid=39841854）：`ipLoc: "广西"`。
+ * 从 `nuke.php?func=ucp` 的 HTML 里抠出 `var __UCPUSER = {...}` 的 JSON 串。
+ * 用花括号配平扫描而不是正则（签名等字段里会出现 `;` `}`）。
+ */
+function extractUcpUserJson(html: string): string | null {
+  const key = 'var __UCPUSER'
+  const at = html.indexOf(key)
+  if (at < 0) return null
+  const start = html.indexOf('{', at)
+  if (start < 0) return null
+  let depth = 0
+  let inStr = false
+  let esc = false
+  for (let p = start; p < html.length; p++) {
+    const c = html[p]
+    if (inStr) {
+      if (esc) esc = false
+      else if (c === '\\') esc = true
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') inStr = true
+    else if (c === '{') depth++
+    else if (c === '}') {
+      depth--
+      if (depth === 0) return html.slice(start, p + 1)
+    }
+  }
+  return null
+}
+
+/**
+ * 轻量 IP 属地查询：只取 `ipLoc`，不走勋章等全量解析。
+ *
+ * 走 **HTML 形态** `nuke.php?uid=<UID>&func=ucp`（`[实测]` 2026-12-10）：
+ * - 该形态**不受** `__lib=ucp&__act=get` 的频率限制——30 次无间隔连发全 200
+ *   （单次约 210ms、约 12KB GBK）；同端点 JSON 形态（`__act=get&__output=8`）
+ *   连发第 5 次即 503，且去掉 `__output` 同样是第 5 次起 503。
+ * - 页面内 `var __UCPUSER = {...}` 带 `ipLoc`（省级），与 JSON 形态同值。
+ * 代价是响应体大 12 倍（12KB vs 952B），逐楼 20 个约 240KB，可接受。
+ * 失败（无 `__UCPUSER`）时回退 JSON 形态，多一层兜底。
  */
 export async function fetchIpLoc(uid: string | number): Promise<string | null> {
+  try {
+    const html = await htmlRequest('nuke.php', { uid, func: 'ucp' })
+    const json = extractUcpUserJson(html)
+    if (json) {
+      const o = JSON.parse(json) as Record<string, unknown>
+      return o.ipLoc ? String(o.ipLoc) : null
+    }
+  } catch {
+    // 落到下面的 JSON 形态兜底
+  }
   const data = await nukeRequest<Record<string, unknown>>('ucp', 'get', { uid, __output: 8 })
   const o = ((data as Record<string, unknown>)?.['0'] ?? data) as Record<string, unknown>
   return o.ipLoc ? String(o.ipLoc) : null
