@@ -8,7 +8,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Search, Setting } from '@element-plus/icons-vue'
+import { Bell, Menu, Search, Setting } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
@@ -25,6 +25,14 @@ const drawerVisible = ref(false)
 
 const route = useRoute()
 const router = useRouter()
+/** 版面导航：三个路由入口（收进导航栏的版面图标按钮） */
+const forumNavs = [
+  { path: '/favor-forums', label: '收藏版面' },
+  { path: '/forums-index', label: '全部版面' },
+  { path: '/forum-search', label: '版面搜索' },
+]
+/** 当前是否处于版面导航的任一路由（触发器高亮依据） */
+const forumNavActive = computed(() => forumNavs.some((n) => route.path === n.path))
 /** 是否处于搜索页（搜索 icon 高亮依据） */
 const searchNavActive = computed(() => route.path === '/topic-search')
 
@@ -72,9 +80,28 @@ onBeforeUnmount(() => {
         <span class="logo-sub">Web 客户端</span>
       </div>
       <nav class="main-nav">
-        <router-link to="/favor-forums" class="nav-item">收藏版面</router-link>
-        <router-link to="/forums-index" class="nav-item">全部版面</router-link>
-        <router-link to="/forum-search" class="nav-item">版面搜索</router-link>
+        <!-- 版面导航：三个路由入口收进一个图标按钮，hover 展开菜单（风格对齐 AccountSwitcher） -->
+        <el-dropdown trigger="hover" :hide-timeout="300">
+          <button
+            type="button"
+            class="nav-item nav-forums"
+            :class="{ 'is-forum-active': forumNavActive }"
+            title="版面"
+          >
+            <el-icon><Menu /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="n in forumNavs"
+                :key="n.path"
+                @click="router.push(n.path)"
+              >
+                <span :class="{ 'is-current': route.path === n.path }">{{ n.label }}</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <!-- 主题/回复搜索入口：进入搜索页并预选当前范围，不在导航栏直接发请求 -->
         <button
           type="button"
@@ -156,6 +183,26 @@ onBeforeUnmount(() => {
   border-bottom-color: var(--nga-color-primary);
 }
 /* 铃铛入口（提醒消息） */
+/* 版面导航入口（图标按钮）：样式对齐铃铛，处于版面路由时高亮 */
+.nav-forums {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+}
+.nav-forums:hover,
+.nav-forums.is-forum-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
+}
+/* 下拉菜单项当前路由高亮：面板 teleport 到 body，但 span 由本组件渲染（slot 内容），scoped 规则可命中 */
+.is-current {
+  color: var(--nga-color-primary);
+}
 /* 主题/回复搜索入口：样式对齐铃铛，处于搜索页时高亮 */
 .nav-search {
   display: inline-flex;
