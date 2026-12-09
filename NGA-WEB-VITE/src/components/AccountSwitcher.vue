@@ -186,14 +186,14 @@ watch(
         type="info"
         :closable="false"
         show-icon
-        title="粘贴包含 ngaPassportUid / ngaPassportUrlencodedUname / ngaPassportCid 的 Cookie 字符串"
+        title="粘贴包含 ngaPassportUid / ngaPassportCid 的 Cookie 字符串"
         style="margin-bottom: 12px"
       />
       <el-input
         v-model="cookieText"
         type="textarea"
         :rows="5"
-        placeholder="ngaPassportUid=...; ngaPassportUrlencodedUname=...; ngaPassportCid=..."
+        placeholder="ngaPassportUid=...; ngaPassportCid=..."
       />
       <template #footer>
         <el-button @click="importVisible = false">取消</el-button>

@@ -74,12 +74,11 @@ const descriptions = computed<Array<{ label: string; value: string; to?: string 
     { label: '威望', value: d.rvrc ? String(d.rvrc / 10) : '' },
     { label: '注册时间', value: d.regdate ? fmtUnixTime(d.regdate) : '' },
     { label: '发帖数', value: String(d.posts) },
-    { label: 'IP 属地', value: d.ipLoc ?? '' },
     { label: '总赞数', value: d.totalAgree !== undefined ? String(d.totalAgree) : '' },
     { label: '本年度获赠礼物', value: d.totalGifts !== undefined ? String(d.totalGifts) : '' },
     { label: '关注', value: String(d.followNum) },
     { label: '被关注', value: String(d.followByNum) },
-    { label: '货币', value: fmtMoney(d.moneyParts) },
+    { label: '货币', value: d.moneyParts.raw > 0 ? fmtMoney(d.moneyParts) : '' },
     { label: '激活状态', value: d.accountStatus },
     { label: '个人版面', value: d.userForum?.name ?? '', to: d.userForum ? `/forum/${d.userForum.fid}` : undefined },
   ].filter((x) => x.value)
