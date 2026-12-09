@@ -236,7 +236,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </div>
         <!-- IP 属地（去掉前缀，dark tag）+ 注册时长（不足 3 个月才显示） -->
         <div v-if="ipLoc || registerText" class="meta-row">
-          <el-tag v-if="ipLoc" type="info" effect="dark" size="small" class="ip-tag">{{ ipLoc }}</el-tag>
+          <el-tag v-if="ipLoc" type="primary" effect="dark" size="small" class="ip-tag">{{ ipLoc }}</el-tag>
           <span v-if="registerText" class="muted">注册 {{ registerText }}</span>
         </div>
         <span v-if="user.medals.length" class="medals">
