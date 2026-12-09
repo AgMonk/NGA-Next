@@ -5,54 +5,13 @@
 实现与解析各模块数据时，按以下顺序取材：
 
 1. **接口路径/参数/调用方式**：以官方 JS 实际拼接结果为准（`NGA-OFFICIAL-JS/data/*.js`）。
-2. **数据的解析方式与语义**：在官方 JS 以外，**多参考 `D:\work\source\kotlin\nga-web-api`**（仓库地址：https://gitee.com/AgMonk/nga-web-api ）——模型定义（如 `TopicRow`/`ForumEntry`/`IndexForumsBody`）、状态位枚举（如 `TopicStatus`/`ReplyStatus`/`NoticeStatus`）、反序列化器（对象/数组双形态归一）与拦截器（编码剥离、JS 变量包裹剥离）是已验证的语义事实来源；官方 JS 未覆盖的字段语义（如 `type` 状态位、`bit` 位标志、GBK 编码端点）优先以 Kotlin 实现为准。
-3. **只读实测**：本地 Cookie 实测用于核对；与上述来源冲突时登记到 `NGA-WEB-API/documents/implementation-differences.md`，不擅自取舍。
+2. **数据的解析方式与语义（后端参考）**：在官方 JS 以外，**多参考 `D:\work\source\kotlin\nga-web-api`**（仓库地址：https://gitee.com/AgMonk/nga-web-api ）——模型定义（如 `TopicRow`/`ForumEntry`/`IndexForumsBody`）、状态位枚举（如 `TopicStatus`/`ReplyStatus`/`NoticeStatus`）、反序列化器（对象/数组双形态归一）与拦截器（编码剥离、JS 变量包裹剥离）是已验证的语义事实来源；官方 JS 未覆盖的字段语义（如 `type` 状态位、`bit` 位标志、GBK 编码端点）优先以 Kotlin 实现为准。
+3. **数据的解析方式与语义（前端参考）**：`D:\work\source\vue\ts-nga-local`（仓库地址：https://gitee.com/AgMonk/ts-nga-local ）——Vue3+TS 客户端，用于参考模型构建与字段解析（如 `UserDetail` 的 `reputation` 字符串拆分、`userForum` 取 `[1]`、`AccountStatus` 的 `bit` 位映射与文案）。**注意编码差异**：该项目 HTTP 层未做整包 GB18030 解码，靠 `decodeGBK` 处理百分号编码字段；NGA-WEB-VITE 的 HTTP 层已按 Content-Type 整包解码（见 `00-conventions.md` 9.18.2），**不要照搬其 `decodeGBK` 二次解码**。
+4. **只读实测**：本地 Cookie 实测用于核对；与上述来源冲突时登记到 `NGA-WEB-API/documents/implementation-differences.md`，不擅自取舍。
 
 ## 契约发现回灌（强制）
 
 各客户端模块（NGA-WEB-VITE 等）在实现与实测中获得的**新契约发现**（接口形态、编码行为、字段语义、错误形态、可用/不可用的参数组合），必须**随时同步回 `NGA-WEB-API/documents`** 对应分篇与 `00-conventions.md`（追加实测小节），并在提交前检查无未同步项——文档是唯一契约事实源，客户端实现不得私藏实测结论。
-
-## Worktree 隔离
-
-不同模块在各自独立的 Git worktree 中开发，互不影响主工作区和其他会话。
-
-### worktree 命名与分支
-
-- 每个模块一个 worktree，目录名和分支名统一使用模块短名（去掉 `NGA-` 后小写）。
-- worktree 目录放在仓库同级目录，路径：`../<模块短名>`。
-- 分支从 `main` 新建，开发完成后合并回 `main`，然后删除分支和 worktree。
-
-```bash
-# 创建 worktree（一次性命令，不存在分支则自动创建）
-git worktree add ../official-js -b official-js main
-
-# 开发、提交、推送（worktree 目录内操作）
-cd ../official-js
-git commit -m "official-js: xxx"
-git push
-
-# 合并回 main（在主工作区操作）
-cd /workspace
-git checkout main
-git fetch
-git merge official-js
-git branch -d official-js
-git push
-
-# 删除 worktree
-git worktree remove ../official-js
-```
-
-### 完整对照表
-
-| 模块 | worktree 目录 | 分支名 | commit 前缀 |
-|------|--------------|--------|------------|
-| NGA-OFFICIAL-JS | `../official-js` | `official-js` | `official-js:` |
-| NGA-BBSCODE-TO-JSON | `../bbscode-to-json` | `bbscode-to-json` | `bbscode-to-json:` |
-| NGA-BBSCODE-SMILES | `../bbscode-smiles` | `bbscode-smiles` | `bbscode-smiles:` |
-| NGA-WEB-API | `../web-api` | `web-api` | `web-api:` |
-| NGA-WEB-VITE | `web-vite`（主工作区内） | `web-vite` | `web-vite:` |
-| NGA-ANDROID-JPC | `../android-jpc` | `android-jpc` | `android-jpc:` |
 
 ## Commit Message 格式
 
