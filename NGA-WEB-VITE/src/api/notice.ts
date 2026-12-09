@@ -68,7 +68,10 @@ export interface NoticeItem {
   /**
    * 楼层 pid。语义随类型而变（实测 2026-12-09）：
    * - type 1（回复主题）/2（回复楼层）/3/4/7/8（评论·提及）：**对方**的回复楼层
-   * - type 15（道具评价·帖子礼物）/17（点赞）：**我**被赞/被送礼的那个楼层
+   * - type 15（道具评价·帖子礼物）：**我**被送礼的那个楼层
+   * - type 17（点赞）：**被赞的那个楼层**；**缺失表示被赞的是主楼**
+   *   （官方 `notification.js` 的 `_TYPE_UPVOTE` 模板即以 `field7` 是否存在
+   *   区分「楼层」与「主楼」两套文案）
    */
   pid?: number
   /**
@@ -78,7 +81,10 @@ export interface NoticeItem {
   pid2?: number
   /** 时间戳（unix 秒） */
   time?: number
-  /** 楼层号 / 分页号 */
+  /**
+   * 所在页码（官方 `_ABOUT_ID_4`）。type 17 用于把楼层定位回主题页：
+   * 实测楼层场景为 11301 等实际页码，主楼场景为 0。
+   */
   page?: number
   /** 文本2（举报原因等） */
   text2?: string

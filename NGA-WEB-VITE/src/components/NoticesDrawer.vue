@@ -127,7 +127,15 @@ function textOf(item: NoticeItem): string {
     case NoticeType.REPORT_REPLY:
       return `举报了《${item.title ?? ''}》中的发言${item.text2 ? `（${item.text2}）` : ''}`
     case NoticeType.UPVOTE:
-      return `你的主题《${item.title ?? ''}》累积又获得了 10 个赞`
+      // 服务端「每累计满 10 个赞」才推一条 type 17（实测 2026-12-09）。
+      // 官方模板按 field7(=pid) 是否存在分两种文案：
+      //   有 pid → 被赞的是**楼层** → 「你在主题 X 中的 Y 获得了支持」
+      //   无 pid → 被赞的是**主楼** → 「你的主题 X 获得了支持」
+      // 注意主题未必是当前账号发的（他人在自己主题里回复我，我也算楼主之一），
+      // 故楼层场景不能说「你的主题」。
+      return item.pid
+        ? `你在主题《${item.title ?? ''}》中的发言累积又获得了 10 个赞`
+        : `你的主题《${item.title ?? ''}》累积又获得了 10 个赞`
     default:
       return `产生了一条提醒（类型 ${item.type}）`
   }
@@ -181,9 +189,11 @@ function floorsOf(item: NoticeItem): Array<{ label: string; pid: number }> {
         ...(item.pid2 ? [{ label: '查看我的回复', pid: item.pid2 }] : []),
       ]
     case NoticeType.RECOMMEND_POST:
-    case NoticeType.UPVOTE:
-      // field7 = 我被评价/被赞的那个楼层
+      // field7 = 我被评价的那个楼层
       return item.pid ? [{ label: '查看该楼层', pid: item.pid }] : []
+    case NoticeType.UPVOTE:
+      // field7 = 被赞的楼层；缺失表示被赞的是主楼（官方模板同款判据）
+      return item.pid ? [{ label: '查看被赞楼层', pid: item.pid }] : []
     default:
       return []
   }
