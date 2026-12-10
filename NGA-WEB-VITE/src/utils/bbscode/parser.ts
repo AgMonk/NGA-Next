@@ -156,6 +156,25 @@ function parseNodes(
           continue;
         }
 
+        // 未知标签被短别名吞掉：TAG_REGEX 允许标签名后直接跟参数（[img-1]、[tid123]），
+        // 于是 `[spoiler]` 会先命中别名 `s`（表情）得到参数 `poiler`，渲染成「[表情:poiler]」；
+        // `[ispoiler]` 同理先命中 `i`。官方 bbcode 的参数一律以 `=` / `:` / 空格 / 数字 / `-`
+        // 起头，紧跟字母说明这是更长的未知标签 —— 直接把 `[` 当普通文本，后续字符按文本继续走。
+        // 实测 2026-12-10 tid=48071974 主楼（正文讨论剧透标签）。
+        if (!isClosing && rawParams && /^[A-Za-z]/.test(rawParams)) {
+          buffer += ch;
+          i++;
+          continue;
+        }
+
+        // 表情只认官方形态 `[s:xxx]`（官方 bbscode.js:780 `\[s:(.{1,10}?)\]`），
+        // 即参数必须以 `:` 起头；`[s]` / `[s123]` 这类不是表情，按普通文本保留。
+        if (!isClosing && canonicalName === 'smile' && rawParams && !/^[:=]/.test(rawParams)) {
+          buffer += ch;
+          i++;
+          continue;
+        }
+
         if (isClosing) {
           buffer += match[0];
           i += matchLen;
