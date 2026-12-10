@@ -14,9 +14,11 @@
  * 数据来源的字段形态差异：
  * - 全部版面（`get_all_forums`）：合集条目 `fid`=**父版面 id**、`stid`=合集 id
  * - 收藏版面（`forum_favor`）：合集条目 **`fid` 缺失**、`stid`/`id`=合集 id
- * - 版面搜索（`forum.php`）：合集条目 `stid` 存在
+ * - 版面搜索（`forum.php`）：**每个条目都带 `stid` 字段**（实测 2026-12-10），
+ *   普通版面的 `stid` 为 **0** —— 故判据必须是「stid 为正数」，
+ *   只判「存在」会把普通版面跳成 `/set/0`（bug 实测：搜「菠菜」点普通版面进 /set/0）
  *
- * 故判断合集一律以 **`stid` 存在**为准，不看 fid。
+ * 故判断合集一律以 **`stid` 为正数**为准，不看 fid。
  */
 
 /** 可跳转的版面/合集条目（字段形态兼容三个数据源） */
@@ -26,13 +28,14 @@ export interface ForumLinkTarget {
 }
 
 /**
- * 判断条目是否为合集（`stid` 存在即为合集）。
+ * 判断条目是否为合集（`stid` 为正数）。
  *
  * ⚠️ 不可用 `fid` 是否存在来判断：收藏接口的合集条目 `fid` 缺失，
  * 而全部版面接口的合集条目 `fid` 却是父版面 id。
+ * ⚠️ 也不可只判 `stid` 存在：版面搜索的普通版面条目 `stid=0`。
  */
 export function isForumSet(t: ForumLinkTarget): boolean {
-  return t.stid !== undefined && t.stid !== null && String(t.stid) !== ''
+  return Number(t.stid) > 0
 }
 
 /**
