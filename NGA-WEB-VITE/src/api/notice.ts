@@ -196,9 +196,10 @@ export async function clearNotices(): Promise<string> {
  * `POST nuke.php?__lib=noti&__act=set_post_tag&__output=3`，body `no_hint/tid/pid`。
  *
  * `no_hint`：`1` = 关闭这条回复的提醒，`0` = 重新开启。
- * `[实测]` 2026-12-07 为 toggle 语义的写接口——**没有读取当前状态的接口**
- * （`__act=get_post_tag` 返回静态关闭），因此客户端只能按用户意图直接设置，
- * 由文案明确「关闭/开启」而不是展示开关状态。
+ * `[实测]` 2026-12-07 为 toggle 语义的写接口；**没有 `get_post_tag` 这个动作**
+ * （调用返回 `ACTION NOT FOUND`）。当前状态从帖子自身的 `type` **位 6** 读：
+ * `no_hint=1` 后 `type` 由 `8192` 变 `8256`（+64），`no_hint=0` 后回到 `8192`
+ * （2026-12-10 实测，持久化且可读回）。所以调用方应按位 6 决定显示「关闭」还是「开启」。
  */
 export async function setPostNotice(p: {
   tid: number

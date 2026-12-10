@@ -527,10 +527,22 @@ async function delAttach(a: AttachItem, index: number) {
 }
 
 /**
- * 关闭 / 开启本楼回复提醒（NoticeApi.md §4，`set_post_tag`）。
- * 没有读取当前状态的接口（`get_post_tag` 返回静态关闭），所以菜单给「关闭/开启」两项，
- * 由用户自己选，成功后只提示服务端文案。
+ * 本楼是否处于「不再提示」状态。
+ *
+ * 依据回复自身的 `type` **位 6**（`ReplyStatus` nohint，见 `utils/topicMisc.ts`
+ * 的状态位表；同一位置在楼层信息里也会渲染成「不提示」徽章）。因此菜单只显示
+ * 与当前状态相反的那一项，不再同时给「关闭/开启」。
+ *
+ * 服务端没有可直接查询的 `get_post_tag`（返回静态关闭），所以设置成功后用本地
+ * 覆盖值翻转，刷新页面后仍以 `type` 为准。
  */
+const noticeOffOverride = ref<boolean>()
+const noticeOff = computed(
+  () => noticeOffOverride.value ?? !!(Number(props.item.type ?? 0) & (1 << 6)),
+)
+const noticeAction = computed(() => (noticeOff.value ? '开启提醒' : '关闭提醒'))
+
+/** 关闭 / 开启本楼回复提醒（NoticeApi.md §4，`set_post_tag`）；成功后本地翻转状态 */
 async function toggleNotice(off: boolean) {
   if (noticeBusy.value) return
   noticeBusy.value = true
@@ -540,6 +552,7 @@ async function toggleNotice(off: boolean) {
       pid: props.item.pid,
       off,
     })
+    noticeOffOverride.value = off
     ElMessage.success(msg || (off ? '已关闭提醒' : '已开启提醒'))
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : String(e))
@@ -726,8 +739,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
               <el-dropdown-item command="编辑">编辑</el-dropdown-item>
               <el-dropdown-item command="收藏">收藏</el-dropdown-item>
               <el-dropdown-item v-if="isOwnPost" command="编辑历史">编辑历史</el-dropdown-item>
-              <el-dropdown-item command="关闭提醒">关闭提醒</el-dropdown-item>
-              <el-dropdown-item command="开启提醒">开启提醒</el-dropdown-item>
+              <!-- 提醒开关只给与当前状态相反的一项：type 位 6 = 已「不再提示」 -->
+              <el-dropdown-item :command="noticeAction">{{ noticeAction }}</el-dropdown-item>
               <el-dropdown-item divided command="举报">举报</el-dropdown-item>
               <el-dropdown-item command="道具">道具</el-dropdown-item>
               <el-dropdown-item command="源码">源码</el-dropdown-item>
