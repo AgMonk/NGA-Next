@@ -31,6 +31,11 @@ const props = defineProps<{
   ipLocMap?: Record<string, string | null>
   /** 当前路由 hash 指向的楼层 pid（`#P<pid>`），用于高亮该楼层的 pid */
   activePid?: number
+  /**
+   * 当前的「只看」状态：`'author'` = 只看作者、`'anonymous'` = 只看(匿名)、null 无筛选。
+   * 已处于任一「只看」时，用户菜单不再重复展示只看类入口（避免自套筛选）。
+   */
+  onlyView?: 'author' | 'anonymous' | null
 }>()
 
 const emit = defineEmits<{
@@ -49,6 +54,8 @@ const settings = useSettingsStore()
 
 const user = computed<TopicUser | undefined>(() => props.detail.users[props.item.authorid])
 const isAnonymous = computed(() => props.item.authorid < 0)
+/** 用户下拉是否还有可选项：匿名楼只有「只看(匿名)」，已被筛掉时整块隐藏 */
+const showUserMenu = computed(() => !(props.onlyView && isAnonymous.value))
 const displayName = computed(() => {
   if (isAnonymous.value) return props.detail.anonymous[props.item.authorid] ?? '匿名'
   return user.value?.username ?? `UID ${props.item.authorid}`
@@ -351,17 +358,19 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           </template>
         </el-dropdown>
         <!-- 用户：只看 / 只看(匿名) / 用户主题 / 用户回复 / 本版主题 / 本版精华 / 本版回复 -->
-        <el-dropdown trigger="click" @command="onUserCommand">
+        <!-- 已处于任一「只看」状态时：只看类入口全部隐藏；匿名楼此时菜单为空，直接不渲染入口 -->
+        <el-dropdown v-if="showUserMenu" trigger="click" @command="onUserCommand">
           <span class="op-icon clickable" title="只看与查询发言">👤</span>
           <template #dropdown>
             <el-dropdown-menu>
-              <!-- 匿名楼的「只看」= 只看该匿名回复（官方同款），此处的只看(匿名)对普通楼层无意义 -->
               <!-- 普通楼层只给「只看」，匿名楼层只给「只看(匿名)」——两者语义不同，不并列展示 -->
-              <el-dropdown-item v-if="!isAnonymous" command="只看">只看</el-dropdown-item>
-              <el-dropdown-item v-else command="只看(匿名)">只看(匿名)</el-dropdown-item>
+              <template v-if="!onlyView">
+                <el-dropdown-item v-if="!isAnonymous" command="只看">只看</el-dropdown-item>
+                <el-dropdown-item v-else command="只看(匿名)">只看(匿名)</el-dropdown-item>
+              </template>
               <!-- 匿名用户没有主页与全站发言，用户主题/回复类入口只对实名楼层开放 -->
               <template v-if="!isAnonymous">
-                <el-dropdown-item divided command="用户主题">用户主题</el-dropdown-item>
+                <el-dropdown-item :divided="!onlyView" command="用户主题">用户主题</el-dropdown-item>
                 <el-dropdown-item command="用户回复">用户回复</el-dropdown-item>
                 <el-dropdown-item command="本版主题">本版主题</el-dropdown-item>
                 <el-dropdown-item command="本版精华">本版精华</el-dropdown-item>

@@ -186,6 +186,16 @@ function anonymParam(): number | undefined {
 /** 「同一份数据」的标识：tid + 实际页码 + 作者筛选 + 只看匿名 */
 const pageKey = (tid: number, page: number, authorid?: number, anonym?: number) =>
   `${tid}|${page}|${authorid ?? ''}|${anonym ?? ''}`
+
+/**
+ * 当前「只看」状态，传给楼层组件：已在只看中就不再展示只看类入口。
+ * 两者互斥（filterAuthor / onFilterAnonymous 会清掉对方），故同时存在时以作者筛选为准。
+ */
+const onlyView = computed<'author' | 'anonymous' | null>(() => {
+  if (authoridParam()) return 'author'
+  if (anonymParam()) return 'anonymous'
+  return null
+})
 /** 最近一次成功加载的 pageKey（用于跳过 URL 归一引起的重复请求） */
 let loadedKey = ''
 
@@ -463,6 +473,7 @@ onUnmounted(() => cancelAnchorWatch())
           :detail="detail"
           :ip-loc-map="ipLocMap"
           :active-pid="activePid"
+          :only-view="onlyView"
           @jump-pid="jumpPid"
           @filter-author="onFilterAuthor"
           @filter-anonymous="onFilterAnonymous"
