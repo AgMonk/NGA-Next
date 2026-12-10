@@ -26,6 +26,7 @@ import { normalizeBuffs, resolvePortrait, type BuffMap } from '@/utils/buffAvata
 import { accountStatusOf, type AccountStatus } from '@/utils/accountStatus'
 import { titleStyleFromBit1, typeBadges, unpackTopicMisc, type TitleStyle, type TypeBadge } from '@/utils/topicMisc'
 import { anonymousNameOf } from '@/utils/anonymous'
+import { ItemType, itemIconUrl } from './item'
 /* ==================== 类型 ==================== */
 
 export interface AttachItem {
@@ -128,6 +129,8 @@ export interface ReplyItem {
   hotReplies?: ReplyItem[]
   /** 评论目标贴条 id（comment_to_id） */
   commentToId?: number
+  /** 本楼收到的帖子礼物（JSON `14` / HTML `atItem`，解析见 `parseGifts`） */
+  gifts?: GiftItem[]
 }
 
 export interface TopicDetail {
@@ -163,7 +166,75 @@ export interface TopicDetail {
   reputationName?: string
   /** 自定义声望等级（按 rank 降序；声望值取 `value >= rank` 的第一个为等级名） */
   customLevels: CustomLevel[]
+  /** 主题投票 / 投注 / 评分（`__T.post_misc_var.vote`，解析见 `parseVote`） */
+  vote?: VoteData
   items: ReplyItem[]
+}
+
+/* ==================== 礼物 / 投票 类型 ==================== */
+
+/** 本楼收到的帖子道具（礼物） */
+export interface GiftItem {
+  /** 道具 sub_type（图标 `5_<id>.png`） */
+  id: number
+  count: number
+  /** 道具名（官方 `atItems._INFO` 表） */
+  name: string
+  /** 图标地址（站内代理 `/static/res/...`） */
+  url: string
+}
+
+/** 投票类型（官方 `read.js` `TYPE_*` / Kotlin `VoteType`） */
+export type VoteKind = 'vote' | 'bet' | 'score' | 'score-reply'
+
+/** 投票 / 投注选项 */
+export interface VoteOption {
+  /** 选项 id（`voteid` 入参） */
+  id: number
+  label: string
+  /** 分组序号（选项文本为 `===` 时切组，仅新主题） */
+  group: number
+  /** 被选次数（票数） */
+  count: number
+  /** 投注额（铜币）；评分类为该项总分 */
+  money: number
+  /** 组内票数占比 0~1 */
+  countPer: number
+  /** 组内投注额占比 0~1 */
+  moneyPer: number
+  /** 已结算时该选项是否胜出 */
+  winner: boolean
+}
+
+/** 主题投票 / 投注 / 评分数据（`vote` 字段解析结果） */
+export interface VoteData {
+  kind: VoteKind
+  /** 原始 type：0 投票 / 1 投注 / 2 主题评分 / 3 回复评分 */
+  type: number
+  /** 最多可选 / 可投注项数 */
+  maxSelect: number
+  /** 结束时间（unix 秒；缺省=不限） */
+  end?: number
+  /** 是否已过结束时间 */
+  ended: boolean
+  /** 投注上下限（铜币） */
+  min?: number
+  max?: number
+  /** 结果展示方式位：1=投票后可见 2=结束后可见 */
+  opt: number
+  /** 声望门槛原文（`priv`，形如 `r-21000_10`） */
+  priv?: string
+  /** 总参与人数（`_选项` 统计段的第 3 列） */
+  totalPeople: number
+  /** 总票数 */
+  totalCount: number
+  /** 总投注额（铜币） */
+  totalMoney: number
+  /** 已结算的胜出选项 id（`done`，可为多项） */
+  winners: number[]
+  /** 是否已结算 */
+  done: boolean
+  options: VoteOption[]
 }
 
 /* ==================== 匿名用户名 ==================== */
@@ -563,6 +634,8 @@ function buildReplyItem(r: Record<string, unknown>, tid: number, punishedIds: nu
     attachments: normalizeAttachs(r.attachs),
     punished: punishedIds.includes(authorid),
     penaltyLevel: penaltyLevelOf(alter.logs),
+    // 帖子礼物：`14` 在回复对象根部；主楼也可能只在 `post_misc_var["14"]` 上（Kotlin 两处都映射）
+    gifts: parseGifts(r['14'] ?? (r.post_misc_var as Record<string, unknown> | undefined)?.['14']),
   }
   if (!shallow) {
     // 楼中楼评论 / 热评：数字键对象或数组（实测 comment 为数字键对象，2026-12-09）
@@ -603,6 +676,17 @@ function normalizeTopicRead(data: Record<string, unknown>, source: 'json' | 'htm
   const rowsPage = Number(data.__R__ROWS_PAGE) || 20
   const page = Number(data.__PAGE) || 1
   const author = ctx.users[Number(__T.authorid) || -1]
+  // 投票/投注：主楼 `post_misc_var.vote` 优先（Kotlin `PostMiscVar`），
+  // 兜底取 `__R` 里 lou=0 那条的 `vote` 字段（同一份数据，page 级都会下发）
+  const miscVar = (__T.post_misc_var ?? {}) as Record<string, unknown>
+  const items = normalizeItems(data.__R, tid, punishedIds)
+  const mainVoteRaw =
+    typeof miscVar.vote === 'string' && miscVar.vote
+      ? miscVar.vote
+      : numKeysToList(data.__R)
+          .filter((r) => Number(r.lou) === 0)
+          .map((r) => r.vote)
+          .find((v): v is string => typeof v === 'string' && v.includes('~'))
   return {
     source,
     tid,
@@ -629,7 +713,8 @@ function normalizeTopicRead(data: Record<string, unknown>, source: 'json' | 'htm
     medals: ctx.medals,
     reputationKind: ctx.reputationKind,
     reputationName: ctx.reputationName,
-    items: normalizeItems(data.__R, tid, punishedIds),
+    vote: parseVote(mainVoteRaw, tid),
+    items,
   }
 }
 
@@ -987,6 +1072,8 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
       statusBadges: typeBadges(Number(params[4]) || 0),
       attachments: attachs,
       punished: punishedIds.includes(authorid),
+      // 帖子礼物：proc 第 16 个字符串实参 `atItem`（`id,count,id,count…`）
+      gifts: parseGifts(params[15]),
     })
   }
   items.sort((a, b) => a.lou - b.lou)
@@ -1021,7 +1108,198 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
     medals: ctx.medals,
     reputationKind: ctx.reputationKind,
     reputationName: ctx.reputationName,
+    // 投票/投注：`postArg.setDefault` 第 9 个参数（下标 8）= vote
+    vote: parseVote(setDefault[8], setTid || currentTid),
     items,
+  }
+}
+
+/* ==================== 礼物（帖子道具） ====================
+ *
+ * 契约来源：Kotlin `ReplyInfo` / `PostMiscVar` 的 `@JsonAlias("14")` + `GiftDeserializer`
+ * （`nga-web-api`，本项目约定的语义事实源）——帖子对象（`__R[*]`）与主楼
+ * `__T.post_misc_var` 都可能带 `"14"`，值是 **道具 sub_type → 数量** 的对象
+ * （也兼容 `[{id,count}]` 数组，反序列化器两种形态都吃）。
+ *
+ * HTML 降级形态（无 `__output`）里同一份数据是 `commonui.postArg.proc(...)` 的
+ * 第 16 个字符串实参 `atItem`（官方 `arg` 表：`i,pC,subjectC,contentC,signC,
+ * uInfoC,pInfoC,postBtnC,fid,tid,pid,type,tAid,pAid,postTime,recommend,cLength,ip,
+ * orgForum,fromClient,orgFid,stid,atItem,opt`，去掉 `$()` DOM 实参后的下标即 15），
+ * 形如 `10,3,17,1`（`id,count` 成对，官方 `atItems._CREATE` 的字符串分支）。
+ *
+ * 名称与图标取官方 `read.js` 的 `commonui.atItems._INFO`（`5_<id>.png|gif`），
+ * 与 Kotlin `Gift.getUrl()` 的 `ngabbs/nga_classic/items/5_<id>.png` 同目录。
+ * 表外的 id 仍按 `5_<id>.png` 兜底（服务端可能新增道具）。
+ */
+
+/** 官方 `atItems._INFO`：id → 名称 / 图标文件名 */
+const GIFT_INFO: Record<number, { name: string; icon: string }> = {
+  1: { name: '坚硬法杖', icon: '5_1.gif' },
+  2: { name: '锥形巨剑', icon: '5_2.gif' },
+  10: { name: '便当', icon: '5_10.png' },
+  11: { name: '查水表', icon: '5_11.png' },
+  12: { name: '肥皂', icon: '5_12.png' },
+  13: { name: '给跪', icon: '5_13.png' },
+  14: { name: '求交往', icon: '5_14.png' },
+  15: { name: '张嘴吃药', icon: '5_15.png' },
+  16: { name: '祝福', icon: '5_16.png' },
+  17: { name: '祖传DNA', icon: '5_17.png' },
+  18: { name: 'RIOT', icon: '5_18.png' },
+  19: { name: '西山居', icon: '5_19.png' },
+  20: { name: '红包', icon: '5_20.png' },
+  21: { name: '高亮主题', icon: '5_21.png' },
+  23: { name: '浪', icon: '5_23.png' },
+  24: { name: '联盟', icon: '5_24.png' },
+  25: { name: '部落', icon: '5_25.png' },
+  26: { name: '播放视频/JS沙盒', icon: '5_26.png' },
+  28: { name: '嵌入JS', icon: '5_28.png' },
+}
+
+export function giftInfoOf(id: number): { name: string; icon: string } {
+  return GIFT_INFO[id] ?? { name: `道具 ${id}`, icon: `5_${id}.png` }
+}
+
+/**
+ * 帖子礼物归一（三种原始形态统一成 `GiftItem[]`）。
+ *
+ * 空值 / 全非法时返回 undefined（模板用 `v-if="item.gifts?.length"` 判断）。
+ */
+export function parseGifts(raw: unknown): GiftItem[] | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  const pairs: Array<[number, number]> = []
+  const push = (id: number, count: unknown) => {
+    if (!Number.isFinite(id) || id <= 0) return
+    pairs.push([id, Math.max(1, Math.trunc(Number(count)) || 1)])
+  }
+
+  if (typeof raw === 'string') {
+    // HTML 降级：`id,count,id,count…`
+    const nums = raw.split(',').map((s) => Number(s.trim()))
+    for (let i = 0; i + 1 < nums.length; i += 2) push(nums[i], nums[i + 1])
+  } else if (Array.isArray(raw)) {
+    for (const it of raw) {
+      const o = it as Record<string, unknown> | null
+      push(Number(o?.id), o?.count)
+    }
+  } else if (typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) push(Number(k), v)
+  }
+
+  if (!pairs.length) return undefined
+  return pairs
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, count]) => {
+      const info = giftInfoOf(id)
+      return { id, count, name: info.name, url: itemIconUrl(ItemType.TO_REPLY, info.icon) }
+    })
+}
+
+/* ==================== 投票 / 投注 / 评分（`vote` 字段） ====================
+ *
+ * 契约来源：官方 `read.js` `commonui.vote`（`2340-2748`，`__NUKE.scDe` 把 `vote`
+ * 按 `~` 拆成键值对）+ Kotlin `VoteData`（解析实现的事实源）。
+ *
+ * `vote` 形态（实测样本，见 `TopicReadApi.md` §11）：
+ *   `215170~选项甲~215171~选项乙~max_select~1~end~1796783906~_215170~0,0,0~_215171~0,0,0`
+ *   投注样本：`…~type~1~min~500~max~10000~done~214988~_214988~50,140999,147~…`
+ *
+ * 键语义：
+ * - 纯数字键 = 选项 id → 选项文本（文本 `===` 表示**分组边界**，官方仅对
+ *   `tid > 38056407` 的新主题生效）；
+ * - `_<选项id>` = 统计段 `票数,投注铜币,总人数`（总人数只有第一条有效，官方取最大值）；
+ * - `max_select` 可选上限、`end` 结束时间、`type` 0 投票 / 1 投注 / 2 主题评分 /
+ *   3 回复评分、`min`/`max` 投注上下限、`done` 胜出选项 id（可多个，逗号分隔）、
+ *   `opt` 结果可见方式位、`priv` 声望门槛。
+ */
+
+/** `vote` 字符串 → `VoteData`；无 `~`（无投票）返回 undefined */
+export function parseVote(raw?: string | null, tid = 0): VoteData | undefined {
+  if (typeof raw !== 'string') return undefined
+  const text = decodeNgaText(raw)
+  if (!text.includes('~')) return undefined
+
+  const parts = text.split('~')
+  const map = new Map<string, string>()
+  for (let i = 0; i + 1 < parts.length; i += 2) map.set(parts[i], parts[i + 1])
+  const numOf = (key: string): number | undefined => {
+    const n = Number(map.get(key))
+    return Number.isFinite(n) ? n : undefined
+  }
+
+  const type = numOf('type') ?? 0
+  const kind: VoteKind = type === 1 ? 'bet' : type === 2 ? 'score' : type === 3 ? 'score-reply' : 'vote'
+  const end = numOf('end') || undefined
+  const winners = (map.get('done') ?? '')
+    .split(',')
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0)
+
+  // 选项（保持原始顺序；`===` 切组）
+  const options: VoteOption[] = []
+  let group = 0
+  for (const [key, value] of map) {
+    if (!/^\d+$/.test(key)) continue
+    if (value === '===') {
+      if (tid > 38056407) group++
+      continue
+    }
+    options.push({
+      id: Number(key),
+      label: value.trim(),
+      group,
+      count: 0,
+      money: 0,
+      countPer: 0,
+      moneyPer: 0,
+      winner: winners.includes(Number(key)),
+    })
+  }
+
+  // 统计段
+  let totalPeople = 0
+  for (const [key, value] of map) {
+    const m = /^_(\d+)$/.exec(key)
+    if (!m) continue
+    const opt = options.find((o) => o.id === Number(m[1]))
+    if (!opt) continue
+    const [count, money, people] = value.split(',')
+    opt.count = Number(count) || 0
+    opt.money = Number(money) || 0
+    totalPeople = Math.max(totalPeople, Number(people) || 0)
+  }
+
+  // 组内占比（官方 `voteFormatGroup`：进度条按组归一）
+  const groups = new Map<number, VoteOption[]>()
+  for (const o of options) {
+    const list = groups.get(o.group)
+    if (list) list.push(o)
+    else groups.set(o.group, [o])
+  }
+  for (const list of groups.values()) {
+    const countSum = list.reduce((s, o) => s + o.count, 0)
+    const moneySum = list.reduce((s, o) => s + o.money, 0)
+    for (const o of list) {
+      o.countPer = countSum > 0 ? o.count / countSum : 0
+      o.moneyPer = moneySum > 0 ? o.money / moneySum : 0
+    }
+  }
+
+  return {
+    kind,
+    type,
+    maxSelect: Math.max(1, numOf('max_select') ?? 1),
+    end,
+    ended: !!end && Date.now() / 1000 >= end,
+    min: numOf('min'),
+    max: numOf('max'),
+    opt: numOf('opt') ?? 0,
+    priv: map.get('priv') || undefined,
+    totalPeople,
+    totalCount: options.reduce((s, o) => s + o.count, 0),
+    totalMoney: options.reduce((s, o) => s + o.money, 0),
+    winners,
+    done: winners.length > 0,
+    options,
   }
 }
 
@@ -1077,4 +1355,41 @@ export async function rateReply(p: {
   const pick = (k: string): unknown =>
     Array.isArray(data) ? data[Number(k)] : (data as Record<string, unknown> | null)?.[k]
   return { message: String(pick('0') ?? '操作成功'), delta: Number(pick('1') ?? 0) }
+}
+
+/* ==================== 投票 / 投注（提交） ====================
+ * 契约来源：TopicReadApi.md §11 `vote`（官方 `read.js:2738`、`common.js:260-263`）。
+ *
+ * `POST nuke.php?__lib=vote&__act=vote&tid=&voteid=&raw=3`
+ * - `voteid` 是**逗号串**，语义随类型不同：
+ *   - 投票：选项 id 列表（如 `215170` / `215170,215171`，受 `max_select` 限制）；
+ *   - 投注：`选项id,投注额` 成对（官方 `submit` 对 type=1 push `name` 再 push `value`，
+ *     如 `214988,500` / `214988,500,214989,800`）；
+ *   - 结算另走 `voteSettle`（`__act=voteSettle`），官方仅在「已截止 + admincheck」时
+ *     出按钮，Old God 组实测「权限不够」，客户端暂不提供。
+ * - 成功形态：`{"data":["操作成功 用力刷新查看结果"]}`——统计要重新读主题才更新；
+ * - 错误形态：`error.0` 原文提示（「你已经投过了」/「操作过快 请稍后重试」/
+ *   「必须在xx到xx之间投注」等），由 parseEnvelope 抛出，调用方原样展示；
+ * - 带 `raw=3` 但**不带 `__output`** 时会回 HTML 框架页（与 agree 同款），故显式给
+ *   `__output=11` 取纯 JSON（2026-12-10 的 agree 实测规律，vote 同一分发内核）。
+ */
+
+/** 提交投票 / 投注；返回服务端提示文案 */
+export async function submitVote(tid: number, voteid: string | number[]): Promise<string> {
+  const payload = await rawRequest(
+    'nuke.php',
+    {
+      __lib: 'vote',
+      __act: 'vote',
+      tid,
+      voteid: Array.isArray(voteid) ? voteid.join(',') : voteid,
+      raw: 3,
+      __output: 11,
+      __inchst: 'UTF8',
+    },
+    'POST',
+  )
+  const data = parseEnvelope<Record<string, unknown> | unknown[]>(payload)
+  const first = Array.isArray(data) ? data[0] : (data as Record<string, unknown> | null)?.['0']
+  return String(first ?? '操作成功')
 }
