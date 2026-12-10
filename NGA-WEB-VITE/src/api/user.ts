@@ -100,6 +100,8 @@ export interface UserInfo {
   totalAgree?: number
   /** 本年度获赠礼物数 */
   totalGifts?: number
+  /** 是否改过名（`usernameChanged` 非 0；官方据此显示「改名/曾用名」入口） */
+  usernameChanged?: boolean
 }
 
 interface RawBuff {
@@ -256,6 +258,7 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     reputations,
     totalAgree,
     totalGifts,
+    usernameChanged: Number(o.usernameChanged ?? 0) !== 0,
   }
 }
 
@@ -315,6 +318,45 @@ export async function fetchIpLoc(uid: string | number): Promise<string | null> {
   const data = await nukeRequest<Record<string, unknown>>('ucp', 'get', { uid, __output: 8 })
   const o = ((data as Record<string, unknown>)?.['0'] ?? data) as Record<string, unknown>
   return o.ipLoc ? String(o.ipLoc) : null
+}
+
+/**
+ * 用户中心「曾用名」条目。
+ *
+ * 服务端字段：`time`（该名字的截止时间，unix 秒，Kotlin `OldName.kt` 别名）、`username`。
+ */
+export interface OldName {
+  username: string
+  time?: number
+}
+
+/**
+ * 曾用名 `ucp&__act=oldname`（官方 `ucp.js:160-170` 的「改名」入口）。
+ *
+ * `[实测]` 2026-12-10 uid=17601424 →
+ * `[[{"time":1680179991,"username":"苗尚青"}]]`：**外层数组按 uid 分组**
+ * （一次可查多个 uid，Kotlin 声明 `List<List<OldName>>`），内层是该用户的曾用名；
+ * `time` 为该名字停用（改名）的时间点。未改过名的用户返回空数组。
+ *
+ * 入口可见性由 `ucp get` 的 `usernameChanged` 决定（官方同款判断），
+ * 调用方按该标记决定是否发起请求——`ucp` 有 503 频率限制（见 `fetchIpLoc`）。
+ */
+export async function fetchOldNames(uid: string | number): Promise<OldName[]> {
+  const data = await nukeRequest<unknown>('ucp', 'oldname', { uid })
+  const groups = Array.isArray(data) ? data : [data]
+  const list: OldName[] = []
+  for (const group of groups) {
+    if (!group || typeof group !== 'object') continue
+    const rows = Array.isArray(group)
+      ? group
+      : Object.values(group as Record<string, unknown>)
+    for (const row of rows as Array<Record<string, unknown>>) {
+      const name = row?.username
+      if (typeof name !== 'string' || !name) continue
+      list.push({ username: name, time: row.time ? Number(row.time) : undefined })
+    }
+  }
+  return list
 }
 
 /**

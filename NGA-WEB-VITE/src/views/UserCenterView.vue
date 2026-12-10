@@ -12,7 +12,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { fetchUserInfo, type UserInfo } from '@/api/user'
+import { fetchOldNames, fetchUserInfo, type OldName, type UserInfo } from '@/api/user'
 import { fmtUnixTime } from '@/utils/format'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
@@ -26,6 +26,8 @@ const uid = computed(() => String(route.params.uid ?? ''))
 const info = ref<UserInfo>()
 const loading = ref(false)
 const errorText = ref('')
+/** 曾用名（仅在 `usernameChanged` 为真时拉取；`ucp` 有 503 频率限制，不为每位用户多打一次） */
+const oldNames = ref<OldName[]>([])
 
 /**
  * 货币展示：money 单位为铜币，按官方 commonui.calc_money 规则换算金币/银币/铜币。
@@ -47,12 +49,31 @@ async function load() {
   }
   loading.value = true
   errorText.value = ''
+  oldNames.value = []
   try {
     info.value = await fetchUserInfo(uid.value)
+    void loadOldNames()
   } catch (e) {
     errorText.value = `加载失败：${e instanceof Error ? e.message : String(e)}`
   } finally {
     loading.value = false
+  }
+}
+
+/**
+ * 曾用名：官方 `ucp get` 的 `usernameChanged` 非 0 才有内容（`ucp.js:160` 的「改名」入口
+ * 同样按该标记显示），因此只在标记为真时请求 `ucp&__act=oldname`。
+ * 失败（含 503 频率限制）静默降级为不展示，不影响用户中心主体。
+ */
+async function loadOldNames() {
+  const d = info.value
+  if (!d?.usernameChanged) return
+  try {
+    const list = await fetchOldNames(d.uid)
+    // 期间又切了别的用户：丢弃过期结果
+    if (String(info.value?.uid ?? '') === String(d.uid)) oldNames.value = list
+  } catch {
+    oldNames.value = []
   }
 }
 
@@ -163,6 +184,17 @@ watch(
           <template v-else>{{ d.value }}</template>
         </el-descriptions-item>
       </el-descriptions>
+
+      <!-- 曾用名：只对改过名的用户展示（ucp get 的 usernameChanged 标记） -->
+      <template v-if="oldNames.length">
+        <h3>曾用名（{{ oldNames.length }}）</h3>
+        <div class="block">
+          <div v-for="(n, i) in oldNames" :key="`${i}-${n.username}`" class="line">
+            {{ n.username }}
+            <span v-if="n.time" class="muted">（至 {{ fmtUnixTime(n.time) }}）</span>
+          </div>
+        </div>
+      </template>
 
       <template v-if="info.medals.length">
         <h3>勋章（{{ info.medals.length }}）</h3>
