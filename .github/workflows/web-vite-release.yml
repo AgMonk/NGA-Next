@@ -141,9 +141,27 @@ jobs:
           printf '## 变更\n\n%s：\n\n%s\n' "$HEADER" "$BODY" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
 
+      - name: 探测 token 是否有写权限
+        env:
+          # 优先用 PAT：仓库默认 workflow 权限若为只读，GITHUB_TOKEN 无法创建 Release
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          # 用一个必然失败的 sha 探测写权限：有权限返回 422（对象不存在），只读返回 403。
+          # 该请求不会创建任何 ref，仅用于确认当前 token 的实际能力。
+          CODE=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -d '{"ref":"refs/tags/__permission_probe__","sha":"0000000000000000000000000000000000000000"}' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs")
+          echo "写权限探测返回 HTTP $CODE（422=可写，403=只读）"
+          if [ "$CODE" = "403" ]; then
+            echo "::warning::当前 token 为只读，无法创建 Release：请把 Settings → Actions → General → Workflow permissions 改为 Read and write，或配置 RELEASE_TOKEN secret"
+          fi
+
       - name: 发布 Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.check.outputs.tag }}
           NAME: ${{ steps.package.outputs.filename }}
           ZIP: ${{ steps.package.outputs.path }}
