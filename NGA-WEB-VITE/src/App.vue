@@ -14,6 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Bell, Menu, Search, Setting, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
+import PidPeekDialog from '@/components/PidPeekDialog.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { useNoticesStore } from '@/stores/notices'
@@ -167,6 +168,8 @@ onBeforeUnmount(() => {
     <el-backtop target=".app-main" :right="28" :bottom="32" />
 
     <NoticesDrawer v-model="drawerVisible" />
+    <!-- `[pid]` 回复速览弹窗：正文里任意 `[pid]` 的「+」都开这一个框 -->
+    <PidPeekDialog />
   </el-container>
 </template>
 

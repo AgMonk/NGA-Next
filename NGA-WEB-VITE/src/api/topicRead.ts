@@ -458,6 +458,44 @@ export async function fetchReplyLocation(pid: number): Promise<ReplyLocation> {
   throw new NgaApiError('定位回复失败：响应缺少 location 字段')
 }
 
+/** 单条回复（`read.php?pid=<PID>` 非 to=1 形态）的解析结果 */
+export interface SingleReplyResult {
+  tid: number
+  /** 主题标题（`__T.subject`） */
+  subject: string
+  reply: ReplyItem
+  /** 作者等用户上下文（取证：作者名、匿名名、会员组） */
+  users: TopicDetail['users']
+  groups: TopicDetail['groups']
+  anonymous: TopicDetail['anonymous']
+}
+
+/**
+ * 按 pid 取单条回复内容（**非 to=1**）。
+ *
+ * 与 `fetchReplyLocation` 的区别：`to=1` 只回 302→location（拿页码用，见 TopicReadApi.md §7），
+ * 不带 `to` 时 `read.php?pid=<PID>&__output=8` 直接回单帖视图——`__R` 只有一条
+ * （`__R__ROWS=1`），`__T`/`__F`/`__U` 信封齐全，可解析出正文与作者
+ * （TopicReadApi.md §1）。
+ *
+ * ⚠️ 该形态下 `lou` 是相对值（恒为 0），**不能当楼层号**（00-conventions 实测备注），
+ * 调用方只用 `content`/`subject`/`postdate`/作者。
+ */
+export async function fetchReplyByPid(pid: number): Promise<SingleReplyResult> {
+  const data = await phpRequest<Record<string, unknown>>('read.php', { pid })
+  const detail = normalizeTopicRead(data, 'json')
+  const reply = detail.items.find((i) => i.pid === pid) ?? detail.items[0]
+  if (!reply) throw new NgaApiError('该回复不存在或已被删除')
+  return {
+    tid: detail.tid || reply.tid,
+    subject: detail.subject,
+    reply,
+    users: detail.users,
+    groups: detail.groups,
+    anonymous: detail.anonymous,
+  }
+}
+
 /* ==================== 请求入口（含截断降级） ==================== */
 
 /**

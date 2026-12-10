@@ -32,6 +32,7 @@ import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
 import { smileUrlOf } from '@/utils/smiles'
 import { notImplemented } from '@/utils/placeholder'
 import BrokenImage from '@/components/BrokenImage.vue'
+import { usePidPeekStore } from '@/stores/pidPeek'
 
 interface RenderOptions {
   /** 文本节点是否把 NGA 站内裸链识别成链接（链接标签内部关闭，避免嵌套 <a>） */
@@ -45,9 +46,17 @@ export default defineComponent({
     bbcode: { type: String, default: undefined },
     /** 已解析的 AST（优先于 bbcode）；降级 HTML 模式传空 */
     nodes: { type: Array as PropType<BbscodeNode[]>, default: undefined },
+    /**
+     * `[pid]` 旁 `+` 按钮的接管回调（参数为 pid）。
+     *
+     * 不传时点 `+` 打开全局速览弹窗（`stores/pidPeek`）；回复速览弹窗内部传入自己的
+     * 回调，把新取的回复插到**当前块上方**，而不是重置整个弹窗。
+     */
+    pidPlus: { type: Function as PropType<(pid: number) => void>, default: undefined },
   },
   setup(props) {
     const router = useRouter()
+    const pidPeek = usePidPeekStore()
 
     /** BBCode 预处理（预设回复模板/匿名名/换行占位），只做一次 */
     const preparedBbcode = computed(() => {
@@ -116,6 +125,17 @@ export default defineComponent({
       }
     }
 
+    /**
+     * `[pid]` 后面的 `+`：查看这条回复的正文。
+     *
+     * 弹窗里自己渲染的正文也走本组件，此时由弹窗传入 `pidPlus`（插到该块上方）；
+     * 页面里的正文没有回调，直接开弹窗。
+     */
+    function onPidPlus(pid: number) {
+      if (props.pidPlus) props.pidPlus(pid)
+      else pidPeek.open(pid)
+    }
+
     function textOf(children: BbscodeNode[]): string {
       return children.map((c) => (c.type === 'text' ? c.content : '')).join('')
     }
@@ -138,6 +158,8 @@ export default defineComponent({
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
             e.preventDefault()
             void router.push(loc)
+            // 站内跳转后关掉「回复速览」弹窗，否则新页面被弹窗盖住
+            pidPeek.close()
           },
         },
         typeof children === 'string' ? [h('span', children)] : children,
@@ -305,24 +327,40 @@ export default defineComponent({
           const [pid, tid] = parts
           const inner = renderNodes(node.children, { linkify: false })
           if (Number.isFinite(pid) && pid > 0) {
-            if (Number.isFinite(tid) && tid > 0) {
-              return internalAnchor(
-                { name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } },
-                inner,
-              )
-            }
-            return h(
-              'a',
+            // 跳转（原有行为）＋ 尾部「+」按钮（查看该楼正文，不跳页）
+            const plus = h(
+              'button',
               {
-                class: 'bb-link',
-                href: `#P${pid}`,
+                type: 'button',
+                class: 'bb-pid-plus',
+                title: `查看该回复内容（pid ${pid}）`,
                 onClick: (e: MouseEvent) => {
                   e.preventDefault()
-                  void jumpToPid(pid)
+                  e.stopPropagation()
+                  onPidPlus(pid)
                 },
               },
-              inner,
+              '+',
             )
+            const anchor = (Number.isFinite(tid) && tid > 0
+              ? internalAnchor(
+                  { name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } },
+                  inner,
+                )
+              : h(
+                  'a',
+                  {
+                    class: 'bb-link',
+                    href: `#P${pid}`,
+                    onClick: (e: MouseEvent) => {
+                      e.preventDefault()
+                      void jumpToPid(pid).then(() => pidPeek.close())
+                    },
+                  },
+                  inner,
+                )) as VNode
+            // 带 tid 的站内链接是 router-link，非左键（新标签）保持原样，仅左键左转后关弹窗
+            return h('span', { class: 'bb-pid' }, [anchor, plus])
           }
           return h('span', inner)
         }
@@ -452,6 +490,33 @@ export default defineComponent({
   color: var(--nga-color-link, #80c0c0);
   text-decoration: none;
   cursor: pointer;
+}
+/* `[pid]` 链接 + 尾随「+」按钮（查看该回复内容） */
+.bbs-render .bb-pid {
+  display: inline;
+  white-space: nowrap;
+}
+.bbs-render .bb-pid-plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: baseline;
+  width: 1.15em;
+  height: 1.15em;
+  margin-left: 2px;
+  padding: 0;
+  font-family: inherit;
+  font-size: 0.85em;
+  line-height: 1;
+  color: var(--nga-txt2, #8a93a6);
+  background: transparent;
+  border: 1px solid var(--nga-border1, #d6dbe4);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.bbs-render .bb-pid-plus:hover {
+  color: var(--nga-color-primary);
+  border-color: var(--nga-color-primary);
 }
 .bbs-render .bb-link:hover {
   text-decoration: underline;
