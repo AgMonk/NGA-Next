@@ -18,19 +18,17 @@ const ANONY_T2 =
 export function anonymousNameOf(username?: string): string | undefined {
   if (!username || !username.startsWith(ANONYMOUS_PREFIX)) return username
   const out: string[] = []
-  let i = 6
+  // 起点是前缀末尾下标（`#anony_` 长度 7），每轮前进 2 位：
+  // 第 1、4 位只取 1 个 hex 位查天干地支表，其余取 2 个 hex 位查姓氏表
+  let i = ANONYMOUS_PREFIX.length - 1
   for (let j = 0; j <= 5; j++) {
-    try {
-      const idx =
-        j === 0 || j === 3
-          ? Number.parseInt(username.substring(i + 1, i + 2), 16)
-          : Number.parseInt(username.substring(i, i + 2), 16)
-      const table = j === 0 || j === 3 ? ANONY_T1 : ANONY_T2
-      const ch = table[idx]
-      if (ch) out.push(ch)
-    } catch {
-      // 下标越界：忽略该位
-    }
+    const t1 = j === 0 || j === 3
+    const hex = t1 ? username.substring(i + 1, i + 2) : username.substring(i, i + 2)
+    const idx = Number.parseInt(hex, 16)
+    const table = t1 ? ANONY_T1 : ANONY_T2
+    const ch = Number.isNaN(idx) ? undefined : table[idx]
+    if (ch) out.push(ch)
+    i += 2
   }
   return out.join('') || undefined
 }
