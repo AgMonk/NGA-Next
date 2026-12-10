@@ -102,6 +102,17 @@ const isModify = computed(() => props.action === 'modify')
 const showSubject = computed(() => isNew.value || (isModify.value && props.pid <= 0))
 const isQuoteLike = computed(() => props.action === 'reply' || props.action === 'quote')
 const needQuoted = computed(() => isQuoteLike.value && props.pid > 0)
+/**
+ * 「超过修改时限，只能续写」状态（官方 `post.js:1949-1954`）。
+ *
+ * 服务端 `prepare(action=modify)` 回 `modify_append`（1=追加到末尾 / 2=追加到开头），
+ * 且此时 `content` 为空串、另给 `content_org` 原文；正文框里只填"要追加的内容"，
+ * 提交时把用户选的 1/2 作为 `modify_append` 回传。
+ */
+const appendMode = computed(() => isModify.value && (prepare.value?.modifyAppend ?? 0) > 0)
+/** 追加位置：1 末尾（默认，官方 select 的第一项）/ 2 开头 */
+const appendPos = ref(1)
+const orgOpen = ref(false)
 const actionTitle = computed(
   () =>
     ({ new: '发布新主题', reply: '回复主题', quote: '引用回复', modify: '编辑帖子' } as Record<string, string>)[
@@ -113,7 +124,9 @@ const costInfo = computed(() => prepare.value?.costInfo ?? '')
 const warnings = computed(() => prepare.value?.warnings ?? [])
 const grayKeys = computed(() => keys.value.filter((k) => k.gray))
 const textLength = computed(() => content.value.length)
-const submitLabel = computed(() => props.submitText || (isModify.value ? '保存修改' : '发表'))
+const submitLabel = computed(() =>
+  props.submitText || (appendMode.value ? '追加' : isModify.value ? '保存修改' : '发表'),
+)
 const anonyCost = computed(() => (isNew.value ? '5000铜币' : '100铜币'))
 const currentSmiles = computed(() => SMILE_GROUPS[smileGroup.value]?.smiles ?? [])
 const smileTabs = computed(() => Object.entries(SMILE_GROUPS).map(([id, g]) => ({ id, name: g.name })))
@@ -146,7 +159,9 @@ async function loadPrepare() {
     subject.value = info.subject
     content.value = info.content
     // 编辑模式带出已有附件（服务端会保留，这里只用于展示与单条删除）
-    existingAttachList.value = isModify.value ? info.existingAttachments : []
+    existingAttachList.value = isModify.value && !appendMode.value ? info.existingAttachments : []
+    // 服务端给了初始追加位置（1/2）就跟随，否则默认末尾
+    appendPos.value = info.modifyAppend === 2 ? 2 : 1
     attachList.value = []
     if (isNew.value && info.fid) void loadKeys(info.fid)
     if (props.autoFocus) void nextTick(() => taRef.value?.focus())
@@ -294,8 +309,9 @@ const attachmentsRaw = computed(() =>
 const attachmentsCheck = computed(() =>
   attachList.value.length ? attachList.value.map((a) => a.check).join('\t') : undefined,
 )
-// 编辑模式也允许加附件：`attachments` 是追加语义（实测），不会覆盖已有附件
-const attachAllowed = computed(() => !!prepare.value?.attachUrl)
+// 编辑模式也允许加附件：`attachments` 是追加语义（实测），不会覆盖已有附件；
+// 但「超过修改时限」的楼只能续写，服务端连附件都动不了（`del_attach` 会回「超过修改时限」）
+const attachAllowed = computed(() => !!prepare.value?.attachUrl && !appendMode.value)
 
 function pickAttach() {
   attachInput.value?.click()
@@ -408,7 +424,7 @@ async function submit() {
       content: content.value,
       anony: isModify.value ? undefined : anony.value,
       hidden: showSubject.value ? hiddenOnly.value : undefined,
-      modifyAppend: isModify.value && Boolean(info?.raw?.modify_append),
+      modifyAppend: appendMode.value ? appendPos.value : undefined,
       attachments: attachmentsRaw.value,
       attachmentsCheck: attachmentsCheck.value,
     })
@@ -553,6 +569,27 @@ async function submit() {
         </el-button>
       </div>
 
+      <!-- 超过修改时限：只能续写（官方 post.js:1949-1954 同款提示与末尾/开头选择） -->
+      <div v-if="appendMode" class="pf-append-tip">
+        <el-alert type="warning" :closable="false" show-icon>
+          <template #title>
+            帖子超过修改时限，在此提交的内容将被增加至原帖
+            <el-radio-group v-model="appendPos" size="small" class="pf-append-pos">
+              <el-radio-button :value="1">末尾</el-radio-button>
+              <el-radio-button :value="2">开头</el-radio-button>
+            </el-radio-group>
+            ，如需修改原帖请联系版主
+          </template>
+        </el-alert>
+        <div v-if="prepare?.contentOrg" class="pf-append-org">
+          <el-button size="small" text type="primary" @click="orgOpen = !orgOpen">
+            {{ orgOpen ? '收起原文' : '查看原文（只读）' }}
+          </el-button>
+          <BbsCodeRender v-if="orgOpen" :bbcode="prepare.contentOrg" class="pf-append-org-body" />
+        </div>
+        <div class="muted pf-append-note">超过修改时限的楼层不能增删附件，附件区已隐藏。</div>
+      </div>
+
       <!-- 正文 -->
       <BbsCodeRender v-if="showPreview" :bbcode="content || '（空）'" class="pf-preview" />
       <textarea
@@ -561,12 +598,14 @@ async function submit() {
         v-model="content"
         class="pf-textarea"
         :rows="compact ? 6 : 12"
-        placeholder="正文（支持 BBCode，至少 3 个字）"
+        :placeholder="
+          appendMode ? '要追加到原帖的内容（支持 BBCode，至少 3 个字）' : '正文（支持 BBCode，至少 3 个字）'
+        "
       />
       <div class="pf-count muted">{{ textLength }} 字</div>
 
-      <!-- 附件：上传 / 列表 / 移除（编辑模式下同样可加，已有附件单独列出可删） -->
-      <div class="pf-attach">
+      <!-- 附件：上传 / 列表 / 移除（编辑模式下同样可加，已有附件单独列出可删；超时续写时整块隐藏） -->
+      <div v-if="!appendMode" class="pf-attach">
         <div class="pf-attach-head">
           <el-button size="small" :loading="uploading" :disabled="!attachAllowed" @click="pickAttach">
             上传附件
@@ -643,6 +682,34 @@ async function submit() {
   border: 1px dashed #dcdfe6;
   border-radius: 4px;
   padding: 8px 10px;
+}
+/* 超过修改时限：只能续写 */
+.pf-append-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pf-append-tip :deep(.el-alert__title) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  line-height: 1.8;
+}
+.pf-append-pos {
+  margin: 0 2px;
+}
+.pf-append-org-body {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px dashed #e4e7ed;
+  border-radius: 4px;
+  max-height: 240px;
+  overflow: auto;
+  opacity: 0.85;
+}
+.pf-append-note {
+  font-size: 12px;
 }
 .pf-attach-head {
   display: flex;

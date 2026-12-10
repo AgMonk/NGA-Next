@@ -73,6 +73,16 @@ export interface PrepareInfo {
    * （`post.js:2440-2445` → `add1Attach(0,0,null,null,…)`），删除走 `del_attach`。
    */
   existingAttachments: ExistingAttachment[]
+  /**
+   * 编辑超时标记（仅 `modify` 可能非 0）。`[实测]` 2026-12-10（`pid=869127456`）：
+   * 超过修改时限时 `prepare` 回 `modify_append=1`、**`content` 为空串**、另给 `content_org`（原文）。
+   * 官方 `post.js:1949-1954` 据此在正文框上方显示「帖子超过修改时限，在此提交的内容将被增加至原帖」
+   * + 末尾/开头选择 + 「，如需修改原帖请联系版主」；提交时把选择作为 `modify_append` 回传。
+   * - `0`：正常可改；`1`：只能追加到末尾；`2`：只能追加到开头。
+   */
+  modifyAppend: number
+  /** 原文（`modify_append` 时下发，只读展示用；正常编辑为空） */
+  contentOrg?: string
   /** 是否版主（1/0） */
   ifModerator: number
   /** 消耗提示固定串（匿名/贴条/投票等），需原样展示 */
@@ -108,8 +118,8 @@ export interface SendPostParams {
   selfReply?: boolean
   /** 回复后不再提醒（仅 `new`） */
   replyOnce?: boolean
-  /** 编辑时追加而非覆盖（保留原文可见） */
-  modifyAppend?: boolean
+  /** 编辑时追加而非覆盖：`1`=追加到末尾，`2`=追加到开头（官方 `post.js:1950-1953`） */
+  modifyAppend?: number
   /** 附件：上传接口返回的 `attachments` 串（`~` 分隔键值对） */
   attachments?: string
   /** 附件校验串：上传接口返回的 `attachments_check` */
@@ -306,6 +316,8 @@ export async function preparePost(p: {
     auth: typeof data.auth === 'string' ? data.auth : '',
     attachUrl: typeof data.attach_url === 'string' ? data.attach_url : undefined,
     existingAttachments: parseExistingAttachments(data.attachs),
+    modifyAppend: Number(data.modify_append ?? 0) || 0,
+    contentOrg: typeof data.content_org === 'string' ? data.content_org : undefined,
     ifModerator: Number(data.if_moderator ?? 0),
     costInfo: typeof data.cost_info === 'string' ? data.cost_info : undefined,
     warnings: normalizeWarnings(data.warning),
@@ -348,7 +360,7 @@ export async function sendPost(p: SendPostParams): Promise<SendPostResult> {
     hidden: p.action === 'new' || p.action === 'modify' ? (p.hidden ? 1 : 2) : 0,
     self_reply: p.selfReply ? 1 : 0,
     reply_once: p.replyOnce ? 1 : undefined,
-    modify_append: p.modifyAppend ? 1 : undefined,
+    modify_append: p.modifyAppend ? p.modifyAppend : undefined,
     comment: p.comment ? 1 : undefined,
     anony: p.anony ? 1 : undefined,
     // 附件：官方 genForm 的 attachments / attachments_check 原样回传
