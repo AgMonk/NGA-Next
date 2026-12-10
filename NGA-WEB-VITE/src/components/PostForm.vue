@@ -1,0 +1,631 @@
+<script setup lang="ts">
+/**
+ * 发帖表单（新主题 / 回复 / 引用 / 编辑共用）
+ *
+ * 契约：`PostApi.md` §1 prepare、§2 sendPost；官方 `post.js` 的 `genForm`
+ * （字段与校验文案）、`commonui.comment_sub`（评论弹窗，独立组件）。
+ *
+ * 两处入口共用本组件：
+ * - **弹窗模式**（`QuickReplyDialog`）：`compact` = true，只保留正文、附件说明与常用开关；
+ * - **完整模式**（`PostView`）：完整表单，回复/引用时把被回复楼层（`quoted`，
+ *   由页面用 `read.php?pid=` **非 to=1** 请求取回）显示在正文框上方。
+ *
+ * 与官方一致的细节：
+ * - 正文少于 3 字提示「内容过短」；评论（贴条）超过 420 字提示「内容过长」；
+ * - `prepare.cost_info` 原样展示为消耗提示（匿名/贴条/投票价格），官方页面由
+ *   `post.php` 服务端渲染，SPA 重建表单后需自己展示；
+ * - `prepare.warning` 逐条红字（贴条消耗等）；
+ * - 匿名勾选时给出官方那句「匿名发布主题需要5000铜币 … 加重处罚」提示；
+ * - 灰色分类（版主指定/强制分类）必须出现在标题前缀里，否则提交前拦下。
+ */
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  fetchTopicKeys,
+  preparePost,
+  sendPost,
+  type PostAction,
+  type PrepareInfo,
+  type QuotedPreview,
+  type SendPostResult,
+  type TopicKeyInfo,
+} from '@/api/post'
+import BbsCodeRender from '@/components/BbsCodeRender.vue'
+import { useAccountsStore } from '@/stores/accounts'
+import { SMILE_GROUPS } from '@/utils/smiles-data'
+import { toProxyUrl } from '@/utils/imageUrl'
+
+const props = withDefaults(
+  defineProps<{
+    action: PostAction
+    fid?: number
+    tid?: number
+    pid?: number
+    /** 主题标题（回复/引用 prepare 不回标题时用于上下文） */
+    subject?: string
+    /** 紧凑模式（弹窗内） */
+    compact?: boolean
+    /** 被回复/引用的楼层（完整模式由页面取回后传入） */
+    quoted?: QuotedPreview | null
+    quotedLoading?: boolean
+    quotedError?: string
+    submitText?: string
+    autoFocus?: boolean
+  }>(),
+  {
+    fid: 0,
+    tid: 0,
+    pid: 0,
+    subject: '',
+    compact: false,
+    quoted: null,
+    quotedLoading: false,
+    quotedError: '',
+    submitText: '',
+    autoFocus: true,
+  },
+)
+const emit = defineEmits<{
+  (e: 'success', result: SendPostResult): void
+  (e: 'cancel'): void
+}>()
+
+const accounts = useAccountsStore()
+
+const prepare = ref<PrepareInfo>()
+const preparing = ref(false)
+const prepareError = ref('')
+const submitting = ref(false)
+const submitError = ref('')
+
+const subject = ref('')
+const content = ref('')
+const anony = ref(false)
+const hiddenOnly = ref(false)
+const showPreview = ref(false)
+const quotedOpen = ref(true)
+const taRef = ref<HTMLTextAreaElement>()
+
+const keys = ref<TopicKeyInfo[]>([])
+const keyName = ref('')
+const smileVisible = ref(false)
+const smileGroup = ref(Object.keys(SMILE_GROUPS)[0] ?? '0')
+
+const isNew = computed(() => props.action === 'new')
+const isModify = computed(() => props.action === 'modify')
+const showSubject = computed(() => isNew.value || isModify.value)
+const isQuoteLike = computed(() => props.action === 'reply' || props.action === 'quote')
+const needQuoted = computed(() => isQuoteLike.value && props.pid > 0)
+const actionTitle = computed(
+  () =>
+    ({ new: '发布新主题', reply: '回复主题', quote: '引用回复', modify: '编辑帖子' } as Record<string, string>)[
+      props.action
+    ],
+)
+const topicSubject = computed(() => prepare.value?.subject || props.subject)
+const costInfo = computed(() => prepare.value?.costInfo ?? '')
+const warnings = computed(() => prepare.value?.warnings ?? [])
+const grayKeys = computed(() => keys.value.filter((k) => k.gray))
+const textLength = computed(() => content.value.length)
+const submitLabel = computed(() => props.submitText || (isModify.value ? '保存修改' : '发表'))
+const anonyCost = computed(() => (isNew.value ? '5000铜币' : '100铜币'))
+const currentSmiles = computed(() => SMILE_GROUPS[smileGroup.value]?.smiles ?? [])
+const smileTabs = computed(() => Object.entries(SMILE_GROUPS).map(([id, g]) => ({ id, name: g.name })))
+
+/* ── prepare ───────────────────────────────────────────── */
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** 标题里已有的分类前缀（只认服务端给的分类名，避免把普通方括号当分类） */
+function keyOfSubject(title: string): string {
+  const m = /^\s*\[([^\]]+)\]/.exec(title)
+  if (!m) return ''
+  return keys.value.some((k) => k.name === m[1]) ? m[1] : ''
+}
+
+async function loadPrepare() {
+  preparing.value = true
+  prepareError.value = ''
+  submitError.value = ''
+  try {
+    const info = await preparePost({
+      action: props.action,
+      fid: props.fid || undefined,
+      tid: props.tid || undefined,
+      pid: props.pid || undefined,
+    })
+    prepare.value = info
+    subject.value = info.subject
+    content.value = info.content
+    if (isNew.value && info.fid) void loadKeys(info.fid)
+    if (props.autoFocus) void nextTick(() => taRef.value?.focus())
+  } catch (e) {
+    prepareError.value = errText(e)
+    prepare.value = undefined
+  } finally {
+    preparing.value = false
+  }
+}
+
+async function loadKeys(fid: number) {
+  keys.value = await fetchTopicKeys(fid)
+  keyName.value = keyOfSubject(subject.value)
+}
+
+onMounted(() => void loadPrepare())
+watch(
+  () => [props.action, props.fid, props.tid, props.pid],
+  () => void loadPrepare(),
+)
+
+/* ── 标题 / 分类 ───────────────────────────────────────── */
+
+/** 分类以 `[名称]` 前缀写在标题里（官方同款）；切换时替换已有前缀，保留正文标题 */
+function onKeyChange(name: string) {
+  const stripped = subject.value.trim().replace(/^\[[^\]]+\]\s*/, '')
+  subject.value = name ? `[${name}]${stripped}` : stripped
+}
+
+/* ── BBCode 工具栏 ─────────────────────────────────────── */
+
+function surround(before: string, after = before) {
+  const el = taRef.value
+  if (!el) {
+    content.value += before + after
+    return
+  }
+  const start = el.selectionStart ?? content.value.length
+  const end = el.selectionEnd ?? start
+  const selected = content.value.slice(start, end)
+  content.value = content.value.slice(0, start) + before + selected + after + content.value.slice(end)
+  void nextTick(() => {
+    el.focus()
+    const pos = start + before.length + selected.length
+    el.setSelectionRange(pos, pos)
+  })
+}
+
+function insertText(text: string) {
+  const el = taRef.value
+  if (!el) {
+    content.value += text
+    return
+  }
+  const start = el.selectionStart ?? content.value.length
+  const end = el.selectionEnd ?? start
+  content.value = content.value.slice(0, start) + text + content.value.slice(end)
+  void nextTick(() => {
+    el.focus()
+    const pos = start + text.length
+    el.setSelectionRange(pos, pos)
+  })
+}
+
+const COLORS = [
+  { value: 'red', label: '红' },
+  { value: 'blue', label: '蓝' },
+  { value: 'green', label: '绿' },
+  { value: 'orange', label: '橙' },
+  { value: 'purple', label: '紫' },
+  { value: 'gray', label: '灰' },
+]
+const SIZES = ['50%', '80%', '110%', '130%', '150%', '200%']
+
+function onColor(cmd: string) {
+  surround(`[color=${cmd}]`, '[/color]')
+}
+function onSize(cmd: string) {
+  surround(`[size=${cmd}]`, '[/size]')
+}
+
+async function addLink() {
+  const el = taRef.value
+  const selected = el ? content.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) : ''
+  try {
+    const { value } = await ElMessageBox.prompt('链接地址（选中文字时作为显示文本）', '插入链接', {
+      inputPlaceholder: 'https://…',
+      inputPattern: /^https?:\/\/.+/i,
+      inputErrorMessage: '请输入 http(s) 地址',
+    })
+    const url = value.trim()
+    insertText(`[url=${url}]${selected.trim() || url}[/url]`)
+  } catch {
+    /* 取消 */
+  }
+}
+
+async function addImage() {
+  try {
+    const { value } = await ElMessageBox.prompt('图片地址（http/https）', '插入图片', {
+      inputPlaceholder: 'https://…',
+      inputPattern: /^https?:\/\/.+/i,
+      inputErrorMessage: '请输入 http(s) 地址',
+    })
+    insertText(`[img]${value.trim()}[/img]`)
+  } catch {
+    /* 取消 */
+  }
+}
+
+function addSmile(code: string) {
+  insertText(code)
+  smileVisible.value = false
+}
+
+/* ── 提交 ──────────────────────────────────────────────── */
+
+async function submit() {
+  if (submitting.value || preparing.value) return
+  submitError.value = ''
+  if (!accounts.active) {
+    ElMessage.warning('请先在右上角导入账号 Cookie')
+    return
+  }
+  if (showSubject.value && !subject.value.trim()) {
+    submitError.value = '标题过短'
+    return
+  }
+  // 官方：content.length < 3 → 「内容过短」（先 trim 再判，避免三连空格过审）
+  if (content.value.trim().length < 3) {
+    submitError.value = '内容过短'
+    return
+  }
+  if (grayKeys.value.length && isNew.value) {
+    const titled = grayKeys.value.some((k) => subject.value.includes(`[${k.name}]`))
+    if (!titled) {
+      submitError.value = '你必须从版主指定的主题分类(灰色)中选择一个或多个'
+      return
+    }
+  }
+  submitting.value = true
+  try {
+    const info = prepare.value
+    const result = await sendPost({
+      action: props.action,
+      fid: info?.fid || props.fid,
+      tid: info?.tid || props.tid || undefined,
+      pid: props.pid || info?.pid || undefined,
+      stid: info?.stid || undefined,
+      subject: showSubject.value ? subject.value.trim() : undefined,
+      content: content.value,
+      anony: isModify.value ? undefined : anony.value,
+      hidden: showSubject.value ? hiddenOnly.value : undefined,
+      modifyAppend: isModify.value && Boolean(info?.raw?.modify_append),
+    })
+    emit('success', result)
+  } catch (e) {
+    submitError.value = errText(e)
+  } finally {
+    submitting.value = false
+  }
+}
+</script>
+
+<template>
+  <div v-loading="preparing" class="post-form" :class="{ compact }">
+    <el-alert
+      v-if="prepareError"
+      type="error"
+      :title="`无法打开表单：${prepareError}`"
+      show-icon
+      :closable="false"
+    />
+    <template v-else>
+      <!-- 上下文：版面 / 主题 -->
+      <div v-if="!compact" class="pf-head">
+        <span class="pf-head-title">{{ actionTitle }}</span>
+        <span v-if="prepare?.forumName" class="muted">{{ prepare.forumName }}</span>
+        <span v-if="topicSubject" class="pf-head-subject">{{ topicSubject }}</span>
+      </div>
+
+      <!-- 被回复楼层（完整模式，正文框上方） -->
+      <div v-if="needQuoted" class="pf-quoted">
+        <div class="pf-quoted-head">
+          <span class="pf-quoted-title">
+            被{{ action === 'quote' ? '引用' : '回复' }}的楼层
+            <span v-if="quoted?.floorLabel" class="pf-quoted-floor">{{ quoted.floorLabel }}</span>
+          </span>
+          <span v-if="quoted?.author" class="muted">@{{ quoted.author }}</span>
+          <span v-if="quoted?.timeText" class="muted">{{ quoted.timeText }}</span>
+          <span class="spacer" />
+          <el-button v-if="quoted?.content" link size="small" @click="quotedOpen = !quotedOpen">
+            {{ quotedOpen ? '收起' : '展开' }}
+          </el-button>
+        </div>
+        <div v-if="quotedLoading" class="pf-quoted-body muted">正在加载被回复楼层…</div>
+        <el-alert
+          v-else-if="quotedError"
+          type="warning"
+          :title="`被回复楼层加载失败：${quotedError}`"
+          :closable="false"
+          show-icon
+        />
+        <div v-else-if="quoted" class="pf-quoted-body" :class="{ folded: !quotedOpen }">
+          <BbsCodeRender :bbcode="quoted.content || ''" strip-reply-to />
+        </div>
+        <div v-else class="pf-quoted-body muted">（该楼层无正文）</div>
+      </div>
+
+      <!-- 官方 warning（红字）：贴条消耗等 -->
+      <div v-if="warnings.length" class="pf-warnings">
+        <div v-for="(w, i) in warnings" :key="i" class="pf-warning">{{ w.text }}</div>
+      </div>
+      <div v-if="costInfo" class="pf-cost">消耗提示：{{ costInfo }}</div>
+
+      <!-- 标题（新主题 / 编辑） -->
+      <div v-if="showSubject" class="pf-row">
+        <el-select
+          v-if="isNew && keys.length"
+          :model-value="keyName"
+          class="pf-key"
+          placeholder="主题分类"
+          clearable
+          size="default"
+          @change="onKeyChange"
+        >
+          <el-option
+            v-for="k in keys"
+            :key="k.name"
+            :label="k.gray ? `${k.name}（版主指定）` : k.name"
+            :value="k.name"
+          />
+        </el-select>
+        <el-input v-model="subject" class="pf-subject" maxlength="80" show-word-limit placeholder="标题" />
+      </div>
+
+      <!-- 工具栏 -->
+      <div class="pf-toolbar">
+        <el-button size="small" text title="加粗" @click="surround('[b]', '[/b]')">B</el-button>
+        <el-button size="small" text title="斜体" @click="surround('[i]', '[/i]')"><em>I</em></el-button>
+        <el-button size="small" text title="下划线" @click="surround('[u]', '[/u]')"><u>U</u></el-button>
+        <el-button size="small" text title="删除线" @click="surround('[del]', '[/del]')"><s>S</s></el-button>
+        <el-dropdown trigger="click" @command="onColor">
+          <el-button size="small" text title="文字颜色">颜色</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="c in COLORS" :key="c.value" :command="c.value">{{ c.label }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-dropdown trigger="click" @command="onSize">
+          <el-button size="small" text title="字号">字号</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="s in SIZES" :key="s" :command="s">{{ s }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button size="small" text title="引用" @click="surround('[quote]', '[/quote]')">引用</el-button>
+        <el-button size="small" text title="代码" @click="surround('[code]', '[/code]')">代码</el-button>
+        <el-button size="small" text title="折叠" @click="surround('[collapse]', '[/collapse]')">折叠</el-button>
+        <el-button size="small" text title="列表" @click="insertText('[list]\n[*] 项目一\n[*] 项目二\n[/list]')">
+          列表
+        </el-button>
+        <el-button size="small" text title="表格" @click="insertText('[table]\n[tr][td]单元格[/td][/tr]\n[/table]')">
+          表格
+        </el-button>
+        <el-button size="small" text title="链接" @click="addLink">链接</el-button>
+        <el-button size="small" text title="图片" @click="addImage">图片</el-button>
+        <el-button size="small" text title="骰子" @click="insertText('[dice]1d100[/dice]')">骰子</el-button>
+        <el-popover v-model:visible="smileVisible" trigger="click" :width="compact ? 300 : 420" placement="bottom-start">
+          <template #reference>
+            <el-button size="small" text title="表情">表情</el-button>
+          </template>
+          <el-tabs v-model="smileGroup" class="pf-smile-tabs">
+            <el-tab-pane v-for="t in smileTabs" :key="t.id" :label="t.name" :name="t.id" />
+          </el-tabs>
+          <div class="pf-smile-grid">
+            <img
+              v-for="s in currentSmiles"
+              :key="s.code"
+              :src="toProxyUrl(s.url)"
+              :alt="s.code"
+              :title="s.note || s.code"
+              loading="lazy"
+              class="pf-smile"
+              @click="addSmile(s.code)"
+            />
+          </div>
+        </el-popover>
+        <span class="spacer" />
+        <el-button size="small" text @click="showPreview = !showPreview">
+          {{ showPreview ? '继续编辑' : '预览' }}
+        </el-button>
+      </div>
+
+      <!-- 正文 -->
+      <BbsCodeRender v-if="showPreview" :bbcode="content || '（空）'" class="pf-preview" />
+      <textarea
+        v-else
+        ref="taRef"
+        v-model="content"
+        class="pf-textarea"
+        :rows="compact ? 6 : 12"
+        placeholder="正文（支持 BBCode，至少 3 个字）"
+      />
+      <div class="pf-count muted">{{ textLength }} 字</div>
+
+      <!-- 开关：官方编辑表单没有匿名勾选（`post.js` 的 `mode!=__MODIFY` 分支） -->
+      <div class="pf-opts">
+        <el-checkbox v-if="!isModify" v-model="anony">匿名发帖（{{ anonyCost }}）</el-checkbox>
+        <el-checkbox v-if="showSubject && prepare?.ifModerator" v-model="hiddenOnly">仅版主可见</el-checkbox>
+        <span v-if="anony" class="pf-anony-warn">
+          匿名发布主题需要5000铜币；匿名发布回复需要100铜币；匿名内容违规将加重处罚。
+        </span>
+      </div>
+
+      <el-alert v-if="submitError" type="error" :title="submitError" show-icon :closable="false" class="pf-err" />
+
+      <div class="pf-actions">
+        <el-button size="small" @click="emit('cancel')">取消</el-button>
+        <el-button size="small" type="primary" :loading="submitting" :disabled="preparing" @click="submit">
+          {{ submitLabel }}
+        </el-button>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.post-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pf-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pf-head-title {
+  font-weight: 600;
+}
+.pf-head-subject {
+  color: #333;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 70%;
+}
+.compact .pf-head {
+  display: none;
+}
+.pf-quoted {
+  border: 1px solid #e4e7ed;
+  border-left: 3px solid #409eff;
+  border-radius: 4px;
+  background: #fafcff;
+  padding: 6px 10px;
+}
+.pf-quoted-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.pf-quoted-title {
+  font-weight: 600;
+  font-size: 12px;
+}
+.pf-quoted-floor {
+  color: #409eff;
+}
+.pf-quoted-body {
+  margin-top: 4px;
+  max-height: 260px;
+  overflow: auto;
+  font-size: 13px;
+}
+.pf-quoted-body.folded {
+  max-height: 72px;
+  overflow: hidden;
+}
+.pf-warnings {
+  color: #f56c6c;
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.pf-cost {
+  color: #909399;
+  font-size: 12px;
+}
+.pf-row {
+  display: flex;
+  gap: 8px;
+}
+.pf-key {
+  width: 180px;
+  flex: none;
+}
+.pf-subject {
+  flex: 1;
+}
+.pf-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  border: 1px solid #e4e7ed;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  padding: 2px 4px;
+  background: #fafafa;
+}
+.pf-toolbar :deep(.el-button) {
+  padding: 2px 6px;
+  height: 24px;
+}
+.pf-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #e4e7ed;
+  border-radius: 0 0 4px 4px;
+  padding: 8px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.7;
+  resize: vertical;
+  outline: none;
+}
+.pf-textarea:focus {
+  border-color: #409eff;
+}
+.pf-preview {
+  border: 1px solid #e4e7ed;
+  border-radius: 4px;
+  padding: 8px;
+  min-height: 120px;
+}
+.pf-count {
+  text-align: right;
+  font-size: 12px;
+}
+.pf-opts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.pf-anony-warn {
+  color: #f56c6c;
+  font-size: 12px;
+}
+.pf-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.pf-smile-tabs {
+  margin-top: -8px;
+}
+.pf-smile-tabs :deep(.el-tabs__item) {
+  height: 28px;
+  line-height: 28px;
+  font-size: 12px;
+  padding: 0 8px;
+}
+.pf-smile-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 200px;
+  overflow: auto;
+}
+.pf-smile {
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  object-fit: contain;
+}
+.pf-smile:hover {
+  background: #ecf5ff;
+}
+.pf-err {
+  margin: 0;
+}
+</style>

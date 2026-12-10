@@ -232,10 +232,48 @@ export function decodeBuffer(buf: ArrayBuffer, enc: string): string {
   }
 }
 
-/** 剥离官方 JS 变量包裹形态：window.script_muti_get_var_store= 前缀与尾分号 */
+/**
+ * 剥离官方 JS 变量包裹形态：`window.script_muti_get_var_store=` 前缀与尾分号。
+ *
+ * 两种形态（实测 2026-12-10，post.php 写操作）：
+ * - 裸形态：整包就是 `window.script_muti_get_var_store={...}`；
+ * - HTML 包裹：`<html><head></head><body><script>window.script_muti_get_var_store={...}</script></body></html>`
+ *   （发帖成功时的默认形态）。旧实现用尾锚定正则 `…;?\s*$` 会因 `</script></body></html>`
+ *   而匹配失败，故改为「定位赋值号 → 花括号配平」提取，括号外内容一律丢弃。
+ */
 function stripJsVarStore(text: string): string {
-  const m = text.match(/window\.script_muti_get_var_store\s*=\s*([\s\S]*?);?\s*$/)
-  return m ? m[1] : text.trim()
+  const marker = 'window.script_muti_get_var_store'
+  const at = text.indexOf(marker)
+  if (at < 0) return text.trim()
+  const eq = text.indexOf('=', at + marker.length)
+  if (eq < 0) return text.trim()
+  let i = eq + 1
+  while (i < text.length && /\s/.test(text[i])) i++
+  const first = text[i]
+  if (first !== '{' && first !== '[') return text.trim()
+  const start = i
+  let depth = 0
+  let inStr = false
+  let escaped = false
+  for (; i < text.length; i++) {
+    const ch = text[i]
+    if (inStr) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inStr = false
+      continue
+    }
+    if (ch === '"') {
+      inStr = true
+      continue
+    }
+    if (ch === '{' || ch === '[') depth++
+    else if (ch === '}' || ch === ']') {
+      depth--
+      if (depth === 0) return text.slice(start, i + 1)
+    }
+  }
+  return text.slice(start)
 }
 
 /** JSON.parse 前处理：真实制表符 → 字面 \t（裸 tab 在严格 JSON 中非法；Kotlin ResponseInterceptor 同款） */

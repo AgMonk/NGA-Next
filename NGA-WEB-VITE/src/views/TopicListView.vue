@@ -639,6 +639,22 @@ function onOrderChange(v: string | number | boolean | undefined) {
   void load()
 }
 
+/**
+ * 发帖：跳完整模式表单（`/post?action=new&fid=`）。
+ *
+ * 合集页（`/set/:stid`）的帖子仍归属父版面，发帖用 `parentFid`；
+ * 父版面未知时退回当前路由的 fid（合集页里它是 stid，服务端会报「版面ID不存在」，
+ * 但这种情况只在直接打开合集页且 `__F` 缺失时出现）。
+ */
+function openPost() {
+  const target = isSet.value ? parentFid.value : fid.value
+  if (!target) {
+    ElMessage.warning('还没有拿到版面信息，请先刷新列表')
+    return
+  }
+  void router.push({ name: 'post', query: { action: 'new', fid: String(target) } })
+}
+
 // 作者模式：uid / 限定版面 / 仅精华变化（含从「本版主题」切到「本版精华」）时重建状态并加载
 watch(
   () => [authorUid.value, authorFid.value, authorRecommend.value].join('|'),
@@ -723,6 +739,9 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
         </el-tooltip>
       </div>
       <div class="spacer" />
+      <el-button v-if="!isAuthorMode" size="small" type="primary" :disabled="!accounts.active" @click="openPost">
+        发帖
+      </el-button>
       <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
       <el-button v-if="!isAuthorMode" size="small" @click="searchDialogVisible = true">搜索</el-button>
       <el-button
