@@ -65,14 +65,48 @@ export interface PrivateMessage {
   users: PrivateUser[]
 }
 
+/** `userInfo` 里的用户卡片（阅读页按 uid 为键） */
+export interface PrivateUserCard {
+  uid: number
+  username: string
+  avatar?: string
+  /** 所属用户组（系统账号为 `-1`） */
+  groupid?: number
+  /** 组内成员号（系统账号固定 `39`） */
+  memberid?: number
+  /** 头衔文案（系统账号为「系统账号」） */
+  honor?: string
+}
+
 /** 一个会话的阅读结果 */
 export interface PrivateConversationDetail {
   messages: PrivateMessage[]
   /** 下页页码（空串 = 没有更多） */
   nextPage: string
   subjectBit: number
-  /** uid → 用户卡片（用于取头像/用户名） */
-  users: Record<string, { uid: number; username: string; avatar?: string }>
+  /** uid → 用户卡片（用于取头像/用户名；系统会话含 `"0"` 这一项） */
+  users: Record<string, PrivateUserCard>
+}
+
+/**
+ * 系统账号判定 —— 只认 `userInfo` 卡片上的三个特征。
+ *
+ * 实测（2026-12-10，mid=1231981「你完成了任务 每日签到得N币」）：系统会话的
+ * `userInfo["0"]` = `{uid:0, username:'#SYSTEM#', groupid:-1, memberid:39, honor:'系统账号'}`。
+ *
+ * ⚠️ `groupid:-1` / `memberid:39` **不能**当作系统标记——普通用户（如 bot 63137267）
+ * 的 `userInfo` 里同样是 `groupid:-1, memberid:39`（那是所属用户组的元数据），
+ * 只有 `uid<=0`、`username='#SYSTEM#'`、`honor='系统账号'` 才是系统账号。
+ *
+ * 另外 `read` 响应里的 `starterUid` 字段实测**恒为空串**，不能用来判断发起人。
+ */
+export function isSystemAccount(u?: PrivateUserCard | null): boolean {
+  if (!u) return false
+  return (
+    Number(u.uid ?? 0) <= 0 ||
+    (u.username ?? '').trim() === '#SYSTEM#' ||
+    (u.honor ?? '').trim() === '系统账号'
+  )
 }
 
 /** `data` 容器归一：`__output=8` 是数字键对象，`11` 是数组 */
@@ -171,12 +205,18 @@ export async function fetchConversation(
   const info = box.userInfo
   if (info && typeof info === 'object') {
     for (const [k, v] of Object.entries(info as Record<string, unknown>)) {
+      // `userInfo` 里混着 `__GROUPS` 这类元数据键，只收数字 uid
+      if (!/^\d+$/.test(k)) continue
       if (!v || typeof v !== 'object') continue
       const o = v as Record<string, unknown>
+      const num = (x: unknown) => (x === undefined || x === null || x === '' ? undefined : Number(x))
       users[k] = {
         uid: Number(o.uid ?? k),
         username: String(o.username ?? ''),
         avatar: typeof o.avatar === 'string' ? o.avatar : undefined,
+        groupid: num(o.groupid),
+        memberid: num(o.memberid),
+        honor: typeof o.honor === 'string' ? o.honor : undefined,
       }
     }
   }

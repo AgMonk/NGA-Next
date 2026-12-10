@@ -14,11 +14,13 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { InfoFilled } from '@element-plus/icons-vue'
 import {
   addParticipants,
   deleteConversations,
   fetchConversation,
   fetchConversations,
+  isSystemAccount,
   removeParticipant,
   replyConversation,
   type PrivateConversation,
@@ -57,8 +59,25 @@ const selectedMid = computed(() => Number(route.query.mid ?? 0) || 0)
 function participantsOf(c: PrivateConversation | undefined): string {
   if (!c) return ''
   const names = c.users.map((u) => (u.uid === myUid.value ? `${u.username}（我）` : u.username))
+  // 系统会话的 `all_user` 为空串、`from=0`，直接显示「系统」
+  if (!names.length && Number(c.from) === 0) return '系统'
   return names.length ? names.join('、') : c.fromUsername || `UID ${c.from}`
 }
+
+/**
+ * 会话是否由系统发起（`#SYSTEM#`）。判定只看阅读页 `userInfo` 里是否存在系统账号卡片
+ * （`users["0"]` 的 uid=0 / username=#SYSTEM# / honor=系统账号）；detail 未到达时
+ * 用列表项的 `from=0` 兜底。系统发起的会话服务端不接受回复，因此隐藏回复框。
+ *
+ * ⚠️ `read` 的 `starterUid` 实测恒为空串，不能作为依据；`groupid/memberid` 也不是系统标记。
+ */
+const systemLocked = computed(() => {
+  const d = detail.value
+  const sysCard = d?.users['0']
+  if (sysCard && isSystemAccount(sysCard)) return true
+  if (!d) return !!current.value && Number(current.value.from) === 0
+  return false
+})
 
 async function loadList(reset = false) {
   if (reset) {
@@ -130,13 +149,20 @@ async function loadMoreMessages() {
 
 function senderName(uid: number): string {
   if (uid === myUid.value) return '我'
-  return detail.value?.users[String(uid)]?.username ?? `UID ${uid}`
+  if (!uid) return '系统'
+  const card = detail.value?.users[String(uid)]
+  if (card?.username && card.username !== '#SYSTEM#') return card.username
+  return `UID ${uid}`
 }
 
 async function sendReply() {
   const mid = selectedMid.value
   const content = replyText.value.trim()
   if (!mid || !content) return
+  if (systemLocked.value) {
+    ElMessage.warning('该会话由系统发起，无法回复')
+    return
+  }
   sending.value = true
   try {
     const msg = await replyConversation({ mid, content })
@@ -320,7 +346,11 @@ onMounted(async () => {
               <div v-if="detail && !detail.messages.length" class="empty">（空会话）</div>
             </div>
 
-            <div class="reply">
+            <div v-if="systemLocked" class="reply-locked">
+              <el-icon><InfoFilled /></el-icon>
+              <span>该会话由系统（#SYSTEM#）发起，不支持回复。</span>
+            </div>
+            <div v-else class="reply">
               <el-input
                 v-model="replyText"
                 type="textarea"
@@ -481,6 +511,19 @@ onMounted(async () => {
 }
 .reply {
   margin-top: 8px;
+}
+/* 系统发起的会话：回复入口整体替换为只读提示 */
+.reply-locked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--nga-border1);
+  border-radius: 6px;
+  background: var(--nga-bg0);
+  color: var(--nga-txt2);
+  font-size: 13px;
 }
 .reply-foot {
   display: flex;
