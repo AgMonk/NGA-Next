@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     AccountSwitcher: typeof import('./src/components/AccountSwitcher.vue')['default']
     BbsCodeRender: typeof import('./src/components/BbsCodeRender.vue')['default']
+    BrokenImage: typeof import('./src/components/BrokenImage.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAvatar: typeof import('element-plus/es')['ElAvatar']
     ElBacktop: typeof import('element-plus/es')['ElBacktop']
@@ -37,6 +38,7 @@ declare module 'vue' {
     ElInput: typeof import('element-plus/es')['ElInput']
     ElMain: typeof import('element-plus/es')['ElMain']
     ElPagination: typeof import('element-plus/es')['ElPagination']
+    ElRadio: typeof import('element-plus/es')['ElRadio']
     ElRadioButton: typeof import('element-plus/es')['ElRadioButton']
     ElRadioGroup: typeof import('element-plus/es')['ElRadioGroup']
     ElSwitch: typeof import('element-plus/es')['ElSwitch']
@@ -49,9 +51,9 @@ declare module 'vue' {
     FavorTopicDialog: typeof import('./src/components/FavorTopicDialog.vue')['default']
     ForumIcon: typeof import('./src/components/ForumIcon.vue')['default']
     NoticesDrawer: typeof import('./src/components/NoticesDrawer.vue')['default']
+    PidPeekDialog: typeof import('./src/components/PidPeekDialog.vue')['default']
     PrivilegeDialog: typeof import('./src/components/PrivilegeDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
-
     RouterView: typeof import('vue-router')['RouterView']
     SubForumsDialog: typeof import('./src/components/SubForumsDialog.vue')['default']
     ThemeSwitcher: typeof import('./src/components/ThemeSwitcher.vue')['default']
