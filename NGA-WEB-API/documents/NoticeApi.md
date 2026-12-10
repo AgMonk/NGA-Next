@@ -230,7 +230,17 @@ curl -sS -X POST \
   --data-urlencode 'tid=<TID>' \
   --data-urlencode 'pid=<PID>'
 ```
-**响应结构示意（`[实测]` 2026-12-07）**：`no_hint=1`（关闭）与 `no_hint=0`（开启）均返回 `data[0]="操作成功"`（script 包裹），与 Kotlin `NgaResponse<List<String>>`（`NoticeApi.kt:91`）吻合。无独立查询接口，无法读回状态——服务端是否持久化 toggle 结果未验证。JS 未读取具体字段，仅处理错误。
+**响应结构示意（`[实测]` 2026-12-07）**：`no_hint=1`（关闭）与 `no_hint=0`（开启）均返回 `data[0]="操作成功"`（script 包裹），与 Kotlin `NgaResponse<List<String>>`（`NoticeApi.kt:91`）吻合。JS 未读取具体字段，仅处理错误。
+
+**状态回读（`[实测]` 2026-12-10，补充）**：**没有 `get_post_tag` 这个动作**——`__lib=noti&__act=get_post_tag` 直接返回 `{"error":{"0":"ACTION NOT FOUND __act_get_post_tag lib_noti"}}`。当前状态从**帖子自身的 `type` 位 6**（官方 `postfunc.postBit._POST_IF_NO_HINT = 64`）读：对同一楼 `pid=890499861` 实测
+
+| 操作 | `read.php?pid=890499861&__output=8` 的 `__R[0].type` | 位 6 |
+|---|---|---|
+| 初始（提醒开） | `8192`（=bit13 有附件） | 0 |
+| `set_post_tag no_hint=1` 后 1.5s | `8256`（8192+64） | 1 |
+| `set_post_tag no_hint=0` 后 1.5s | `8192` | 0 |
+
+即 toggle 结果**服务端持久化且可从 `type` 位 6 读回**，客户端不必再靠本地记忆判断当前是「关闭提醒」还是「开启提醒」。注意 `type` 是多种状态位的组合值（同一楼还有 bit5 被举报、bit13 有附件等），判断时必须按位与 `64`，不能比较等值。
 **错误**：`error` / 无 `data` 按 `lib.js:367-399`；JS `setNoti` 调用点无自定义错误展示（`notification.js:134-141`）。
 
 ---
