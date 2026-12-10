@@ -408,6 +408,18 @@ onBeforeUnmount(() => {
 .nav-bell:hover {
   color: var(--nga-color-primary);
 }
+/* 私信入口：样式对齐收藏夹/铃铛（必须显式清掉 button 的 UA 默认边框与底色，
+   否则会渲染成一个带描边的方框，与相邻的纯图标按钮不一致） */
+.nav-messages {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+}
 .nav-messages:hover,
 .nav-messages.is-message-active {
   color: var(--nga-color-primary);
