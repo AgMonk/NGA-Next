@@ -5,15 +5,23 @@
  * 「全部版面列表」说明：官方全量版面树为页面内联数据（__ALL_FORUM_DATA），
  * 无独立 JSON 接口（实测 index.php/forum.php 均 NOT FOUND）；本页以搜索覆盖
  * 版面入口需求，结果含父版面分类。
+ *
+ * 关键字与结果的状态设计：
+ * - 关键字落在 URL query（`/forum-search?key=菠菜`）：**搜索动作用 push**，
+ *   从结果点进版面再后退时 query.key 还在历史里，逐级后退可回到之前的每个关键字；
+ * - 结果按关键字缓存**在模块级 Map 里**（SPA 会话内存）：后退/重进命中缓存直接展示，
+ *   不重复打接口；空结果也缓存（结果就是空），错误不缓存（可重试）。
+ *   页面刷新（F5）后内存缓存自然失效，会按 query.key 重新请求一次。
  */
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { searchForums, type ForumSearchItem } from '@/api/forum'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
 import { forumRouteOf } from '@/utils/forumLink'
 import ForumIcon from '@/components/ForumIcon.vue'
 
+const route = useRoute()
 const router = useRouter()
 const accounts = useAccountsStore()
 
@@ -23,26 +31,92 @@ const searching = ref(false)
 const errorText = ref('')
 const searched = ref(false)
 
-async function doSearch() {
-  const k = keyword.value.trim()
-  if (!k) return
+/** 内存缓存：key → 搜索结果（模块级，路由切换不丢；F5 失效） */
+const resultCache = new Map<string, ForumSearchItem[]>()
+const CACHE_MAX = 20
+
+function trimCache() {
+  while (resultCache.size > CACHE_MAX) {
+    const oldest = resultCache.keys().next().value
+    if (oldest === undefined) break
+    resultCache.delete(oldest)
+  }
+}
+
+/** 当前 URL 上的关键字（query 可能是数组形态，只取字符串） */
+function currentKey(): string {
+  const raw = route.query.key
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+/**
+ * 按 URL query 恢复/加载：缓存命中直接展示，未命中才请求。
+ *
+ * 请求返回时若 URL 已经换了关键字（用户快速连续搜索），丢弃旧响应不写入。
+ */
+async function loadFromQuery() {
+  const key = currentKey()
+  keyword.value = key
+  if (!key) {
+    results.value = []
+    searched.value = false
+    searching.value = false
+    errorText.value = ''
+    return
+  }
+  const cached = resultCache.get(key)
+  if (cached) {
+    results.value = cached
+    searched.value = true
+    searching.value = false
+    errorText.value = ''
+    return
+  }
   if (!accounts.active) {
+    results.value = []
+    searched.value = true
+    searching.value = false
     errorText.value = '请先在右上角导入账号 Cookie'
     return
   }
   searching.value = true
-  errorText.value = ''
   searched.value = true
+  errorText.value = ''
   try {
-    results.value = await searchForums(k)
+    const items = await searchForums(key)
+    resultCache.set(key, items)
+    trimCache()
+    if (currentKey() === key) results.value = items
   } catch (e) {
-    if (e instanceof NgaRateLimitError) errorText.value = e.message
-    else if (e instanceof NgaApiError) errorText.value = `搜索失败：${e.message}`
-    else errorText.value = `搜索失败：${String(e)}`
+    if (currentKey() === key) {
+      results.value = []
+      if (e instanceof NgaRateLimitError) errorText.value = e.message
+      else if (e instanceof NgaApiError) errorText.value = `搜索失败：${e.message}`
+      else errorText.value = `搜索失败：${String(e)}`
+    }
   } finally {
     searching.value = false
   }
 }
+
+/**
+ * 执行搜索：把关键字写进 URL（push，保留历史以便后退恢复）。
+ *
+ * URL 已是该关键字时 push 不会触发 watch（同词重搜/重复回车），手动走一次加载；
+ * 缓存命中时直接展示缓存，不再打接口。
+ */
+function doSearch() {
+  const key = keyword.value.trim()
+  if (!key) return
+  if (currentKey() === key) {
+    void loadFromQuery()
+    return
+  }
+  void router.push({ query: { key } })
+}
+
+watch(() => route.query.key, () => void loadFromQuery())
+onMounted(() => void loadFromQuery())
 
 /**
  * 打开主题列表。
