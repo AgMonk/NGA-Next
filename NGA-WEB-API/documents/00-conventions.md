@@ -1201,4 +1201,23 @@ web-vite 实现收藏夹管理页（`/favor-topics`）时补测的读取形态�
 
 - web-vite 实现：`src/api/favor.ts`（读+写）、`src/stores/favorFolders.ts`（按 uid 缓存夹列表）、`src/views/FavorTopicsView.vue`（夹管理 + 夹内主题 + 批量移出）、`src/components/FavorTopicDialog.vue`（收藏主题/新建夹）。
 
+### 9.34 BUFF 换脸头像：`__AVATAR_LIST` 与 `selectUserPortrait`（`[实测]` 2026-12-10，UA=`NGA_WP_JW`，经 `/api-1` 转发端点只读）
+
+web-vite 实现「按 BUFF 修改头像」时补测/补读的细节。官方实现：`commonui.selectUserPortrait`（`common.js:3842-3874`）、buff 归一 `commonui.userInfo.setAll`（`common.js:4331-4379`）、换脸表 `__AVATAR_LIST`（`common.js:3905-3953`）、`__IMGPATH`（`bbscode.js:2`）。
+
+| 项 | 结论 |
+| --- | --- |
+| buff 记录的两种紧凑形态（`transbuff`） | form B（存在下标 `6`）：`0=id,1=bid,2=from,3=to,4=start,5=end,6=v0,7=v1,8=name,9=extra`；form A（无 `6`）：`0=from,1=end,2=bid,3=v0,4=v1,5=id`。判别条件就是「有没有下标 6」 |
+| 两种容器形态 | `read.php` 的 `__U[uid].buffs` **按 bid 分组**（`{"131":{"0":{…}}}`）；`ucp get` 的 `buffs` **扁平记录表**（`{"0":{…}}`）。判别：组的 `[0]` 是对象 → 分组 |
+| 生效规则 | 丢弃 `end < now` 的过期记录；同 bid 取 `id` **最大**者（最近一次施加） |
+| bid=131（换脸） | `v0` 为 `__AVATAR_LIST` 键（**47 项**：`1/4/7/11/12/15/17` + `19–46` + `47–58`，缺 `2/3/5/6/8/9/10/13/14/16/18`），头像替换为 `__IMGPATH/face/<file>`；`__IMGPATH`=`img4.ngacn.cc/ngabbs`，等价域 `img4.nga.cn`。实测 `/static/res/ngabbs/face/a_sheep_c.png` **200（22176B）**，直连 `https://img4.nga.cn/...` 在本机被 reset（仍需站内代理/失败回退）。未收录的 `v0` 不替换 |
+| bid=111（隐藏头像） | 头像整体清空，**优先级高于 131**（官方先 131 后 111） |
+| bid=131 的「小尾巴」（`append`） | `__AVATAR_LIST` 中仅 **4 项**带 `append`：`1→咩`（`a_sheep.png`）、`4→咕`（`a_sheep_b.png`）、`7→poi`（`a_sheep_c.png`）、`12→待机中`（`bronya1.png`）。官方 `commonui.getAvatarMagicInfo(buffs)`（`common.js:3955-3963`）返回 `{avatarBg, append}`，`read.js:668-675` 在**正文 element 末尾**追加 `' [color=silver]……'+append+'~[/color]'`，即银灰「……咩~」「……poi~」。尾巴与头像**互相独立**：同时带 111 时头像清空、尾巴照旧；楼中楼评论分支（`comment()`）无此逻辑，不追加 |
+| bid=120（头像特效） | 官方为 canvas/CSS 动效（火焰/雨/老电视/圆环…，`__AVATAR_EFFECT_LIST` 26 项），web-vite **不还原动效**，`v1&1` 的「仅 VIP 可见」分支忽略 |
+| v0=42 | `a_awak1.webp` 官方带 `func:avatarAwaken` 觉醒动画，web-vite 按静态图处理 |
+| 实测样本 | `/topic/48058224`（20 楼、21 主题帖）：6 个账号带 `buffs.131.v0=7` → `a_sheep_c.png`（即「变 POI」），其余账号原头像；用户中心 `/user/39695801` 同款换脸 |
+
+- web-vite 实现：`src/utils/buffAvatar.ts`（归一 + 换脸表 `FACE_AVATARS` + 尾巴表 `FACE_APPENDS` + `resolvePortrait`）、`api/topicRead.ts`（`__U` 每用户算展示头像，`TopicUser.avatarFaceBuffed` / `avatarBuffAppend`）、`api/user.ts`（`ucp get` 主头像 `avatarDisplay` / `avatarHidden`）、`TopicReplyItem.vue` + `UserCenterView.vue`（渲染）。尾巴在 `TopicReplyItem.vue` 里以 `.buff-tail` 接在 `<BbsCodeRender>` 之后（同 `reply-content` 内、行内流式），实测 `/topic/48058224` 6 个变 POI 账号各显示「……poi~」。
+- ⚠️ `el-avatar` 的 `src` 加载失败时只会回退成插槽文案，不走站内降级；用户中心因此接管 `@error` → `reportImageError`，否则直连被墙时头像会“消失”（实测踩到）。
+
 

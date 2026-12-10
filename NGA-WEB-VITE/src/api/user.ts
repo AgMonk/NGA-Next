@@ -15,6 +15,7 @@
  */
 import { htmlRequest, nukeRequest } from './http'
 import { fetchMedalInfo, type ItemTypeInfo } from './item'
+import { normalizeBuffs, resolvePortrait } from '@/utils/buffAvatar'
 
 /** 货币换算：铜币 → 金/银/铜（官方 commonui.calc_money 规则） */
 export interface MoneyBreakdown {
@@ -38,6 +39,10 @@ export function splitMoney(money: number): MoneyBreakdown {
 
 export interface UserBuff {
   id: number
+  /** buff 类型（131 换脸 / 111 隐藏头像 / 107 客户端皮肤 …） */
+  bid: number
+  /** 主参数（131 为官方 `__AVATAR_LIST` 键） */
+  v0: number
   /** 描述文本（服务端已拼好，如"客户端皮肤 (107) 持续至2029-10-11 16:26 (5)"） */
   description: string
   start?: number
@@ -72,6 +77,10 @@ export interface UserInfo {
   medals: ItemTypeInfo[]
   /** 头像（| 分隔多张） */
   avatars: string[]
+  /** 主头像展示地址（已按 buff 改写：131 换脸 / 111 隐藏；空表示不显示） */
+  avatarDisplay?: string
+  /** 头像是否被 111 buff 隐藏（此时不展示任何头像图） */
+  avatarHidden?: boolean
   sign?: string
   newpm: number
   ipLoc?: string
@@ -95,6 +104,8 @@ export interface UserInfo {
 
 interface RawBuff {
   '0'?: number
+  '1'?: number
+  '6'?: number
   '9'?: string
   '4'?: number
   '5'?: number
@@ -139,6 +150,8 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     .filter((b) => b && typeof b === 'object')
     .map((b) => ({
       id: Number(b['0']),
+      bid: Number(b['1'] ?? 0),
+      v0: Number(b['6'] ?? 0),
       description: String(b['9'] ?? ''),
       start: b['4'] ? Number(b['4']) : undefined,
       end: b['5'] ? Number(b['5']) : undefined,
@@ -196,6 +209,13 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
 
   const money = Number(o.money ?? 0)
 
+  // 主头像按 buff 改写（官方 `selectUserPortrait`）：131 换脸、111 隐藏；
+  // 下方「头像相册」仍展示真实上传的多张原图，不受 buff 影响
+  const portrait = resolvePortrait(
+    typeof o.avatar === 'string' ? o.avatar : undefined,
+    normalizeBuffs(o.buffs),
+  )
+
   // 徽章详情：需额外请求 item info（失败不阻断主信息展示）
   let medals: ItemTypeInfo[] = []
   if (medalIds.length) {
@@ -220,6 +240,8 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     medalIds,
     medals,
     avatars,
+    avatarDisplay: portrait.url || undefined,
+    avatarHidden: portrait.hidden,
     sign: o.sign ? String(o.sign) : undefined,
     newpm: Number(o.newpm ?? 0),
     ipLoc: o.ipLoc ? String(o.ipLoc) : undefined,

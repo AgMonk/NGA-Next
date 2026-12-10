@@ -21,7 +21,8 @@
  */
 import { NgaApiError, parseEnvelope, phpRequest, rawRequest, readPageHtml, quoteBareKeys } from './http'
 import { decodeNgaText, decodeUnicodeEscapes, stripUnsafeHtml } from '@/utils/html'
-import { avatarUrlsOf, toProxyUrl } from '@/utils/imageUrl'
+import { toProxyUrl } from '@/utils/imageUrl'
+import { normalizeBuffs, resolvePortrait, type BuffMap } from '@/utils/buffAvatar'
 import { accountStatusOf, type AccountStatus } from '@/utils/accountStatus'
 import { titleStyleFromBit1, typeBadges, unpackTopicMisc, type TitleStyle, type TypeBadge } from '@/utils/topicMisc'
 import { anonymousNameOf } from '@/utils/anonymous'
@@ -60,7 +61,14 @@ export interface TopicUser {
   username: string
   /** 匿名展示名（authorid<0 时有效） */
   anonymousName?: string
+  /** 展示头像（已按 buff 改写：131 换脸 / 111 隐藏，见 utils/buffAvatar.ts） */
   avatarUrl?: string
+  /** 头像是否被 131 换成了道具脸部图 */
+  avatarFaceBuffed?: boolean
+  /** 正文末尾的换脸小尾巴（官方 `append`，如「咩」「poi」，渲染为「……咩~」） */
+  avatarBuffAppend?: string
+  /** 该用户生效中的 buff（`__U[uid].buffs` 归一，bid → 生效记录） */
+  buffs?: BuffMap
   memberid?: number
   groupName?: string
   /** 各声望种类的值（键=种类 id） */
@@ -307,11 +315,16 @@ function normalizeUserContext(__U: unknown): UserContext {
       typeof u.medal === 'string' && u.medal && u.medal !== '0'
         ? u.medal.split(',').map(Number).filter((n) => Number.isFinite(n) && n > 0)
         : []
-    const avatarUrl = avatarUrlsOf(typeof u.avatar === 'string' ? u.avatar : undefined)[0]
+    // buff 头像：131 换脸（变羊/变POI…）、111 隐藏（`commonui.selectUserPortrait` 同序）
+    const buffs = normalizeBuffs(u.buffs)
+    const portrait = resolvePortrait(typeof u.avatar === 'string' ? u.avatar : undefined, buffs)
     ctx.users[uid] = {
       uid,
       username: decodeNgaText(typeof u.username === 'string' ? u.username : '') || String(uid),
-      avatarUrl: toProxyUrl(avatarUrl),
+      avatarUrl: portrait.url || undefined,
+      avatarFaceBuffed: portrait.faceBuffed,
+      avatarBuffAppend: portrait.append,
+      buffs,
       memberid,
       groupName: memberid !== undefined ? ctx.groups[memberid] : undefined,
       reputation: rep,
