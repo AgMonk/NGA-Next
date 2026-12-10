@@ -172,6 +172,19 @@ function logSegments(log: AlterLog): string[] {
 const imageAttachs = computed(() => props.item.attachments.filter(isImageAttach))
 
 /**
+ * 本楼被处罚的执行记录（处罚优先，其次负向扣分）：用于楼层高亮徽章的 tooltip。
+ * 与 `item.punished`（主题级「有用户在此帖内被处罚」）不同，这是**这一楼**的记录。
+ */
+const penaltyLog = computed<AlterLog | undefined>(() => {
+  const logs = props.item.alterLogs ?? []
+  return (
+    logs.find((l) => l.type === 'punishment') ??
+    logs.find((l) => l.type === 'reward' && ((l.reputation ?? 0) < 0 || (l.prestige ?? 0) < 0))
+  )
+})
+const penaltyHint = computed(() => (penaltyLog.value ? logSegments(penaltyLog.value).join(' · ') : ''))
+
+/**
  * 头像/勋章/附件图的取图地址与失败回退。
  *
  * `source` 是原始（站内代理或直连）地址，实际渲染地址由「设置 - 行为 - 图片加载」
@@ -383,7 +396,14 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 </script>
 
 <template>
-  <div class="reply-item" :class="{ punished: item.punished }">
+  <div
+    class="reply-item"
+    :class="{
+      punished: item.punished,
+      'penalty-2': item.penaltyLevel === 2,
+      'penalty-1': item.penaltyLevel === 1,
+    }"
+  >
     <div :id="`P${item.pid || '0'}`" class="anchor" />
     <!-- 左：作者列 -->
     <div class="author-col">
@@ -468,7 +488,17 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           class="lou lou-pid"
           :class="{ 'pid-active': activePid === item.pid }"
         >{{ item.pid }}</span>
-        <span v-if="item.punished" class="st-badge warn">主题内被处罚</span>
+        <!-- 本楼自身被处罚/扣分：实心红标 + 整层高亮，强于下面的主题级弱提示 -->
+        <el-tooltip
+          v-if="item.penaltyLevel > 0"
+          :content="penaltyHint ? `${item.penaltyLevel === 2 ? '本楼被处罚' : '本楼被扣分'}：${penaltyHint}` : ''"
+          placement="top"
+        >
+          <span class="st-badge penalty" :class="{ mild: item.penaltyLevel === 1 }">
+            {{ item.penaltyLevel === 2 ? '本楼被处罚' : '本楼被扣分' }}
+          </span>
+        </el-tooltip>
+        <span v-if="item.punished" class="st-badge topic-punish">主题内被处罚</span>
         <span v-for="b in item.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
         <span class="spacer" />
         <!-- 赞踩（参考 ReplyAgree：单 tag 分色；真实写请求，服务端 toggle 语义） -->
@@ -585,11 +615,12 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           v-for="(log, i) in item.alterLogs"
           :key="i"
           class="alter-log"
-          :class="`tone-${logTone(log)}`"
+          :class="[`tone-${logTone(log)}`, { canceled: log.canceled }]"
         >
           <span class="alter-icon">{{ logIcon(log) }}</span>
           <span class="alter-label">{{ logLabel(log) }}</span>
           <span v-for="(seg, j) in logSegments(log)" :key="j" class="alter-seg">{{ seg }}</span>
+          <span v-if="log.canceled" class="alter-canceled">（已撤销）</span>
         </div>
       </div>
 
@@ -703,7 +734,17 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .reply-item.punished {
-  background: rgba(255, 99, 99, 0.05);
+  /* 主题级弱提示：官方 `sienna`「用户在主题中被处罚」，只留极淡底色 */
+  background: rgba(160, 82, 45, 0.045);
+}
+/* 本楼被处罚 / 扣分：比主题级提示显著得多（左侧实心竖条 + 底色 + 实心徽章） */
+.reply-item.penalty-2 {
+  background: rgba(211, 47, 47, 0.07);
+  box-shadow: inset 4px 0 0 var(--nga-color-danger, #d32f2f);
+}
+.reply-item.penalty-1 {
+  background: rgba(224, 145, 47, 0.07);
+  box-shadow: inset 4px 0 0 #e0912f;
 }
 .anchor {
   position: relative;
@@ -954,6 +995,19 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   content: '·';
   margin-right: 6px;
   opacity: 0.6;
+}
+/* 已被 U 段撤销的处罚/扣分：整行置灰划掉，与下面「取消处罚」行对应 */
+.alter-log.canceled {
+  opacity: 0.75;
+}
+.alter-log.canceled .alter-icon,
+.alter-log.canceled .alter-label,
+.alter-log.canceled .alter-seg {
+  color: var(--nga-txt2, #8a93a6);
+  text-decoration: line-through;
+}
+.alter-canceled {
+  color: var(--el-color-success, #67c23a);
 }.sub-replies.hot {
   border-top-color: var(--nga-color-highlight, #efb973);
 }
@@ -1043,6 +1097,22 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 .st-badge.info {
   color: var(--nga-color-primary);
   border-color: var(--nga-color-primary);
+}
+/* 本楼被处罚（实心红）/ 被扣分（实心橙）：比主题级弱提示更抢眼 */
+.st-badge.penalty {
+  color: #fff;
+  font-weight: 600;
+  background: var(--nga-color-danger, #d32f2f);
+  border-color: var(--nga-color-danger, #d32f2f);
+}
+.st-badge.penalty.mild {
+  background: #d9822b;
+  border-color: #d9822b;
+}
+/* 主题级提示：官方 `sienna`「用户在主题中被处罚」的弱化呈现 */
+.st-badge.topic-punish {
+  color: #a0522d;
+  border-color: rgba(160, 82, 45, 0.6);
 }
 .st-badge.mute {
   color: var(--nga-txt2);

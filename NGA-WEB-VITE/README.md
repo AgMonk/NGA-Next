@@ -43,11 +43,13 @@ src/
 ├── api/            # 请求层（逐篇对应 NGA-WEB-API/documents）
 │   ├── http.ts     # 内核：/nga/ 前缀、X-Nga-Account、__output、错误形态、503 限流
 │   ├── forum.ts    # ForumApi（本期：收藏版面列表 favorList）
+│   ├── favor.ts    # FavorApi（收藏夹：list_folder / 夹内主题 / add / del / modify_folder / del_folder）
 │   └── topicList.ts# TopicListApi（本期：版面主题列表 forumList）
 ├── stores/accounts.ts   # 多账号 store（导入/切换/删除/设默认；标签页隔离 + 默认账号）
 ├── components/AccountSwitcher.vue  # 账号切换器（右上角，含默认账号标记）
 ├── views/
 │   ├── FavorForumsView.vue  # 收藏版面页（分组卡片）
+│   ├── FavorTopicsView.vue  # 收藏夹页（夹管理 + 夹内主题 + 批量移出）
 │   └── TopicListView.vue    # 主题列表页（排序/分页）
 ├── router/          # 路由 + 账号守卫（跳转不造成账号切换）
 └── styles/theme.css # 官方配色还原（token 说明见文件头注释）
@@ -79,11 +81,10 @@ src/
 - [x] 版面主题列表（发帖时间/最后回复排序，分页）
 - [x] 收藏夹管理（顶部导航星形入口）：夹列表/夹内主题/改名·公开·默认/删除夹/批量取消收藏；主题页「收藏」可建夹
 - [x] 按 BUFF 修改头像：`131` 换脸（变羊/变POI 等 47 种，`__AVATAR_LIST`）、`111` 隐藏头像（120 头像动效未还原）；换脸后正文末尾追加官方「小尾巴」（`append`：`咩` / `咕` / `poi` / `待机中`，银灰色「……咩~」）
+- [x] 楼层操作记录：`alterinfo` 的处罚 / 取消处罚 / 评分，显示在楼中楼评论上方（编辑时间仍按「编辑于 …」展示）；被处罚/扣分的楼层整层高亮（左侧竖条 + 底色 + 实心徽章，强于主题级「主题内被处罚」弱提示）；处罚被 `U` 段撤销后取消高亮（多次处罚多次撤销按出现顺序逐条配对）
 - [ ] BBCode 渲染、阅读页、发帖回复（P1）
 
-
 ## 本地开发
-
 
 ```bash
 npm install

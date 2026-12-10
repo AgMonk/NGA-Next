@@ -98,6 +98,8 @@ export interface ReplyItem {
   postTimestamp?: number
   /** 最后编辑时间（alterinfo E 段） */
   lastEditTime?: number
+  /** 操作记录（alterinfo 的 L/U/A 段：处罚 / 取消处罚 / 评分；不含编辑时间） */
+  alterLogs?: AlterLog[]
   /** 赞数 */
   score: number
   /** 踩数（疑似版主可见） */
@@ -112,6 +114,14 @@ export interface ReplyItem {
   attachments: AttachItem[]
   /** 作者在本主题中被处罚（post_misc_var["16"]） */
   punished: boolean
+  /**
+   * 本楼自身被处罚的程度（取 `alterinfo` 的执行处罚类记录）：
+   * - `2` 处罚：`L` 段（禁言 / 扣除声望威望金钱）
+   * - `1` 扣分：`A` 段数值为负（扣声望 / 扣威望）
+   * - `0` 无
+   * 与 `punished`（主题级「有用户在此帖内被处罚」）是两回事，渲染上要更醒目。
+   */
+  penaltyLevel: 0 | 1 | 2
   /** 楼中楼评论/贴条（comment，数字键对象或数组归一；子项不再嵌套） */
   comments?: ReplyItem[]
   /** 热评（hotreply，结构同 comment） */
@@ -164,13 +174,186 @@ export { anonymousNameOf } from '@/utils/anonymous'
 
 /* ==================== alterinfo / 附件 ==================== */
 
-/** alterinfo 的 E 段 → 最后编辑时间（`[E1785690788 0 0]\t`）；L/U/A 段本期不解析 */
+/**
+ * 操作记录（`alterinfo` 的 L/U/A 段）
+ *
+ * 段格式 `[<类型><数据，空格分隔>]`，段间用制表符分隔：
+ * - `L` 处罚：`[L<禁言天数> <版面fid> <金钱G> <扣除声望> <扣除威望×10> <理由>]`
+ *   实测样例 `[L6 0 0 300 20 不合适的内容]` → 禁言 6 天、扣 300 声望、扣 2 威望；
+ * - `U` 取消处罚：`[U<声望> <威望×10> <金钱> <备注>]`；
+ * - `A` 评分：`[A<声望±> <威望> <金钱G> <操作人uid> <理由>]`
+ *   实测样例 `[A-300 0 0 45684785 要点脸吧]` → 扣 300 声望；
+ * - `E` 最后编辑：`[E<时间戳> <uid> <用户名>]`——**不进操作记录**，仍按发布时间的
+ *   「编辑于 …」单独展示（本轮需求）。
+ *
+ * 字段语义取 Kotlin `RewardLog/PunishmentLog/CanceledLog`（NGA-WEB-API 文档的语义事实源），
+ * 官方 `commonui.loadAlterInfo`（`read.js:1370-1452`）的 A 段渲染已与服务端字段错位，
+ * 不照搬。未识别的类型保留原文，避免静默丢信息。
+ */
+export interface AlterLog {
+  type: 'punishment' | 'canceled' | 'reward' | 'other'
+  /** 禁言天数（L） */
+  days?: number
+  /** 处罚版面 fid（L，0 表示不限版面） */
+  forumId?: number
+  /** 声望变化（L 为扣除量取负，A 为实际增减） */
+  reputation?: number
+  /** 威望变化（真实值，已由 ×10 换算；L 为扣除量取负） */
+  prestige?: number
+  /** 金钱变化（铜币；服务端以「G」为单位，×10000 换算） */
+  money?: number
+  /** 理由（L/A） */
+  reason?: string
+  /** 备注（U） */
+  remark?: string
+  /**
+   * 该条处罚/扣分记录**是否已被撤销**（由后面的 `U` 段配对得出，见 `applyCancellations`）。
+   * 撤销后不再参与楼层高亮；记录本身仍保留展示（`U` 段也照常列出）。
+   */
+  canceled?: boolean
+  /** 未识别类型的原文（`[X…]` 整段） */
+  raw?: string
+}
+
+export interface AlterInfo {
+  /** 最后编辑（E 段） */
+  lastEdit?: { timestamp: number; uid?: number; username?: string }
+  /** 处罚 / 取消处罚 / 评分等操作记录（保持原始顺序） */
+  logs: AlterLog[]
+}
+
+function toInt(v: string | undefined): number | undefined {
+  if (v === undefined || v === '') return undefined
+  const n = Number(v)
+  return Number.isFinite(n) ? n : undefined
+}
+
+/**
+ * `alterinfo` → 最后编辑 + 操作记录。
+ *
+ * 逐段解析成 `[类型, 数据…]`：类型是方括号内首字符（官方 `\[([A-Z])?…` 同构）。
+ * 数字缺失或非法时该字段为 undefined，渲染层跳过对应片段。
+ */
+export function parseAlterInfo(alterinfo?: string | null): AlterInfo {
+  const out: AlterInfo = { logs: [] }
+  if (!alterinfo) return out
+  for (const seg of alterinfo.split(/[\t\n]/)) {
+    const text = seg.trim().replace(/^[\t\n ]+/, '')
+    if (!text) continue
+    const m = /^\[(.+)\]$/.exec(text)
+    if (!m) {
+      // 官方还会出现不带方括号的 `edit …` 段（旧编辑记录），不计入操作记录
+      continue
+    }
+    const body = m[1]
+    const type = body.slice(0, 1)
+    const data = body.slice(1).split(' ')
+    if (type === 'E') {
+      const timestamp = toInt(data[0])
+      if (timestamp) {
+        out.lastEdit = {
+          timestamp,
+          uid: toInt(data[1]) || undefined,
+          username: data[2] || undefined,
+        }
+      }
+      continue
+    }
+    if (type === 'L') {
+      const days = toInt(data[0]) ?? 0
+      const forumId = toInt(data[1]) ?? 0
+      const moneyG = toInt(data[2]) ?? 0
+      const reputation = toInt(data[3]) ?? 0
+      const prestigeRaw = toInt(data[4]) ?? 0
+      out.logs.push({
+        type: 'punishment',
+        days,
+        forumId: forumId > 0 ? forumId : undefined,
+        money: moneyG ? -moneyG * 10000 : undefined,
+        reputation: reputation ? -reputation : undefined,
+        prestige: prestigeRaw ? -prestigeRaw / 10 : undefined,
+        // 理由可能含空格（官方用 `( .+?)?` 兜住整段），故取剩余部分重新拼接
+        reason: data.slice(5).join(' ').trim() || undefined,
+      })
+      continue
+    }
+    if (type === 'A') {
+      const reputation = toInt(data[0]) ?? 0
+      const prestige = toInt(data[1]) ?? 0
+      const moneyG = toInt(data[2]) ?? 0
+      out.logs.push({
+        type: 'reward',
+        reputation: reputation || undefined,
+        prestige: prestige || undefined,
+        money: moneyG ? moneyG * 10000 : undefined,
+        // data[3] 为操作人 uid（参考资料均未展示，且 __U 里通常取不到该用户，忽略）
+        reason: data.slice(4).join(' ').trim() || undefined,
+      })
+      continue
+    }
+    if (type === 'U') {
+      out.logs.push({
+        type: 'canceled',
+        // 取消处罚的数值段语义在 Kotlin/ts-nga-local 中口径不一，只展示备注
+        remark: data.slice(3).join(' ').trim() || undefined,
+      })
+      continue
+    }
+    out.logs.push({ type: 'other', raw: text })
+  }
+  applyCancellations(out.logs)
+  return out
+}
+
+/**
+ * 把 `U` 段（取消处罚）与实际被撤销的处罚/扣分记录配对。
+ *
+ * `U` 段**不携带被撤销记录的标识**（实测 `[U0 0 0 UB105]`：声望/威望/金钱都是 0，第 4 项是
+ * 撤销事由代号），因此只能按**出现顺序**配对：`U` 撤销它之前**最近一条尚未撤销**的
+ * 处罚或扣分记录（LIFO）。一次 `U` 只抵消一条，多条处罚对应多条 `U` 时各撤各的。
+ *
+ * 判定顺序即 alterinfo 的书写顺序（服务端按发生时间追加），不排序、不跨段合并。
+ */
+function applyCancellations(logs: AlterLog[]): void {
+  /** 仍生效、可被撤销的记录下标（处罚或负向扣分） */
+  const pending: number[] = []
+  for (let i = 0; i < logs.length; i++) {
+    const log = logs[i]
+    if (log.type === 'punishment' || (log.type === 'reward' && ((log.reputation ?? 0) < 0 || (log.prestige ?? 0) < 0))) {
+      pending.push(i)
+      continue
+    }
+    if (log.type !== 'canceled') continue
+    const idx = pending.pop()
+    if (idx !== undefined) logs[idx].canceled = true
+  }
+}
+
+/** alterinfo 的 E 段 → 最后编辑时间（`[E1785690788 0 0]\t`） */
 export function lastEditTimeOf(alterinfo?: string | null): number | undefined {
-  if (!alterinfo) return undefined
-  const m = /\[E(\d{9,})/.exec(alterinfo)
-  if (!m) return undefined
-  const n = Number(m[1])
-  return Number.isFinite(n) && n > 0 ? n : undefined
+  return parseAlterInfo(alterinfo).lastEdit?.timestamp
+}
+
+/**
+ * 操作记录 → 本楼被处罚的程度（只看**仍生效**的记录）。
+ *
+ * - `L` 段（处罚：禁言 / 扣除声望威望金钱）→ **2**
+ * - `A` 段数值为负（扣分：扣声望 / 扣威望）→ **1**
+ * - 其余（加分、取消处罚、未识别）→ 0
+ *
+ * 处罚与扣分等级都取「最高一次」，不累计。已被 `U` 段撤销的记录（`canceled`）不参与判定，
+ * 因此「处罚后撤销」的楼层不再高亮；多次处罚 + 多次撤销时按 `applyCancellations` 的
+ * 逐条配对结果算净效果。
+ */
+export function penaltyLevelOf(logs?: AlterLog[]): 0 | 1 | 2 {
+  let level: 0 | 1 | 2 = 0
+  for (const log of logs ?? []) {
+    // 已撤销（U 段配对）的处罚/扣分不算数：撤销后楼层不再高亮
+    if (log.canceled) continue
+    if (log.type === 'punishment') level = 2
+    else if (level < 1 && ((log.reputation ?? 0) < 0 || (log.prestige ?? 0) < 0)) level = 1
+  }
+  return level
 }
 
 /** 附件原名字段解码：url_utf8_org_name 为混合编码（%XX 十六进制字节直拼），逐字节还原 */
@@ -358,6 +541,7 @@ function buildReplyItem(r: Record<string, unknown>, tid: number, punishedIds: nu
   const lou = Number(r.lou) || 0
   const authorid = Number(r.authorid) || 0
   const ts = Number(r.postdatetimestamp) || undefined
+  const alter = parseAlterInfo(typeof r.alterinfo === 'string' ? r.alterinfo : undefined)
   const item: ReplyItem = {
     pid: Number(r.pid) || 0,
     tid: Number(r.tid) || tid,
@@ -367,7 +551,8 @@ function buildReplyItem(r: Record<string, unknown>, tid: number, punishedIds: nu
     content: typeof r.content === 'string' ? decodeNgaText(r.content) : undefined,
     postdate: typeof r.postdate === 'string' ? r.postdate : undefined,
     postTimestamp: ts,
-    lastEditTime: lastEditTimeOf(typeof r.alterinfo === 'string' ? r.alterinfo : undefined),
+    lastEditTime: alter.lastEdit?.timestamp,
+    alterLogs: alter.logs.length ? alter.logs : undefined,
     score: Number(r.score) || 0,
     score2: Number(r.score_2) || 0,
     recommend: Number(r.recommend) || 0,
@@ -377,6 +562,7 @@ function buildReplyItem(r: Record<string, unknown>, tid: number, punishedIds: nu
     statusBadges: typeBadges(Number(r.type) || 0),
     attachments: normalizeAttachs(r.attachs),
     punished: punishedIds.includes(authorid),
+    penaltyLevel: penaltyLevelOf(alter.logs),
   }
   if (!shallow) {
     // 楼中楼评论 / 热评：数字键对象或数组（实测 comment 为数字键对象，2026-12-09）
@@ -402,10 +588,16 @@ function normalizeTopicRead(data: Record<string, unknown>, source: 'json' | 'htm
   const tid = Number(__T.tid) || 0
   const misc = unpackTopicMisc(typeof __T.topic_misc === 'string' ? __T.topic_misc : undefined)
   const punishedRaw = ((__T.post_misc_var ?? {}) as Record<string, unknown>)['16']
+  // `post_misc_var["16"]` 两种形态都实测到：单个 uid（数字，本主题只有一人被处罚）
+  // 与逗号分隔字符串（多人）；只判 string 会漏掉单人主题
   const punishedIds =
-    typeof punishedRaw === 'string' && punishedRaw
-      ? punishedRaw.split(',').map(Number).filter((n) => Number.isFinite(n) && n > 0)
-      : []
+    typeof punishedRaw === 'number'
+      ? punishedRaw > 0
+        ? [punishedRaw]
+        : []
+      : typeof punishedRaw === 'string' && punishedRaw
+        ? punishedRaw.split(',').map(Number).filter((n) => Number.isFinite(n) && n > 0)
+        : []
   const ctx = normalizeUserContext(data.__U)
   const rows = Number(data.__ROWS) || Number(__T.replies) || 0
   const rowsPage = Number(data.__R__ROWS_PAGE) || 20
@@ -732,6 +924,7 @@ export async function fetchTopicFromHtml(
     const authorid = Number(params[6]) || 0
     const ts = Number(params[7]) || undefined
     const content = extractHtmlContent(doc.getElementById(`postcontent${lou}`))
+    const alterLogsHtml = parseAlterInfo(alterParams?.[0]).logs
     items.push({
       pid: Number(params[3]) || 0,
       tid: setTid,
@@ -742,6 +935,8 @@ export async function fetchTopicFromHtml(
       postdate: doc.getElementById(`postdate${lou}`)?.innerText?.trim() || undefined,
       postTimestamp: ts,
       lastEditTime: lastEditTimeOf(alterParams?.[0]),
+      alterLogs: alterLogsHtml.length ? alterLogsHtml : undefined,
+      penaltyLevel: penaltyLevelOf(alterLogsHtml),
       score: recScore[1] || 0,
       score2: recScore[2] || 0,
       recommend: recScore[0] || 0,

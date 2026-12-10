@@ -1187,7 +1187,9 @@ BBCode `[pid=<pid>,<tid>,<page>]`、提醒消息条目（`nuke.php?__lib=noti` �
 `bit_data` 与 `nuke.php?__lib=ucp&__act=get` 返回的 `bit` 完全一致（uid 64830256 → 38806016、62576158 → 173289989），位语义按 ts-nga-local `AccountStatus`：位 24=已注销、22=NUKED、22|23=锁定(注)、21|23=锁定(广)、23=锁定(安)、21|22=锁定(安)、20=已激活、29=关联。
 
 - **判定顺序**：位 24 优先 → 再对 `0xE00000`（位 21/22/23）做**精确组合**匹配。参考实现 `buildAccountStatus` 用 `find((it & bitData) === it)` 顺序匹配，`NUKE(1<<22)` 在 `LOCK(22|23)` 之前命中，会把「锁定(注)」误判为 NUKED，客户端不照搬。
-- web-vite 实现：`src/utils/accountStatus.ts`（楼层徽章）与 `src/api/user.ts: accountStatusOf`（用户中心）同序，两处文案一致。详见 `implementation-differences.md` A7。### 9.33 收藏夹：`__output` 形态差异与 `thread.php?favor` 的列表结构（`[实测]` 2026-12-10，UA=`NGA_WP_JW`，经 `/api-1` 转发端点只读）
+- web-vite 实现：`src/utils/accountStatus.ts`（楼层徽章）与 `src/api/user.ts: accountStatusOf`（用户中心）同序，两处文案一致。详见 `implementation-differences.md` A7。
+
+### 9.33 收藏夹：`__output` 形态差异与 `thread.php?favor` 的列表结构（`[实测]` 2026-12-10，UA=`NGA_WP_JW`，经 `/api-1` 转发端点只读）
 
 web-vite 实现收藏夹管理页（`/favor-topics`）时补测的读取形态，写入侧沿用 FavorApi 9.4/9.8/9.9 既有结论，未新增写请求。
 
@@ -1219,5 +1221,30 @@ web-vite 实现「按 BUFF 修改头像」时补测/补读的细节。官方实�
 
 - web-vite 实现：`src/utils/buffAvatar.ts`（归一 + 换脸表 `FACE_AVATARS` + 尾巴表 `FACE_APPENDS` + `resolvePortrait`）、`api/topicRead.ts`（`__U` 每用户算展示头像，`TopicUser.avatarFaceBuffed` / `avatarBuffAppend`）、`api/user.ts`（`ucp get` 主头像 `avatarDisplay` / `avatarHidden`）、`TopicReplyItem.vue` + `UserCenterView.vue`（渲染）。尾巴在 `TopicReplyItem.vue` 里以 `.buff-tail` 接在 `<BbsCodeRender>` 之后（同 `reply-content` 内、行内流式），实测 `/topic/48058224` 6 个变 POI 账号各显示「……poi~」。
 - ⚠️ `el-avatar` 的 `src` 加载失败时只会回退成插槽文案，不走站内降级；用户中心因此接管 `@error` → `reportImageError`，否则直连被墙时头像会“消失”（实测踩到）。
+
+### 9.35 楼层操作记录：`alterinfo` 的 L/U/A 段（`[实测]` 2026-12-10，`/topic/35183539`）
+
+web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格式。段以 `\t` 分隔，形如 `[<类型><空格分隔的数据>]`；官方解析 `commonui.loadAlterInfo`（`read.js:1370-1452`），字段语义以 Kotlin `AlterInfo/RewardLog/PunishmentLog/CanceledLog` 与 ts-nga-local `buildAlterInfo` 为准。
+
+| 类型 | 格式 | 语义 |
+| --- | --- | --- |
+| `E` 编辑 | `[E<时间戳> <uid> <用户名>]` | 最后编辑；**不计入操作记录**（web-vite 仍按「编辑于 …」展示在发布时间旁） |
+| `L` 处罚 | `[L<禁言天数> <版面fid> <金钱G> <扣除声望> <扣除威望×10> <理由>]` | 实测 `[L6 0 0 300 20 不合适的内容]` = 禁言 6 天、扣 300 声望、扣 2 威望；`fid=0` 表示不限版面 |
+| `A` 评分 | `[A<声望±> <威望> <金钱G> <操作人uid> <理由>]` | 实测 `[A-300 0 0 45684785 要点脸吧]` = 扣 300 声望；声望正负决定「加分/扣分/评分」；`data[3]` 是操作人 uid（两份参考实现都不展示，web-vite 同样忽略） |
+| `U` 取消处罚 | `[U<声望> <威望×10> <金钱> <备注>]` | 数值段口径在 Kotlin（不换算）与 ts-nga-local（×10000）之间不一致，web-vite 只展示备注 |
+| 其他 | `[X…]` / 无方括号的 `edit …` | 保留原文或忽略，不猜语义 |
+| `post_misc_var["16"]` | 主题级「有用户在此帖内被处罚」（`common.js:3461`：`2048,'处罚','处罚','#909090','有用户在此帖内被处罚'`）。**两种形态**：单人主题是**数字 uid**（`/topic/35183539` → `63919389`），多人主题是**逗号分隔字符串**。只判字符串会漏掉单人主题（实测踩坑，已修为两形态都收） |
+
+- ⚠️ 官方 `loadAlterInfo` 对 `A` 段的渲染（把 `data[0]` 当时间、`data[1]` 当 uid）**已与服务端字段错位**，不要照搬；以 Kotlin 为准。
+- **处罚的两级语义**（官方 `bbscode.js:1392-1421` `ubbcode.lesserNuke`，各自配色即官方「显著度」排序）：
+  - `[lessernuke]` / `[lessernuke1]` → `crimson`「用户**因此帖中的发言**被处罚」= 本楼被处罚，**强**
+  - `[lessernuke2]` → `sienna`「用户**在主题中**被处罚」= 主题级，**弱**
+  - `[lessernuke3]` → `crimson`「被锁定账号发布的内容无法查看」（NUKED 账号）
+  - 官方都是「默认折叠 + 点击查看」的分块；`alterinfo` 的 `L`/`A` 段是另一条线索（记录挂在**楼层自身**），可据此判断「本楼被处罚」而不依赖内容里有没有 `[lessernuke]`。
+- **撤销的配对规则**（实测 `/topic/26639977` 2 楼：`\t[L2 0 0 0 0 不友善内容]\t[U0 0 0 UB105]`）：`U` 段**不携带被撤销记录的标识**——`[U0 0 0 UB105]` 的三个数值位都是 0，`data[3]` 是撤销事由代号（官方仅在等于 `UM` 时判「解除禁言」，见 `read.js:1416`），Kotlin `CanceledLog` 也只存 remark。因此只能按**出现顺序**配对：每条 `U` 撤销它之前**最近一条尚未撤销**的处罚/扣分记录（LIFO），一次只抵消一条；多条处罚多次撤销时各撤各的。撤销后记录仍展示（官方也是记录只增不改），但**不再参与楼层高亮**。
+- web-vite 实现：`api/topicRead.ts: parseAlterInfo()`（返回 `lastEdit` + `logs`，`ReplyItem.alterLogs`，内部 `applyCancellations()` 做上述 LIFO 配对并给记录打 `canceled`）、`penaltyLevelOf()`（`L` → 2「本楼被处罚」、`A` 段为负 → 1「本楼被扣分」、其余 0；**跳过 `canceled`**）、`TopicReplyItem.vue`（操作记录渲染在**楼中楼评论上方**，✗ 红 / ✓ 绿 / ↺ 灰；被撤销那行置灰划线 + 绿字「（已撤销）」）。
+- **楼层高亮约定**（web-vite）：`penalty-2` 实心红徽章 + 左侧 4px 红竖条 + 红底（`.07`）；`penalty-1` 同结构但橙色；主题级的 `punished`（`post_misc_var["16"]`）只留 `sienna` 描边弱徽章 + 极淡底色（`.045`），确保「本楼被处罚」明显强于「主题内被处罚」。
+- 实测：`/topic/35183539` 主楼 `alterinfo` = `\t[L6 0 0 300 20 不合适的内容]\t[A-300 0 0 45684785 要点脸吧]`，页面渲染为「✗ 处罚 禁言 6 天 · 扣除声望 300 · 扣除威望 2 · 理由：不合适的内容」「✗ 扣分 -300 声望 · 理由：要点脸吧」；6 楼 `[E1674808860 0 0]` 只显示「编辑于 2023-01-27 16:41:00」。
+
 
 
