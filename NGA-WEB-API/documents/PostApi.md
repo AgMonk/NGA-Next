@@ -451,6 +451,29 @@ curl -sS -X POST \
 3. **官方 UI 对应**（`post.js:1949-1954`，GB18030 解码原文）：
    `帖子超过修改时限，在此提交的内容将被增加至原帖` + `<select>[末尾|开头]</select>` + `，如需修改原帖请联系版主`；
    提交时把该 select 的值作为 `modify_append` 回传（`post.js:1704`），`post_content` **只带追加部分**。
-4. **附件在超时楼不可动**：`del_attach` 对超时楼层回 `"超过修改时限，如需删除请联系版主"`（§4 已记），故续写时附件区应整体禁用/隐藏。
-5. **web-vite 落地形态**：`PrepareInfo.modifyAppend` / `contentOrg`；`PostForm.vue` 在 `appendMode` 下显示黄色提示条 + 末尾/开头单选 + 「查看原文（只读）」（`BbsCodeRender` 渲染 `content_org`），隐藏附件区，提交按钮文案改为「追加」，`sendPost` 传 `modify_append=1|2`。实测拦截到的提交体：
+4. **附件在超时楼「可增不可删」**（2026-12-11 更正）：`del_attach` 对超时楼层回 `"超过修改时限，如需删除请联系版主"`（§4 已记），**但新增附件是允许的**——实测 `pid=719421529` 在超时楼登记新附件成功（见下一节）。故续写时**不应整体禁用/隐藏附件区**：上传照常，只把「删除已发布附件」交给服务端裁决并把原话透给用户。
+5. **web-vite 落地形态**：`PrepareInfo.modifyAppend` / `contentOrg`；`PostForm.vue` 在 `appendMode` 下显示黄色提示条 + 末尾/开头单选 + 「查看原文（只读）」（`BbsCodeRender` 渲染 `content_org`），附件区保留（不隐藏、不禁用：超时楼可加附件，删除被拒时透出服务端原话），提交按钮文案改为「追加」，`sendPost` 传 `modify_append=1|2`。实测拦截到的提交体：
    `action=modify&fid=-547859&step=2&nojump=1&lite=htmljs&tid=37938704&pid=869127456&post_content=<仅追加文本>&hidden=2&self_reply=0&modify_append=2&__inchst=UTF-8`
+
+
+---
+
+## 实测补充（2026-12-11，超时楼的附件：可增不可删）
+
+> 账号：主 `39841854`（`group_bit=98528`、`admincheck=0`）；楼层 `pid=719421529`（`tid=37938704`、`fid=-547859`，`postdate=2023-10-06 13:18`，早已超时限）。走中转端点 `http://47.120.45.174:9081/api-1/`。
+
+1. **中转端点只透传 `Cookie` 头（实测脚本必读）**：`x-nga-account` 不会在远端被组装成 Cookie（那是生产 nginx 的 njs 做的事情）。只带 `x-nga-account` 时 `prepare` 回 `2048:你没有登录`、`del_attach` 回 `权限不够`——**这不是会话过期**。补上 `Cookie` 头 + `User-Agent: NGA_WP_JW` + `Referer: https://bbs.nga.cn/` 后 `prepare` 立即返回 `__CU:{uid:39841854,group_bit:98528,admincheck:0}`。
+
+2. **新增附件可行**：超时楼随 `sendPost modify`（带 `modify_append`）提交新附件后，回读该 pid 的 `attachs` 出现新文件（`mon_202612/11/-bqqbQ0-8y38KbT1kS8z-5q.jpg`）——是登记到回复的正式附件，不是游离附件。
+
+3. **删除附件被拒**：`del_attach`（`aid` = 落盘文件名 `name`，带 `tid`/`pid`/`raw=3`）返回 `error[0]="超过修改时限，如需删除请联系版主"`；回读 `attachs` 无变化，`attachurl` 未变墓碑（`.jpg` 未变 `.jp_`）。
+
+4. **时限检查先于附件查找**：把 `aid` 换成不存在的 `-bqqbQ0-NOTEXIST0K3ToS6o-4g.jpg`，返回**完全相同**的字符串。说明这是 pid 级前置拦截，与 `aid` 内容无关，换参无法绕过。
+
+5. **追加位置：`1=末尾`、`2=开头` 都生效**（2026-12-11 00:33 受控实测）。`pid=719421529` 那次 `content` = 原正文 + `<br/>===2026-12-11 00:13===` + `<br/>[img]…[/img]`，是**末尾追加**（`modify_append=1`）——那句 `===时间===` 是服务端生成的，不是用户输入，所以"开头不生效"是误判。上一节的 `pid=869127456` 复查为 `alterinfo` 空、无 `attachs`、正文未变，**当时只拦截到提交体、并未真正写入**。
+
+6. **服务端会自动插入时间分隔线，客户端不要自己加**：`pid=835170143`（`fid=-993945`、`tid=44276715`、2025-08-07 发布、无附件）以 `modify_append=2` 提交 `post_content="===TEST-KAITOU-20261211-0055==="`，回读为
+   `===2026-12-11 00:33===<br/>===TEST-KAITOU-20261211-0055===<br/>===2025-08-07 21:29===<br/>[pid=835169517]…[/pid]<br/><br/>疑似解析错误`
+   —— 新内容被夹在「本次编辑时间」与「原发帖时间」两行 `===yyyy-MM-dd HH:mm===` 之间插到开头；末尾追加则只在原文后补一行「本次编辑时间」。故 `post_content` **只带追加正文**，自带时间戳会重复一行。
+
+7. **客户端结论**：超时续写态**保留附件区**——允许上传（服务端接受）；允许点「删除」（服务端会拒绝并给出原话，这个反馈对用户有价值，不做前端预判拦截）；删除失败时以服务端 `attachs` 为准，不擅自改本地列表。「末尾/开头」单选**两项都有效**，保留。

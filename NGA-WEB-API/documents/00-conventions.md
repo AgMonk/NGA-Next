@@ -41,6 +41,7 @@
 - 官方 JS 运行在浏览器中，Cookie 由浏览器自动携带；未发现官方 JS 显式拼接上述三个字段。
 - Kotlin 端对 `.php` 路径附加 Cookie，非 `.php` 路径附加空 Cookie；用户名按 `GB18030` 编码后写入 `[次要]` `HeaderInterceptor.kt:17-22`、`NgaCookie.kt:26,130-132`。
 - 文档中 Cookie 一律写作占位符，不记录真实值。
+- `[实测]` **2026-12-11：本地实测脚本走中转端点（`47.120.45.174:9081/api-1/`）时必须显式带 `Cookie` 头**。中转端点只透传 `Cookie`，不会把 `x-nga-account` 组装成 Cookie（那是生产 nginx 的 njs 行为）。只带 `x-nga-account` 时表现为「匿名」：`prepare` 回 `2048:你没有登录`、`del_attach` 回 `权限不够`，极易被误判为 cid 过期；补 `Cookie` + `User-Agent: NGA_WP_JW` + `Referer: https://bbs.nga.cn/` 后 `prepare` 正常返回 `__CU`。只读接口（`read.php`）不带 Cookie 也能出数据，不能用来验证登录态。
 
 ### 3.2 Header
 
