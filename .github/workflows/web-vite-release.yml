@@ -1,0 +1,168 @@
+name: NGA Web Vite Release
+
+# 每天北京时间 22:00 检查 NGA-WEB-VITE 的版本号，若 tag `web-{版本号}` 不存在则打包并发布 Release。
+# 以 tag 作为幂等标记：tag 已存在 = 该版本已发布过，直接跳过，因此可安全地每天重复触发。
+
+on:
+  schedule:
+    # 每天 UTC 14:00 = 北京时间 22:00（中国无夏令时，全年固定）
+    - cron: '0 14 * * *'
+  workflow_dispatch: # 允许手动触发
+    inputs:
+      force:
+        description: '强制重新打包并发布（tag 已存在时覆盖同名 Release）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-vite-release
+  cancel-in-progress: false
+
+env:
+  WEB_DIR: NGA-WEB-VITE
+  NODE_VERSION: '22'
+
+jobs:
+  check:
+    name: 检查 tag 是否存在
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      build: ${{ steps.tag.outputs.build }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 读取 package.json 版本号
+        id: version
+        run: |
+          VERSION=$(node -p "require('./$WEB_DIR/package.json').version")
+          if [ -z "$VERSION" ] || [ "$VERSION" = "undefined" ]; then
+            echo "无法从 $WEB_DIR/package.json 读取 version" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=web-$VERSION" >> "$GITHUB_OUTPUT"
+          echo "版本号：$VERSION"
+          echo "目标 tag：web-$VERSION"
+
+      - name: 检查 tag 是否存在
+        id: tag
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          if [ -n "$(git ls-remote --tags --refs origin "refs/tags/$TAG")" ]; then
+            if [ "$FORCE" = "true" ]; then
+              echo "tag $TAG 已存在，本次为手动强制发布，继续执行"
+              echo "build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag $TAG 已存在，该版本已发布过，跳过打包"
+              echo "build=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "tag $TAG 不存在，开始打包"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    name: 打包并发布 Release
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 生成 Release notes 需要完整历史
+          fetch-tags: true # 需要已有 web-* tag 作为对比基线
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ env.WEB_DIR }}/package-lock.json
+
+      - name: 安装依赖
+        working-directory: ${{ env.WEB_DIR }}
+        run: npm ci
+
+      - name: 构建
+        working-directory: ${{ env.WEB_DIR }}
+        run: npm run build
+
+      - name: 打包为 zip
+        id: package
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          DIST="$WEB_DIR/dist"
+          if [ ! -f "$DIST/index.html" ]; then
+            echo "构建产物缺失：$DIST/index.html 不存在" >&2
+            exit 1
+          fi
+
+          # 打包时间取北京时间，格式 yyyyMMddHHmm。
+          # 不用 TZ=Asia/Shanghai：缺 tzdata 的环境会静默退回 UTC，这里显式 +8 小时（中国无夏令时）
+          TS=$(date -u -d '+8 hours' +%Y%m%d%H%M)
+          NAME="NGA-Next-Web-$VERSION-$TS.zip"
+          mkdir -p release
+
+          # 压缩 dist 的内容（解压后 index.html 直接在根层，便于静态部署）
+          ( cd "$DIST" && zip -rq "$GITHUB_WORKSPACE/release/$NAME" . )
+
+          echo "filename=$NAME" >> "$GITHUB_OUTPUT"
+          echo "path=$GITHUB_WORKSPACE/release/$NAME" >> "$GITHUB_OUTPUT"
+          ls -lh "release/$NAME"
+
+      - name: 生成 Release notes
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          # 上一个 web-* 标签（按创建时间倒序，排除本次要发布的 tag）
+          PREV=$(git tag -l 'web-*' --sort=-creatordate | grep -vx "$TAG" | head -n 1 || true)
+
+          if [ -n "$PREV" ]; then
+            HEADER="自 \`$PREV\` 以来 \`$WEB_DIR\` 的提交"
+            BODY=$(git log "$PREV..HEAD" --no-merges --pretty=format:'- %s (%h)' -- "$WEB_DIR")
+          else
+            HEADER="首个 web 标签，\`$WEB_DIR\` 最近 20 条提交"
+            BODY=$(git log -20 --no-merges --pretty=format:'- %s (%h)' -- "$WEB_DIR")
+          fi
+          [ -z "$BODY" ] && BODY="（本次没有 $WEB_DIR 模块的提交记录）"
+
+          printf '## 变更\n\n%s：\n\n%s\n' "$HEADER" "$BODY" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+          NAME: ${{ steps.package.outputs.filename }}
+          ZIP: ${{ steps.package.outputs.path }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          # tag 不存在时，gh release create 会自动按本次提交创建 tag（即幂等标记生效）
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$FORCE" = "true" ]; then
+              echo "强制发布：删除已存在的 Release $TAG（保留 tag）"
+              gh release delete "$TAG" --yes
+            else
+              echo "Release $TAG 已存在，跳过发布"
+              exit 0
+            fi
+          fi
+
+          gh release create "$TAG" "$ZIP" \
+            --title "$NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --target "$GITHUB_SHA"
+
+          echo "已发布：$TAG"
