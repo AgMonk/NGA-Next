@@ -173,6 +173,7 @@ curl -sS \
 - **响应**：`text/html; charset=GBK`，约 11.5–13KB（同一 uid 的 JSON 形态仅 952B，约 12 倍）；正文含 `var __UCPUSER ={...};`（单行 JSON，可按花括号配平截取，不可用 `.+;` 正则，签名里含 `;`/`}`）。
 - **字段**：该 JSON 含 `ipLoc`（实测 `uid=666120` → `"北京"`、`uid=65715782` → `"浙江省"`），与 JSON 形态同值；另含 `uid/username/group/memberid/bit/regdate/sign/...`。
 - **客户端取舍**：web-vite 逐楼取 IP 属地改用此 HTML 形态（3 路并发，20 楼约 0.9s 填满、19 个请求全 200），失败时才回退 JSON 形态；实现见 `api/user.ts: fetchIpLoc` + `utils/ipLoc.ts`。
+- **同一请求可顺带取用户名**（`[实测]` 2026-12-10）：`__UCPUSER.username` 即当前登录视角下该 uid 的用户名（例：`uid=67264989` → `DTPOfD`、`uid=666120` → `Vincero`），故「只有 uid 的站内页面」（如 `/user/:uid/topics`）用它回填面包屑，不必额外调 `ucp get`；游客视角该字段被匿名化为 `UID<uid>`/`UID:<uid>`，此类占位串应视为查询失败。实现见 `api/user.ts: fetchUcpUsername`（按 uid 进程内缓存 + 在途复用）。
 
 ---
 
