@@ -13,6 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchReplyLocation, fetchTopic, type ReplyItem, type TopicDetail } from '@/api/topicRead'
 import TopicReplyItem from '@/components/TopicReplyItem.vue'
+import FavorTopicDialog from '@/components/FavorTopicDialog.vue'
 import { notImplemented } from '@/utils/placeholder'
 import { useAccountsStore } from '@/stores/accounts'
 
@@ -23,6 +24,8 @@ const accounts = useAccountsStore()
 const loading = ref(false)
 const errorText = ref('')
 const detail = ref<TopicDetail>()
+/** 收藏主题（收藏夹选择）弹窗 */
+const favorVisible = ref(false)
 
 const PAGE_SIZE_FALLBACK = 20
 const rowsPage = computed(() => detail.value?.rowsPage ?? PAGE_SIZE_FALLBACK)
@@ -521,7 +524,7 @@ onUnmounted(() => cancelAnchorWatch())
         </el-dropdown>
         <span class="spacer" />
         <el-button size="small" type="primary" @click="notImplemented('回复主题')">回复</el-button>
-        <el-button size="small" @click="notImplemented('收藏主题')">收藏</el-button>
+        <el-button size="small" @click="favorVisible = true">收藏</el-button>
         <el-button size="small" type="danger" plain @click="notImplemented('举报主题')">举报</el-button>
       </div>
 
@@ -598,6 +601,9 @@ onUnmounted(() => cancelAnchorWatch())
         </el-table>
       </el-dialog>
     </template>
+
+    <!-- 收藏主题：选择收藏夹（含「新建收藏夹」），收藏夹管理见 /favor-topics -->
+    <FavorTopicDialog v-if="detail" v-model="favorVisible" :tid="detail.tid" />
   </div>
 </template>
 

@@ -42,6 +42,7 @@ curl -sS \
   'https://bbs.nga.cn/thread.php?favor=1'
 ```
 **响应结构示意（`[实测]` 2026-12-07，`favor=<默认夹ID>&__output=11`）**：200 JSON（`text/json;charset=UTF-8`），结构与 TopicListApi #1 相同（`__CU/__GLOBAL/__ROWS/__T/__T__ROWS/__T__ROWS_PAGE/__R__ROWS_PAGE/__F`），`__T` 为收藏的主题数组，`__ROWS` 为收藏总数。add/del 后列表**即时反映**（实测 add 后 `__ROWS` +1、del 后 −1）。
+**响应结构示意（`[实测]` 2026-12-10，`favor=246565&page=1&__output=8`，经 `/api-1` 转发端点）**：`Content-Type` 未声明，GB18030 字节直出，`{"data":{…},"encode":"GBK","time":…}`；`data.__T` 为**对象键**形态（`"0".."n"`）、单页 32 行（`__T__ROWS_PAGE`=35、`__R__ROWS_PAGE`=20），`__ROWS`=516 与夹内 `length` 一致。行字段与版面列表同构（`tid/fid/quote_from/topic_misc/author/authorid/subject/type/postdate/lastpost/replies/parent`），另带 `tpcurl` = `/read.php?tid=<tid>&fav=:F<HASH>`（`fav` 标记即「本主题已被收藏」）。**访问受限的收藏行**带 `denied:"1"` + `error:"帐号权限不足"`（`subject` 同文案、`authorid=0`、`postdate=0`），客户端须按不可点行渲染。
 **错误**：官方 JS 无直接请求分支；错误形态待确认。
 
 ---
@@ -193,6 +194,8 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=list_folder'
 ```
 **响应结构示意（`[实测]` 2026-12-07 + 静态推导）**：JS 读取 `d.data[0]` 为收藏夹数组，使用 `id`、`name`、`default`、`type`（`common.js:5912-5930`）；`d.data[1]` 表示更多页（`common.js:5939-5945`）。Kotlin `FavorFolderBody` 取 `treeNode[0]` 为文件夹列表（`[次要]` `FavorFolderDeserializer.kt:16-21`）。实测 `data["0"]` 为数字键收藏夹对象（默认夹 `type=2, default:1`，其余 `type=1`），见本节顶部实测记录。
+**响应结构示意（`[实测]` 2026-12-10，`__output=11`，body `page=1`，经 `/api-1` 转发端点）**：`application/json;charset=UTF-8`，`{"data":[[{"id":246565,"type":2,"name":"未命名的收藏夹#565","bytes":8256,"length":516,"default":1}],0],"time":…}` —— **`data[0]` 是数组**（非 `__output=3` 时的数字键对象），`data[1]`=「更多夹」标志（0/1）；夹条目字段与 9.4 节一致（`id/type/name/bytes/length/default`，`length` 即夹内收藏条数）。
+**输出模式形态差异（`[实测]` 2026-12-10）**：同一请求 `__output=3` 返回的是 `Content-Type: text/html; charset=GBK` 的 `<html><body><script>window.script_muti_get_var_store={…}</script></body></html>`（浏览器端由官方 JS 执行脚本取值），**不是可直接 `JSON.parse` 的响应**；客户端（Kotlin / NGA-WEB-VITE）统一用 `__output=11` 取同一份 `data`。
 **错误**：`error` / 空 `data` 时 `commonui.alert(e)` 或不渲染（`common.js:5909-5912`）。
 
 ---

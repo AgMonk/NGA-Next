@@ -12,6 +12,18 @@ const router = createRouter({
       meta: { title: '收藏版面' },
     },
     {
+      /**
+       * 收藏夹（主题收藏）管理：夹列表 + 夹内主题 + 夹改名/公开/默认/删除。
+       *
+       * query：`folder`（收藏夹 ID，缺省落到默认夹）、`page`（夹内页码）。
+       * 契约见 api/favor.ts 与 NGA-WEB-API/documents/FavorApi.md。
+       */
+      path: '/favor-topics',
+      name: 'favor-topics',
+      component: () => import('@/views/FavorTopicsView.vue'),
+      meta: { title: '收藏夹' },
+    },
+    {
       path: '/forums-index',
       name: 'forums-index',
       component: () => import('@/views/ForumsIndexView.vue'),

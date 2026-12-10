@@ -1187,4 +1187,18 @@ BBCode `[pid=<pid>,<tid>,<page>]`、提醒消息条目（`nuke.php?__lib=noti` �
 `bit_data` 与 `nuke.php?__lib=ucp&__act=get` 返回的 `bit` 完全一致（uid 64830256 → 38806016、62576158 → 173289989），位语义按 ts-nga-local `AccountStatus`：位 24=已注销、22=NUKED、22|23=锁定(注)、21|23=锁定(广)、23=锁定(安)、21|22=锁定(安)、20=已激活、29=关联。
 
 - **判定顺序**：位 24 优先 → 再对 `0xE00000`（位 21/22/23）做**精确组合**匹配。参考实现 `buildAccountStatus` 用 `find((it & bitData) === it)` 顺序匹配，`NUKE(1<<22)` 在 `LOCK(22|23)` 之前命中，会把「锁定(注)」误判为 NUKED，客户端不照搬。
-- web-vite 实现：`src/utils/accountStatus.ts`（楼层徽章）与 `src/api/user.ts: accountStatusOf`（用户中心）同序，两处文案一致。详见 `implementation-differences.md` A7。
+- web-vite 实现：`src/utils/accountStatus.ts`（楼层徽章）与 `src/api/user.ts: accountStatusOf`（用户中心）同序，两处文案一致。详见 `implementation-differences.md` A7。### 9.33 收藏夹：`__output` 形态差异与 `thread.php?favor` 的列表结构（`[实测]` 2026-12-10，UA=`NGA_WP_JW`，经 `/api-1` 转发端点只读）
+
+web-vite 实现收藏夹管理页（`/favor-topics`）时补测的读取形态，写入侧沿用 FavorApi 9.4/9.8/9.9 既有结论，未新增写请求。
+
+| 项 | 结论 |
+| --- | --- |
+| `list_folder` 的 `__output` | `11` → `application/json;charset=UTF-8`，`{"data":[[{id,type,name,bytes,length,default}],0],"time":…}`，**`data[0]` 是数组**、`data[1]`=「更多夹」标志；`3` → `text/html;charset=GBK` 的 **`<html><script>window.script_muti_get_var_store=…</script></body></html>`**（官方 JS 在浏览器里执行脚本取值），不可直接 JSON 解析。**客户端一律用 `__output=11`** |
+| `thread.php?favor=` 的 `__output` | `8` 可用：`Content-Type` 未声明、GB18030 直出，`{"data":{…},"encode":"GBK"}`；`__T` 为**对象键**形态、`__T__ROWS_PAGE`=35、`__R__ROWS_PAGE`=20、`__ROWS`=夹内收藏数（与 `list_folder.length` 一致）。结构与 TopicListApi #1 完全同构，客户端复用 `normalizeTopicRows` |
+| 行内收藏标记 | `tpcurl` = `/read.php?tid=<tid>&fav=:F<HASH>`，`fav` 参数即「该主题已在本夹收藏」 |
+| 受限收藏行 | 账号无权访问的主题返回 `denied:"1"` + `error:"帐号权限不足"`（`subject` 同文案、`authorid=0`、`postdate=0`），页面须渲染为不可点/不可勾选行 |
+| 新建收藏夹 | 无独立接口：只有 `add` 传 `folder=-1` 时随收藏建夹（9.9），故 UI 的「新建」入口只能挂在「收藏主题」弹窗上 |
+
+- web-vite 实现：`src/api/favor.ts`（读+写）、`src/stores/favorFolders.ts`（按 uid 缓存夹列表）、`src/views/FavorTopicsView.vue`（夹管理 + 夹内主题 + 批量移出）、`src/components/FavorTopicDialog.vue`（收藏主题/新建夹）。
+
+

@@ -46,10 +46,12 @@ declare module 'vue' {
     ElTabs: typeof import('element-plus/es')['ElTabs']
     ElTag: typeof import('element-plus/es')['ElTag']
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
+    FavorTopicDialog: typeof import('./src/components/FavorTopicDialog.vue')['default']
     ForumIcon: typeof import('./src/components/ForumIcon.vue')['default']
     NoticesDrawer: typeof import('./src/components/NoticesDrawer.vue')['default']
     PrivilegeDialog: typeof import('./src/components/PrivilegeDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
+
     RouterView: typeof import('vue-router')['RouterView']
     SubForumsDialog: typeof import('./src/components/SubForumsDialog.vue')['default']
     ThemeSwitcher: typeof import('./src/components/ThemeSwitcher.vue')['default']
