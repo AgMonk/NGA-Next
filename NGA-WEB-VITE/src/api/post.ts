@@ -25,6 +25,26 @@ export interface PostWarning {
   text: string
 }
 
+/**
+ * 已挂在本帖上的附件（`prepare.data.attachs` 的一项）。
+ *
+ * `[实测]` 2026-12-10：`prepare` 的 `modify` 动作会下发 `attachs`（`read.php` 同名字段），
+ * 形态 `{attachurl,size,type,subid,url_utf8_org_name,dscp,path,name,ext,thumb,hash}`。
+ */
+export interface ExistingAttachment {
+  /** 落盘文件名（删除时作为 `aid` 传） */
+  name: string
+  /** 相对路径 `mon_202612/10/xxx.jpg`（预览拼 `_ATTACH_BASE_VIEW`） */
+  url: string
+  /** 原始文件名 */
+  orgName: string
+  ext: string
+  size: number
+  isImg: boolean
+  thumb?: string
+  subid?: number
+}
+
 /** prepare 结果（`post.php?action=prepare&__output=8` 的 `data`） */
 export interface PrepareInfo {
   /** 服务端回显的动作（请求 `quote` 时服务端可能回 `reply`，以服务端为准只做参考） */
@@ -46,6 +66,13 @@ export interface PrepareInfo {
   auth: string
   /** 附件上传端点（如 `https://img8.nga.cn/attach.php`） */
   attachUrl?: string
+  /**
+   * 已挂在本帖上的附件（仅 `modify` 会下发；`[实测]` 2026-12-10）。
+   *
+   * 官方 modify 页把 `data.attachs` 逐条渲染成带「删除附件」按钮的列表
+   * （`post.js:2440-2445` → `add1Attach(0,0,null,null,…)`），删除走 `del_attach`。
+   */
+  existingAttachments: ExistingAttachment[]
   /** 是否版主（1/0） */
   ifModerator: number
   /** 消耗提示固定串（匿名/贴条/投票等），需原样展示 */
@@ -207,6 +234,35 @@ function readMessage(payload: unknown): string[] | undefined {
  * @param p.pid    目标楼层（`quote` / `modify` / 评论必填；纯回复可省略）
  * @param p.comment 评论（贴条）准备：服务端会在 `content` 里生成「Reply to …」脚手架
  */
+/**
+ * `prepare.data.attachs` → 已有附件数组。
+ *
+ * 服务端下发的是**以数字字符串为键的对象**（`{"0":{…},"1":{…}}`），不是数组；
+ * 按 `Object.values` 取值并保持原顺序（`subid` 即登记顺序）。
+ *
+ * `[实测]` 2026-12-10：`del_attach` 删除后该条**不会从 `attachs` 消失**，而是把
+ * `attachurl` **扩展名末字符改成 `_`** 当墓碑记录保留（`.jpg`→`.jp_`、`.png`→`.pn_`）；
+ * 这类条目已无文件，必须过滤，否则编辑界面会列出点不开的"幽灵附件"。
+ */
+export function parseExistingAttachments(raw: unknown): ExistingAttachment[] {
+  if (!raw || typeof raw !== 'object') return []
+  const list = Array.isArray(raw) ? raw : Object.values(raw as Record<string, unknown>)
+  return list
+    .filter((v): v is Record<string, unknown> => !!v && typeof v === 'object')
+    .map((o) => ({
+      name: String(o.name ?? ''),
+      url: String(o.attachurl ?? ''),
+      orgName: String(o.url_utf8_org_name ?? o.name ?? ''),
+      ext: String(o.ext ?? ''),
+      size: Number(o.size ?? 0) || 0,
+      isImg: String(o.type ?? '') === 'img',
+      thumb: o.thumb === undefined || o.thumb === '' ? undefined : String(o.thumb),
+      subid: Number(o.subid ?? 0) || 0,
+    }))
+    // 已删除的墓碑行：attachurl 以 `_` 结尾（.jp_ / .pn_ / .mp_ …）
+    .filter((a) => !!a.name && !!a.url && a.url.slice(-1) !== '_')
+}
+
 export async function preparePost(p: {
   action: PostAction
   fid?: number
@@ -249,6 +305,7 @@ export async function preparePost(p: {
     content: typeof data.content === 'string' ? data.content : '',
     auth: typeof data.auth === 'string' ? data.auth : '',
     attachUrl: typeof data.attach_url === 'string' ? data.attach_url : undefined,
+    existingAttachments: parseExistingAttachments(data.attachs),
     ifModerator: Number(data.if_moderator ?? 0),
     costInfo: typeof data.cost_info === 'string' ? data.cost_info : undefined,
     warnings: normalizeWarnings(data.warning),

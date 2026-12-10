@@ -21,10 +21,12 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  deleteAttachment,
   fetchTopicKeys,
   preparePost,
   sendPost,
   uploadAttachment,
+  type ExistingAttachment,
   type PostAction,
   type PrepareInfo,
   type QuotedPreview,
@@ -143,6 +145,9 @@ async function loadPrepare() {
     prepare.value = info
     subject.value = info.subject
     content.value = info.content
+    // 编辑模式带出已有附件（服务端会保留，这里只用于展示与单条删除）
+    existingAttachList.value = isModify.value ? info.existingAttachments : []
+    attachList.value = []
     if (isNew.value && info.fid) void loadKeys(info.fid)
     if (props.autoFocus) void nextTick(() => taRef.value?.focus())
   } catch (e) {
@@ -258,13 +263,15 @@ function addSmile(code: string) {
   smileVisible.value = false
 }
 
-/* ── 附件（12.4）─────────────────────────────────────────
- * 契约：`uploadAttachment`（PostApi.md §3）：
+/* ── 附件（12.4 / 编辑界面）────────────────────────────────
+ * 契约：`uploadAttachment`（PostApi.md §3）、`deleteAttachment`（§4）：
  * - 每次上传一个文件，响应给 `attachments`（`~` 分隔键值串）与 `attachments_check`；
  * - 多个附件按官方 `add1Attach` 的累积方式：**各自后面补 `\t`** 拼成一个串；
  * - 未随帖发布的附件是临时文件，服务端会自动清理，本地移除即可；
- * - 编辑（modify）模式下**不提供附件增删**：编辑表单需要带回全部已有附件，
- *   而 prepare 不下发已有附件列表，贸然提交会覆盖/丢失原附件。
+ * - **编辑（modify）同样可加附件**：`[实测]` 2026-12-10 在 `pid=890499861`（原带 1 张）
+ *   上带新附件提交 modify，回读 `attachs` 变为 2 项——`attachments` 是**追加**语义，
+ *   已有附件由服务端保留（不带该参数也不会被移除）；官方 modify 页把已有附件渲染成
+ *   带「删除附件」按钮的列表（`post.js:2440-2445`），删除走 `del_attach`。
  */
 interface AttachEntry {
   att: UploadedAttachment
@@ -275,6 +282,9 @@ interface AttachEntry {
 }
 
 const attachList = ref<AttachEntry[]>([])
+/** 已挂在本帖上的附件（仅编辑模式有值，删除即服务端删除） */
+const existingAttachList = ref<ExistingAttachment[]>([])
+const deletingAttach = ref('')
 const uploading = ref(false)
 const attachInput = ref<HTMLInputElement>()
 
@@ -284,7 +294,8 @@ const attachmentsRaw = computed(() =>
 const attachmentsCheck = computed(() =>
   attachList.value.length ? attachList.value.map((a) => a.check).join('\t') : undefined,
 )
-const attachAllowed = computed(() => !isModify.value && !!prepare.value?.attachUrl)
+// 编辑模式也允许加附件：`attachments` 是追加语义（实测），不会覆盖已有附件
+const attachAllowed = computed(() => !!prepare.value?.attachUrl)
 
 function pickAttach() {
   attachInput.value?.click()
@@ -321,6 +332,35 @@ async function onAttachFiles(e: Event) {
 /** 本地移除（未发布的附件无需调服务端删除，临时文件会过期清理） */
 function removeAttach(i: number) {
   attachList.value.splice(i, 1)
+}
+
+/** 删除已挂在本帖上的附件（服务端立即删除，官方同款不可撤销） */
+async function removeExistingAttach(i: number) {
+  const a = existingAttachList.value[i]
+  if (!a) return
+  try {
+    await ElMessageBox.confirm(
+      `删除附件「${a.orgName || a.name}」？删除后无法恢复，帖子里的引用也会失效。`,
+      '删除附件',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  deletingAttach.value = a.name
+  try {
+    const msg = await deleteAttachment({
+      fileName: a.name,
+      tid: prepare.value?.tid || props.tid || undefined,
+      pid: props.pid || prepare.value?.pid || undefined,
+    })
+    existingAttachList.value.splice(i, 1)
+    ElMessage.success(msg || '附件已删除')
+  } catch (e) {
+    ElMessage.error(errText(e))
+  } finally {
+    deletingAttach.value = ''
+  }
 }
 
 function fmtSize(bytes: number): string {
@@ -525,17 +565,42 @@ async function submit() {
       />
       <div class="pf-count muted">{{ textLength }} 字</div>
 
-      <!-- 附件：上传 / 列表 / 移除（编辑模式不支持，避免覆盖已有附件） -->
-      <div v-if="!isModify" class="pf-attach">
+      <!-- 附件：上传 / 列表 / 移除（编辑模式下同样可加，已有附件单独列出可删） -->
+      <div class="pf-attach">
         <div class="pf-attach-head">
           <el-button size="small" :loading="uploading" :disabled="!attachAllowed" @click="pickAttach">
             上传附件
           </el-button>
           <span class="muted">
-            图片会被服务端重新压缩（可能转成 jpg）；未发布的附件不会保留。
+            {{
+              isModify
+                ? '新附件会追加到本帖，已有附件在下方单独管理（不影响原附件）。'
+                : '图片会被服务端重新压缩（可能转成 jpg）；未发布的附件不会保留。'
+            }}
           </span>
         </div>
         <input ref="attachInput" type="file" multiple hidden @change="onAttachFiles" />
+
+        <!-- 已有附件（编辑模式） -->
+        <div v-if="existingAttachList.length" class="pf-attach-list">
+          <div v-for="(a, i) in existingAttachList" :key="a.name" class="pf-attach-item">
+            <span class="pf-attach-name" :title="a.orgName">
+              {{ a.isImg ? '🖼' : '📎' }} {{ a.orgName || a.name }}
+            </span>
+            <span class="muted">{{ fmtSize(a.size) }} · 已随帖发布</span>
+            <el-button
+              size="small"
+              text
+              type="danger"
+              :loading="deletingAttach === a.name"
+              @click="removeExistingAttach(i)"
+            >
+              删除
+            </el-button>
+          </div>
+        </div>
+
+        <!-- 本次新上传 -->
         <div v-if="attachList.length" class="pf-attach-list">
           <div v-for="(a, i) in attachList" :key="`${a.att.aid}-${i}`" class="pf-attach-item">
             <span class="pf-attach-name" :title="a.att.orgName">
