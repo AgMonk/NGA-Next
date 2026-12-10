@@ -356,12 +356,9 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           <template #dropdown>
             <el-dropdown-menu>
               <!-- 匿名楼的「只看」= 只看该匿名回复（官方同款），此处的只看(匿名)对普通楼层无意义 -->
-              <el-dropdown-item command="只看">只看</el-dropdown-item>
-              <el-dropdown-item
-                command="只看(匿名)"
-                :disabled="!isAnonymous"
-                :title="isAnonymous ? undefined : '仅匿名楼层可用'"
-              >只看(匿名)</el-dropdown-item>
+              <!-- 普通楼层只给「只看」，匿名楼层只给「只看(匿名)」——两者语义不同，不并列展示 -->
+              <el-dropdown-item v-if="!isAnonymous" command="只看">只看</el-dropdown-item>
+              <el-dropdown-item v-else command="只看(匿名)">只看(匿名)</el-dropdown-item>
               <!-- 匿名用户没有主页与全站发言，用户主题/回复类入口只对实名楼层开放 -->
               <template v-if="!isAnonymous">
                 <el-dropdown-item divided command="用户主题">用户主题</el-dropdown-item>
