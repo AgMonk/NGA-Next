@@ -478,7 +478,7 @@ curl -sS \
 | **setCount 权限边界（9.11 未测）** | `set_count` 对**两种 id 形态均报 `"权限不够"`**（拆分产生的新 id 3358945、合并持有者 3358776）——普通账号不可用该接口（Kotlin 未覆盖，官方 JS `userItem.js:870-877` 的 `_get('set_count')` 调用方权限不明）；接口在文档中标注 `[实测]` 受限 |
 | **blockConfigSet 闭环 PASS（新增）** | `get_block_word` 备份（三行：`1`/版面名/uid 串）→ `set_block_word` 追加测试关键词 → 读回含关键词（**读回即时可见，无缓存延迟**）→ 恢复原文 → 读回一致。**`data[1]` 为递增版本号**（首次写 2、恢复写 3），与官方 JS 读取 `data[1]` 作 etag 的行为吻合（`common.js:7322-7324`） |
 | **setUcpBg 闭环 PASS（新增）** | `set_ucp_bg bgid=1` → `"操作成功"`；`bgid=''`（清空恢复默认）→ `"操作成功"`。**无当前 bgid 查询接口**：`get_ucp_bg_list` 仅返回 `baseurl` + bgid→名称映射（bgid 1–5），官方管理页下拉框也不回显当前值；用户确认原状态为未设置，闭环以 `bgid=''` 恢复 |
-| **setSign 空窗现象（对 9.11.2 补充）** | 恢复含多 URL/collapse 的 652 字符签名后，`get`（POST `raw=3` 与 GET `opt=1&__output=3` 两种形态）**持续返回 `data[0]=""` 超 20 分钟**；9.11.2 当时写入的短测试文本即时读回成功——**含 URL/复杂 BBCode 的签名修改疑似进入审核/延迟生效期**，set 响应本身为 `"操作成功 需等待缓存更新"`。恢复请求已确认提交，原文快照留存，最终可见性待网页端复核 |
+| **setSign 空窗现象（对 9.11.2 补充）** | 恢复含多 URL/collapse 的 652 字符签名后，`get`（POST `raw=3` 与 GET `opt=1&__output=3` 两种形态）**持续返回 `data[0]=""` 超 20 分钟**；9.11.2 当时写入的短测试文本即时读回成功——**含 URL/复杂 BBCode 的签名修改疑似进入审核/延迟生效期**，set 响应本身为 `"操作成功 需等待缓存更新"`。恢复请求已确认提交，原文快照留存，最终可见性待网页端复核。**（2026-12-10 复核修正：实为写入形态未落库，不是审核延迟，可用形态见 §9.46 第 4 条；主账号签名已恢复并读回一致）** |
 | **buy_and_use 成功形态（9.11.4 仅售罄形态）** | `buy_and_use id=1794818(3_11 变咕哒术, price=1000077, stock=5056)&arg=<bot uid>` → `"操作成功 少前涩图bot 的头像被变成咕哒子 持续三天"`；**道具直接消耗不入库**（inventory 前后均无 3_11）——`buy_and_use` 绕过「只买不用」禁令的完整语义确认；bot 侧 `noti get_all` 出现 `"0":11,"2":"#SYSTEM#"` 系统消息（时间戳与请求精确吻合） |
 | 商店价格基线 | store 全列表 146 项：type=5 系列（对贴动作类）最低 ≈10.25；type=3 对人系最低 3_11 ≈1000.08（price 单位：显示值 = price/1000） |
 
@@ -1406,7 +1406,8 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
    - ⚠️ connect 风格中间件挂载 `/upload` 会**剥掉前缀**（`req.url` 变 `/?opt=…`），拼上游时只能取查询串，否则得到 `/upload/` → 404。
 2. **`__output=1` 不是 JSON**：响应形如 `window.script_muti_get_var_store={data:{attachments:'…',attachments_check:'…',url:'|.a/63137267_0.jpg?n',isImg:'jpg'}}`——带前缀、键无引号、值单引号。解析顺序：截首个 `{` 到末个 `}` → 单引号换双引号（按字符扫描，处理转义）→ `{key:` 补引号 → `JSON.parse`（web-vite：`src/api/jsLiteral.ts`）。
 3. **头像「只新增一张」的返回带前导 `|`**：`url='|.a/63137267_0.jpg?n'`，直接交给 `set_avatar __act=set` 可用，成功后 `get&edit=1` 回读为 `https://img.nga.cn/avatars/…/63137267_0.jpg?<ts>`；清空（`avatar=` 空串）后回读为空串。上传/设置的成功文案都是「操作成功 需等待缓存更新」，**回读要等 2~3 秒**。
-4. **`del_attach` 的 `aid` 传「落盘文件名」**：`attachments` 串里有两组名字——`aid`（如 `-laxlQ71-dpqg`，短 ID）与 `name`（如 `-laxlQ71-dpqgK3ToS6o-4g.jpg`，落盘名）；删除必须传 **`name`**（`read.php` 的 `attachs[].name` 同值），传 `aid` 或带路径的 `attachurl` 都回 `无指定附件`。详见 `PostApi.md` 实测补充。
+4. **`set_sign set` 的「空窗」是写入端没落库，不是审核延迟（修正 9.12 的推断）**：9.12 恢复 652 字符签名后读回持续为空，实际是写入形态不对。可用形态：写 `POST /nuke.php?__act=set&__output=3&__inchst=UTF8` + body `__lib=set_sign&__act=set&uid=<UID>&sign=<BBCode>&disable=&raw=3`（UTF-8 urlencoded）；读 `GET /nuke.php?__lib=set_sign&__act=get&uid=<UID>&opt=1&__output=3&__inchst=UTF8`。实测 627 字符签名（含 `url`/`collapse`/`img`/`pid`）**+4s 读回与原文逐字一致**。只读 `get` 若不带 `opt=1` 或换别的 `__output`，容易拿到空串，别据此判断「签名丢了」。
+5. **`del_attach` 的 `aid` 传「落盘文件名」**：`attachments` 串里有两组名字——`aid`（如 `-laxlQ71-dpqg`，短 ID）与 `name`（如 `-laxlQ71-dpqgK3ToS6o-4g.jpg`，落盘名）；删除必须传 **`name`**（`read.php` 的 `attachs[].name` 同值），传 `aid` 或带路径的 `attachurl` 都回 `无指定附件`。详见 `PostApi.md` 实测补充。
 
 **B 站短链转换（15.5）现状**：`nuke.php?__lib=url_conv&__act=bili_from_btv&__output=3` 只认 `id=<b23 短码>`（不是 `code`，对应 `bbscode.js:3855-3877`）。`[实测]` 2026-12-10 对 `BV1Zb4y1q7j3`、`eVBgYQM`、完整短链三种入参**一律返回 `data[0]=404`**（个别入参 `data[2]` 返回 `https://www.bilibili.com/video/Array`，属服务端自身异常）——接口当前不可用，客户端按「未找到视频」降级为外链，不能把它当稳定能力。
 

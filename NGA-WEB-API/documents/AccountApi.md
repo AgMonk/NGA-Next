@@ -171,6 +171,8 @@ curl -sS -X POST \
 **`__output`**：未传；`raw=3` 为旧式参数。官方契约值待确认。
 **`[实测]`（2026-12-08，9.12 节）**：POST `__lib=set_sign&__act=set&uid=<UID>&raw=3` + body `sign` → `{"data":{"0":"操作成功 需等待缓存更新"}}`（script 包裹）。**签名缓存/审核现象**：写入短测试文本即时读回成功（9.11.2）；写入含多 URL/复杂 BBCode 的长签名后，`get` 两种形态（POST `raw=3`、GET `opt=1&__output=3`）持续返回 `data[0]=""` 超 20 分钟——疑似审核/延迟生效期，最终可见性待网页端复核。本次未传 `disable`，写入成功。
 
+**`[实测]`（2026-12-10 复核，纠正上文「审核/延迟」推断）**：长签名读回为空**不是审核延迟，而是写入端没落库**。可用形态（已闭环）：写 `POST /nuke.php?__act=set&__output=3&__inchst=UTF8` + body `__lib=set_sign&__act=set&uid=<UID>&sign=<BBCode>&disable=&raw=3`（UTF-8 urlencoded）；读 `GET /nuke.php?__lib=set_sign&__act=get&uid=<UID>&opt=1&__output=3&__inchst=UTF8`。实测 627 字符签名（含 `url`/`collapse`/`img`/`pid`）提交后 **+4s 读回与原文逐字一致**（`MATCH`），无审核空窗。主账号 39841854 的签名已按此形态恢复。
+
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
 | `__lib` | string | 是 | body | `set_sign` | — | 模块名 | `[权威]` `common.js:300` | 静态推导 |
