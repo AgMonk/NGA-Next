@@ -8,8 +8,13 @@
  * 3. 确认 → `topic_favor_v2&__act=add`（`folder/tid/pid`）。
  *
  * `folder=-1` 的语义（FavorApi 9.9 节实测）：服务端**随这次收藏新建**一个夹，自动命名
- * 「未命名的收藏夹#NNN」并直接设为默认夹（原默认夹降级为 `type=0`）。收藏夹没有独立的
- * 新建接口，故「新建」只能走这里，建好后可在收藏夹页改名。
+ * 「未命名的收藏夹#NNN」（是否同时抢走默认标记不稳定，2026-12-10 两次实测结果不同：
+ * 一次 `type=2` 抢默认、一次 `type=0` 不抢）。收藏夹没有独立的新建接口，故「新建」
+ * 只能走这里，建好后可在收藏夹页改名。
+ *
+ * 楼层收藏（`[实测]` 2026-12-10，FavorApi #3）：传 `pid=<楼层 pid>` 即收藏该回复，官方
+ * 标题也随之从「收藏主题到」变成「收藏回复到」。服务端**不按 tid 去重**：同一夹里可同时
+ * 有主楼与某个楼层两条同 tid 记录，重复收藏同一 `(tid,pid)` 才提示「已经收藏了这个帖子」。
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -23,6 +28,8 @@ const props = defineProps<{
   tid: number | string
   /** 收藏某条回复时传该回复 pid；主楼收藏省略/0 */
   pid?: number | string
+  /** 回复模式下的楼层标识（如「3 楼」），仅用于文案 */
+  floorLabel?: string
 }>()
 const emit = defineEmits<{
   'update:modelValue': [boolean]
@@ -39,6 +46,9 @@ const visible = computed({
 })
 
 const list = computed<FavorFolder[]>(() => folders.cached(accounts.activeUid) ?? [])
+/** 回复模式：收藏单条楼层而非整帖（官方文案「收藏回复到」） */
+const isReply = computed(() => Number(props.pid ?? 0) > 0)
+const title = computed(() => (isReply.value ? '收藏回复到' : '收藏主题到'))
 /** 选中的夹 id；`-1` = 新建收藏夹 */
 const choice = ref<number>(-1)
 const submitting = ref(false)
@@ -92,7 +102,15 @@ async function submit() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="收藏主题" width="380px" append-to-body>
+  <el-dialog v-model="visible" :title="title" width="380px" append-to-body>
+    <div class="favor-subject" :title="isReply ? '收藏这条回复，而不是整帖' : '收藏整帖（主楼）'">
+      <span class="kind" :class="{ reply: isReply }">{{ isReply ? '楼层' : '主题' }}</span>
+      <span v-if="isReply" class="what">{{ floorLabel ? `${floorLabel}（pid ${pid}）` : `pid ${pid}` }}</span>
+      <span v-else class="what">tid {{ tid }}</span>
+    </div>
+    <p v-if="isReply" class="favor-tip">
+      楼层收藏与整帖收藏互不影响：同一收藏夹里可以同时有该主题的主楼和这条回复。
+    </p>
     <div v-loading="folders.loading" class="favor-pick">
       <el-alert
         v-if="folders.error"
@@ -123,13 +141,43 @@ async function submit() {
         :disabled="!accounts.active"
         @click="submit"
       >
-        收藏
+        {{ isReply ? '收藏回复' : '收藏' }}
       </el-button>
     </template>
   </el-dialog>
 </template>
 
 <style scoped>
+.favor-subject {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.favor-subject .kind {
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--nga-color-link);
+}
+.favor-subject .kind.reply {
+  color: var(--nga-color-highlight);
+}
+.favor-subject .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.favor-tip {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--nga-txt2);
+}
 .favor-pick {
   min-height: 80px;
 }

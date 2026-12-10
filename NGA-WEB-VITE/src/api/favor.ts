@@ -106,12 +106,43 @@ export async function fetchFavorFolders(page = 1, uid?: string | number): Promis
 
 /* ==================== 夹内主题（FavorApi #1） ==================== */
 
-/** 收藏行：`__T` 行 + 权限不足标记 */
+/** 收藏行：`__T` 行 + 权限不足标记 + 楼层收藏信息 */
 export interface FavorTopicRow extends TopicRow {
   /** 行被服务端标记为不可见（`denied:"1"`，此时 `subject`=错误文案） */
   denied?: string | number
   /** 不可见原因（如「帐号权限不足」） */
   error?: string
+  /**
+   * 收藏的是**某条回复**时该回复的 pid（来自行内 `__P.pid`）；收藏主楼时无此字段。
+   *
+   * `[实测]` 2026-12-10：楼层收藏行比主楼收藏行多一个 `__P` 对象
+   * （`{tid,pid,authorid,type,postdate,subject,content}`，`content` 是楼层正文，已剥掉开头引用块），
+   * 其余字段（含 `tpcurl` 里的 `fav=:F…` 标记）与主楼收藏行完全一致 ——
+   * **这是列表里唯一能区分「主楼收藏 / 楼层收藏」的字段**。
+   */
+  floorPid?: number
+  /** 被收藏楼层的作者 uid（`__P.authorid`） */
+  floorAuthorid?: number
+  /**
+   * 被收藏楼层的正文（`__P.content`，BBCode）。
+   *
+   * `[实测]` 2026-12-10：服务端把正文**开头的 `[quote]…[/quote]` 整块剥掉**再放进来，其余原样
+   * （`<br/>`、`[s:…]` 表情、`[b]` 都保留，不截断）。想连引用一起展示要用 `read.php?pid=` 单独取
+   * （`fetchReplyByPid`），本字段可当「无引用正文」直接渲染，但必须走 BBCode 渲染器。
+   */
+  floorContent?: string
+}
+
+/**
+ * 收藏行的唯一键：楼层收藏为 `{tid}_{pid}`，主楼收藏为 `{tid}`。
+ *
+ * `[实测]` 2026-12-10：服务端**不按 tid 去重** —— 同一收藏夹内可同时存在
+ * 「主楼(pid=0)」与「某楼层(pid=X)」两条同 tid 记录；去重键是 `(tid, pid)`
+ * （重复收藏同一 (tid,pid) 才回 `已经收藏了这个帖子, 操作成功`）。
+ * `del` 也按这个键匹配：传裸 `tid` 只删主楼那条，传 `{tid}_{pid}` 只删楼层那条。
+ */
+export function favorRowKey(row: { tid: number | string; floorPid?: number }): string {
+  return row.floorPid ? `${row.tid}_${row.floorPid}` : String(row.tid)
 }
 
 export interface FavorTopicData extends ForumListData {
@@ -137,6 +168,20 @@ export async function fetchFavorTopics(favorId: number | string, page = 1): Prom
   const rows = normalizeTopicRows(data.__T) as FavorTopicRow[]
   for (const row of rows) {
     if (row.error) row.error = decodeHtmlEntities(String(row.error))
+    // 楼层收藏：行内 `__P` = 被收藏的那条回复（`normalizeTopicRows` 展开时原样保留）
+    const p = (row as unknown as { __P?: unknown }).__P
+    if (p && typeof p === 'object' && !Array.isArray(p)) {
+      const o = p as Record<string, unknown>
+      const pid = Number(o.pid)
+      if (Number.isFinite(pid) && pid > 0) {
+        row.floorPid = pid
+        const authorid = Number(o.authorid)
+        if (Number.isFinite(authorid)) row.floorAuthorid = authorid
+        if (typeof o.content === 'string' && o.content) {
+          row.floorContent = decodeHtmlEntities(o.content)
+        }
+      }
+    }
   }
   const total = Number(data.__ROWS)
   const size = Number(data.__T__ROWS_PAGE)
@@ -189,7 +234,8 @@ export async function addFavorTopic(
 /**
  * 批量移出收藏夹（FavorApi #5）。
  *
- * @param tids 主题 tid 列表（收藏具体回复时为 `{tid}_{pid}`，本客户端只用 tid）
+ * @param tids 收藏键列表：主楼收藏传 `tid`，楼层收藏传 `{tid}_{pid}`
+ *             （`favorRowKey()` 生成，见上方实测说明）
  * @param page 当前页（官方 JS 从 URL 读取后原样回传）
  */
 export async function delFavorTopics(

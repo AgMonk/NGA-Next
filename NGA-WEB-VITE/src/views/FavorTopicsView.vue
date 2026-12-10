@@ -6,7 +6,11 @@
  * - 左栏：收藏夹列表（默认夹 / 公开夹标记、收藏条数），点选切换；
  * - 右栏：所选夹的主题列表（`thread.php?favor=<夹ID>`，35 条/页，分批翻页）；
  * - 夹操作：改名 / 公开 / 默认（`modify_folder`）、删除（`del_folder`，含不可恢复警告）；
- * - 收藏操作：勾选批量移出 / 单条移出（`topic_favor_v2&__act=del`）。
+ * - 收藏操作：勾选批量移出 / 单条移出（`topic_favor_v2&__act=del`）；
+ * - 楼层收藏（行内带 `__P`）：显示「楼层」徽章 + 回复摘要，点击跳到该楼，移出用 `{tid}_{pid}`。
+ *
+ * 服务端**不按 tid 去重**（`[实测]` 2026-12-10）：同一夹内同一主题的主楼与楼层可以是两行，
+ * 因此表格行 key 必须用 `{tid}_{pid}`（`favorRowKey`），不能用 tid。
  *
  * 新建收藏夹没有独立接口：服务端只在「收藏主题」时以 `folder=-1` 随收藏建夹
  * （FavorApi 9.9 节实测），故本页只提示入口，建夹发生在主题详情页的「收藏」弹窗。
@@ -14,21 +18,24 @@
  * 路由：`/favor-topics?folder=<夹ID>&page=<页>`，便于分享与刷新定位；
  * 未带 `folder` 时落到默认夹（`type & 2`）或列表首个。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Edit, Star, StarFilled } from '@element-plus/icons-vue'
 import {
   delFavorFolder,
   delFavorTopics,
+  favorRowKey,
   fetchFavorTopics,
   modifyFavorFolder,
   type FavorFolder,
   type FavorTopicRow,
 } from '@/api/favor'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
+import { fetchReplyByPid } from '@/api/topicRead'
 import { useAccountsStore } from '@/stores/accounts'
 import { useFavorFoldersStore } from '@/stores/favorFolders'
+import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import { fmtRelative, fmtUnixTime } from '@/utils/format'
 import { authorDisplayName, isAnonymousAuthor } from '@/utils/anonymous'
 
@@ -74,6 +81,10 @@ interface RowLike {
   subject?: string
   author?: string
   authorid?: number
+  /** 楼层收藏：被收藏回复的 pid（主楼收藏为空） */
+  floorPid?: number
+  floorContent?: string
+  floorAuthorid?: number
 }
 
 /** 行被服务端标记为不可见（denied + error 文案）：不可点、不可勾选 */
@@ -100,11 +111,16 @@ async function load() {
   }
   loading.value = true
   errorText.value = ''
+  // 换夹/换页后旧页的完整正文失效（按行 key 缓存，留着只会占内存）
+  bodies.clear()
+  bodyQueue.length = 0
   try {
     const data = await fetchFavorTopics(id, page.value)
     rows.value = data.rows
     total.value = data.total
     pageSize.value = data.pageSize
+    queueFloorBodies(data.rows)
+    expandedRows.clear()
   } catch (e) {
     rows.value = []
     total.value = 0
@@ -147,15 +163,26 @@ function onPageChange(p: number) {
 
 function openTopic(row: RowLike) {
   if (isDenied(row) || !row.tid) return
-  void router.push({ name: 'topic-read', params: { tid: String(row.tid) } })
+  // 楼层收藏：带上 pid，阅读页会走官方 to=1 定位到该楼（TopicReadView 的 query.pid）
+  void router.push({
+    name: 'topic-read',
+    params: { tid: String(row.tid) },
+    query: row.floorPid ? { pid: String(row.floorPid) } : {},
+  })
 }
 
-/** 移出收藏（批量/单条共用）：失败原样展示服务端文案 */
-async function removeTopics(tids: number[], label: string) {
+/**
+ * 移出收藏（批量/单条共用）：失败原样展示服务端文案。
+ *
+ * `keys` 是服务端匹配用的收藏键（`favorRowKey`）：主楼 `tid`、楼层 `{tid}_{pid}`。
+ * `[实测]` 2026-12-10：传裸 tid 只删主楼那条，传 `{tid}_{pid}` 只删楼层那条，
+ * 两者同 tid 可并存（服务端不按 tid 去重）。
+ */
+async function removeTopics(keys: string[], label: string) {
   const id = selectedId.value
-  if (!id || !tids.length) return
+  if (!id || !keys.length) return
   try {
-    await ElMessageBox.confirm(`确定取消收藏这 ${tids.length} 个主题？${label}`, '取消收藏', {
+    await ElMessageBox.confirm(`确定取消收藏这 ${keys.length} 条？${label}`, '取消收藏', {
       type: 'warning',
       confirmButtonText: '取消收藏',
     })
@@ -164,7 +191,7 @@ async function removeTopics(tids: number[], label: string) {
   }
   loading.value = true
   try {
-    const msg = await delFavorTopics(id, tids, page.value)
+    const msg = await delFavorTopics(id, keys, page.value)
     ElMessage.success(msg)
     await refreshAll()
   } catch (e) {
@@ -175,14 +202,99 @@ async function removeTopics(tids: number[], label: string) {
 }
 
 function removeSelected() {
-  const tids = selectedRows.value.filter((r) => !isDenied(r)).map((r) => Number(r.tid))
-  if (!tids.length) return
-  void removeTopics(tids, `（夹：${selectedFolder.value?.name ?? ''}）`)
+  const keys = selectedRows.value.filter((r) => !isDenied(r)).map((r) => favorRowKey(r))
+  if (!keys.length) return
+  void removeTopics(keys, `（夹：${selectedFolder.value?.name ?? ''}）`)
 }
 
 function removeOne(row: RowLike) {
   if (isDenied(row) || !row.tid) return
-  void removeTopics([Number(row.tid)], `「${row.subject ?? ''}」`)
+  const what = row.floorPid ? `${row.subject ?? ''}」的楼层` : `${row.subject ?? ''}」`
+  void removeTopics([rowKey(row)], `「${what}`)
+}
+
+/** 行唯一键（同一 tid 的主楼收藏与楼层收藏是两条行，不能用 tid 当 key） */
+function rowKey(row: RowLike): string {
+  return favorRowKey({ tid: row.tid ?? 0, floorPid: row.floorPid })
+}
+
+/* ---------------- 楼层正文 ---------------- */
+
+/**
+ * 楼层正文的展开状态（默认折叠）。
+ *
+ * 完整正文（含引用块、图片、表格）整段铺开会把表格行撑到几屏高，故默认折叠到约 4 行，
+ * 点「展开全文」再铺开。
+ */
+const expandedRows = reactive(new Set<string>())
+function toggleExpand(key: string) {
+  if (expandedRows.has(key)) expandedRows.delete(key)
+  else expandedRows.add(key)
+}
+
+/**
+ * 楼层正文的完整内容（按行加载）。
+ *
+ * `[实测]` 收藏列表里的 `__P.content` 是**剥掉了开头引用块的正文**（不截断，`<br/>`/表情原样保留）：
+ * `pid=669218593` 的完整正文 262 字（引用块 ~90 字 + 正文 ~170 字），`__P.content` 78 字且与引用块
+ * 之后的尾部逐字一致。要连引用一起看就必须按 pid 单独取（`read.php?pid=` → `fetchReplyByPid`），
+ * 所以这里先用 `__P.content` 垫着渲染，拿到完整正文后替换。
+ */
+interface FloorBody {
+  loading: boolean
+  /** 拉到的完整 BBCode 正文（失败时为空，回落到摘要） */
+  content: string
+  error: string
+}
+const bodies = reactive(new Map<string, FloorBody>())
+/** 待取的楼层（限并发，避免一页几十条同时打 read.php） */
+const bodyQueue: Array<{ key: string; pid: number }> = []
+let bodyRunning = 0
+const BODY_CONCURRENCY = 3
+
+function bodyOf(row: RowLike): FloorBody | undefined {
+  return bodies.get(rowKey(row))
+}
+/** 该行是否真的有"更多内容"可展开（完整正文或摘要够长才给按钮，免得每行都挂个链接） */
+function canExpand(row: RowLike): boolean {
+  const full = bodyOf(row)?.content ?? ''
+  return full.length > 160 || (row.floorContent ?? '').length > 100
+}
+
+function pumpBodyQueue() {
+  while (bodyRunning < BODY_CONCURRENCY && bodyQueue.length) {
+    const job = bodyQueue.shift()
+    if (!job) break
+    const entry = bodies.get(job.key)
+    if (!entry || entry.content) continue
+    bodyRunning += 1
+    entry.loading = true
+    fetchReplyByPid(job.pid)
+      .then((res) => {
+        entry.content = res.reply.content ?? ''
+      })
+      .catch((e) => {
+        entry.error = e instanceof Error ? e.message : String(e)
+      })
+      .finally(() => {
+        entry.loading = false
+        bodyRunning -= 1
+        pumpBodyQueue()
+      })
+  }
+}
+
+/** 为当前页的楼层收藏排入完整正文请求（同一行只排一次） */
+function queueFloorBodies(list: FavorTopicRow[]) {
+  for (const row of list) {
+    if (!row.floorPid) continue
+    const key = favorRowKey(row)
+    if (bodies.has(key)) continue
+    const entry: FloorBody = { loading: false, content: '', error: '' }
+    bodies.set(key, entry)
+    bodyQueue.push({ key, pid: row.floorPid })
+  }
+  pumpBodyQueue()
 }
 
 /* ---------------- 修改收藏夹（改名 / 公开 / 默认） ---------------- */
@@ -344,7 +456,7 @@ watch(
         </div>
         <p class="folders-tip">
           新建收藏夹：在主题页点「收藏」并选择「新建收藏夹」。服务端只支持随一次收藏建夹，
-          新夹会被自动命名并成为默认夹，可在此改名。
+          新夹会被自动命名，可在此改名。
         </p>
       </aside>
 
@@ -386,7 +498,7 @@ watch(
           <el-table
             v-loading="loading"
             :data="rows"
-            row-key="tid"
+            :row-key="rowKey"
             stripe
             style="width: 100%"
             @selection-change="onSelectionChange"
@@ -401,7 +513,38 @@ watch(
                   {{ row.error || '该主题当前不可见' }}
                   <span class="st-badge">不可见</span>
                 </span>
-                <span v-else class="subject nga-link" @click="openTopic(row)">{{ row.subject }}</span>
+                <template v-else>
+                  <span class="subject nga-link" @click="openTopic(row)">{{ row.subject }}</span>
+                  <span
+                    v-if="row.floorPid"
+                    class="st-badge floor"
+                    title="收藏的是该主题的一条回复，不是整帖；点击跳到该楼"
+                    @click.stop="openTopic(row)"
+                  >
+                    楼层
+                  </span>
+                  <!-- 楼层收藏：渲染被收藏楼层的正文（BBCode → 富文本），默认折叠 -->
+                  <div
+                    v-if="row.floorPid"
+                    class="floor-body"
+                    :class="{ expanded: expandedRows.has(rowKey(row)) }"
+                  >
+                    <BbsCodeRender
+                      :bbcode="bodyOf(row)?.content || row.floorContent || ''"
+                    />
+                    <span v-if="bodyOf(row)?.loading" class="floor-hint">正在加载原文…</span>
+                    <span v-else-if="bodyOf(row)?.error" class="floor-hint is-error">
+                      原文加载失败：{{ bodyOf(row)?.error }}
+                    </span>
+                  </div>
+                  <span
+                    v-if="row.floorPid && canExpand(row)"
+                    class="floor-toggle"
+                    @click.stop="toggleExpand(rowKey(row))"
+                  >
+                    {{ expandedRows.has(rowKey(row)) ? '收起' : '展开全文' }}
+                  </span>
+                </template>
               </template>
             </el-table-column>
             <el-table-column label="作者" width="140">
@@ -619,6 +762,60 @@ watch(
   color: var(--nga-color-highlight);
   border: 1px solid currentColor;
   border-radius: 3px;
+}
+.st-badge.floor {
+  color: var(--nga-color-link);
+}
+/* 楼层正文：默认折叠到约 4 行，展开后完整显示（BBCode 渲染成富文本，可能含图片/引用） */
+.floor-body {
+  position: relative;
+  margin-top: 4px;
+  padding: 4px 8px;
+  max-height: 6.4em;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.6;
+  background: var(--nga-bg2);
+  border-left: 2px solid var(--nga-border1);
+  border-radius: 3px;
+}
+.floor-body.expanded {
+  max-height: none;
+}
+.floor-body::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.4em;
+  background: linear-gradient(transparent, var(--nga-bg2) 85%);
+  pointer-events: none;
+}
+.floor-body.expanded::after {
+  display: none;
+}
+/* 表格里不放原尺寸大图，避免单行撑到几屏 */
+.floor-body :deep(img) {
+  max-width: 100%;
+  max-height: 120px;
+  object-fit: contain;
+}
+.floor-toggle {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--nga-color-link);
+  cursor: pointer;
+}
+.floor-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.floor-hint.is-error {
+  color: var(--el-color-danger);
 }
 .author {
   font-size: 13px;
