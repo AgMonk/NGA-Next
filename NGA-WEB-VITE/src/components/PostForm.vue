@@ -108,6 +108,8 @@ const needQuoted = computed(() => isQuoteLike.value && props.pid > 0)
  * 服务端 `prepare(action=modify)` 回 `modify_append`（1=追加到末尾 / 2=追加到开头），
  * 且此时 `content` 为空串、另给 `content_org` 原文；正文框里只填"要追加的内容"，
  * 提交时把用户选的 1/2 作为 `modify_append` 回传。
+ * `[实测]` 2026-12-11 `pid=835170143`：两个位置都生效，服务端会自己插入
+ * `===yyyy-MM-dd HH:mm===` 时间分隔线（开头插两条、末尾补一条），**客户端不要自带时间戳**。
  */
 const appendMode = computed(() => isModify.value && (prepare.value?.modifyAppend ?? 0) > 0)
 /** 追加位置：1 末尾（默认，官方 select 的第一项）/ 2 开头 */
@@ -158,8 +160,9 @@ async function loadPrepare() {
     prepare.value = info
     subject.value = info.subject
     content.value = info.content
-    // 编辑模式带出已有附件（服务端会保留，这里只用于展示与单条删除）
-    existingAttachList.value = isModify.value && !appendMode.value ? info.existingAttachments : []
+    // 编辑模式带出已有附件（服务端会保留，这里只用于展示与单条删除）。
+    // 超时续写态**同样列出**：删除与否由服务端裁决，被拒时把原话透给用户，不做前端预判
+    existingAttachList.value = isModify.value ? info.existingAttachments : []
     // 服务端给了初始追加位置（1/2）就跟随，否则默认末尾
     appendPos.value = info.modifyAppend === 2 ? 2 : 1
     attachList.value = []
@@ -309,9 +312,12 @@ const attachmentsRaw = computed(() =>
 const attachmentsCheck = computed(() =>
   attachList.value.length ? attachList.value.map((a) => a.check).join('\t') : undefined,
 )
-// 编辑模式也允许加附件：`attachments` 是追加语义（实测），不会覆盖已有附件；
-// 但「超过修改时限」的楼只能续写，服务端连附件都动不了（`del_attach` 会回「超过修改时限」）
-const attachAllowed = computed(() => !!prepare.value?.attachUrl && !appendMode.value)
+// 编辑模式也允许加附件：`attachments` 是追加语义（实测），不会覆盖已有附件。
+// 超时续写态**同样允许**：`[实测]` 2026-12-11 `pid=719421529` 在超时楼新增附件可正常登记
+// （`attachs` 出现新文件）；只有「删除已发布附件」会被服务端拒绝：
+// `超过修改时限，如需删除请联系版主`（且该校验先于附件查找，传任何 aid 都一样）。
+// 这类结果不在前端预判，交由服务端返回、由 ElMessage 透出原话。
+const attachAllowed = computed(() => !!prepare.value?.attachUrl)
 
 function pickAttach() {
   attachInput.value?.click()
@@ -587,7 +593,9 @@ async function submit() {
           </el-button>
           <BbsCodeRender v-if="orgOpen" :bbcode="prepare.contentOrg" class="pf-append-org-body" />
         </div>
-        <div class="muted pf-append-note">超过修改时限的楼层不能增删附件，附件区已隐藏。</div>
+        <div class="muted pf-append-note">
+          新附件仍可添加，会随本次追加登记到本帖；删除已发布附件由服务端判定，被拒绝时会提示原因。
+        </div>
       </div>
 
       <!-- 正文 -->
@@ -604,8 +612,9 @@ async function submit() {
       />
       <div class="pf-count muted">{{ textLength }} 字</div>
 
-      <!-- 附件：上传 / 列表 / 移除（编辑模式下同样可加，已有附件单独列出可删；超时续写时整块隐藏） -->
-      <div v-if="!appendMode" class="pf-attach">
+      <!-- 附件：上传 / 列表 / 移除（编辑模式同样可加，已有附件单独列出可删；
+           超时续写态不隐藏也不禁用——删除被拒是服务端的契约，让用户看到原话） -->
+      <div class="pf-attach">
         <div class="pf-attach-head">
           <el-button size="small" :loading="uploading" :disabled="!attachAllowed" @click="pickAttach">
             上传附件
