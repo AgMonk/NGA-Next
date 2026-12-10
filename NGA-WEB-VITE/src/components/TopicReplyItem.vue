@@ -4,8 +4,9 @@
  *
  * 布局为本项目自行设计（计划约定不参考参考项目版式），展示信息与**楼层操作
  * 按钮结构**对齐参考项目 ts-nga-local（ReplyTable + ReplyToolIcon）：
- * - 楼层头：楼层号（除主楼外附 pid）、状态徽章、编辑时间、赞踩 tag（分色）、
- *   推荐分、快速回复/用户/分享/更多四个下拉、回复目标、时间、来源客户端、附件数；
+ * - 楼层头：楼层号（除主楼外附 pid）、状态徽章、赞踩 tag（分色）、
+ *   推荐分、快速回复/用户/分享/更多四个下拉、回复目标、发布时间、最后编辑时间、
+ *   来源客户端、附件数；
  * - 操作下拉对齐 ReplyToolIcon：快速回复（回复/引用/评论）、用户（只看/只看(匿名)/
  *   用户主题/用户回复/本版主题/本版精华/本版回复）、分享（官方地址/论坛代码）、
  *   更多（编辑/收藏/关闭提醒/举报/道具/源码）；
@@ -16,11 +17,13 @@
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import type { ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
-import { isImageAttach, levelNameOf, type CustomLevel } from '@/api/topicRead'
+import { isImageAttach, levelNameOf, rateReply, type CustomLevel } from '@/api/topicRead'
 import { notImplemented } from '@/utils/placeholder'
 import { fmtUnixTimeSec } from '@/utils/format'
 import { useSettingsStore } from '@/stores/settings'
+import { useAccountsStore } from '@/stores/accounts'
 import { lookupIpLoc } from '@/utils/ipLoc'
 import { formatFromClient } from '@/utils/fromClient'
 
@@ -112,6 +115,47 @@ function agreeType(count: number): 'primary' | 'success' | 'info' | 'warning' | 
   if (count > 10) return 'success'
   if (count > 5) return 'primary'
   return 'info'
+}
+
+/* ===== 赞 / 踩（TopicReadApi.md §9/§10，toggle 语义） ===== */
+
+const accounts = useAccountsStore()
+/** 单次赞踩请求在途：避免连点发出重复请求（服务端是 toggle，连点会抵消） */
+const rateBusy = ref(false)
+/** 是否为自己的帖子（官方禁止对自己赞踩，预判可省一次必然失败的请求） */
+const isOwnPost = computed(
+  () => !!accounts.activeUid && String(props.item.authorid) === accounts.activeUid,
+)
+
+/**
+ * 赞 / 踩：`value=1` 赞、`-1` 踩。服务端 toggle，`delta` 表示本次是生效（+1）还是取消（-1）。
+ *
+ * 计数直接落在共享的回复对象上（父组件 `detail.items` 里的同一引用），
+ * 赞数改 `score`、踩数改 `score2`（踩数对普通用户可能恒为 0，不可见也不报错）。
+ */
+async function rate(value: 1 | -1) {
+  if (rateBusy.value) return
+  if (!accounts.active) {
+    ElMessage.warning('请先在右上角导入账号 Cookie')
+    return
+  }
+  if (isOwnPost.value) {
+    ElMessage.warning('不能支持或反对自己发布的帖子')
+    return
+  }
+  rateBusy.value = true
+  try {
+    const res = await rateReply({ tid: props.item.tid, pid: props.item.pid, value })
+    if (value === 1) props.item.score = Math.max(0, props.item.score + res.delta)
+    else props.item.score2 = Math.max(0, props.item.score2 + res.delta)
+    // +1=生效（success）、-1=取消（warning），文案用服务端原文
+    if (res.delta > 0) ElMessage.success(res.message)
+    else ElMessage.warning(res.message)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    rateBusy.value = false
+  }
 }
 
 /** 楼层分享：官方地址 + 论坛代码（ts-nga-local shareMenu / Kotlin ReplyInfo.getBbsCode 同款） */
@@ -335,15 +379,17 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         >{{ item.pid }}</span>
         <span v-if="item.punished" class="st-badge warn">主题内被处罚</span>
         <span v-for="b in item.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
-        <el-tooltip v-if="item.lastEditTime" :content="`最后编辑：${fmtUnixTimeSec(item.lastEditTime)}`" placement="top">
-          <span class="muted clickable" @click="notImplemented('编辑历史')">编辑</span>
-        </el-tooltip>
         <span class="spacer" />
-        <!-- 赞踩（参考 ReplyAgree：单 tag 分色，点击占位） -->
-        <el-tag :type="agreeType(item.score)" class="agree-tag" size="small">
-          <span class="clickable" @click="notImplemented('赞')">赞</span>
+        <!-- 赞踩（参考 ReplyAgree：单 tag 分色；真实写请求，服务端 toggle 语义） -->
+        <el-tag
+          :type="agreeType(item.score)"
+          class="agree-tag"
+          :class="{ 'rate-busy': rateBusy }"
+          size="small"
+        >
+          <span class="clickable" title="赞（再次点击取消）" @click.stop="rate(1)">赞</span>
           <span class="agree-count">{{ item.score }}</span>
-          <span class="clickable" @click="notImplemented('踩')">踩</span>
+          <span class="clickable" title="踩（再次点击取消）" @click.stop="rate(-1)">踩</span>
         </el-tag>
         <span v-if="item.recommend > 0" class="muted">推荐 {{ item.recommend }}</span>
         <!-- 快速回复：回复 / 引用 / 评论（占位） -->
@@ -410,6 +456,10 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           回复 #{{ item.replyTo }}
         </span>
         <span class="muted">{{ timeText }}</span>
+        <!-- 最后编辑时间：紧随发布时间，直接显示，不再收进「编辑」tooltip -->
+        <span v-if="item.lastEditTime" class="muted clickable" @click="notImplemented('编辑历史')">
+          编辑于 {{ fmtUnixTimeSec(item.lastEditTime) }}
+        </span>
         <span v-if="item.attachments.length" class="muted clickable attach-toggle" @click="attachVisible = true">
           附件({{ item.attachments.length }})
         </span>
@@ -697,6 +747,11 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 .agree-tag .agree-count {
   margin: 0 4px;
   font-weight: 600;
+}
+/* 赞踩请求在途：整块置灰并吃掉点击，避免连点来回 toggle */
+.agree-tag.rate-busy {
+  opacity: 0.55;
+  pointer-events: none;
 }
 .reply-meta {
   display: flex;

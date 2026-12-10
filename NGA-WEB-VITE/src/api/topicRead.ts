@@ -19,7 +19,7 @@
  * - `__U`：uid 条目 + `__GROUPS`（memberid→[名,bit,id]）+ `__MEDALS`（子类型id→[icon,名,描述,id]）
  *   + `__REPUTATIONS`（声望种类id→{0:种类名, uid:值}）；负数 uid 为匿名桶（`#anony_xxx`）
  */
-import { NgaApiError, phpRequest, rawRequest, readPageHtml, quoteBareKeys } from './http'
+import { NgaApiError, parseEnvelope, phpRequest, rawRequest, readPageHtml, quoteBareKeys } from './http'
 import { decodeNgaText, decodeUnicodeEscapes, stripUnsafeHtml } from '@/utils/html'
 import { avatarUrlsOf, toProxyUrl } from '@/utils/imageUrl'
 import { accountStatusOf, type AccountStatus } from '@/utils/accountStatus'
@@ -734,4 +734,58 @@ export async function fetchTopicFromHtml(
     reputationName: ctx.reputationName,
     items,
   }
+}
+
+/* ==================== 赞 / 踩 ====================
+ * 契约来源：TopicReadApi.md §9 `agree` / §10 `disagree`（官方 `read.js:1081-1084`，实测 2026-12-07）。
+ *
+ * `POST nuke.php?__lib=topic_recommend&__act=add&value=1|-1&tid=&pid=&raw=3`
+ * - `value=1` 赞、`value=-1` 踩；`pid` 为回复 id，主楼传 0；
+ * - 必须带 `raw=3`：纯 query 不带 raw 会返回 HTML 框架页（toggle 生效但响应不可解析）；
+ * - **toggle 语义**：同一个 value 再执行一次即取消，`data[1]` 为本次变化量 +1/-1；
+ * - `data[0]` 是服务端提示文案（「你对这个帖子表示支持」/「你取消了对这个帖子的支持」），
+ *   直接展示给用户；`data[2]` 语义未确认（观察值 4/17/8/18），不使用；
+ * - 不能对自己的帖子赞踩：`error.0` =「不能支持或反对自己发布的帖子」，
+ *   由 parseEnvelope 抛 NgaApiError，调用方原样提示；
+ * - 计数落点：赞数 = `read.php` 的 `score`，踩数 = `score_2`（普通用户可能看不到），
+ *   `recommend`（推荐分）不随赞踩变化。
+ */
+
+export interface RateResult {
+  /** 服务端提示文案（可直接展示） */
+  message: string
+  /** 本次变化量：+1 生效、-1 取消 */
+  delta: number
+}
+
+/** 赞 / 踩单条回复（toggle：同一 value 再调用即取消） */
+export async function rateReply(p: {
+  tid: number
+  /** 回复 pid；主楼传 0 */
+  pid: number
+  /** 1=赞，-1=踩 */
+  value: 1 | -1
+}): Promise<RateResult> {
+  const payload = await rawRequest(
+    'nuke.php',
+    {
+      __lib: 'topic_recommend',
+      __act: 'add',
+      value: p.value,
+      tid: p.tid,
+      pid: p.pid,
+      raw: 3,
+      // 必须显式给 __output=11：缺省时服务端返回 HTML 包裹的
+      // `<script>window.script_muti_get_var_store={...}</script>`（实测 2026-12-10），
+      // 走 stripJsVarStore 无法剥离 → 无法解析；带 11 时为纯 JSON（error 数组 / data 对象）。
+      __output: 11,
+      __inchst: 'UTF8',
+    },
+    'POST',
+  )
+  const data = parseEnvelope<Record<string, unknown> | unknown[]>(payload)
+  // data 形如 {"0":"提示","1":1,"2":4}；宽松解析后键为字符串，数组形态兜底
+  const pick = (k: string): unknown =>
+    Array.isArray(data) ? data[Number(k)] : (data as Record<string, unknown> | null)?.[k]
+  return { message: String(pick('0') ?? '操作成功'), delta: Number(pick('1') ?? 0) }
 }

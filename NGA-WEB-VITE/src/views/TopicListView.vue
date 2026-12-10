@@ -769,7 +769,8 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
       />
     </div>
 
-    <!-- 查询失败：原样展示服务端返回的报错文案（如「2048:没有符合条件的结果」），不要把失败渲染成空列表 -->
+    <!-- 查询失败：一次报错就直接原样展示服务端文案（如「2048:没有符合条件的结果」），
+         不自动重试、不追加操作提示；失败也不渲染成空列表 -->
     <el-alert
       v-if="errorText"
       class="error-box"
@@ -777,11 +778,7 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
       :closable="false"
       show-icon
       :title="errorText"
-    >
-      <template #default>
-        <span class="error-hint">服务端返回的错误，可调整条件（如去掉「仅精华」）后重试。</span>
-      </template>
-    </el-alert>
+    />
 
     <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass" :row-style="rowStyle" :cell-style="cellStyle">
       <el-table-column label="回复" width="80" align="center">
@@ -928,6 +925,24 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
   height: 40px;
   gap: 6px;
 }
+/* 面包屑整体改为 flex 垂直居中：
+   作者模式（/user/:uid/topics|replies）里的「用户名 / 发布的主题」是纯文本（约 14px 高），
+   中间那一级是 40px 版面图标；EP 默认 float + inline-flex 会让纯文本贴行首，
+   与图标级上下错位。改成 flex 后各级按垂直居中对齐，普通版面页同样不受影响。 */
+.crumb-bar :deep(.el-breadcrumb) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+/* EP 用 :before/:after 清浮动，flex 下已无意义，去掉以免多出空项 */
+.crumb-bar :deep(.el-breadcrumb::before),
+.crumb-bar :deep(.el-breadcrumb::after) {
+  display: none;
+}
+.crumb-bar :deep(.el-breadcrumb__item) {
+  float: none;
+  align-items: center;
+}
 /* EP 给面包屑内 a 默认设 cursor:text，这里恢复为可点击链接 */
 :deep(.el-breadcrumb__inner a.crumb-link) {
   cursor: pointer;
@@ -936,13 +951,9 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
   color: var(--nga-color-link);
   text-decoration: underline;
 }
-/* 服务端报错（如「2048:没有符合条件的结果」）：原样展示文案 + 一句可操作提示 */
+/* 服务端报错（如「2048:没有符合条件的结果」）：只展示服务端文案，不追加提示、不重试 */
 .error-box {
   margin: 8px 0 12px;
-}
-.error-hint {
-  font-size: 12px;
-  opacity: 0.85;
 }
 /* 面包屑尾部的状态标记（如「仅精华」） */
 .crumb-tag {

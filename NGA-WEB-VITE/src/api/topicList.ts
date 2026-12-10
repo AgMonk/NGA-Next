@@ -4,7 +4,7 @@
  * 契约：thread.php?fid=<FID>&page=<PAGE>&order_by=<postdatedesc|lastpostdesc>&__output=11
  * 响应 data：__ROWS 总数 / __T 主题行 / __T__ROWS_PAGE 每页 35 / __F 版面信息。
  */
-import { NgaApiError, nukeRequest, threadRequest } from './http'
+import { nukeRequest, threadRequest } from './http'
 import { decodeHtmlEntities } from '@/utils/html'
 
 export interface TopicRow {
@@ -181,26 +181,6 @@ export interface AuthorTopicResult extends ForumListData {
 }
 
 /**
- * 检索类请求的「服务器忙」重试。
- *
- * `thread.php` 的 authorid/searchpost 走搜索后端，短时间连发会返回
- * `error.0 = "2048:服务器忙,请稍后重试"`（实测 2026-12-10：翻页/切排序后立刻再来一发必中）。
- * 该状态是临时限流而非参数错误，退避重试即可，不必把错误抛给用户。
- */
-async function threadRequestWithRetry(params: Record<string, string | number | undefined>) {
-  const delays = [1200, 2600, 4000]
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await threadRequest<ForumListData>(params)
-    } catch (e) {
-      const busy = e instanceof NgaApiError && /服务器忙/.test(String(e.message))
-      if (!busy || attempt >= delays.length) throw e
-      await new Promise((resolve) => setTimeout(resolve, delays[attempt]))
-    }
-  }
-}
-
-/**
  * 作者发言列表：`thread.php?authorid=<UID>[&searchpost=1][&fid=<FID>][&recommend=1]`
  *
  * 契约来源：官方 `read.js` 楼层用户菜单（版内主题 21 / 版内回复 22 / 只看作者 23），
@@ -208,12 +188,13 @@ async function threadRequestWithRetry(params: Record<string, string | number | u
  * - `authorid` 全站主题 → `__ROWS=386`、35 行/页；
  * - `authorid&fid=7` → `__ROWS=147`；`&recommend=1` → `__ROWS=8`；
  * - `authorid&searchpost=1[&fid=7]` → 每行一个主题、附 `__P` 命中回复，`__ROWS` 缺失；
- * - 检索类请求有频率限制（连发返回 `2048:服务器忙,请稍后重试`），需间隔重试。
+ * - 检索类请求有频率限制（连发返回 `2048:服务器忙,请稍后重试`）；用户主题/回复页要求
+ *   **一次报错即原样展示**，因此这里直接请求、不做退避重试。
  * - 作者检索响应的 `__F` 为空对象（不携带版面信息），版面名需另行查询。
  */
 export async function fetchAuthorTopics(p: AuthorTopicParams): Promise<AuthorTopicResult> {
   const replies = p.replies === true
-  const data = await threadRequestWithRetry({
+  const data = await threadRequest<ForumListData>({
     authorid: p.uid,
     ...(replies ? { searchpost: 1 } : {}),
     ...(p.fid !== undefined && p.fid !== '' ? { fid: p.fid } : {}),
