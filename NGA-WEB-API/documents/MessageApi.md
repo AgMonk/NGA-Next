@@ -350,3 +350,22 @@ curl -sS -X POST \
 1. **`__output=11` 的 `data` 是数组**（`["操作成功"]`），`__output=8` 是数字键对象；客户端的提示文案提取要同时兼容这两种（`MessageApi.md` §「写操作统一文案」）。
 2. **`read` 的 `allmsgs` 只有首条消息带 `data["2"]`** 参与者串，后续回复 `data` 为 `{}`；参与者应从 `userInfo` / 列表 `all_user` 取，不能逐条读 `data["2"]`。
 3. `act=reply` 的 `subject` 可传空串（对话标题不变），服务端不回显标题。
+
+## 实测补充（2026-12-10，系统发起会话的识别与不可回复）
+
+> 主账号 `39841854`，只读 `act=list` / `act=read`（`__output=8`）。系统会话样本 `mid=1231981`「你完成了任务 每日签到得N币」，普通会话对照 `mid=5848173`（bot↔主）。
+
+| 观察点 | 系统会话（mid=1231981） | 普通会话（mid=5848173） |
+|---|---|---|
+| 列表项 `from` / `from_username` | `0` / `""` | `63137267` / `少前涩图bot` |
+| 列表项 `all_user` | `""`（空串） | `39841854\t左牵黄右擒苍\t63137267\t少前涩图bot` |
+| 列表项 `bit` / `sbit` | `8` / `8` | `1` / `1` |
+| `read` 的 `userInfo` | 含 `"0": {uid:0, username:"#SYSTEM#", groupid:-1, memberid:39, honor:"系统账号"}` | 只含真人 uid 键 |
+| `read` 的 `starterUid` | `""` | `""` |
+
+结论：
+
+1. **系统会话只能靠 `userInfo` 认**：`userInfo["0"]` 的 `uid=0` / `username="#SYSTEM#"` / `honor="系统账号"`。由系统发起的会话服务端不接受回复，客户端必须禁用回复入口（web-vite：`MessagesView.vue` 的 `systemLocked` + `message.ts` 的 `isSystemAccount`）。
+2. **`groupid=-1`、`memberid=39` 不是系统标记**：普通用户（bot `63137267`）的 `userInfo` 同样是 `groupid:-1, memberid:39`（那是所属「学徒」组的元数据）。只按这两个位判断会把所有正常会话误锁。
+3. **`read` 的 `starterUid` 恒为空串**（两种会话都空），不能当发起人依据；`allUsers` 同样为空串。发起人用列表项的 `from`（`0` = 系统）判断。
+4. 系统会话 `posts` 很大（样本 1697 条，逐条任务通知），`nextPage` 正常分页，客户端不需要为它做特殊加载逻辑。
