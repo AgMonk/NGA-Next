@@ -1398,3 +1398,16 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 
 1. **`page=e` 的 JSON 形态可被稳定固定字节截断**：`read.php?tid=37938704&page=e&__output=8` 连续 5 次均返回 **11779 字节截断响应**（`__ROWS`/`__PAGE` 位于响应尾部被咬掉，`JSON.parse` 失败）；同参数 HTML 形态 49295 字节完整。9.5 记的「偶发截断」在长主题末页上可**稳定复现**——客户端页码兜底只能靠 HTML 降级。
 2. **HTML 的 `__PAGE` 是 JS 字面量且键 `0` 的值是单引号字符串**：`__PAGE = {0:'/read.php?tid=…',1:11306,2:11306,3:20};`。键 `1/2/3` 分别是**总页数/当前页/每页楼数**。`quoteBareKeys` 只补键引号、不动值的单引号，`JSON.parse` 对整体必失败（`Expected property name`）——解析必须按「键 → 数字」逐个提取，不能整体 parse。客户端落地：web-vite `parseTopicHtml` 的 `numOf('1'/'2'/'3')` 提取。
+### 9.46 上传端点 `/upload` 反代、`__output=1` 的 JS 字面量解析与附件删除的文件名语义（`[实测]` 2026-12-10，主 39841854 / bot 63137267，经转发端点）
+
+三件跨端点的事实，客户端必须统一按此实现：
+
+1. **上传端点与 API 不同源**：`prepare.attach_url` / 头像 `upload_base` 给的是 `https://img8.nga.cn/attach.php`（本机直连该域 TLS 被重置，`bbs.nga.cn` 也直连不通）。统一走同源 `/upload` 反代：vite dev 中间件与 nginx 的 `location ^~ /upload` 都转发到**同一个转发端点**（它把 `/upload` 原样转给 attach.php），并注入 `Referer: https://bbs.nga.cn`、`UA: NGA_WP_JW`、账号 Cookie（多账号由 `X-Nga-Account` → `$nga_cookie` 组装）。实测 `POST /upload?...` multipart 完整可用。
+   - ⚠️ connect 风格中间件挂载 `/upload` 会**剥掉前缀**（`req.url` 变 `/?opt=…`），拼上游时只能取查询串，否则得到 `/upload/` → 404。
+2. **`__output=1` 不是 JSON**：响应形如 `window.script_muti_get_var_store={data:{attachments:'…',attachments_check:'…',url:'|.a/63137267_0.jpg?n',isImg:'jpg'}}`——带前缀、键无引号、值单引号。解析顺序：截首个 `{` 到末个 `}` → 单引号换双引号（按字符扫描，处理转义）→ `{key:` 补引号 → `JSON.parse`（web-vite：`src/api/jsLiteral.ts`）。
+3. **头像「只新增一张」的返回带前导 `|`**：`url='|.a/63137267_0.jpg?n'`，直接交给 `set_avatar __act=set` 可用，成功后 `get&edit=1` 回读为 `https://img.nga.cn/avatars/…/63137267_0.jpg?<ts>`；清空（`avatar=` 空串）后回读为空串。上传/设置的成功文案都是「操作成功 需等待缓存更新」，**回读要等 2~3 秒**。
+4. **`del_attach` 的 `aid` 传「落盘文件名」**：`attachments` 串里有两组名字——`aid`（如 `-laxlQ71-dpqg`，短 ID）与 `name`（如 `-laxlQ71-dpqgK3ToS6o-4g.jpg`，落盘名）；删除必须传 **`name`**（`read.php` 的 `attachs[].name` 同值），传 `aid` 或带路径的 `attachurl` 都回 `无指定附件`。详见 `PostApi.md` 实测补充。
+
+**B 站短链转换（15.5）现状**：`nuke.php?__lib=url_conv&__act=bili_from_btv&__output=3` 只认 `id=<b23 短码>`（不是 `code`，对应 `bbscode.js:3855-3877`）。`[实测]` 2026-12-10 对 `BV1Zb4y1q7j3`、`eVBgYQM`、完整短链三种入参**一律返回 `data[0]=404`**（个别入参 `data[2]` 返回 `https://www.bilibili.com/video/Array`，属服务端自身异常）——接口当前不可用，客户端按「未找到视频」降级为外链，不能把它当稳定能力。
+
+**`[iframe]` 其它视频站**：`youku.com/v_show/id_<ID>.html` → `player.youku.com/embed/<ID>`、`v.qq.com/x/page/<VID>.html` → `v.qq.com/txp/iframe/player.html?vid=<VID>`（web-vite `BbsCodeRender.playerIframeOf`）；bilibili 支持 `BV/av/b23` 三种写法，`b23` 走上述不可用接口失败时降级为链接。

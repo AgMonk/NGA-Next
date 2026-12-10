@@ -2,7 +2,7 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/MessageApi.kt`（`MessageApi.kt:29-195`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/common.js:186-190,209-259`、`message.js:234-375,593-704,707-740,798-862`；`scripts.json` 给出 `message` 脚本入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（UA=`NGA_WP_JW`）**：只读 #1/#7（9.7 节）；写操作 #8/#9 黑名单增删闭环（9.8 节）；#3/4/5/6/10 仍未实测。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测（UA=`NGA_WP_JW`）**：只读 #1/#7（9.7 节）；写操作 #8/#9 黑名单增删闭环（9.8 节）。**2026-12-10 补齐 #3/4/5/6/10（9.14 节，bot 63137267 与会话 `mid=5848173/5848174`）**：`new`/`reply`/`add`/`leave_topic` 均 `操作成功`，`del_topic` 普通账号 `权限不够`。
 
 ## 接口清单
 
@@ -10,14 +10,14 @@
 |---:|---|---|---|---|---|
 | 1 | 私信会话列表 `list` | GET | `/nuke.php` | `[权威]` + `[次要]` | 路径/参数已由 JS 确认；`__output` 依调用点不同 |
 | 2 | 私信会话阅读 `read` | GET | `/nuke.php` | `[权威]` + `[次要]` | 路径/参数已确认；输出模式两来源不同 |
-| 3 | 新建私信 `new` | POST | `/nuke.php` | `[权威]` + `[次要]` | 参数位置两来源不同；未执行实测 |
-| 4 | 回复私信 `reply` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
-| 5 | 添加参与者 `add` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
-| 6 | 移除参与者 `kick` / `leave_topic` | POST | `/nuke.php` | `[权威]` + `[次要]` | 未执行实测 |
+| 3 | 新建私信 `new` | POST | `/nuke.php` | `[权威]` + `[次要]` | 参数位置两来源不同；已实测（9.14 节） |
+| 4 | 回复私信 `reply` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.14 节） |
+| 5 | 添加参与者 `add` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.14 节） |
+| 6 | 移除参与者 `kick` / `leave_topic` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.14 节） |
 | 7 | 黑名单列表 `blockList` | GET | `/nuke.php` | `[权威]` + `[次要]` | `rand` 由 JS 补充 |
 | 8 | 添加黑名单 `blockAdd` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.8 节） |
 | 9 | 删除黑名单 `blockDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | 已实测（9.8 节） |
-| 10 | 删除私信会话 `del_topic` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 未执行实测 |
+| 10 | 删除私信会话 `del_topic` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 已实测（9.14 节）：普通账号「权限不够」 |
 
 公共鉴权：浏览器由 Cookie 自动携带；示例统一使用占位符 `ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>`（`00-conventions.md:31-44,173-176`）。
 
@@ -330,3 +330,23 @@ curl -sS -X POST \
 3. `asuid`、`isolate`、`rand` 是否属于官方长期契约，还是前端兼容参数；`asuid` 的含义未在 JS 注释中明确。
 4. ~~所有写操作（新建/回复/添加/移除/黑名单增删/删除会话）均未执行实测~~。`[实测]` 黑名单 `add_block`/`del_block` 已闭环（9.8 节）；**`reply` 成功闭环（9.13 节：bot 回复 + 主账号读回一致）**；`new`/`add` 实测遇 **`"你每天只能发起1个新对话"`** 每日配额限制（9.13 节，成功形态次日补测）；`leave_topic` 宽松语义（对未参与会话也"操作成功"）；**`del_topic` 对普通账号返回"权限不够"（发送方/接收方均被拒，接口受限）**。
 5. `message.js:910-927` 的 `tmp_message` 调试函数包含硬编码 UID/文案，仅证明 `act=new` 调用形态，不作为示例数据来源。
+
+---
+
+## 实测补充（2026-12-10，web-vite 私信模块落地）
+
+> 账号：bot `63137267`（少前涩图bot）、主 `39841854`、`25020670`（银之石）。会话只用自建的两个：`mid=5848173`（bot↔主）、`mid=5848174`（主↔bot）；参数统一 `__lib=message&__act=message&act=<动作>&raw=3&__output=11&__inchst=UTF8`（URL query），表单字段放 body。
+
+| 动作 | 请求 | 实测返回 |
+|---|---|---|
+| `reply` | `mid=5848173&subject=&content=…` | `{"data":["操作成功"]}`；随后 `act=read&mid=5848173&page=1&__output=8` 读回新消息（`allmsgs` 末项 content 一致，`data`={} 表示该条不再带参与者串） |
+| `add` | `mid=5848173&to=25020670` | `{"data":["操作成功"]}`（bot 当天新对话配额尚未用尽） |
+| `leave_topic` | `mid=5848173&luid=25020670`（以被添加者身份） | `{"data":["操作成功"]}`，宽松语义复现 |
+| `new` | `subject=…&content=…&to=39841854` | `{"data":["操作成功"]}`（成功形态）；配额用尽时同 9.13 节「你每天只能发起1个新对话」 |
+| `del_topic` | `mid=5848174` | `{"error":["权限不够"]}`——普通账号确认受限（与 9.13 节一致） |
+
+补充事实：
+
+1. **`__output=11` 的 `data` 是数组**（`["操作成功"]`），`__output=8` 是数字键对象；客户端的提示文案提取要同时兼容这两种（`MessageApi.md` §「写操作统一文案」）。
+2. **`read` 的 `allmsgs` 只有首条消息带 `data["2"]`** 参与者串，后续回复 `data` 为 `{}`；参与者应从 `userInfo` / 列表 `all_user` 取，不能逐条读 `data["2"]`。
+3. `act=reply` 的 `subject` 可传空串（对话标题不变），服务端不回显标题。

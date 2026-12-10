@@ -399,3 +399,24 @@ curl -sS -X POST \
 9. **编辑主楼**：`action=modify&pid=0` prepare 回填 `subject` 与 `content`（尾部空格保留）；提交成功后跳转地址为 `pid=<pid>&to=1` 形态（与 §2 静态推导一致）；编辑表单**没有**匿名勾选（`post.js` 的 `mode!=__MODIFY` 分支）。实测编辑成功，列表页显示「编辑于 …」。
 10. **贴条（评论）落库形态**：`__R` 里评论行 `type=1`、`reply_to`/`comment_to_id` 指向目标 pid，并**额外生成一条占位行**（`subject="对回复(<pid>)发表了一条评论"`、无 `type`/`content`），`__ROWS` 也随之 +1；读端渲染占位行会显示「（无正文）」，属 `read.php` 原始数据形态。
 
+
+---
+
+## 实测补充（2026-12-10 晚，web-vite 附件上传/删除）
+
+> 账号：主 `39841854`；版面 `fid=-993945`、主题 `tid=47928797`。上传经中转端点的 `/upload`（等价 attach.php），带 `Referer: https://bbs.nga.cn` 与账号 Cookie。
+
+1. **上传响应包裹与键名**：`POST /upload?func=upload&v2=1&origin_domain=bbs.nga.cn&auth=<prepare.auth>&fid=-993945&__output=1`（multipart：`attachment_file1` + `attachment_file1_url_utf8_name`）返回
+   `window.script_muti_get_var_store={data:{attachments:'…',attachments_check:'…',url:'mon_202612/10/-laxlQ71-…jpg',isImg:'1',thumb:'24',isVideo:'0'}}`
+   —— **不是 JSON**：带 `window.script_muti_get_var_store=` 前缀，键无引号、值单引号。客户端需用「剥前缀 → 单引号换双引号 → 无引号键补引号 → JSON.parse」的宽松解析（web-vite：`src/api/jsLiteral.ts`）。
+2. **`attachments` 实测键序**（`~` 分隔的键值对）：
+   `fid~-993945~watermark~~aid~-laxlQ71-kv7a~ext~jpg~url_utf8_org_name~attach-test.png~path~mon_202612/10~url_dscp~~size~3386~name~-laxlQ71-kv7aK3ToS6o-4g.jpg~tmp_file~/data/www/img.nga.cn/temp_attachments/-laxlQ71-kv7a.jpg.tmp~w~240~h~160~tmp_shoot_size~3386~isimg~1~thumb~24`
+   - `watermark`、`url_dscp` 可能为空值（出现 `~~`），解析要按**成对下标**取值，不能按非空切分；
+   - `url_utf8_org_name` 实测为**未编码的原文件名**（`attach-test.png`），客户端不要强制 `decodeURIComponent`（含 `%` 会抛错）。
+3. **服务端转码**：240×160 PNG（1640B）上传后变 `ext=jpg`、`size=3386`（`w/h` 保留）——扩展名与体积都会变，UI 不能假设原格式。
+4. **登记到回复**：`sendPost` body 带 `attachments`+`attachments_check`（多文件时官方按 `\t` 拼接），实测回复成功后 `read.php&pid=<新pid>&__output=8` 的 `__R[0].attachs` 出现该附件（`attachurl=mon_202612/10/…jpg`），正文不需要写 `[attach]`。
+5. **删除（关键修正）**：`del_attach` 的 **`aid` 必须传落盘文件名**（`attachments`/`attachs` 里的 `name`，如 `-laxlQ71-dpqgK3ToS6o-4g.jpg`），并带 `tid`/`pid`/`raw=3`：
+   - 传落盘文件名 → `data[0]="操作成功 图片附件将从服务器删除"`，回读 `attachs` 消失；
+   - 传上传串里的 `aid`（`-laxlQ71-dpqg`）或带路径的 `attachurl` → `error[0]="无指定附件"`；
+   - `pid=0`（临时附件/未挂帖）→ 「无附件」。
+6. **`sendPost` 成功形态复验**：本次回复（`nojump=1&lite=htmljs`）返回 `data.__MESSAGE=["","发贴完毕 ...","",200,"",0,"/read.php?tid=47928797&_ff=-993945&page=e#pid890499975Anchor"]`，同时 `error.0=":发贴完毕 ..."`；`[5]=0`，tid/pid 只能从 `[6]` 解析（`#pid<N>Anchor` 与 `?tid=`）。

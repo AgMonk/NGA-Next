@@ -496,11 +496,16 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?func=item&act=give&raw=3'
 ```
 **响应结构示意（静态推导，未实测；不代表成功）**：官方 JS 未解析返回字段。
-**错误**：同第 2 节。
+**`[实测]` 2026-12-10 补充（主账号 39841854，库存 7 件）**：
 
----
+| 道具（id / 类型） | 目标 | 返回 |
+|---|---|---|
+| `2501724` 驱散/禁制（3/2） | bot 63137267 | `error[0]="不可赠与用户"` |
+| `2501724` 驱散/禁制（3/2） | 普通用户 25020670（银之石） | `error[0]="不可赠与用户"` |
+| `2760830` 一周年（2/260，徽章） | bot 63137267 | `error[0]="不可使用状态"` |
 
-## 15. 购买并使用 `buyAndUse` `[权威]`（Kotlin 以 `use` + `type` 覆盖）
+结论：`give` 对已知所有目标（系统账号 / Old God / 普通用户）与两类道具（法术、徽章）都拒绝，客户端不能把它当可用能力；`bit & 4`（`STORE`）只表示「可交易」，不代表「可赠与他人」。web-vite 保留入口，但把服务端文案原样提示，弹窗内注明该限制。
+**错误**：同第 2 节。 `[权威]`（Kotlin 以 `use` + `type` 覆盖）
 
 **来源**：`[权威]` `userItem.js:919-924`（`_get('buy_and_use',{id,arg})`）、`userItem.js:936-941`（`storeBuyAndUse` 仍以 `arg` 传入）；`[次要]` `ItemUseType.kt:21` 与 `ItemApi.kt:112-116` 通过 `act=buy_and_use` 表达同一动作。
 **请求**：`POST /nuke.php?func=item&act=buy_and_use&raw=3`，表单 `id/arg`（JS）；Kotlin 为 query。
