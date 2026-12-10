@@ -435,3 +435,22 @@ curl -sS -X POST \
 3. **删除后是「墓碑」而不是消失（关键）**：`del_attach` 成功后该条**仍留在 `attachs` 里**，但 `attachurl` 的**扩展名末字符被替换成 `_`**：`.jpg`→`.jp_`、`.png`→`.pn_`（`name`/`size`/`thumb` 保持不变）。
    客户端必须过滤 `attachurl` 以 `_` 结尾的行，否则编辑界面会列出点不开的"幽灵附件"（web-vite：`parseExistingAttachments`）。
 4. **web-vite 落地形态**：`PostForm.vue` 编辑模式显示「已随帖发布」列表（逐条「删除」→ `deleteAttachment`，走 `del_attach`，确认框提示不可恢复），上传新附件与回复/新主题同一套 `/upload` 流程；提交只回传本次新增的 `attachments`/`attachments_check`。实测：列表 2 项 → 删 1 → 服务端 `attachs` 变墓碑、UI 仅剩 1 项。
+
+---
+
+## 实测补充（2026-12-10 夜，编辑超过时限：`modify_append` 只能续写）
+
+> 账号：主 `39841854`；样本楼层 `pid=869127456`（`tid=37938704`、`fid=-547859`，2026-05-23 发布，早已超时限），仅做只读 `prepare`。
+
+1. **超时判定不在客户端**：官方 `read.js` 的「编辑」菜单项 `ck` 只看归属（`a.pAid==a.__CURRENT_UID || admincheck`），**不判断时限**；时限完全由服务端 `prepare` 表达。
+2. **`prepare(action=modify)` 的超时形态**（实测）：返回多出两个键、且正文为空：
+   - `modify_append=1`（`post.js:1950-1953` 的 1=末尾 / 2=开头）；
+   - `content=""`（**注意**：不是原文，正文框因此是空的，只填"要追加的内容"）；
+   - `content_org="<原文 BBCode>"`（官方 JS 未使用，客户端可拿来做只读预览）；
+   - 其余字段（`attachs`、`auth`、`subject`、`cost_info` 等）照常。
+3. **官方 UI 对应**（`post.js:1949-1954`，GB18030 解码原文）：
+   `帖子超过修改时限，在此提交的内容将被增加至原帖` + `<select>[末尾|开头]</select>` + `，如需修改原帖请联系版主`；
+   提交时把该 select 的值作为 `modify_append` 回传（`post.js:1704`），`post_content` **只带追加部分**。
+4. **附件在超时楼不可动**：`del_attach` 对超时楼层回 `"超过修改时限，如需删除请联系版主"`（§4 已记），故续写时附件区应整体禁用/隐藏。
+5. **web-vite 落地形态**：`PrepareInfo.modifyAppend` / `contentOrg`；`PostForm.vue` 在 `appendMode` 下显示黄色提示条 + 末尾/开头单选 + 「查看原文（只读）」（`BbsCodeRender` 渲染 `content_org`），隐藏附件区，提交按钮文案改为「追加」，`sendPost` 传 `modify_append=1|2`。实测拦截到的提交体：
+   `action=modify&fid=-547859&step=2&nojump=1&lite=htmljs&tid=37938704&pid=869127456&post_content=<仅追加文本>&hidden=2&self_reply=0&modify_append=2&__inchst=UTF-8`
