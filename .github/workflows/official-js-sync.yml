@@ -34,7 +34,9 @@ jobs:
 
       - name: Commit & push
         run: |
-          git add -A
+          # 只提交本任务产出的路径（脚本会写 data/*.js 与 scripts.json，并删除失效的 data/*.js），
+          # 不用 git add -A，避免把无关改动一并带入
+          git add -A -- NGA-OFFICIAL-JS/data NGA-OFFICIAL-JS/scripts.json
           if git diff --cached --quiet; then
             echo "scripts.json 无变化，跳过 commit"
             exit 0
