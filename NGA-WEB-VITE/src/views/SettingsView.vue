@@ -17,7 +17,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { useSettingsStore, type AvatarDisplay, type NoticeClearMode } from '@/stores/settings'
+import { useSettingsStore, type AvatarDisplay, type ImageMode, type NoticeClearMode } from '@/stores/settings'
 import { useAccountsStore } from '@/stores/accounts'
 import { resolveUidByUsername } from '@/api/user'
 import {
@@ -74,6 +74,20 @@ const showSignature = computed<boolean>({
   get: () => settings.settings.showSignature,
   set: (v) => {
     settings.set('showSignature', v === true)
+  },
+})
+
+/**
+ * 图片加载方式：直连图床 / 站内代理。
+ *
+ * 只是「首选」——任一方式加载失败会自动换另一种重试（`utils/imageSource.ts`），
+ * 所以切换后无需刷新页面，已渲染的图片会按新方式重新取。
+ */
+const imageMode = computed<ImageMode>({
+  get: () => settings.settings.imageMode,
+  set: (v) => {
+    settings.set('imageMode', v === 'proxy' ? 'proxy' : 'direct')
+    ElMessage.success(v === 'proxy' ? '图片将优先走站内代理加载' : '图片将优先直连图床加载')
   },
 })
 
@@ -323,6 +337,24 @@ watch(() => accounts.activeUid, () => {
             开启后，主题详情页的作者信息中显示 IP 属地（省份）。
             属地来自 <code>ucp get</code> 接口，为避免触发频率限制（约 8 连发/90s 冷却），
             逐作者<strong>串行查询</strong>并<strong>缓存在内存中</strong>（同一作者全站只查一次，刷新页面后需重新查询）。
+          </p>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">图片加载</span>
+            <el-radio-group v-model="imageMode" size="small">
+              <el-radio-button value="direct">直连</el-radio-button>
+              <el-radio-button value="proxy">站内</el-radio-button>
+            </el-radio-group>
+          </div>
+          <p class="setting-desc">
+            <b>直连</b>：头像、正文图片、表情等直接从 <code>img.nga.cn</code> / <code>img4.nga.cn</code> 加载（默认）。
+            <b>站内</b>：改走本站同源代理 <code>/static/attach/</code>、<code>/static/res/</code>（多一跳，但同源、无跨网限制）。
+          </p>
+          <p class="setting-desc">
+            两种方式只是<strong>首选</strong>：某张图按所选方式加载失败时，会自动换另一种方式重试一次，
+            因此无论选哪种都不会因为某条链路不通而整页图片空白。
           </p>
         </div>
       </el-tab-pane>

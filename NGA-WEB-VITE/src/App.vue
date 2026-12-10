@@ -5,23 +5,37 @@
  * 顶部导航的「提醒消息」入口**只要本地持有提醒消息即显示**（未读数由本地已读集合
  * 与服务端条目做差集得出，见 `src/stores/notices.ts`）。后台每 30 秒轮询一次
  * `noti get_all`，以侧边抽屉呈现提醒消息（不再是独立路由）。
+ *
+ * 「收藏夹」入口是主题收藏（`topic_favor_v2 list_folder`）的管理页 `/favor-topics`，
+ * 与「版面」下拉里的「收藏版面」（`forum_favor2`，版面收藏）是两套数据，故单列图标入口。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Menu, Search, Setting } from '@element-plus/icons-vue'
+import { Bell, Menu, Search, Setting, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { useNoticesStore } from '@/stores/notices'
+import { useSettingsStore } from '@/stores/settings'
 import { useThemeStore } from '@/stores/theme'
+import { setImageMode } from '@/utils/imageSource'
 import type { TopicSearchRouteQuery } from '@/api/search'
 
 const route = useRoute()
 const router = useRouter()
 const accounts = useAccountsStore()
 const notices = useNoticesStore()
+const settings = useSettingsStore()
 const themeStore = useThemeStore()
+
+/**
+ * 图片加载方式：设置 store（持久化 + 跨标签页同步）→ 图片源模块。
+ *
+ * `watchEffect` 立即执行一次，保证首屏渲染前就用上已保存的方式；
+ * 切换时模块内部会清空失败记录（否则会带着旧方式的失败结论继续回退）。
+ */
+watchEffect(() => setImageMode(settings.imageMode))
 
 const drawerVisible = ref(false)
 
@@ -35,6 +49,8 @@ const forumNavs = [
 const forumNavActive = computed(() => forumNavs.some((n) => route.path === n.path))
 /** 是否处于搜索页（搜索 icon 高亮依据） */
 const searchNavActive = computed(() => route.path === '/topic-search')
+/** 是否处于收藏夹页（收藏夹 icon 高亮依据） */
+const favorNavActive = computed(() => route.path === '/favor-topics')
 
 /**
  * 顶部搜索 icon：进入搜索页，按当前路由预选范围。
@@ -111,6 +127,17 @@ onBeforeUnmount(() => {
           @click="openTopicSearch"
         >
           <el-icon><Search /></el-icon>
+        </button>
+        <!-- 收藏夹（主题收藏）入口：管理收藏夹与夹内主题 -->
+        <button
+          type="button"
+          class="nav-item nav-favor"
+          :class="{ 'is-favor-active': favorNavActive }"
+          title="收藏夹（主题收藏）"
+          aria-label="收藏夹"
+          @click="router.push('/favor-topics')"
+        >
+          <el-icon><Star /></el-icon>
         </button>
         <!-- 本地持有提醒消息即显示入口（角标为未读数） -->
         <button
@@ -225,6 +252,22 @@ onBeforeUnmount(() => {
 }
 .nav-search:hover,
 .nav-search.is-search-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
+}
+/* 收藏夹入口：样式对齐搜索/铃铛，处于收藏夹页时高亮 */
+.nav-favor {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+}
+.nav-favor:hover,
+.nav-favor.is-favor-active {
   color: var(--nga-color-primary);
   border-bottom-color: var(--nga-color-primary);
 }

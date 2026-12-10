@@ -17,6 +17,10 @@
  * - `avatarDisplay`（界面）：详情页作者头像显示方式
  *   - `square`（默认）：固定 72×72 方形裁切（object-fit: cover）。
  *   - `full`：显示完整图片（保留比例），限制最大宽高。
+ * - `imageMode`（行为）：图片加载方式
+ *   - `direct`（默认）：直连图床（`img.nga.cn` / `img4.nga.cn`）。
+ *   - `proxy`：走站内同源代理（`/static/attach/`、`/static/res/`）。
+ *   两种都只是首选方式，加载失败会自动换另一种重试，见 `utils/imageSource.ts`。
  */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
@@ -27,6 +31,15 @@ export type NoticeClearMode = 'local' | 'remote'
 /** 头像显示方式 */
 export type AvatarDisplay = 'square' | 'full'
 
+/**
+ * 图片加载方式
+ * - `direct`（默认）：直连图床（`img.nga.cn` / `img4.nga.cn`）
+ * - `proxy`：走站内同源代理（`/static/attach/`、`/static/res/`）
+ *
+ * 两种方式都只是「首选」，加载失败会自动换另一种重试（见 `utils/imageSource.ts`）。
+ */
+export type ImageMode = 'direct' | 'proxy'
+
 export interface Settings {
   /** 清空提醒消息：只清本地 / 同时清空服务器上的提醒 */
   noticeClearMode: NoticeClearMode
@@ -36,6 +49,8 @@ export interface Settings {
   avatarDisplay: AvatarDisplay
   /** 主题详情页正文下方显示作者签名（虚线分隔） */
   showSignature: boolean
+  /** 图片加载方式：直连图床 / 站内代理 */
+  imageMode: ImageMode
 }
 
 const LS_KEY = 'nga-web-vite:settings'
@@ -46,6 +61,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showIpLoc: false,
   avatarDisplay: 'square',
   showSignature: false,
+  imageMode: 'direct',
 }
 
 /** 读取已保存的设置（非法值回退默认） */
@@ -59,6 +75,7 @@ function load(): Settings {
       showIpLoc: parsed?.showIpLoc === true,
       avatarDisplay: parsed?.avatarDisplay === 'full' ? 'full' : 'square',
       showSignature: parsed?.showSignature === true,
+      imageMode: parsed?.imageMode === 'proxy' ? 'proxy' : 'direct',
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -79,6 +96,9 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 详情页是否显示作者签名 */
   const showSignature = computed(() => settings.value.showSignature === true)
+
+  /** 图片加载方式（直连 / 站内） */
+  const imageMode = computed<ImageMode>(() => (settings.value.imageMode === 'proxy' ? 'proxy' : 'direct'))
 
   function persist() {
     try {
@@ -108,5 +128,5 @@ export const useSettingsStore = defineStore('settings', () => {
     })
   }
 
-  return { settings, clearRemoteNotices, showIpLoc, avatarDisplay, showSignature, set, reset }
+  return { settings, clearRemoteNotices, showIpLoc, avatarDisplay, showSignature, imageMode, set, reset }
 })

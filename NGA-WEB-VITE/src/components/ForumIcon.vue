@@ -11,6 +11,7 @@
  * 逐级降级：app/<icon>.png → <icon>.png → 占位块。
  */
 import { ref, watch } from 'vue'
+import { displaySrc, reportImageError } from '@/utils/imageSource'
 
 /** 官方 f 表（commonSpec.js:1840，逐字拷贝） */
 const F: (number | string)[] = [
@@ -46,14 +47,24 @@ watch(
 /**
  * app 版图标（用户提供，优先）：f/app/<fid>.png 直接用 fid，不经 f 表映射；
  * 降级：f/<映射名>.png（官方 g 函数）。
+ *
+ * 路径保持站内代理形态（`/static/res/...`），实际取图方式（直连/站内）与失败回退
+ * 由 `utils/imageSource.ts` 统一决定：某级在首选方式下失败 → 先换另一种方式重试该级，
+ * 仍失败才进入下一级。
  */
-function src(stage: 0 | 1 | 2, fid: string | number): string {
+function pathOf(stage: 0 | 1, fid: string | number): string {
   return stage === 0
     ? `/static/res/ngabbs/nga_classic/f/app/${fid}.png`
     : `/static/res/ngabbs/nga_classic/f/${iconFile(fid)}.png`
 }
 
+function src(stage: 0 | 1, fid: string | number): string | undefined {
+  return displaySrc(pathOf(stage, fid))
+}
+
 function onErr() {
+  // 记录失败后若已切到另一种方式，`displaySrc` 会让同一级重新取一次，无需前进降级
+  if (stage.value < 2 && reportImageError(pathOf(stage.value as 0 | 1, props.fid))) return
   stage.value = (stage.value + 1) as 0 | 1 | 2
 }
 </script>
@@ -62,7 +73,7 @@ function onErr() {
   <img
     v-if="stage < 2"
     class="forum-icon"
-    :src="src(stage, fid)"
+    :src="src(stage === 2 ? 1 : stage, fid)"
     loading="lazy"
     alt=""
     @error="onErr"

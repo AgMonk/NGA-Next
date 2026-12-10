@@ -14,6 +14,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchUserInfo, type UserInfo } from '@/api/user'
 import { fmtUnixTime } from '@/utils/format'
+import { displaySrc, reportImageError } from '@/utils/imageSource'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
@@ -65,6 +66,18 @@ function firstAvatar(avatarUrl?: string[] | string): string | undefined {
   return first || undefined
 }
 
+/** 取图地址（按「设置 - 行为 - 图片加载」选直连/站内）与失败回退，见 `utils/imageSource.ts` */
+function imgSrc(source?: string): string | undefined {
+  return displaySrc(source)
+}
+function imgErr(source?: string): void {
+  reportImageError(source)
+}
+/** 头像缩略列表的预览地址（保持与缩略图同一方式） */
+const avatarPreviewList = computed(() =>
+  (info.value?.avatars ?? []).map((a) => displaySrc(a)).filter((u): u is string => !!u),
+)
+
 const descriptions = computed<Array<{ label: string; value: string; to?: string }>>(() => {
   const d = info.value
   if (!d) return []
@@ -104,7 +117,7 @@ watch(
 
     <template v-else-if="info">
       <div class="head">
-        <el-avatar :size="56" :src="firstAvatar(info.avatars)" shape="square">
+        <el-avatar :size="56" :src="imgSrc(firstAvatar(info.avatars))" shape="square">
           {{ info.username.slice(0, 2) }}
         </el-avatar>
         <div class="head-main">
@@ -138,7 +151,7 @@ watch(
         <h3>勋章（{{ info.medals.length }}）</h3>
         <ul class="block list medal-list">
           <li v-for="m in info.medals" :key="m.subTypeId">
-            <img :src="m.url" :alt="m.name" class="medal-icon" loading="lazy" />
+            <img :src="imgSrc(m.url)" :alt="m.name" class="medal-icon" loading="lazy" @error="imgErr(m.url)" />
             <b>{{ m.name }}</b>
             <span v-if="m.description" class="muted">：{{ m.description }}</span>
           </li>
@@ -159,13 +172,14 @@ watch(
         <div class="block avatars">
           <el-image
             v-for="(a, i) in info.avatars"
-            :key="i"
-            :src="a"
+            :key="`${i}-${imgSrc(a)}`"
+            :src="imgSrc(a)"
             :initial-index="i"
-            :preview-src-list="info.avatars"
+            :preview-src-list="avatarPreviewList"
             fit="cover"
             class="avatar-img"
             loading="lazy"
+            @error="imgErr(a)"
           />
         </div>
       </template>

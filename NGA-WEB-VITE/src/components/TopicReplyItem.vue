@@ -26,6 +26,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useAccountsStore } from '@/stores/accounts'
 import { lookupIpLoc } from '@/utils/ipLoc'
 import { formatFromClient } from '@/utils/fromClient'
+import { displaySrc, reportImageError } from '@/utils/imageSource'
 
 const props = defineProps<{
   item: ReplyItem
@@ -106,6 +107,21 @@ const timeText = computed(() =>
 /** 来源客户端可读化（Kotlin FromClient 映射；未映射 type 返回空串不显示） */
 const clientText = computed(() => formatFromClient(props.item.fromClient))
 const imageAttachs = computed(() => props.item.attachments.filter(isImageAttach))
+
+/**
+ * 头像/勋章/附件图的取图地址与失败回退。
+ *
+ * `source` 是原始（站内代理或直连）地址，实际渲染地址由「设置 - 行为 - 图片加载」
+ * 决定；加载失败时记一次失败，重渲染即换另一种方式（`utils/imageSource.ts`）。
+ */
+function imgSrc(source?: string): string | undefined {
+  return displaySrc(source)
+}
+function imgErr(source?: string): void {
+  reportImageError(source)
+}
+/** 附件缩略图的预览列表（同样按当前方式解析，保证点击预览能取到图） */
+const attachPreviewList = computed(() => imageAttachs.value.map((a) => displaySrc(a.url)).filter((u): u is string => !!u))
 const fileAttachs = computed(() => props.item.attachments.filter((a) => !isImageAttach(a)))
 
 /** 赞数 tag 分色（ts-nga-local ReplyAgree.agreeType 同款阈值） */
@@ -308,12 +324,13 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         <!-- 无头像的用户不补占位头像（只有匿名用户才用占位头像） -->
         <img
           v-if="user.avatarUrl"
-          :src="user.avatarUrl"
+          :src="imgSrc(user.avatarUrl)"
           class="avatar"
           :class="[settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square', { 'avatar-static': !canGoUser }]"
           :alt="user.username"
           loading="lazy"
           @click="goUser"
+          @error="imgErr(user.avatarUrl)"
         />
         <span
           class="author-name"
@@ -343,7 +360,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </div>
         <span v-if="user.medals.length" class="medals">
           <el-tooltip v-for="m in user.medals" :key="m.id" :content="`${m.name}：${m.description}`" placement="top">
-            <img :src="m.url" class="medal" :alt="m.name" loading="lazy" />
+            <img :src="imgSrc(m.url)" class="medal" :alt="m.name" loading="lazy" @error="imgErr(m.url)" />
           </el-tooltip>
         </span>
       </template>
@@ -553,13 +570,14 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
       <div v-if="imageAttachs.length" class="attach-images">
         <el-image
           v-for="(a, i) in imageAttachs"
-          :key="i"
-          :src="a.url"
-          :preview-src-list="imageAttachs.map((x) => x.url)"
+          :key="`${i}-${imgSrc(a.url)}`"
+          :src="imgSrc(a.url)"
+          :preview-src-list="attachPreviewList"
           :initial-index="i"
           fit="contain"
           class="attach-img"
           :alt="a.description ?? a.name"
+          @error="imgErr(a.url)"
         />
       </div>
       <div v-if="fileAttachs.length" class="attach-files">

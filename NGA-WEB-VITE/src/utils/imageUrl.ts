@@ -12,6 +12,34 @@
  * - 徽章/表情：img4.nga.178.com（构造后传入本函数）
  */
 
+/** 站内附件/头像基域（直连形态） */
+export const ATTACH_ORIGIN = 'https://img.nga.cn'
+/** 站内静态资源基域（直连形态） */
+export const RES_ORIGIN = 'https://img4.nga.cn'
+
+/**
+ * 原始地址 → **直连**地址（不经站内代理）。
+ *
+ * 与 `toProxyUrl` 互为镜像：
+ * - `/static/attach/x` → `https://img.nga.cn/x`
+ * - `/static/res/x`    → `https://img4.nga.cn/x`
+ * - `https://img.nga.cn/x` / `img4.nga.cn` → 原样（仍是直连）
+ * - `./mon_x` 相对路径 → `https://img.nga.cn/attachments/mon_x`
+ * - 站外绝对 URL → 原样（https 页面把 `http://` 升级，避免混合内容）
+ */
+export function toDirectUrl(url: string | undefined | null): string | undefined {
+  if (!url) return undefined
+  const u = url.trim()
+  if (!u) return undefined
+  if (u.startsWith('/static/attach/')) return `${ATTACH_ORIGIN}/${u.slice('/static/attach/'.length)}`
+  if (u.startsWith('/static/res/')) return `${RES_ORIGIN}/${u.slice('/static/res/'.length)}`
+  if (u.startsWith('/static/')) return undefined
+  if (/^https?:\/\//i.test(u)) return upgradeScheme(u)
+  const p = u.replace(/^\.\//, '').replace(/^\//, '')
+  const full = /^attachments\//i.test(p) ? p : `attachments/${p}`
+  return `${ATTACH_ORIGIN}/${full}`
+}
+
 /** 相对附件路径 → 站内附件代理地址。
  *
  * 实测（2026-12-09）：BBCode `[img]./mon_201802/07/x.png` 的相对路径基于

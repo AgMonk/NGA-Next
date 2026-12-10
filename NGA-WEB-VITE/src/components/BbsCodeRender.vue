@@ -27,6 +27,7 @@ import { ElImage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
 import { toProxyUrl } from '@/utils/imageUrl'
+import { displaySrc, reportImageError } from '@/utils/imageSource'
 import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
 import { smileUrlOf } from '@/utils/smiles'
 import { notImplemented } from '@/utils/placeholder'
@@ -85,7 +86,8 @@ export default defineComponent({
       for (const n of nodes) {
         if (n.type !== 'tag') continue
         if (n.name === 'img') {
-          const src = toProxyUrl(imageSrcOf(n))
+          const raw = imageSrcOf(n)
+          const src = displaySrc(raw)
           if (src) out.push(src)
           continue
         }
@@ -220,7 +222,7 @@ export default defineComponent({
           // `<meta name="referrer" content="no-referrer">` 压制 Referer（缩略图 + 预览层一起生效）。
           const dims = /^(\d+)[,x](\d+)$/i.exec(value)
           const srcRaw = imageSrcOf(node)
-          const src = toProxyUrl(srcRaw)
+          const src = displaySrc(srcRaw)
           if (!src) return h('span', { class: 'bb-muted' }, '[图片]')
           const style: Record<string, string> = {}
           if (dims) {
@@ -229,6 +231,10 @@ export default defineComponent({
           }
           const index = imageSrcs.value.indexOf(src)
           return h(ElImage, {
+            // key 跟随最终地址：切换「直连/站内」或失败回退时强制重建组件实例，
+            // 否则 el-image 内部的 imageSrc 状态会停留在旧地址（实测：prop 已更新、
+            // 内部 <img> 仍是旧 src 且不再重试）
+            key: src,
             src,
             class: 'bb-img',
             alt: p.dscp ?? srcRaw,
@@ -239,6 +245,8 @@ export default defineComponent({
             initialIndex: index > 0 ? index : 0,
             previewTeleported: true,
             hideOnClickModal: true,
+            // 首选方式失败 → 记进失败表，重渲染时自动换另一种方式（`utils/imageSource.ts`）
+            onError: () => reportImageError(srcRaw),
           })
         }
         case 'attach': {
@@ -329,9 +337,16 @@ export default defineComponent({
         }
         case 'smile': {
           // 查 bbscode-smiles 映射（[s::1] / [s:a2:干杯]）；未命中降级为占位文本
-          const url = smileUrlOf(node.rawParams)
-          if (url) {
-            return h('img', { src: url, class: 'bb-smile', alt: `[表情 ${value}]`, loading: 'lazy' })
+          const raw = smileUrlOf(node.rawParams)
+          const url = raw ? displaySrc(raw) : undefined
+          if (url && raw) {
+            return h('img', {
+              src: url,
+              class: 'bb-smile',
+              alt: `[表情 ${value}]`,
+              loading: 'lazy',
+              onError: () => reportImageError(raw),
+            })
           }
           return h('span', { class: 'bb-muted' }, `[表情:${value}]`)
         }
