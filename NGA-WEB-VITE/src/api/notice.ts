@@ -63,7 +63,13 @@ export interface NoticeItem {
   toUname?: string
   /** 主题标题 */
   title?: string
-  /** 主题 tid */
+  /**
+   * 字段 6。**语义随分组而变**：
+   * - 回复 / 系统类：主题 tid；
+   * - 私信类（`bit=1`，type 10/11/12）：**会话 mid**。官方 `notification.js:90` 的私信
+   *   模板是 `_M:'...func=message#mid={_ABOUT_ID}'`，而 `_ABOUT_ID` 即字段 6
+   *   （同文件 `:32` `_ABOUT_ID:6`），故私信提醒里这一字段装的是 mid。
+   */
   tid?: number
   /**
    * 楼层 pid。语义随类型而变（实测 2026-12-09）：

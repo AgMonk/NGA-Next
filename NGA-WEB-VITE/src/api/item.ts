@@ -13,7 +13,7 @@
  * 道具类型（官方 JS `userItem.js:5-25` 的 bit 注释 + Kotlin `ItemType.kt`）：
  * 1=激活码 2=徽章 3=对人 4=未知 5=对贴（帖子礼物）
  */
-import { nukeRequest, rawRequest, parseEnvelope } from './http'
+import { rawRequest, parseEnvelope } from './http'
 
 /** 道具大类 ID */
 export const ItemType = {
@@ -248,17 +248,15 @@ export async function fetchInventoryPage(page = 1): Promise<ItemListPage<Invento
   }
 }
 
-/** 首屏库存（只取第一页，兼容旧调用） */
-export async function fetchInventory(page = 1): Promise<InventoryItem[]> {
-  return (await fetchInventoryPage(page)).items
-}
-
 /**
- * 商店中的对贴道具（帖子礼物，type=5）列表（ItemApi.md §2）。
+ * 商店中的对贴道具（帖子礼物，type=5）列表（ItemApi.md §2）——**契约记录，暂未接 UI**。
  *
  * 官方 JS `read.js` 的「送礼物」按钮走 `commonui.atItemBuyUse` →
  * `_ITEM.storeBuyAndUse(1, 5, subTypes, useArg, title)` → `_list('store', {...})`，
  * 即 `func=item&act=store` 且带 `useArg=<tid>\t<pid>\t0`。
+ *
+ * 当前客户端没有独立的「送礼物」弹窗：楼层「更多 → 道具」走 `buy_and_use`
+ * （见 `ItemUseDialog`），已覆盖同一目的。若日后要做礼物选择器，按下列说明实现。
  *
  * 返回项 `id` 为**商店条目 ID**（供 `buy_and_use` 使用），`price` 单位为 1/1000 铜币
  * （官方 `_get_price` = `floor(price/1000)`；`trade_bit&1` 表示以 N 币计价）。
@@ -281,6 +279,10 @@ export interface StoreItem {
   info?: ItemTypeInfo
 }
 
+/**
+ * @remarks 全仓库无调用方（礼物统一走 `buy_and_use`）。保留是为了把官方
+ * `storeBuyAndUse` 的 `useArg` 形制记在代码里，不改作他用。
+ */
 export async function fetchPostGiftStore(
   tid: string | number,
   pid: string | number,
@@ -445,6 +447,3 @@ export async function giveItem(id: number, uid: string | number): Promise<string
   )
   return firstMessage(payload)
 }
-
-/** 预留：nukeRequest 形态的道具接口（当前无使用方，保留以便后续扩展） */
-export { nukeRequest }

@@ -15,7 +15,6 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { NoticeBit, NoticeType, type NoticeItem } from '@/api/notice'
 import { fmtRelative, fmtUnixTime } from '@/utils/format'
-import { notImplemented } from '@/utils/placeholder'
 import { useAccountsStore } from '@/stores/accounts'
 import { noticeKey, useNoticesStore } from '@/stores/notices'
 import { useSettingsStore } from '@/stores/settings'
@@ -106,13 +105,13 @@ function gotoUser(item: NoticeItem) {
  */
 function gotoFloor(item: NoticeItem, pid: number | undefined) {
   if (!pid) return
-  visible.value = false
-  const tid = item.tid
-  if (!tid) {
-    notImplemented('楼层定位')
+  // 缺 tid 是数据问题（该条提醒没带主题号），不是"功能没做"，别报成「暂未开放」
+  if (!item.tid) {
+    ElMessage.info('该提醒缺少主题信息，无法定位楼层')
     return
   }
-  void router.push({ name: 'topic-read', params: { tid: String(tid) }, query: { pid: String(pid) } })
+  visible.value = false
+  void router.push({ name: 'topic-read', params: { tid: String(item.tid) }, query: { pid: String(pid) } })
 }
 
 /** 打开站内主题页 */
@@ -122,10 +121,18 @@ function gotoTopic(item: NoticeItem) {
   void router.push({ name: 'topic-read', params: { tid: String(item.tid) } })
 }
 
-/** 私信：站内暂无会话页，先占位提示（不跳出站外） */
+/**
+ * 私信：直达站内私信页并选中该会话（`/messages?mid=`）。
+ *
+ * mid 的来源：官方 `notification.js:90` 的私信模板 `_M:'...?func=message#mid={_ABOUT_ID}'`，
+ * 而 `_ABOUT_ID` 就是字段 **6**（同文件 `:32`），本仓库把字段 6 解到 `NoticeItem.tid`，
+ * 所以私信提醒里的 `tid` 是**会话 mid**，不是主题号（见 `api/notice.ts` 该字段注释）。
+ */
 function gotoMessage(item: NoticeItem) {
   if (item.bit !== NoticeBit.MSG) return
-  notImplemented('私信会话')
+  visible.value = false
+  if (item.tid) void router.push({ name: 'messages', query: { mid: String(item.tid) } })
+  else void router.push({ name: 'messages' })
 }
 
 /**

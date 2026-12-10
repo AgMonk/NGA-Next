@@ -56,7 +56,7 @@ const router = createRouter({
     },
     {
       /**
-       * 主题详情页（只读 + 写操作占位）。
+       * 主题详情页（阅读 + 页面级写操作：回复 / 收藏 / 举报 / 投票 / 道具）。
        *
        * query：`page`（数字或 `e`=末页）、`authorid`（只看作者）、`pid`（官方
        * `to=1` 定位——视图先调 fetchReplyLocation 换算页码再落锚点；302→JSON

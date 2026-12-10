@@ -5,7 +5,8 @@
  * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；签名是 BBCode，
  * 用 `BbsCodeRender` 渲染（url/collapse/img/quote），不直接输出原文。`
  * 「关注 / 取关」已接（FollowApi），道具、私信（新会话弹窗）、编辑签名/头像已接；
- * 拉黑、发言跳转仍为占位（未实现）。
+ * 「拉黑」接**屏蔽用户**（`ucp set_block_word` 第三行，非私信黑名单）、「发言」跳
+ * 用户主题列表（`/user/:uid/topics`）。
  *
  * ⚠️ **路由参数 uid ≠ 生效账号**：`route.params.uid` 是「正在查看的用户」，
  * 而请求用的 Cookie 来自**生效账号**（本标签页绑定的账号，见
@@ -13,11 +14,12 @@
  * 「路由跳转不造成账号切换」在此成立。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchOldNames, fetchUserInfo, type OldName, type UserInfo } from '@/api/user'
 import { fetchAvatarEditInfo } from '@/api/avatar'
 import { followUser, unfollowUser } from '@/api/follow'
+import { fetchBlockConfig, setBlockConfig } from '@/api/privacy'
 import { fmtUnixTime } from '@/utils/format'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
@@ -29,6 +31,7 @@ import NewMessageDialog from '@/components/NewMessageDialog.vue'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
+const router = useRouter()
 const accounts = useAccountsStore()
 
 /** 被查看的用户（路由参数）——与生效账号无关 */
@@ -71,6 +74,7 @@ async function load() {
   try {
     info.value = await fetchUserInfo(uid.value)
     void loadOldNames()
+    void loadBlockState()
   } catch (e) {
     errorText.value = `加载失败：${e instanceof Error ? e.message : String(e)}`
   } finally {
@@ -95,9 +99,83 @@ async function loadOldNames() {
   }
 }
 
-function todo(name: string) {
-  void name
-  // 占位：拉黑 / 发言跳转未实现
+/* ---------------- 拉黑（= 屏蔽用户）/ 发言 ---------------- */
+
+/**
+ * 「拉黑」对应的是**屏蔽用户**，不是私信黑名单。
+ *
+ * `ucp get_block_word` / `set_block_word` 的配置是三行文本，第三行是空格分隔的
+ * 屏蔽用户（用户名 / UID / UID与用户名，见 `api/privacy.ts`）；被屏蔽者的发言
+ * 在列表/楼层里不再出现。私信黑名单是另一套（`message add_block`），
+ * 入口在「设置 → 隐私」，两者不要混用。
+ */
+const blockBusy = ref(false)
+/** 当前被查看者是否已在屏蔽名单里 */
+const blocked = ref(false)
+
+/** 屏蔽名单条目是否指向该用户（名字或 uid 都可能被别处写入，两种都认） */
+function isTargetEntry(entry: string, targetUid: string, username: string): boolean {
+  const e = entry.trim()
+  return e === targetUid || e === username
+}
+
+/** 读一次屏蔽名单判断当前状态；失败静默（不打断用户中心主体，也避免 503 打扰） */
+async function loadBlockState() {
+  const d = info.value
+  if (!d || isSelf.value || !accounts.active || d.uid <= 0) return
+  try {
+    const cfg = await fetchBlockConfig(accounts.activeUid)
+    const entries = cfg.users.split(/\s+/).filter(Boolean)
+    blocked.value = entries.some((e) => isTargetEntry(e, String(d.uid), d.username))
+  } catch {
+    blocked.value = false
+  }
+}
+
+/**
+ * 切换屏蔽状态。
+ *
+ * 每次**先重读再整份写回**（`set_block_word` 是整份覆盖）：既不会用页面加载时的
+ * 旧快照盖掉别处刚改的关键词行，也能认出「当初是按用户名加的」条目。
+ * 写入统一用 **uid**（稳定，改名不会失效；文档明确允许该形态）。
+ */
+async function toggleBlock() {
+  const d = info.value
+  if (!d) return
+  if (!accounts.active) {
+    ElMessage.warning('请先在右上角导入账号 Cookie')
+    return
+  }
+  if (blocked.value) {
+    try {
+      await ElMessageBox.confirm(`确定取消屏蔽「${d.username}」？其发言将重新可见。`, '取消屏蔽', {
+        type: 'warning',
+        confirmButtonText: '取消屏蔽',
+      })
+    } catch {
+      return
+    }
+  }
+  blockBusy.value = true
+  try {
+    const cfg = await fetchBlockConfig(accounts.activeUid)
+    const entries = cfg.users.split(/\s+/).filter(Boolean)
+    const rest = entries.filter((e) => !isTargetEntry(e, String(d.uid), d.username))
+    const next = blocked.value ? rest : [...rest, String(d.uid)]
+    const msg = await setBlockConfig({ keywords: cfg.keywords, users: next.join(' ') })
+    blocked.value = !blocked.value
+    ElMessage.success(`${blocked.value ? '已屏蔽' : '已取消屏蔽'}「${d.username}」${msg ? `：${msg}` : ''}`)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    blockBusy.value = false
+  }
+}
+
+/** 「发言」= 该用户发布的主题（`thread.php?authorid=`，见 `api/topicList.ts` fetchAuthorTopics） */
+function gotoTopics() {
+  if (!(Number(uid.value) > 0)) return
+  void router.push({ name: 'user-topics', params: { uid: uid.value } })
 }
 
 /** 签名保存后同步到页面（不重拉 ucp：该接口有 503 频率限制） */
@@ -245,7 +323,7 @@ watch(
         </div>
       </div>
 
-      <!-- 操作按钮组：「关注 / 取关」「道具」「私信」已接，拉黑/发言仍为占位 -->
+      <!-- 操作按钮组：关注/取关、道具、私信、拉黑（= 屏蔽其发言）、发言（= 其主题列表） -->
       <div class="actions">
         <el-button size="small" :disabled="!canUseItem" @click="itemUseVisible = true">道具</el-button>
         <el-button
@@ -261,9 +339,18 @@ watch(
         <el-button size="small" :disabled="isSelf || !accounts.active" @click="messageVisible = true">
           私信
         </el-button>
-        <el-button size="small" type="danger" plain disabled @click="todo('拉黑')">拉黑</el-button>
-        <el-button size="small" disabled @click="todo('发言跳转')">发言</el-button>
-        <span class="todo-hint">「拉黑 / 发言」占位（未实现）</span>
+        <el-button
+          size="small"
+          type="danger"
+          plain
+          :disabled="isSelf || !canUseItem"
+          :loading="blockBusy"
+          :title="blocked ? '已屏蔽其发言，点击取消' : '屏蔽该用户的发言（写入屏蔽名单）'"
+          @click="toggleBlock"
+        >
+          {{ blocked ? '取消拉黑' : '拉黑' }}
+        </el-button>
+        <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoTopics">发言</el-button>
       </div>
 
       <h3>基本信息</h3>
@@ -419,10 +506,6 @@ watch(
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
-}
-.todo-hint {
-  font-size: 12px;
-  color: var(--nga-txt2);
 }
 h3 {
   font-size: 14px;

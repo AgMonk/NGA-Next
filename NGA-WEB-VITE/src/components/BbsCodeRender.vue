@@ -25,14 +25,13 @@
  */
 import { computed, defineComponent, Fragment, h, type PropType, type VNode } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
-import { ElImage } from 'element-plus'
+import { ElImage, ElMessage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
 import { toProxyUrl } from '@/utils/imageUrl'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
 import { smileUrlOf } from '@/utils/smiles'
-import { notImplemented } from '@/utils/placeholder'
 import { mediaKindOf, mediaNameOf } from '@/utils/media'
 import BrokenImage from '@/components/BrokenImage.vue'
 import BiliEmbed from '@/components/BiliEmbed.vue'
@@ -153,8 +152,11 @@ export default defineComponent({
           query: { page: String(loc.page) },
           hash: `#P${loc.pid || pid}`,
         })
-      } catch {
-        notImplemented('楼层定位')
+      } catch (e) {
+        // 定位失败是请求/数据问题，不能报成「功能暂未开放」（会把用户引向错误结论）
+        ElMessage.warning(
+          `楼层定位失败：${e instanceof Error ? e.message : String(e)}`,
+        )
       }
     }
 

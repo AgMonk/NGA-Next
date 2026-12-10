@@ -11,7 +11,8 @@
  *   用户主题/用户回复/本版主题/本版精华/本版回复）、分享（官方地址/论坛代码）、
  *   更多（编辑/收藏/关闭提醒/举报/编辑历史/道具/源码）；
  * - 已接的写操作：赞踩、回复提醒开关（`set_post_tag`）、举报（`log_post report`）、
- *   编辑历史（本人楼层，只读）、附件删除（本人楼层，`del_attach`）；编辑/道具仍走占位；
+ *   编辑历史（本人楼层，只读）、附件删除（本人楼层，`del_attach`）、编辑与道具
+ *   （编辑器 `/post?action=modify`、道具弹窗 `ItemUseDialog`）；
  * - 作者列：头像（按设置方形/完整）、用户名、账号状态徽章、用户组与声望等级（一行）、
  *   威望与发帖数（一行，发帖 <100 标红）、IP 属地（dark tag，无前缀）与注册时长
  *   （不足 3 个月才显示）、徽章、匿名名。
@@ -328,8 +329,11 @@ function showSource() {
 }
 
 function copyText(text: string, label: string) {
-  void navigator.clipboard.writeText(text)
-  notImplemented(`${label}（本地复制已执行，目标功能未开放）`)
+  // 分享只有「复制」这一个动作，复制成功就结束；不要再挂「目标功能未开放」的旧提示
+  void navigator.clipboard
+    .writeText(text)
+    .then(() => ElMessage.success(`${label}已复制`))
+    .catch(() => ElMessage.error('复制失败，请手动复制'))
 }
 
 /** 已注销账号没有可用主页（点进去只会报「用户不存在」），用户名/头像一律不可点 */
@@ -439,7 +443,8 @@ function onMoreCommand(cmd: string) {
       return
     }
     if (props.item.pid) emit('favor', props.item.pid)
-    else notImplemented('收藏（本楼缺少 pid，请刷新）')
+    // 缺 pid 是数据问题（楼层数据不全），不是「功能没做」
+    else ElMessage.warning('本楼缺少 pid，请刷新后重试')
     return
   }
   if (cmd === '道具') {

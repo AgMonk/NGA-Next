@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 主题详情页（只读 + 写操作占位）
+ * 主题详情页（阅读 + 页面级写操作：回复 / 收藏 / 举报 / 投票 / 道具）
  *
  * 数据：`read.php?tid=&page=&authorid=&__output=8`（截断降级 HTML 解析，见 api/topicRead.ts）。
  * 路由：`/topic/:tid`；query `page`（数字或 `e`=末页）、`authorid`（只看作者）、
@@ -17,9 +17,9 @@ import TopicReplyItem from '@/components/TopicReplyItem.vue'
 import QuickReplyDialog from '@/components/QuickReplyDialog.vue'
 import CommentDialog from '@/components/CommentDialog.vue'
 import FavorTopicDialog from '@/components/FavorTopicDialog.vue'
+import ReportDialog from '@/components/ReportDialog.vue'
 import ItemUseDialog from '@/components/ItemUseDialog.vue'
 import VoteBlock from '@/components/VoteBlock.vue'
-import { notImplemented } from '@/utils/placeholder'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
@@ -42,6 +42,19 @@ const favorFloorLabel = computed(() => {
 function openFavor(pid = 0) {
   favorPid.value = pid
   favorVisible.value = true
+}
+
+/**
+ * 举报主题：主楼 `pid=0`（`ReportDialog` 的契约就是「主楼传 0」）。
+ *
+ * 楼层举报入口在 `TopicReplyItem` 的「更多 → 举报」里，两者共用同一个弹窗组件；
+ * 预置理由按 `fid` 取，故这里必须把当前主题的 `fid` 传下去。
+ */
+const reportVisible = ref(false)
+
+function openReport() {
+  if (!detail.value) return
+  reportVisible.value = true
 }
 
 /** 楼层「道具」弹窗：目标来自被点击的那一楼（对人 = 楼作者，对贴 = tid/pid） */
@@ -754,7 +767,7 @@ onUnmounted(() => cancelAnchorWatch())
         <span class="spacer" />
         <el-button size="small" type="primary" @click="openReply(0)">回复</el-button>
         <el-button size="small" @click="openFavor(0)">收藏</el-button>
-        <el-button size="small" type="danger" plain @click="notImplemented('举报主题')">举报</el-button>
+        <el-button size="small" type="danger" plain @click="openReport">举报</el-button>
       </div>
 
       <!-- 分页（顶部）：total 展示总楼层数 -->
@@ -884,6 +897,15 @@ onUnmounted(() => cancelAnchorWatch())
       :tid="detail.tid"
       :pid="favorPid"
       :floor-label="favorFloorLabel"
+    />
+
+    <!-- 举报主题（主楼 pid=0）：与楼层「更多 → 举报」共用 ReportDialog -->
+    <ReportDialog
+      v-if="detail"
+      v-model="reportVisible"
+      :tid="detail.tid"
+      :pid="0"
+      :fid="detail.fid"
     />
   </div>
 </template>
