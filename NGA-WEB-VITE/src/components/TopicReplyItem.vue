@@ -289,8 +289,19 @@ const sourceText = ref('')
 /** 附件弹窗（「附件(N)」字样触发，正文下方不再直接展示附件） */
 const attachVisible = ref(false)
 
+/**
+ * 源码弹窗里的显示文本：服务端 `content` 用 **`<br/>` 当换行符**（不是 BBCode 语法），
+ * 直接原样展示会看到一堆 `<br/>` 标签，这里统一还原成真正的换行。
+ * 兼容 `<br>` / `<br/>` / `<br />` / 大小写混写；用户手打的 `[br]` 不属于此类，保持原样。
+ */
+function sourceForDisplay(raw: string): string {
+  return raw.replace(/<br\s*\/?>/gi, '\n')
+}
+
 function showSource() {
-  sourceText.value = props.item.content ?? '（HTML 降级模式无 BBCode 源码）'
+  sourceText.value = props.item.content
+    ? sourceForDisplay(props.item.content)
+    : '（HTML 降级模式无 BBCode 源码）'
   sourceVisible.value = true
 }
 
