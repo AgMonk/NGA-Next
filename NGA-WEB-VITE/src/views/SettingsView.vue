@@ -383,6 +383,7 @@ watch(() => accounts.activeUid, () => {
           <p class="setting-desc">
             开启后，主题详情页每层正文的下方显示该楼层作者的签名（以虚线与正文分隔）。
             签名来自 <code>read.php</code> 用户上下文的 <code>signature</code> 字段，按 BBCode 渲染。
+            <b>「只看」视角下不显示签名</b>（只看作者 / 只看(匿名) 都不显示）。
           </p>
         </div>
       </el-tab-pane>

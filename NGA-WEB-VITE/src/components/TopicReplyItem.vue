@@ -38,7 +38,8 @@ const props = defineProps<{
   activePid?: number
   /**
    * 当前的「只看」状态：`'author'` = 只看作者、`'anonymous'` = 只看(匿名)、null 无筛选。
-   * 已处于任一「只看」时，用户菜单不再重复展示只看类入口（避免自套筛选）。
+   * 已处于任一「只看」时，用户菜单不再重复展示只看类入口（避免自套筛选），
+   * 同时**整层不显示作者签名**（只看视图里签名是噪声，用户要求 2026-12-10）。
    */
   onlyView?: 'author' | 'anonymous' | null
 }>()
@@ -611,8 +612,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
       </div>
       <div v-else class="reply-content muted">（无正文）</div>
 
-      <!-- 作者签名（设置开启时）：虚线分隔 + BBCode 渲染 -->
-      <div v-if="settings.showSignature && !isAnonymous && user?.signature" class="signature">
+      <!-- 作者签名（设置开启、且非「只看」视角时）：虚线分隔 + BBCode 渲染 -->
+      <div v-if="settings.showSignature && !onlyView && !isAnonymous && user?.signature" class="signature">
         <div class="sig-sep" />
         <div class="sig-body">
           <BbsCodeRender :bbcode="user.signature" />
