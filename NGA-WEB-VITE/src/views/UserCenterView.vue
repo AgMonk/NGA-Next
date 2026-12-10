@@ -5,8 +5,8 @@
  * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；签名是 BBCode，
  * 用 `BbsCodeRender` 渲染（url/collapse/img/quote），不直接输出原文。`
  * 「关注 / 取关」已接（FollowApi），道具、私信（新会话弹窗）、编辑签名/头像已接；
- * 「拉黑」接**屏蔽用户**（`ucp set_block_word` 第三行，非私信黑名单）、「发言」跳
- * 用户主题列表（`/user/:uid/topics`）。
+ * 「拉黑」接**屏蔽用户**（`ucp set_block_word` 第三行，非私信黑名单）；「主题 / 回复」
+ * 分别跳 `/user/:uid/topics` 与 `/user/:uid/replies` 两个发言视角。
  *
  * ⚠️ **路由参数 uid ≠ 生效账号**：`route.params.uid` 是「正在查看的用户」，
  * 而请求用的 Cookie 来自**生效账号**（本标签页绑定的账号，见
@@ -172,10 +172,16 @@ async function toggleBlock() {
   }
 }
 
-/** 「发言」= 该用户发布的主题（`thread.php?authorid=`，见 `api/topicList.ts` fetchAuthorTopics） */
+/** 「主题」= 该用户发布的主题（`thread.php?authorid=`，见 `api/topicList.ts` fetchAuthorTopics） */
 function gotoTopics() {
   if (!(Number(uid.value) > 0)) return
   void router.push({ name: 'user-topics', params: { uid: uid.value } })
+}
+
+/** 「回复」= 该用户回复过的主题（`thread.php?authorid=&searchpost=1`） */
+function gotoReplies() {
+  if (!(Number(uid.value) > 0)) return
+  void router.push({ name: 'user-replies', params: { uid: uid.value } })
 }
 
 /** 签名保存后同步到页面（不重拉 ucp：该接口有 503 频率限制） */
@@ -323,7 +329,7 @@ watch(
         </div>
       </div>
 
-      <!-- 操作按钮组：关注/取关、道具、私信、拉黑（= 屏蔽其发言）、发言（= 其主题列表） -->
+      <!-- 操作按钮组：关注/取关、道具、私信、拉黑（= 屏蔽其发言）、主题/回复（其发言列表） -->
       <div class="actions">
         <el-button size="small" :disabled="!canUseItem" @click="itemUseVisible = true">道具</el-button>
         <el-button
@@ -350,7 +356,8 @@ watch(
         >
           {{ blocked ? '取消拉黑' : '拉黑' }}
         </el-button>
-        <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoTopics">发言</el-button>
+        <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoTopics">主题</el-button>
+        <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoReplies">回复</el-button>
       </div>
 
       <h3>基本信息</h3>

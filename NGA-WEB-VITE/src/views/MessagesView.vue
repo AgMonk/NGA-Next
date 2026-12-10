@@ -79,6 +79,19 @@ const systemLocked = computed(() => {
   return false
 })
 
+/**
+ * 展示用的消息顺序。
+ *
+ * 普通会话按服务端返回的**时间升序**（旧→新，与底部回复框一致）；
+ * **系统发起的会话**（`#SYSTEM#` 通知类）改按**时间降序**（新→旧），最新通知置顶。
+ * 底层数组保持升序不动（`loadMoreMessages` 靠它做「前插更早一页」），只在展示层排序。
+ */
+const displayMessages = computed(() => {
+  const list = detail.value?.messages ?? []
+  if (!systemLocked.value) return list
+  return [...list].sort((a, b) => b.time - a.time)
+})
+
 async function loadList(reset = false) {
   if (reset) {
     page.value = 1
@@ -325,11 +338,12 @@ onMounted(async () => {
             </div>
 
             <div class="msg-list">
-              <el-button v-if="detail?.nextPage" text size="small" @click="loadMoreMessages">
+              <!-- 「更早」放在列表尾部的会话（系统发起、时间降序）见下方第二个按钮 -->
+              <el-button v-if="detail?.nextPage && !systemLocked" text size="small" @click="loadMoreMessages">
                 加载更早的消息
               </el-button>
               <div
-                v-for="m in detail?.messages ?? []"
+                v-for="m in displayMessages"
                 :key="m.id"
                 class="msg"
                 :class="{ mine: m.from === myUid }"
@@ -344,6 +358,9 @@ onMounted(async () => {
                 </div>
               </div>
               <div v-if="detail && !detail.messages.length" class="empty">（空会话）</div>
+              <el-button v-if="detail?.nextPage && systemLocked" text size="small" @click="loadMoreMessages">
+                加载更早的消息
+              </el-button>
             </div>
 
             <div v-if="systemLocked" class="reply-locked">
