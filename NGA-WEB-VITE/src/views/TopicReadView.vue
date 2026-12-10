@@ -12,8 +12,13 @@ import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchReplyLocation, fetchTopic, type ReplyItem, type TopicDetail } from '@/api/topicRead'
+import type { QuotedPreview, SendPostResult } from '@/api/post'
 import TopicReplyItem from '@/components/TopicReplyItem.vue'
+import QuickReplyDialog from '@/components/QuickReplyDialog.vue'
+import CommentDialog from '@/components/CommentDialog.vue'
 import FavorTopicDialog from '@/components/FavorTopicDialog.vue'
+import ItemUseDialog from '@/components/ItemUseDialog.vue'
+import VoteBlock from '@/components/VoteBlock.vue'
 import { notImplemented } from '@/utils/placeholder'
 import { useAccountsStore } from '@/stores/accounts'
 
@@ -24,8 +29,42 @@ const accounts = useAccountsStore()
 const loading = ref(false)
 const errorText = ref('')
 const detail = ref<TopicDetail>()
-/** 收藏主题（收藏夹选择）弹窗 */
+/** 收藏（收藏夹选择）弹窗：`favorPid=0` 收藏整帖，非 0 收藏该楼层 */
 const favorVisible = ref(false)
+const favorPid = ref(0)
+/** 被收藏楼层的展示标识（取楼层号，缺省用 pid） */
+const favorFloorLabel = computed(() => {
+  if (!favorPid.value) return ''
+  const reply = detail.value?.items.find((r) => r.pid === favorPid.value)
+  return reply && reply.lou > 0 ? `${reply.lou} 楼` : ''
+})
+
+function openFavor(pid = 0) {
+  favorPid.value = pid
+  favorVisible.value = true
+}
+
+/** 楼层「道具」弹窗：目标来自被点击的那一楼（对人 = 楼作者，对贴 = tid/pid） */
+const itemUseVisible = ref(false)
+const itemUseFloor = ref<{ tid: number; pid: number; authorid: number } | null>(null)
+/** 该楼作者昵称（仅用于弹窗文案；匿名/已注销时留空） */
+const itemUseAuthorName = computed(() => {
+  const a = itemUseFloor.value
+  if (!a || a.authorid <= 0) return ''
+  return detail.value?.users[a.authorid]?.username || ''
+})
+/** 楼层标识（如「3 楼」），主楼不算楼层号 */
+const itemUseFloorLabel = computed(() => {
+  const pid = itemUseFloor.value?.pid
+  if (!pid) return ''
+  const reply = detail.value?.items.find((r) => r.pid === pid)
+  return reply && reply.lou > 0 ? `${reply.lou} 楼` : ''
+})
+
+function openItemUse(payload: { tid: number; pid: number; authorid: number }) {
+  itemUseFloor.value = payload
+  itemUseVisible.value = true
+}
 
 const PAGE_SIZE_FALLBACK = 20
 const rowsPage = computed(() => detail.value?.rowsPage ?? PAGE_SIZE_FALLBACK)
@@ -78,11 +117,19 @@ function cancelAnchorWatch() {
  * 楼层里的图片（尤其 `[r]` 浮动图、懒加载图）在滚动后才加载完成，页面高度
  * 变化会把锚点顶偏几十到几百像素——这正是"滚动有偏差"的根因。所以这里不用
  * `scrollIntoView({behavior:'smooth'})`（平滑动画期间高度一变就落空），改为：
- * 先瞬时对齐，再在短窗口内逐帧把锚点拉回顶部，直到布局稳定（700ms 无位移）
- * 或超时（5s）；用户一旦自己滚动/按键就立刻放手。
+ * 先瞬时对齐，再在短窗口内逐帧把锚点拉回顶部。
+ *
+ * 停止条件（2026-12-10 加固，用户反馈"从收藏夹跳楼层没滚到位"）：
+ * - 布局连续 **1.5s** 没有任何位移（原 700ms：懒加载图片常在 700ms 之后才撑开高度，
+ *   循环已经退出，楼层就被顶到屏幕外了）；
+ * - 或超过 8s 兜底；
+ * - 目标楼层的图片 `load/error` 时立即补一次对齐（不等下一帧判定）；
+ * - 用户一旦自己滚动/按键就立刻放手。
+ *
+ * @returns 是否找到并开始盯住锚点（false = 该 pid 不在当前 DOM 里）
  */
-async function scrollToAnchor(hash: string) {
-  if (!hash) return
+async function scrollToAnchor(hash: string): Promise<boolean> {
+  if (!hash) return false
   await nextTick()
   cancelAnchorWatch()
 
@@ -93,13 +140,13 @@ async function scrollToAnchor(hash: string) {
     const m = /^(?:P|pid)(\d+)/i.exec(raw)
     if (m) el = document.getElementById(`P${m[1]}`)
   }
-  if (!el) return
+  if (!el) return false
   scrolledHash = hash
 
   const target = el
   alignAnchor(target)
 
-  const deadline = Date.now() + 5000
+  const deadline = Date.now() + 8000
   let stableSince = Date.now()
   let lastTop = target.getBoundingClientRect().top
 
@@ -113,7 +160,7 @@ async function scrollToAnchor(hash: string) {
     const anchorTop = box ? top - box.getBoundingClientRect().top : top
     if (Math.abs(anchorTop) > 1) alignAnchor(target)
 
-    const settled = Date.now() - stableSince > 700
+    const settled = Date.now() - stableSince > 1500
     if (settled || Date.now() > deadline) {
       cancelAnchorWatch()
       return
@@ -122,6 +169,18 @@ async function scrollToAnchor(hash: string) {
   }
   anchorRaf = requestAnimationFrame(tick)
 
+  // 目标楼层（及其上方）图片加载会改变高度：加载完立刻补一次对齐，不等 1.5s 判定
+  const imgs = [...document.querySelectorAll<HTMLImageElement>(`.reply-item img`)]
+  const onImg = () => {
+    lastTop = -1e9 // 强制下一帧重算并顺延稳定计时
+    alignAnchor(target)
+  }
+  for (const img of imgs) {
+    if (img.complete) continue
+    img.addEventListener('load', onImg, { once: true })
+    img.addEventListener('error', onImg, { once: true })
+  }
+
   // 用户主动滚动/按键即停止校正，避免"抢滚动条"
   const box = scrollBox()
   const events: Array<keyof HTMLElementEventMap> = ['wheel', 'touchstart', 'keydown']
@@ -129,7 +188,25 @@ async function scrollToAnchor(hash: string) {
   for (const ev of events) (box ?? window).addEventListener(ev, stop, { passive: true, once: true })
   stopAnchorWatch = () => {
     for (const ev of events) (box ?? window).removeEventListener(ev, stop)
+    for (const img of imgs) {
+      img.removeEventListener('load', onImg)
+      img.removeEventListener('error', onImg)
+    }
   }
+  return true
+}
+
+/**
+ * 定位到 `hash` 并给出失败反馈。
+ *
+ * 之前锚点在当前页找不到时是静默返回，用户只看到"跳到主题却停在顶部"，
+ * 分不清是没滚动还是楼层不在（已删/审核中/被屏蔽），故这里显式提示一次。
+ */
+async function scrollAndReport(hash: string) {
+  // 先收掉 v-loading 遮罩再滚：遮罩盖住页面时，滚动视觉上像没生效
+  loading.value = false
+  const ok = await scrollToAnchor(hash)
+  if (!ok && hash) ElMessage.warning('目标楼层不在当前页（可能已删除、审核中或被屏蔽）')
 }
 
 async function load() {
@@ -158,12 +235,28 @@ async function load() {
     document.title = `${detail.value.subject || '主题详情'} · NGA-Next Web`
     // 记录已加载的「tid|实际页|作者筛选|只看匿名」，供 syncLoad 识别"只是 URL 归一"的重复导航
     loadedKey = pageKey(tid, p, authoridParam(), anonymParam())
-    await scrollToAnchor(route.hash)
+    await scrollAndReport(route.hash)
   } catch (e) {
     errorText.value = e instanceof Error ? e.message : String(e)
     detail.value = undefined
   } finally {
     loading.value = false
+  }
+}
+
+/**
+ * 投票 / 投注成功后的「原地刷新」：重拉同一页替换 `detail`。
+ *
+ * 不走 `load()`：它会开 v-loading 遮罩并重做锚点校正，投票块在页面顶部，
+ * 遮罩一闪 + 跳回旧楼层对用户是多余动作；这里静默换数据，统计（票数/投注额）即刻更新。
+ */
+async function refreshQuiet() {
+  const d = detail.value
+  if (!d) return
+  try {
+    detail.value = await fetchTopic(d.tid, d.page, authoridParam(), anonymParam())
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
   }
 }
 
@@ -281,7 +374,7 @@ async function syncLoad() {
           })
           // 先收掉遮罩再滚：v-loading 的 mask 会盖住页面，滚动视觉上像没生效
           loading.value = false
-          await scrollToAnchor(hash)
+          await scrollAndReport(hash)
           return
         }
         await router.replace({
@@ -308,7 +401,7 @@ async function syncLoad() {
     // 走到这里说明是「同页导航」（页内锚点、to=1 落到本页、或上一步 replace 的回声）：
     // 没有新数据要拉，但必须收掉 loading 并把锚点滚到位，否则遮罩会一直挂着。
     if (loading.value) loading.value = false
-    if (route.hash && route.hash !== scrolledHash) await scrollToAnchor(route.hash)
+    if (route.hash && route.hash !== scrolledHash) await scrollAndReport(route.hash)
     return
   }
   await load()
@@ -446,6 +539,130 @@ function onIpLoc(uid: string, loc: string | null) {
   ipLocMap[uid] = loc
 }
 
+/* ── 发帖 / 回复 / 评论：弹窗模式（完整模式跳 /post）──────────── */
+
+/** 快捷回复弹窗（回复/引用）；`quoted` 直接用本页已加载的楼层数据，不额外请求 */
+const quickVisible = ref(false)
+const quickAction = ref<'reply' | 'quote'>('reply')
+const quickPid = ref(0)
+const quickQuoted = ref<QuotedPreview | null>(null)
+
+/** 评论（贴条）弹窗目标 pid */
+const commentVisible = ref(false)
+const commentPid = ref(0)
+
+/** 楼层标识（主楼为空，其余「N 楼」） */
+function floorLabelOf(reply: ReplyItem | undefined): string | undefined {
+  return reply && reply.lou > 0 ? `${reply.lou} 楼` : undefined
+}
+
+/** 在已加载的主题数据里找楼层（含楼中楼与热评），用于弹窗上下文 */
+function findReply(pid: number): ReplyItem | undefined {
+  const d = detail.value
+  if (!d || !pid) return undefined
+  for (const item of d.items) {
+    if (item.pid === pid) return item
+    for (const sub of [...(item.comments ?? []), ...(item.hotReplies ?? [])]) {
+      if (sub.pid === pid) return sub
+    }
+  }
+  return undefined
+}
+
+function previewOf(pid: number): QuotedPreview | null {
+  const d = detail.value
+  const reply = findReply(pid)
+  if (!d || !reply) return null
+  const author =
+    reply.authorid < 0
+      ? (d.anonymous[reply.authorid] ?? '匿名')
+      : (d.users[reply.authorid]?.username ?? '')
+  return {
+    pid,
+    floorLabel: floorLabelOf(reply),
+    author,
+    timeText: reply.postdate,
+    content: reply.content,
+  }
+}
+
+function openReply(pid = 0) {
+  quickAction.value = 'reply'
+  quickPid.value = pid
+  quickQuoted.value = pid ? previewOf(pid) : null
+  quickVisible.value = true
+}
+
+function openQuote(pid: number) {
+  if (!pid) return
+  quickAction.value = 'quote'
+  quickPid.value = pid
+  quickQuoted.value = previewOf(pid)
+  quickVisible.value = true
+}
+
+function openComment(pid: number) {
+  if (!pid) return
+  commentPid.value = pid
+  commentVisible.value = true
+}
+
+/** 编辑只走完整模式（表单要回填原文，弹窗不合适） */
+function openModify(pid: number) {
+  if (!detail.value) return
+  void router.push({
+    name: 'post',
+    query: {
+      action: 'modify',
+      tid: String(detail.value.tid),
+      fid: String(detail.value.fid),
+      ...(pid ? { pid: String(pid) } : {}),
+      subject: detail.value.subject,
+    },
+  })
+}
+
+/**
+ * 发帖/评论成功：定位到新楼层。
+ *
+ * 不能只调 `jumpPid`：目标楼层就在**当前已加载页**时，`syncLoad` 的同页短路分支
+ * 只滚动、不重新请求，新楼层不会出现在列表里（实测 2026-12-10 评论提交后页面无变化）。
+ * 做法：先 `to=1` 换算页码 → 清掉 loadedKey 强制下一页导航走真实加载 →
+ * replace 到目标页并带 `#P<pid>`。
+ */
+async function onPosted(result: SendPostResult) {
+  ElMessage.success(result.message)
+  if (!result.pid) {
+    void load()
+    return
+  }
+  try {
+    const loc = await fetchReplyLocation(result.pid)
+    loadedKey = ''
+    await router.replace({
+      name: 'topic-read',
+      params: { tid: String(loc.tid || route.params.tid) },
+      query: { ...route.query, page: String(loc.page), pid: undefined },
+      hash: `#P${result.pid}`,
+    })
+  } catch {
+    // 定位失败（新楼层审核中等）也要刷新，至少能看到列表变化
+    void load()
+  }
+}
+
+const commentTarget = computed(() => {
+  const reply = findReply(commentPid.value)
+  const d = detail.value
+  const author =
+    reply && d
+      ? reply.authorid < 0
+        ? (d.anonymous[reply.authorid] ?? '匿名')
+        : (d.users[reply.authorid]?.username ?? '')
+      : ''
+  return { floorLabel: floorLabelOf(reply), author }
+})
+
 /**
  * 自定义声望等级弹窗（__F.custom_level，参考 ts-nga-local showLevels）。
  *
@@ -523,8 +740,8 @@ onUnmounted(() => cancelAnchorWatch())
           </template>
         </el-dropdown>
         <span class="spacer" />
-        <el-button size="small" type="primary" @click="notImplemented('回复主题')">回复</el-button>
-        <el-button size="small" @click="favorVisible = true">收藏</el-button>
+        <el-button size="small" type="primary" @click="openReply(0)">回复</el-button>
+        <el-button size="small" @click="openFavor(0)">收藏</el-button>
         <el-button size="small" type="danger" plain @click="notImplemented('举报主题')">举报</el-button>
       </div>
 
@@ -542,6 +759,9 @@ onUnmounted(() => cancelAnchorWatch())
         <el-button v-if="detail.totalPages > 1" size="small" link type="primary" @click="changePage('e')">末页</el-button>
       </div>
 
+      <!-- 主题投票 / 投注（`__T.post_misc_var.vote`）：官方放在主题信息区，本页放在楼层列表上方 -->
+      <VoteBlock v-if="detail.vote" :vote="detail.vote" :tid="detail.tid" @refresh="refreshQuiet" />
+
       <!-- 楼层列表 -->
       <div class="reply-list">
         <template v-for="slot in floorSlots" :key="slot.key">
@@ -556,6 +776,12 @@ onUnmounted(() => cancelAnchorWatch())
             @filter-author="onFilterAuthor"
             @filter-anonymous="onFilterAnonymous"
             @ip-loc="onIpLoc"
+            @favor="openFavor"
+            @item-use="openItemUse"
+            @reply="openReply"
+            @quote="openQuote"
+            @comment="openComment"
+            @modify="openModify"
           />
           <!-- 当前账号看不到的楼层：占位并提示可能原因（楼层号来自本页槽位推算） -->
           <div v-else class="floor-hidden">
@@ -602,8 +828,51 @@ onUnmounted(() => cancelAnchorWatch())
       </el-dialog>
     </template>
 
-    <!-- 收藏主题：选择收藏夹（含「新建收藏夹」），收藏夹管理见 /favor-topics -->
-    <FavorTopicDialog v-if="detail" v-model="favorVisible" :tid="detail.tid" />
+    <!-- 道具：本楼层（对人 = 楼作者，对贴 = 本楼层） -->
+    <ItemUseDialog
+      v-if="itemUseFloor"
+      v-model="itemUseVisible"
+      mode="floor"
+      :tid="itemUseFloor.tid"
+      :pid="itemUseFloor.pid"
+      :authorid="itemUseFloor.authorid"
+      :author-name="itemUseAuthorName"
+      :floor-label="itemUseFloorLabel"
+    />
+
+    <!-- 快捷回复弹窗（回复/引用）：完整模式在弹窗底部跳 /post -->
+    <QuickReplyDialog
+      v-if="detail"
+      v-model="quickVisible"
+      :action="quickAction"
+      :tid="detail.tid"
+      :fid="detail.fid"
+      :pid="quickPid"
+      :subject="detail.subject"
+      :quoted="quickQuoted"
+      @success="onPosted"
+    />
+
+    <!-- 评论（贴条）弹窗 -->
+    <CommentDialog
+      v-if="detail"
+      v-model="commentVisible"
+      :tid="detail.tid"
+      :pid="commentPid"
+      :fid="detail.fid"
+      :floor-label="commentTarget.floorLabel"
+      :author="commentTarget.author"
+      @success="onPosted"
+    />
+
+    <!-- 收藏：选择收藏夹（含「新建收藏夹」）。`favorPid=0` 整帖、非 0 单楼层 -->
+    <FavorTopicDialog
+      v-if="detail"
+      v-model="favorVisible"
+      :tid="detail.tid"
+      :pid="favorPid"
+      :floor-label="favorFloorLabel"
+    />
   </div>
 </template>
 

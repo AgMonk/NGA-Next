@@ -53,6 +53,22 @@ const emit = defineEmits<{
   (e: 'filter-anonymous', pid: number): void
   /** IP 属地查询完成（父组件写入响应式缓存） */
   (e: 'ip-loc', uid: string, loc: string | null): void
+  /** 「更多 → 收藏」：收藏本楼层（携带本楼 pid，区别于工具栏的整帖收藏） */
+  (e: 'favor', pid: number): void
+  /**
+   * 「更多 → 道具」：对本楼层使用道具。
+   * 对人道具作用于本楼作者（`authorid`），对贴道具作用于本楼（`tid` + `pid`，
+   * 主楼 `pid=0` 表示只对主题）。
+   */
+  (e: 'item-use', payload: { tid: number; pid: number; authorid: number }): void
+  /** 💬 回复：楼层 pid（主楼为 0，等价于「回复主题」） */
+  (e: 'reply', pid: number): void
+  /** 💬 引用：只能引用具体楼层（主楼 pid=0 时菜单项禁用） */
+  (e: 'quote', pid: number): void
+  /** 💬 评论（贴条）：目标楼层 pid；楼中楼/热评的「回复」也走这里 */
+  (e: 'comment', pid: number): void
+  /** 「更多 → 编辑」：跳完整模式编辑页 */
+  (e: 'modify', pid: number): void
 }>()
 
 const router = useRouter()
@@ -389,10 +405,55 @@ function onShareCommand(cmd: string) {
   else if (cmd === 'bbscode') copyText(shareCode.value, '论坛代码')
 }
 
-/** 更多下拉：源码只读展示，其余占位 */
+/**
+ * 💬 快速回复下拉：回复 / 引用 / 评论。
+ *
+ * 主楼（`pid=0`）只能「回复主题」：引用与评论都需要具体楼层，菜单项直接禁用。
+ */
+function onReplyCommand(cmd: string) {
+  if (cmd === '回复') emit('reply', props.item.pid)
+  else if (cmd === '引用') emit('quote', props.item.pid)
+  else if (cmd === '评论') emit('comment', props.item.pid)
+  else notImplemented(cmd)
+}
+
+/** 楼中楼/热评的 💬：回复 = 评论该贴条，引用 = 以该贴条 pid 发引用回复 */
+function onSubCommand(cmd: string, pid: number) {
+  if (cmd === '回复评论' || cmd === '回复热评') emit('comment', pid)
+  else if (cmd === '引用评论' || cmd === '引用热评') emit('quote', pid)
+  else notImplemented(cmd)
+}
+
+/** 更多下拉：收藏本楼层 / 源码只读展示，其余占位 */
 function onMoreCommand(cmd: string) {
+  if (cmd === '收藏') {
+    // 官方 `commonui.favor(e,o,tid,pid)`：楼层「收藏」传本楼 pid，标题变「收藏回复到」；
+    // 主楼没有独立 pid（服务端下发 0），此时等价于收藏整帖。
+    if (props.item.lou === 0) {
+      emit('favor', 0)
+      return
+    }
+    if (props.item.pid) emit('favor', props.item.pid)
+    else notImplemented('收藏（本楼缺少 pid，请刷新）')
+    return
+  }
+  if (cmd === '道具') {
+    // 官方 `_echoItemMenu`（`userItem.js:292-560`）：楼层道具按 `bit` 决定是作用于
+    // 楼作者（`arg=uid`）还是本楼层（`arg=tid\tpid\trecommend`），两种都由父组件
+    // 打开的 `ItemUseDialog` 里挑选，故这里只上报本楼的定位信息。
+    emit('item-use', {
+      tid: props.item.tid,
+      pid: props.item.pid,
+      authorid: props.item.authorid,
+    })
+    return
+  }
   if (cmd === '源码') {
     showSource()
+    return
+  }
+  if (cmd === '编辑') {
+    emit('modify', props.item.pid)
     return
   }
   notImplemented(cmd)
@@ -525,14 +586,14 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           <span class="clickable" title="踩（再次点击取消）" @click.stop="rate(-1)">踩</span>
         </el-tag>
         <span v-if="item.recommend > 0" class="muted">推荐 {{ item.recommend }}</span>
-        <!-- 快速回复：回复 / 引用 / 评论（占位） -->
-        <el-dropdown trigger="click" @command="(c: string) => notImplemented(c)">
+        <!-- 快速回复：回复 / 引用 / 评论（主楼只能回复主题） -->
+        <el-dropdown trigger="click" @command="onReplyCommand">
           <span class="op-icon clickable" title="快速回复">💬</span>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="回复">回复</el-dropdown-item>
-              <el-dropdown-item command="引用">引用</el-dropdown-item>
-              <el-dropdown-item command="评论">评论</el-dropdown-item>
+              <el-dropdown-item command="引用" :disabled="!item.pid">引用</el-dropdown-item>
+              <el-dropdown-item command="评论" :disabled="!item.pid">评论</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -599,6 +660,29 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         <span v-if="clientText" class="muted client" :title="item.fromClient">{{ clientText }}</span>
       </div>
 
+      <!-- 本楼收到的礼物（`14` / HTML `atItem`）：官方插在帖子信息下方，图标 + 数量 -->
+      <div v-if="item.gifts?.length" class="gift-row">
+        <el-tooltip
+          v-for="g in item.gifts"
+          :key="g.id"
+          :content="g.count > 1 ? `${g.name} ×${g.count}` : g.name"
+          placement="top"
+        >
+          <span class="gift" :title="g.name">
+            <BrokenImage v-if="imgBroken(g.url)" class="gift-icon" :title="`${g.name}加载失败`" />
+            <img
+              v-else
+              :src="imgSrc(g.url)"
+              class="gift-icon"
+              :alt="g.name"
+              loading="lazy"
+              @error="imgErr(g.url)"
+            />
+            <span v-if="g.count > 1" class="gift-count">×{{ g.count }}</span>
+          </span>
+        </el-tooltip>
+      </div>
+
       <h3 v-if="item.subject" class="reply-subject">{{ item.subject }}</h3>
 
       <!-- 正文：统一 BBCode 渲染（HTML 降级模式的 postcontent 内容同为 BBCode 源码） -->
@@ -650,7 +734,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
               <span v-if="sub.score2 > 0" class="sub-down">/ {{ sub.score2 }}</span>
             </el-tag>
             <span class="muted">{{ subTime(sub) }}</span>
-            <el-dropdown trigger="click" @command="(c: string) => notImplemented(c)">
+            <el-dropdown trigger="click" @command="(c: string) => onSubCommand(c, sub.pid)">
               <span class="op-icon clickable" title="快速回复">💬</span>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -680,7 +764,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
               <span v-if="sub.score2 > 0" class="sub-down">/ {{ sub.score2 }}</span>
             </el-tag>
             <span class="muted">{{ subTime(sub) }}</span>
-            <el-dropdown trigger="click" @command="(c: string) => notImplemented(c)">
+            <el-dropdown trigger="click" @command="(c: string) => onSubCommand(c, sub.pid)">
               <span class="op-icon clickable" title="快速回复">💬</span>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -935,6 +1019,28 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 楼层礼物：官方把「对贴道具」图标插在帖子信息下方，尺寸 3em、垂直居中 */
+.gift-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.gift {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.gift-icon {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+.gift-count {
+  font-size: 11px;
+  color: var(--nga-txt2, #8a93a6);
 }
 .reply-subject {
   margin: 8px 0 4px;

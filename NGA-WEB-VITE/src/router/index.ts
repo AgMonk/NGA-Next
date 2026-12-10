@@ -24,6 +24,18 @@ const router = createRouter({
       meta: { title: '收藏夹' },
     },
     {
+      /**
+       * 关注页：动态（`follow_v2 get_push_list`）+ 关注列表（`get_follow`，可取消关注）。
+       *
+       * query：`tab`（`feeds` 动态 / `list` 关注列表）、`page`（动态页码；关注列表接口
+       * 不返回总数，页码只存组件内）。契约见 api/follow.ts 与 FollowApi.md。
+       */
+      path: '/follows',
+      name: 'follows',
+      component: () => import('@/views/FollowView.vue'),
+      meta: { title: '关注' },
+    },
+    {
       path: '/forums-index',
       name: 'forums-index',
       component: () => import('@/views/ForumsIndexView.vue'),
@@ -57,6 +69,20 @@ const router = createRouter({
       meta: { title: '主题详情' },
     },
     {
+      /**
+       * 发帖页（完整模式）：新主题 / 回复 / 引用 / 编辑。
+       *
+       * query：`action`（`new|reply|quote|modify`）、`fid`、`tid`、`pid`、
+       * `lou`（目标楼层号，仅展示用）、`subject`（主题标题，省一次请求）。
+       * 回复/引用时页面用 `read.php?pid=`（**非 to=1**）取回被回复楼层展示在正文上方。
+       * 契约见 api/post.ts 与 NGA-WEB-API/documents/PostApi.md。
+       */
+      path: '/post',
+      name: 'post',
+      component: () => import('@/views/PostView.vue'),
+      meta: { title: '发帖' },
+    },
+    {
       path: '/user/:uid',
       name: 'user-center',
       component: () => import('@/views/UserCenterView.vue'),
@@ -82,6 +108,17 @@ const router = createRouter({
       name: 'user-replies',
       component: () => import('@/views/TopicListView.vue'),
       meta: { title: '用户回复' },
+    },
+    {
+      /**
+       * 道具商店 / 我的道具：`func=item&act=store|list`，使用 `act=use`。
+       * 「使用」的目标（用户 uid / 主题+回复）在页内手动填写，
+       * 契约见 api/item.ts 与 NGA-WEB-API/documents/ItemApi.md。
+       */
+      path: '/items',
+      name: 'item-store',
+      component: () => import('@/views/ItemStoreView.vue'),
+      meta: { title: '道具商店' },
     },
     {
       /**

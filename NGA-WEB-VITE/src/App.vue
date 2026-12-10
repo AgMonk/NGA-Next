@@ -9,6 +9,12 @@
  * 「收藏夹」入口是主题收藏（`topic_favor_v2 list_folder`）的管理页 `/favor-topics`，
  * 与「版面」下拉里的「收藏版面」（`forum_favor2`，版面收藏）是两套数据，故单列图标入口。
  *
+ * 「关注」入口（纸飞机图标）是 `/follows`：动态（`follow_v2 get_push_list`）与关注列表
+ * （`get_follow`，可取消关注）两个标签页，见 `views/FollowView.vue`。
+ *
+ * 「道具商店」入口（购物袋图标）是 `/items`：商店（`func=item&act=store`）与自己道具仓库
+ * （`act=list`），使用道具时在弹窗里手动填写目标用户 / 主题+回复，见 `views/ItemStoreView.vue`。
+ *
  * 「签到 / 任务」入口（清单勾选图标）是 `/checkin`：签到状态 + 签到、可做的签到任务
  * （`check_in get_stat|check_in`、`mission get|checkin_count_add`），见
  * `views/CheckInView.vue`。自动签到 / 自动完成任务是**按账号**的开关（存在账号条目里），
@@ -17,12 +23,12 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Checked, Menu, Search, Setting, Star } from '@element-plus/icons-vue'
+import { Bell, Checked, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import PidPeekDialog from '@/components/PidPeekDialog.vue'
-import VideoPlayerDialog from '@/components/VideoPlayerDialog.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
+import VideoPlayerDialog from '@/components/VideoPlayerDialog.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { useNoticesStore } from '@/stores/notices'
 import { useSettingsStore } from '@/stores/settings'
@@ -60,6 +66,10 @@ const forumNavActive = computed(() => forumNavs.some((n) => route.path === n.pat
 const searchNavActive = computed(() => route.path === '/topic-search')
 /** 是否处于收藏夹页（收藏夹 icon 高亮依据） */
 const favorNavActive = computed(() => route.path === '/favor-topics')
+/** 是否处于关注页（动态 icon 高亮依据） */
+const followNavActive = computed(() => route.path === '/follows')
+/** 是否处于道具商店页（道具 icon 高亮依据） */
+const itemNavActive = computed(() => route.path === '/items')
 /** 是否处于签到 / 任务页（签到 icon 高亮依据） */
 const checkinNavActive = computed(() => route.path === '/checkin')
 
@@ -160,6 +170,28 @@ onBeforeUnmount(() => {
           @click="router.push('/favor-topics')"
         >
           <el-icon><Star /></el-icon>
+        </button>
+        <!-- 关注（动态 / 关注列表）入口：关注用户的新主题、回复、收藏，并管理关注列表 -->
+        <button
+          type="button"
+          class="nav-item nav-follow"
+          :class="{ 'is-follow-active': followNavActive }"
+          title="关注（动态 / 关注列表）"
+          aria-label="关注动态"
+          @click="router.push('/follows')"
+        >
+          <el-icon><Promotion /></el-icon>
+        </button>
+        <!-- 道具商店（商店 / 我的道具）入口 -->
+        <button
+          type="button"
+          class="nav-item nav-item-shop"
+          :class="{ 'is-item-active': itemNavActive }"
+          title="道具商店（商店 / 我的道具）"
+          aria-label="道具商店"
+          @click="router.push('/items')"
+        >
+          <el-icon><ShoppingBag /></el-icon>
         </button>
         <!-- 签到 / 任务：签到状态、立即签到、可做的签到任务 -->
         <button
@@ -308,7 +340,39 @@ onBeforeUnmount(() => {
   color: var(--nga-color-primary);
   border-bottom-color: var(--nga-color-primary);
 }
-/* 签到 / 任务入口：样式对齐收藏夹/铃铛，处于签到页时高亮 */
+/* 关注入口：样式对齐收藏夹/铃铛，处于关注页时高亮 */
+.nav-follow {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+}
+.nav-follow:hover,
+.nav-follow.is-follow-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
+}
+/* 道具商店入口：样式对齐关注/铃铛，处于道具页时高亮 */
+.nav-item-shop {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+}
+.nav-item-shop:hover,
+.nav-item-shop.is-item-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
+}
+/* 签到 / 任务入口：样式对齐道具/铃铛，处于签到页时高亮 */
 .nav-checkin {
   display: inline-flex;
   align-items: center;
