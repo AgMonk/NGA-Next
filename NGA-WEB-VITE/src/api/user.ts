@@ -380,15 +380,25 @@ export async function fetchOldNames(uid: string | number): Promise<OldName[]> {
  * 官方 `__output=3` 返回 HTML 包裹的 `window.script_muti_get_var_store`，http 层已解包。
  */
 
-/** 查自己的签名（`data[0]`，空串 = 未设置） */
+/** 查自己的签名（`data[0]`，空串 = 未设置）
+ *
+ * 实测（2026-12-10）：带 `opt=1` 才能稳定读到 627 字符长签名；不带 `opt` 可能返回空串，
+ * 容易误判成「签名被清空」。这里先带 `opt=1`，为空时再退回不带 `opt` 的形态复核一次。
+ */
 export async function fetchSignature(uid: string | number): Promise<string> {
-  const data = await nukeRequest<Record<string, unknown>>('set_sign', 'get', {
-    uid,
-    raw: 3,
-    __output: 3,
-  })
-  const v = data?.['0'] ?? data
-  return typeof v === 'string' ? v : String(v ?? '')
+  const read = async (extra: Record<string, unknown>) => {
+    const data = await nukeRequest<Record<string, unknown>>('set_sign', 'get', {
+      uid,
+      raw: 3,
+      __output: 3,
+      ...extra,
+    })
+    const v = data?.['0'] ?? data
+    return typeof v === 'string' ? v : String(v ?? '')
+  }
+  const withOpt = await read({ opt: 1 })
+  if (withOpt) return withOpt
+  return read({})
 }
 
 /** 设置自己的签名（传空串 = 清除签名）；返回服务端提示文案 */
