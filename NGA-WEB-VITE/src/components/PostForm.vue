@@ -93,7 +93,9 @@ const smileGroup = ref(Object.keys(SMILE_GROUPS)[0] ?? '0')
 
 const isNew = computed(() => props.action === 'new')
 const isModify = computed(() => props.action === 'modify')
-const showSubject = computed(() => isNew.value || isModify.value)
+// 标题仅「新主题」与「编辑主楼」需要：回复/引用（含编辑回复，pid>0）不显示——
+// 回复的标题即主题标题，官方对非主楼也不要求填写（2026-12-10 用户反馈）
+const showSubject = computed(() => isNew.value || (isModify.value && props.pid <= 0))
 const isQuoteLike = computed(() => props.action === 'reply' || props.action === 'quote')
 const needQuoted = computed(() => isQuoteLike.value && props.pid > 0)
 const actionTitle = computed(
