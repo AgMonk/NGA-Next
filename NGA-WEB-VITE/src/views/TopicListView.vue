@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import {
@@ -13,7 +13,7 @@ import {
 } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
-import { resolveUidByUsername } from '@/api/user'
+import { fetchUcpUsername, resolveUidByUsername } from '@/api/user'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
 import { decodeHtmlEntities } from '@/utils/html'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -60,6 +60,9 @@ const authorFid = computed(() => (typeof route.query.fid === 'string' ? route.qu
 const authorRecommend = computed(() => route.query.recommend === '1')
 /** 作者模式版面名（作者检索响应不带 __F，按 fid 单独查一次） */
 const authorForumName = ref('')
+/** 作者用户名（路由只有 uid；用与 IP 属地相同的 ucp 请求回填，取不到回退显示 UID） */
+const authorName = ref('')
+const authorLabel = computed(() => authorName.value || `UID ${authorUid.value}`)
 /** 定位参数：合集用 stid，否则用 fid */
 const target = computed<ForumTarget>(() =>
   isSet.value ? { stid: stid.value } : { fid: fid.value },
@@ -224,8 +227,8 @@ async function load() {
     void fetchMissingStidNames()
   } catch (e) {
     if (e instanceof NgaRateLimitError) errorText.value = e.message
-    else if (e instanceof NgaApiError) errorText.value = `加载失败：${e.message}`
-    else errorText.value = `加载失败：${String(e)}`
+    else if (e instanceof NgaApiError) errorText.value = e.message
+    else errorText.value = `请求失败：${String(e)}`
   } finally {
     loading.value = false
   }
@@ -246,6 +249,9 @@ async function loadAuthor() {
   }
   loading.value = true
   errorText.value = ''
+  // 用户名/版面名与列表请求无关：放在请求之前发起，查询失败（如「没有符合条件的结果」）时面包屑照样完整
+  void loadAuthorName(authorUid.value)
+  if (authorFid.value) void loadAuthorForumName(authorFid.value)
   try {
     const data = await fetchAuthorTopics({
       uid: authorUid.value,
@@ -263,16 +269,28 @@ async function loadAuthor() {
     parentName.value = ''
     forumName.value = authorForumName.value || (authorFid.value ? `版面 ${authorFid.value}` : '')
     const label = isAuthorReplies.value ? '回复过的话题' : '发布的主题'
-    document.title = `UID ${authorUid.value} ${label}${authorFid.value ? ` · ${forumName.value}` : ''} · NGA-Next Web`
-    if (authorFid.value) void loadAuthorForumName(authorFid.value)
+    document.title = `${authorLabel.value} ${label}${authorFid.value ? ` · ${forumName.value}` : ''} · NGA-Next Web`
     void fetchMissingStidNames()
   } catch (e) {
     if (e instanceof NgaRateLimitError) errorText.value = e.message
-    else if (e instanceof NgaApiError) errorText.value = `加载失败：${e.message}`
-    else errorText.value = `加载失败：${String(e)}`
+    else if (e instanceof NgaApiError) errorText.value = e.message
+    else errorText.value = `请求失败：${String(e)}`
   } finally {
     loading.value = false
   }
+}
+
+/** 作者名回填（同一 uid 只查一次；ucp 请求对同一 uid 在 api 层已缓存） */
+let authorNameUid = ''
+async function loadAuthorName(uidValue: string) {
+  if (authorNameUid === uidValue) return
+  authorNameUid = uidValue
+  authorName.value = ''
+  const name = await fetchUcpUsername(uidValue)
+  if (authorNameUid !== uidValue) return
+  authorName.value = name ?? ''
+  const label = isAuthorReplies.value ? '回复过的话题' : '发布的主题'
+  document.title = `${authorLabel.value} ${label}${authorFid.value ? ` · ${forumName.value}` : ''} · NGA-Next Web`
 }
 
 /** 作者模式的版面名（响应不带 __F；只读一次，失败用「版面 <fid>」兜底） */
@@ -288,7 +306,7 @@ async function loadAuthorForumName(fidValue: string) {
     authorForumName.value = name
     forumName.value = name
     const label = isAuthorReplies.value ? '回复过的话题' : '发布的主题'
-    document.title = `UID ${authorUid.value} ${label} · ${name} · NGA-Next Web`
+    document.title = `${authorLabel.value} ${label} · ${name} · NGA-Next Web`
   } catch {
     // 版面名只是展示信息：取不到就保留「版面 <fid>」
   }
@@ -648,7 +666,7 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
           <template v-if="isAuthorMode">
             <el-breadcrumb-item>
               <router-link class="crumb-link" :to="{ name: 'user-center', params: { uid: authorUid } }">
-                UID {{ authorUid }}
+                {{ authorLabel }}
               </router-link>
             </el-breadcrumb-item>
             <el-breadcrumb-item v-if="authorFid">
@@ -749,6 +767,20 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
         @current-change="onPageChange"
       />
     </div>
+
+    <!-- 查询失败：原样展示服务端返回的报错文案（如「2048:没有符合条件的结果」），不要把失败渲染成空列表 -->
+    <el-alert
+      v-if="errorText"
+      class="error-box"
+      type="error"
+      :closable="false"
+      show-icon
+      :title="errorText"
+    >
+      <template #default>
+        <span class="error-hint">服务端返回的错误，可调整条件（如去掉「仅精华」）后重试。</span>
+      </template>
+    </el-alert>
 
     <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass" :row-style="rowStyle" :cell-style="cellStyle">
       <el-table-column label="回复" width="80" align="center">
@@ -897,6 +929,14 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
 :deep(.el-breadcrumb__inner a.crumb-link:hover) {
   color: var(--nga-color-link);
   text-decoration: underline;
+}
+/* 服务端报错（如「2048:没有符合条件的结果」）：原样展示文案 + 一句可操作提示 */
+.error-box {
+  margin: 8px 0 12px;
+}
+.error-hint {
+  font-size: 12px;
+  opacity: 0.85;
 }
 /* 面包屑尾部的状态标记（如「仅精华」） */
 .crumb-tag {

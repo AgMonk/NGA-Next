@@ -296,6 +296,46 @@ export async function fetchIpLoc(uid: string | number): Promise<string | null> {
 }
 
 /**
+ * uid → 用户名：与 IP 属地**同一个请求**（`nuke.php?uid=<UID>&func=ucp` 的 HTML 形态），
+ * 从 `var __UCPUSER` 里取 `username`（同一页面里就有 `ipLoc`，两个需求共用一条链路）。
+ *
+ * 用于「用户发布的主题 / 回复过的话题」页的面包屑：路由里只有 uid，用户名得回查。
+ * 该形态无频率限制（见 `fetchIpLoc` 注释），仍按 uid 做进程内缓存 + 在途复用，
+ * 避免同一页面反复请求；取不到（游客匿名化 / 无 `__UCPUSER`）返回 null，由调用方回退显示 UID。
+ */
+const usernameByUid = new Map<string, string>()
+const pendingUsernameByUid = new Map<string, Promise<string | null>>()
+
+export async function fetchUcpUsername(uid: string | number): Promise<string | null> {
+  const key = String(uid)
+  const cached = usernameByUid.get(key)
+  if (cached) return cached
+  const inflight = pendingUsernameByUid.get(key)
+  if (inflight) return inflight
+  const task = (async (): Promise<string | null> => {
+    try {
+      const html = await htmlRequest('nuke.php', { uid: key, func: 'ucp' })
+      const json = extractUcpUserJson(html)
+      if (!json) return null
+      const o = JSON.parse(json) as Record<string, unknown>
+      const name = o.username ? String(o.username) : ''
+      // 未登录时服务端把用户名匿名为 `UID<uid>` / `UID:<uid>`，这类占位串不算取到
+      if (!name || name === `UID${key}` || name.startsWith('UID:')) return null
+      usernameByUid.set(key, name)
+      return name
+    } catch {
+      return null
+    }
+  })()
+  pendingUsernameByUid.set(key, task)
+  try {
+    return await task
+  } finally {
+    pendingUsernameByUid.delete(key)
+  }
+}
+
+/**
  * 用户名 → uid 反查（用于只有用户名、没有 uid 的用户链接，如主题行 `lastposter`）。
  *
  * 契约：`ucp get&username=<URL编码用户名>` 可反查用户对象且 uid 正确

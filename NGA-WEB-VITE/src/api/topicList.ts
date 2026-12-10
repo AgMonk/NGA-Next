@@ -193,7 +193,7 @@ async function threadRequestWithRetry(params: Record<string, string | number | u
     try {
       return await threadRequest<ForumListData>(params)
     } catch (e) {
-      const busy = e instanceof NgaApiError && /服务器忙|2048/.test(String(e.message))
+      const busy = e instanceof NgaApiError && /服务器忙/.test(String(e.message))
       if (!busy || attempt >= delays.length) throw e
       await new Promise((resolve) => setTimeout(resolve, delays[attempt]))
     }
