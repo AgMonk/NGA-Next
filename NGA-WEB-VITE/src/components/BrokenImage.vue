@@ -5,7 +5,7 @@
  * 用法：图片两条取图路径（直连 / 站内）都失败后（`utils/imageSource.ts: imageExhausted`）
  * 用它替换图片本体，避免浏览器原生的裂图图标散落在正文里。
  *
- * 尺寸跟随外层容器：默认 `width/height: 100%`（撑满原图位置），
+ * 尺寸跟随外层容器：默认按 210px 宽、4:3 的图片块占位（外层有固定尺寸时被其覆盖），
  * 传 `inline` 时按 1em 字号内联（表情等行内小图）。
  */
 withDefaults(defineProps<{ inline?: boolean; title?: string }>(), {
@@ -36,7 +36,11 @@ withDefaults(defineProps<{ inline?: boolean; title?: string }>(), {
   justify-content: center;
   /* 正文图默认按 4:3 的图片块呈现；外层若有固定尺寸（头像/勋章/附件缩略图）会被其
      自带类覆盖——父组件样式带 scoped 属性选择器，特异性高于本组件的单类选择器 */
-  width: min(100%, 420px);
+  width: min(100%, 210px);
+  /* 上限同样压到 210×158：正文 `[img=W,H]` 会带着原作者声明的尺寸进来，
+     图裂了再撑出几百像素的虚线大框没有意义 */
+  max-width: 210px;
+  max-height: 158px;
   aspect-ratio: 4 / 3;
   color: var(--el-text-color-placeholder, #a8abb2);
   background: var(--el-fill-color-lighter, #f5f7fa);
@@ -59,8 +63,8 @@ withDefaults(defineProps<{ inline?: boolean; title?: string }>(), {
 .img-broken svg {
   width: 100%;
   height: 100%;
-  max-width: 64px;
-  max-height: 64px;
+  max-width: 32px;
+  max-height: 32px;
 }
 
 .img-broken.inline svg {
