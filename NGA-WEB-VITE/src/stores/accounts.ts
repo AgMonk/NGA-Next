@@ -42,6 +42,15 @@ export interface NgaAccount {
   cid: string
   /** 本地显示名（默认为解码后用户名或 uid） */
   label: string
+  /**
+   * 该账号是否自动签到（**按账号配置**，随凭据列表存 localStorage）。
+   *
+   * 打开页面时对所有开启该开关的账号各执行一次（见 `utils/autoTask.ts`），
+   * 与「本标签页当前用哪个账号」无关。未设置（undefined）= 关闭。
+   */
+  autoCheckIn?: boolean
+  /** 该账号是否自动完成签到任务（同上，按账号配置） */
+  autoMission?: boolean
 }
 
 /** 账号凭据列表（localStorage，跨标签页共享） */
@@ -150,6 +159,44 @@ function loadAccounts(): NgaAccount[] {
   }
 }
 
+/** 旧版「全局自动签到 / 自动任务」开关的一次性迁移标记 */
+const LS_AUTO_MIGRATED = 'nga-web-vite:auto-migrated'
+/** 旧版设置键（开关曾在这里，现已改为按账号配置） */
+const LS_LEGACY_SETTINGS = 'nga-web-vite:settings'
+
+/**
+ * 一次性迁移：旧版把「自动签到 / 自动完成任务」存成全局设置（`settings.ts`），
+ * 现在改为**按账号**配置。升级前已开启全局开关的用户，把开关值搬到每个已登记
+ * 账号上一次（只填未设置过的账号），避免升级后自动能力无故失效。
+ *
+ * 迁移只做一次（写标记键）：之后新导入的账号默认为关闭，用户关闭某账号时写入
+ * 显式 false，也**不会**被重新打开。
+ */
+function migrateLegacyAuto(accounts: NgaAccount[]): NgaAccount[] {
+  if (lsGet(LS_AUTO_MIGRATED)) return accounts
+  let legacyAutoCheckIn = false
+  let legacyAutoMission = false
+  try {
+    const legacy = JSON.parse(lsGet(LS_LEGACY_SETTINGS) ?? 'null') as {
+      autoCheckIn?: boolean
+      autoMission?: boolean
+    } | null
+    legacyAutoCheckIn = legacy?.autoCheckIn === true
+    legacyAutoMission = legacy?.autoMission === true
+  } catch {
+    // 旧设置不可解析：按「未开启」处理
+  }
+  if ((legacyAutoCheckIn || legacyAutoMission) && accounts.length) {
+    for (const a of accounts) {
+      if (legacyAutoCheckIn && a.autoCheckIn === undefined) a.autoCheckIn = true
+      if (legacyAutoMission && a.autoMission === undefined) a.autoMission = true
+    }
+    lsSet(LS_ACCOUNTS, JSON.stringify(accounts))
+  }
+  lsSet(LS_AUTO_MIGRATED, '1')
+  return accounts
+}
+
 /**
  * 初始化本标签页的账号绑定。
  *
@@ -174,7 +221,7 @@ function initTabUid(): string {
 }
 
 export const useAccountsStore = defineStore('accounts', () => {
-  const accounts = ref<NgaAccount[]>(loadAccounts())
+  const accounts = ref<NgaAccount[]>(migrateLegacyAuto(loadAccounts()))
   /** 默认账号（跨标签页共享）：新开标签页的初始账号 */
   const defaultUid = ref<string>(lsGet(LS_DEFAULT_UID) ?? '')
   /** 本标签页显式选择的账号（sessionStorage，按标签页隔离） */
@@ -360,6 +407,19 @@ export const useAccountsStore = defineStore('accounts', () => {
     }
   }
 
+  /**
+   * 设置某账号的自动签到 / 自动完成任务开关（按账号配置，跨标签页共享）。
+   *
+   * 写显式布尔值（关闭也写 false），迁移逻辑不会再把旧全局开关套到它身上。
+   */
+  function setAuto(uid: string, patch: Pick<Partial<NgaAccount>, 'autoCheckIn' | 'autoMission'>) {
+    const acc = accounts.value.find((a) => a.uid === uid)
+    if (!acc) return
+    if (patch.autoCheckIn !== undefined) acc.autoCheckIn = patch.autoCheckIn === true
+    if (patch.autoMission !== undefined) acc.autoMission = patch.autoMission === true
+    persistAccounts()
+  }
+
   /** 记录一次账号变更（计数 + 来源） */
   function markChange(source: AccountChangeSource) {
     changeSeq.value++
@@ -450,5 +510,6 @@ export const useAccountsStore = defineStore('accounts', () => {
     beginNavigation,
     endNavigation,
     updateLabel,
+    setAuto,
   }
 })

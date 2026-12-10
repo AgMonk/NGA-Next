@@ -11,7 +11,7 @@
  * - 错误形态：顶层 `error`（含 `__MESSAGE`）；信封 `code`+`result`（12/14）。
  * - 503 空响应：`__lib=ucp` 频率限制（约 8 连发触发，冷却约 90s）。
  */
-import { useAccountsStore } from '@/stores/accounts'
+import { useAccountsStore, type NgaAccount } from '@/stores/accounts'
 
 /**
  * 部署路径形态（与部署用 nginx nga-web.conf 对齐）：
@@ -51,10 +51,14 @@ interface EnvelopeCode {
   time?: string | number
 }
 
-/** 活跃账号 Cookie 三元组 → nginx 组装用 header 值 */
-function accountHeader(): Record<string, string> {
-  const store = useAccountsStore()
-  const acc = store.active
+/**
+ * 账号 Cookie 三元组 → nginx 组装用 header 值。
+ *
+ * @param account 指定账号；省略时用「本标签页生效账号」。自动签到 / 自动任务需要
+ *   对所有已登记账号（不只是当前账号）发请求，故支持显式指定。
+ */
+function accountHeader(account?: NgaAccount): Record<string, string> {
+  const acc = account ?? useAccountsStore().active
   if (!acc) return {}
   return {
     'X-Nga-Account': JSON.stringify({ uid: acc.uid, uname: acc.uname, cid: acc.cid }),
@@ -80,11 +84,17 @@ function hasErrorPayload(payload: unknown): boolean {
   return false
 }
 
+/**
+ * 发请求（内核）。
+ *
+ * @param account 指定账号（省略 = 本标签页生效账号），自动任务按账号逐个执行时使用。
+ */
 export async function rawRequest(
   path: string,
   params: Record<string, string | number | undefined>,
   method: 'GET' | 'POST' = 'GET',
   body?: Record<string, string | number | undefined>,
+  account?: NgaAccount,
 ): Promise<unknown> {
   const query = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
@@ -93,7 +103,7 @@ export async function rawRequest(
   const qs = query.toString()
   const url = qs ? `${BASE}/${path}?${qs}` : `${BASE}/${path}`
 
-  const headers: Record<string, string> = { ...accountHeader() }
+  const headers: Record<string, string> = { ...accountHeader(account) }
   if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded'
 
   const resp = await fetch(url, {
@@ -277,8 +287,15 @@ export async function nukeRequest<T = unknown>(
   act: string,
   params: Record<string, string | number | undefined> = {},
   method: 'GET' | 'POST' = 'GET',
+  account?: NgaAccount,
 ): Promise<T> {
-  const payload = await rawRequest('nuke.php', { __lib: lib, __act: act, __output: 11, __inchst: 'UTF8', ...params }, method)
+  const payload = await rawRequest(
+    'nuke.php',
+    { __lib: lib, __act: act, __output: 11, __inchst: 'UTF8', ...params },
+    method,
+    undefined,
+    account,
+  )
   return parseEnvelope<T>(payload)
 }
 

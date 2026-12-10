@@ -34,6 +34,7 @@
  *   故完成与否一律以返回 mission 的 `raw_stat` 为准。
  */
 import { nukeRequest } from './http'
+import type { NgaAccount } from '@/stores/accounts'
 import { fmtDayIndex } from '@/utils/format'
 
 /* ==================== 通用归一 ==================== */
@@ -150,9 +151,13 @@ function infoOf(status: CheckInStatus | null, money: CheckInMoney | null, messag
   }
 }
 
-/** 查询签到状态（不产生副作用） */
-export async function fetchCheckIn(): Promise<CheckInInfo> {
-  const data = await nukeRequest<unknown>('check_in', 'get_stat')
+/**
+ * 查询签到状态（不产生副作用）。
+ *
+ * @param account 指定账号；省略 = 本标签页生效账号（自动任务按账号逐个执行时显式传入）。
+ */
+export async function fetchCheckIn(account?: NgaAccount): Promise<CheckInInfo> {
+  const data = await nukeRequest<unknown>('check_in', 'get_stat', {}, 'GET', account)
   const status = mapStatus(nth(data, 0))
   const money = mapMoney(nth(data, 1))
   const message = toEntries(nth(data, 2)).map(str).filter(Boolean).join(' / ')
@@ -164,8 +169,8 @@ export async function fetchCheckIn(): Promise<CheckInInfo> {
  *
  * @returns 服务端回执文案 + 签到后的状态
  */
-export async function postCheckIn(): Promise<{ message: string; info: CheckInInfo }> {
-  const data = await nukeRequest<unknown>('check_in', 'check_in', {}, 'POST')
+export async function postCheckIn(account?: NgaAccount): Promise<{ message: string; info: CheckInInfo }> {
+  const data = await nukeRequest<unknown>('check_in', 'check_in', {}, 'POST', account)
   const message = str(nth(data, 0)) || '签到成功'
   const info = infoOf(mapStatus(nth(data, 1)), null, '')
   return { message, info }
@@ -234,8 +239,8 @@ function mapMission(raw: Record<string, unknown>): MissionItem {
 }
 
 /** 取任务列表（`available=1`：服务端只返回当前**可做**的任务；今日做完则为空） */
-export async function fetchMissions(event = 1, type = 1): Promise<MissionItem[]> {
-  const data = await nukeRequest<unknown>('mission', 'get', { available: 1, event, type })
+export async function fetchMissions(event = 1, type = 1, account?: NgaAccount): Promise<MissionItem[]> {
+  const data = await nukeRequest<unknown>('mission', 'get', { available: 1, event, type }, 'GET', account)
   const out: MissionItem[] = []
   for (const group of toEntries(data)) {
     for (const m of toEntries(group)) {
@@ -252,8 +257,11 @@ export async function fetchMissions(event = 1, type = 1): Promise<MissionItem[]>
  *
  * @returns 奖励 / 提示文案（服务端原文，如「获得声望 N币(61) 1, 」）+ 更新后的任务
  */
-export async function checkMission(mid: number): Promise<{ message: string; item: MissionItem | null }> {
-  const data = await nukeRequest<unknown>('mission', 'checkin_count_add', { mid }, 'POST')
+export async function checkMission(
+  mid: number,
+  account?: NgaAccount,
+): Promise<{ message: string; item: MissionItem | null }> {
+  const data = await nukeRequest<unknown>('mission', 'checkin_count_add', { mid }, 'POST', account)
   const holder = nth(data, 1)
   const infoMap = nth(holder, 1)
   const msgMap = nth(holder, 2)

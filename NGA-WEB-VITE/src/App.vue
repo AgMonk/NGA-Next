@@ -11,8 +11,9 @@
  *
  * 「签到 / 任务」入口（清单勾选图标）是 `/checkin`：签到状态 + 签到、可做的签到任务
  * （`check_in get_stat|check_in`、`mission get|checkin_count_add`），见
- * `views/CheckInView.vue`。设置里开了「自动签到 / 自动完成任务」时，外壳在启动与切换账号时
- * 按当前账号静默执行一次（`utils/autoTask.ts`，对齐 nga-kot 的 AutoCheckIn/AutoMissionWorker）。
+ * `views/CheckInView.vue`。自动签到 / 自动完成任务是**按账号**的开关（存在账号条目里），
+ * 外壳在启动与账号列表变化时，对**所有开启开关的账号**各静默执行一次
+ * （`utils/autoTask.ts`，对齐 nga-kot 的 AutoCheckIn/AutoMissionWorker）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -91,12 +92,16 @@ onMounted(() => {
   // 首屏即应用已保存的界面主题（官方配色）
   themeStore.init()
   syncPolling()
-  // 自动签到 / 自动任务：开了开关才发请求，一个账号每次打开页面跑一遍
+  // 自动签到 / 自动任务：对**所有开启了开关的账号**各跑一次（与本标签页当前账号无关）
   void runAutoTasksWithToast()
 })
-// 切换账号：换号后再跑一次（同一账号不会重复执行）
+// 账号列表或其中的自动开关变化（导入新账号、在签到页打开开关）→ 再跑一次；
+// 已跑过的账号由 `utils/autoTask.ts` 内部按 uid 去重，不会重复签到。
 watch(
-  () => accounts.activeUid,
+  () =>
+    accounts.accounts
+      .map((a) => `${a.uid}:${a.autoCheckIn === true ? 1 : 0}${a.autoMission === true ? 1 : 0}`)
+      .join(','),
   () => void runAutoTasksWithToast(),
 )
 onBeforeUnmount(() => {

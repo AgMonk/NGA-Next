@@ -91,24 +91,6 @@ const imageMode = computed<ImageMode>({
   },
 })
 
-/** 自动签到：打开页面 / 切换账号时按当前账号执行一次（`utils/autoTask.ts`） */
-const autoCheckIn = computed<boolean>({
-  get: () => settings.autoCheckIn,
-  set: (v) => {
-    settings.set('autoCheckIn', v === true)
-    ElMessage.success(v ? '之后打开页面会自动签到（已签到则跳过）' : '已关闭自动签到')
-  },
-})
-
-/** 自动完成任务：自动对「可完成」的签到任务逐个提交 */
-const autoMission = computed<boolean>({
-  get: () => settings.autoMission,
-  set: (v) => {
-    settings.set('autoMission', v === true)
-    ElMessage.success(v ? '之后打开页面会自动完成可做的签到任务' : '已关闭自动完成任务')
-  },
-})
-
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
@@ -373,26 +355,6 @@ watch(() => accounts.activeUid, () => {
           <p class="setting-desc">
             两种方式只是<strong>首选</strong>：某张图按所选方式加载失败时，会自动换另一种方式重试一次，
             因此无论选哪种都不会因为某条链路不通而整页图片空白。
-          </p>
-        </div>
-
-        <div class="setting-item">
-          <div class="setting-head">
-            <span class="setting-label">自动签到 / 自动完成任务</span>
-            <div class="setting-actions">
-              <el-switch v-model="autoCheckIn" active-text="自动签到" />
-              <el-switch v-model="autoMission" active-text="自动完成任务" />
-            </div>
-          </div>
-          <p class="setting-desc">
-            开启后，每次打开页面或切换账号时，按<strong>当前生效账号</strong>执行一次：
-            <b>自动签到</b>先查 <code>check_in get_stat</code>，今日未签才提交 <code>check_in</code>（不会重复签到）；
-            <b>自动完成任务</b>拉取当前可做的签到任务并逐个提交 <code>mission checkin_count_add</code>。
-          </p>
-          <p class="setting-desc">
-            与 Android 端（<code>AutoCheckInWorker</code> / <code>AutoMissionWorker</code>）的差异：
-            web 端是<strong>一次性</strong>执行、失败不重试（只在结果提示里告知），
-            且只处理当前账号；签到页 `/checkin` 上也有同样的两个开关。
           </p>
         </div>
       </el-tab-pane>

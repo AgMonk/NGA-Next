@@ -12,12 +12,14 @@
  * - 任务：`mission get&available=1&event=1&type=1` 只返回**当前可做**的签到任务，
  *   点「完成任务」走 `mission checkin_count_add&mid=`，回执文案（如「获得声望 N币(61) 1」）
  *   直接展示，然后刷新列表；
- * - 自动：两个开关存 `stores/settings.ts`，开启后由 `utils/autoTask.ts` 在打开页面 /
- *   切换账号时静默执行一次（对齐 Android 的 AutoCheckIn / AutoMissionWorker）。
+ * - 自动：两个开关**按账号**存在 `stores/accounts.ts` 的账号条目上（不是全局设置），
+ *   打开某账号的开关时立刻为该账号跑一次；之后每次打开页面 / 新导入账号，由
+ *   `utils/autoTask.ts` 对**所有开启开关的账号**各执行一次（与当前标签页用哪个号无关），
+ *   对齐 Android 的 AutoCheckIn / AutoMissionWorker。
  *
  * 契约见 `api/checkin.ts` 与 `NGA-WEB-API/documents/MissionApi.md` §5、`AccountApi.md` §1–2。
  */
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   checkMission,
@@ -29,12 +31,10 @@ import {
 } from '@/api/checkin'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
-import { useSettingsStore } from '@/stores/settings'
 import { runAutoTasksWithToast } from '@/utils/autoTask'
 import { fmtRelative, fmtUnixTime } from '@/utils/format'
 
 const accounts = useAccountsStore()
-const settings = useSettingsStore()
 
 const info = ref<CheckInInfo | null>(null)
 const missions = ref<MissionItem[]>([])
@@ -109,25 +109,24 @@ async function complete(m: MissionItem) {
   }
 }
 
-/** 自动签到 / 自动任务开关（存本地设置）；打开时立刻执行一次，让开关马上见效 */
-const autoCheckIn = computed<boolean>({
-  get: () => settings.autoCheckIn,
-  set: (v) => {
-    settings.set('autoCheckIn', v === true)
-    if (v) void applyAuto()
-  },
-})
-const autoMission = computed<boolean>({
-  get: () => settings.autoMission,
-  set: (v) => {
-    settings.set('autoMission', v === true)
-    if (v) void applyAuto()
-  },
-})
+/** 开关按账号保存；打开时立刻为该账号执行一次，让开关马上见效 */
+function setAuto(uid: string, patch: { autoCheckIn?: boolean; autoMission?: boolean }) {
+  accounts.setAuto(uid, patch)
+  if (patch.autoCheckIn === true || patch.autoMission === true) void applyAuto(uid)
+}
 
-async function applyAuto() {
-  await runAutoTasksWithToast(true)
-  await load()
+function toggleCheckIn(uid: string, v: string | number | boolean) {
+  setAuto(uid, { autoCheckIn: v === true })
+}
+
+function toggleMission(uid: string, v: string | number | boolean) {
+  setAuto(uid, { autoMission: v === true })
+}
+
+/** 只为指定账号跑一次（当前账号的话顺便刷新本页数据） */
+async function applyAuto(uid: string) {
+  await runAutoTasksWithToast(true, uid)
+  if (uid === accounts.activeUid) await load()
 }
 
 /** 任务状态文本：可完成 / 已完成 */
@@ -278,18 +277,39 @@ watch(
     <section class="card">
       <div class="card-head">
         <span class="card-title">自动</span>
-        <span class="muted">每次打开页面 / 切换账号时，按当前账号执行一次</span>
+        <span class="muted">按账号配置；每次打开页面时对所有开启的账号各执行一次</span>
       </div>
-      <div class="auto-row">
-        <span class="auto-label">自动签到</span>
-        <el-switch v-model="autoCheckIn" :disabled="!accounts.active" />
-        <span class="muted">已签到则跳过，不会重复签到</span>
+
+      <div v-for="a in accounts.accounts" :key="a.uid" class="auto-row">
+        <span class="auto-label">
+          {{ a.label }}
+          <span class="muted">（UID {{ a.uid }}）</span>
+        </span>
+        <el-tag v-if="a.uid === accounts.activeUid" size="small" type="info">当前标签页</el-tag>
+        <div class="spacer" />
+        <el-switch
+          :model-value="a.autoCheckIn === true"
+          active-text="自动签到"
+          @change="(v) => toggleCheckIn(a.uid, v)"
+        />
+        <el-switch
+          :model-value="a.autoMission === true"
+          active-text="自动完成任务"
+          @change="(v) => toggleMission(a.uid, v)"
+        />
       </div>
-      <div class="auto-row">
-        <span class="auto-label">自动完成任务</span>
-        <el-switch v-model="autoMission" :disabled="!accounts.active" />
-        <span class="muted">对「可完成」的签到任务逐个提交，单个失败不影响其他任务</span>
-      </div>
+
+      <el-empty
+        v-if="!accounts.accounts.length"
+        description="还没有导入账号（右上角导入 Cookie）"
+        :image-size="56"
+      />
+
+      <p class="tip">
+        <b>自动签到</b>先查 <code>check_in get_stat</code>，今日未签才提交 <code>check_in</code>（不会重复签到）；
+        <b>自动完成任务</b>拉取该账号当前可做的签到任务并逐个提交 <code>mission checkin_count_add</code>。
+        开关跟着账号存（不随标签页），所以对一个账号打开后，无论当前标签页用哪个号都会执行。
+      </p>
       <p class="tip">
         自动执行是一次性的（不像 Android 用 WorkManager 定时重试），失败只提示一次；
         需要立刻重试时点上方「刷新」或手动签到 / 完成任务。
@@ -423,10 +443,16 @@ watch(
 .auto-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--nga-border2);
 }
-.auto-label {
+.card-head + .auto-row {
+  border-top: none;
+  padding-top: 0;
+}.auto-label {
   font-size: 13px;
   color: var(--nga-txt0);
 }

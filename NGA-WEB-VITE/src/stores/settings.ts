@@ -21,10 +21,11 @@
  *   - `direct`（默认）：直连图床（`img.nga.cn` / `img4.nga.cn`）。
  *   - `proxy`：走站内同源代理（`/static/attach/`、`/static/res/`）。
  *   两种都只是首选方式，加载失败会自动换另一种重试，见 `utils/imageSource.ts`。
- * - `autoCheckIn`（行为）：打开页面时自动签到（`check_in get_stat` → 未签则 `check_in`），
- *   见 `utils/autoTask.ts`；对齐 nga-kot `worker/AutoCheckInWorker.kt`。
- * - `autoMission`（行为）：自动完成当前可做的签到任务（`mission get` → 逐个
- *   `checkin_count_add`），对齐 nga-kot `worker/AutoMissionWorker.kt`。
+ *
+ * **不在本 store 的「设置」**：自动签到 / 自动完成任务是**按账号**的开关，存在
+ * `stores/accounts.ts` 的账号条目里（`autoCheckIn` / `autoMission`），不使用这里的
+ * 全局字段——同一浏览器多账号时每个号可以各自决定是否自动执行。旧版存这里的同名
+ * 全局字段由 `accounts.ts` 的 `migrateLegacyAuto` 一次性迁移到账号上。
  */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
@@ -55,10 +56,6 @@ export interface Settings {
   showSignature: boolean
   /** 图片加载方式：直连图床 / 站内代理 */
   imageMode: ImageMode
-  /** 打开页面时自动签到（当前账号；已签到则跳过） */
-  autoCheckIn: boolean
-  /** 自动完成当前可做的签到任务 */
-  autoMission: boolean
 }
 
 const LS_KEY = 'nga-web-vite:settings'
@@ -70,8 +67,6 @@ export const DEFAULT_SETTINGS: Settings = {
   avatarDisplay: 'square',
   showSignature: false,
   imageMode: 'direct',
-  autoCheckIn: false,
-  autoMission: false,
 }
 
 /** 读取已保存的设置（非法值回退默认） */
@@ -86,8 +81,6 @@ function load(): Settings {
       avatarDisplay: parsed?.avatarDisplay === 'full' ? 'full' : 'square',
       showSignature: parsed?.showSignature === true,
       imageMode: parsed?.imageMode === 'proxy' ? 'proxy' : 'direct',
-      autoCheckIn: parsed?.autoCheckIn === true,
-      autoMission: parsed?.autoMission === true,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -111,12 +104,6 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 图片加载方式（直连 / 站内） */
   const imageMode = computed<ImageMode>(() => (settings.value.imageMode === 'proxy' ? 'proxy' : 'direct'))
-
-  /** 打开页面时自动签到 */
-  const autoCheckIn = computed(() => settings.value.autoCheckIn === true)
-
-  /** 自动完成签到任务 */
-  const autoMission = computed(() => settings.value.autoMission === true)
 
   function persist() {
     try {
@@ -153,8 +140,6 @@ export const useSettingsStore = defineStore('settings', () => {
     avatarDisplay,
     showSignature,
     imageMode,
-    autoCheckIn,
-    autoMission,
     set,
     reset,
   }

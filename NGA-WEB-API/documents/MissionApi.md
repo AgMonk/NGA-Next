@@ -158,7 +158,7 @@ curl -sS \
 - **签到会推进任务计数**：`stat` 文本、`raw_stat[1]/[2]` 同步变化（连续 0→1、总计 2→3），所以正确顺序是「先签到 → 再查/做任务」。
 - 业务错误（条件不满足、重复提交）未实测；`no_complete=1` 未实测。
 
-**web-vite 落点**：`src/api/checkin.ts`（`fetchCheckIn` / `postCheckIn` / `fetchMissions` / `checkMission`）、`src/views/CheckInView.vue`（签到卡 + 任务列表 + 自动开关）、`src/utils/autoTask.ts`（自动签到 / 自动任务）、`src/utils/format.ts: fmtDayIndex`（天数纪元 → 日期）。
+**web-vite 落点**：`src/api/checkin.ts`（`fetchCheckIn` / `postCheckIn` / `fetchMissions` / `checkMission`，四个函数都可显式传 `account` 以按指定账号发请求）、`src/views/CheckInView.vue`（签到卡 + 任务列表 + 按账号的自动开关）、`src/utils/autoTask.ts`（自动签到 / 自动任务：**遍历所有开启开关的账号**逐个执行，先查后签、已签跳过）、`src/stores/accounts.ts`（账号条目上的 `autoCheckIn` / `autoMission` 开关）、`src/utils/format.ts: fmtDayIndex`（天数纪元 → 日期）。
 
 ---
 
