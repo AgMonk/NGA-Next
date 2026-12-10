@@ -381,6 +381,8 @@ curl -sS \
 
 `[实测] 2026-12-10` 补充（`__output=8`，`authorid=` 形态，客户端「楼层用户下拉 → 用户主题/本版主题/本版精华」）：
 
+- **匿名作者的 `author`/`authorid` 都是 `#anony_<hex>` 字符串**（实测 `fid=-7` 首页 `tid=48071901`：`"author":"#anony_d336230eb421f412160655e58c448a62"`、`"authorid":"#anony_d336230eb421f412160655e58c448a62"`）——`authorid` 并非恒为数字，解析时不能 `Number()` 强转（会得到 `NaN`）；匿名名需按 `read.php` 同一套 `#anony_<hex>` → 中文匿名名算法换算，列表与详情才会显示同一个名字。
+
 - `thread.php?authorid=993945` → 200、`__ROWS=386`、33 行、`__F` 为**空对象**（作者检索不带版面信息）；
 - `thread.php?authorid=666120&fid=7` → 200、`__ROWS=147`、35 行（版内主题）；
 - `thread.php?authorid=666120&fid=7&recommend=1` → 200、`__ROWS=8`（版内精华，`recommend=1` 生效）；
