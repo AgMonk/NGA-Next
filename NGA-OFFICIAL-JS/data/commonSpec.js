@@ -1177,7 +1177,7 @@ this.adminwindow._.show(e);
 }//fe
 
 commonui.uniSearchInput=function(ni){
-var s=this,st,stc,sr,sf,su,au,re,fc,fa,fo,foi,foii,ys,ep,ro,k=ni,$=_$,fcs,csf = s.selectForum.get(4)
+var s=this,st,stc,sr,sf,su,au,re,fc,fa,fo,foi,foii,ys,ep,ro,ml,k=ni,$=_$,fcs,csf = s.selectForum.get(4)
 ,sfsc,sfs = function(o,e){
 	var cff = s.selectForum.get()
 	,sfsw = s.createCommmonWindow(8)
@@ -1225,6 +1225,8 @@ if(o==st || o==stc || o==au || o==sr){
 			return sfs(o,e)
 		fo.action += '&'+usf
 		}
+	if(ml && (ml.value|0))
+		fo.action += '&minlength='+(ml.value|0)
 	if(o==stc)
 		sop |= 1;
 	if(v2){
@@ -1312,8 +1314,9 @@ var h = $('/span')._.css({whiteSpace:'nowrap',width:'23em'})._.add(
 		]
 		:null
 	,(__GP.superlesser||__GP.staff) ? [$('/br') 
-		, ep = $('/input','type','checkbox','name','export'),' 表格显示'
-		, ro = $('/input','type','checkbox','name','kor'),' 多词时OR'
+		, ep = $('/input','type','checkbox','name','export'),'表格显示 '
+		, ro = $('/input','type','checkbox','name','kor'),'多词时OR '
+		, ml = $('/input','size','5','name','minlength'),'最小长度 '
 		]:null
 //	$('/br'),
 //	sd=$('/button','type','button','innerHTML','搜索魔兽世界数据库','onclick',function(){go(this)}),	$('/br'),
@@ -1591,7 +1594,7 @@ return (opt&4) ? [v,'\u200b'] : ((opt&8)?['\u00a0',v,'\u00a0'] : v)
 //主菜单=======================
 commonui.mainMenuItems={
 	//hisAddon:[100],
-	hisDefLeft:[7,5,6,8,10,182,186,189],
+	hisDefLeft:[7,5,6,8,10],
 	hisDef:[0,187,146,162],
 	0:{subKeys:[144,18,118,147,184],
 		title:'点此打开主菜单',
@@ -1827,10 +1830,10 @@ commonui.mainMenuItems={
 	,183:null
 	,184:{arg:['innerHTML','兑换码','onclick',function(e){__API.evalFromServer('__lib','redeem','__act','use_code')}],disableDefault:1,u:1}
 	,185:{u:1,check:function(){if(__GP.staff||__GP.superlesser)return true},href:'/nuke.php?func=message&uid=65732430&asuid=65732430',innerHTML:'公共收件箱(广告监控)',disableDefault:1,color:'sandybrown'}
-	,186:{href:'https://bigfootgames.178.com/', innerHTML:'大脚游戏中心'}
+	,186:{href:'', innerHTML:'大脚游戏中心'}
 	,187:{subKeys:[115,119],innerHTML:'登录'}
 	,188:{u:1,check:function(){if(__GP.staff||(__GP._bit&524288))return true},arg:['innerHTML','版面统计','onclick',function(){if(window.adminui)adminui.forumStat();else __SCRIPTS.load('admin',function(){adminui.forumStat()})} ]}
-	,189:{href:'https://www.ngastore-hk.com/', innerHTML:'NGA游戏商城'}
+	,189:{href:'', innerHTML:'-'}
 	}
 
 
