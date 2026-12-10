@@ -420,3 +420,18 @@ curl -sS -X POST \
    - 传上传串里的 `aid`（`-laxlQ71-dpqg`）或带路径的 `attachurl` → `error[0]="无指定附件"`；
    - `pid=0`（临时附件/未挂帖）→ 「无附件」。
 6. **`sendPost` 成功形态复验**：本次回复（`nojump=1&lite=htmljs`）返回 `data.__MESSAGE=["","发贴完毕 ...","",200,"",0,"/read.php?tid=47928797&_ff=-993945&page=e#pid890499975Anchor"]`，同时 `error.0=":发贴完毕 ..."`；`[5]=0`，tid/pid 只能从 `[6]` 解析（`#pid<N>Anchor` 与 `?tid=`）。
+
+---
+
+## 实测补充（2026-12-10 夜，编辑界面附件：已有列表 / 追加 / 单条删除）
+
+> 账号：主 `39841854`；楼层 `pid=890499861`（`tid=47928797`、`fid=-993945`，原带 1 张附件）。走中转端点 `http://47.120.45.174:9081/api-1/`。
+
+1. **`prepare` 的 `modify` 动作会下发已有附件** `data.attachs`（此前误记为「不下发」，已纠正）：
+   `{"0":{attachurl,size,type,subid,url_utf8_org_name,dscp,path,name,ext,thumb,hash},"1":{…}}`
+   —— 是**以数字字符串为键的对象**，不是数组；`type=="img"` 表示图片，`name` 是删除时用的落盘文件名。官方 modify 页正是把它逐条渲染成带「删除附件」按钮的列表（`post.js:2440-2445` → `add1Attach(0,0,null,null,…)`，此分支传 `attach`/`checkSum` 为 `null`，**不会**进入 `attachments` 隐藏域）。
+2. **`attachments` 在 `modify` 里是追加语义，不会覆盖已有附件**：原 1 张 → `sendPost modify` 带新附件 → 回读 `attachs` 变 **2 项**（原 `-laxlQ71-1bh4…jpg` 仍在）；再经 web-vite 表单上传 1 张并保存 → **3 项**。
+   佐证：不带 `attachments` 的 modify 也不会移除已有附件（§4 已记）。因此编辑页可以安全地只提交"新增"的两串。
+3. **删除后是「墓碑」而不是消失（关键）**：`del_attach` 成功后该条**仍留在 `attachs` 里**，但 `attachurl` 的**扩展名末字符被替换成 `_`**：`.jpg`→`.jp_`、`.png`→`.pn_`（`name`/`size`/`thumb` 保持不变）。
+   客户端必须过滤 `attachurl` 以 `_` 结尾的行，否则编辑界面会列出点不开的"幽灵附件"（web-vite：`parseExistingAttachments`）。
+4. **web-vite 落地形态**：`PostForm.vue` 编辑模式显示「已随帖发布」列表（逐条「删除」→ `deleteAttachment`，走 `del_attach`，确认框提示不可恢复），上传新附件与回复/新主题同一套 `/upload` 流程；提交只回传本次新增的 `attachments`/`attachments_check`。实测：列表 2 项 → 删 1 → 服务端 `attachs` 变墓碑、UI 仅剩 1 项。
