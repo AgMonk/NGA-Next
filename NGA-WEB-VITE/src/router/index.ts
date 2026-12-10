@@ -84,6 +84,17 @@ const router = createRouter({
       meta: { title: '用户回复' },
     },
     {
+      /**
+       * 签到 / 任务页：签到状态 + 立即签到（`check_in get_stat|check_in`）、
+       * 当前可做的签到任务（`mission get|checkin_count_add`）。
+       * 契约见 `api/checkin.ts` 与 `NGA-WEB-API/documents/MissionApi.md` §5、`AccountApi.md` §1–2。
+       */
+      path: '/checkin',
+      name: 'checkin',
+      component: () => import('@/views/CheckInView.vue'),
+      meta: { title: '签到 / 任务' },
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/SettingsView.vue'),

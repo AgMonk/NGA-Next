@@ -1268,7 +1268,7 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 - web-vite 处理：评论/热评子项渲染时**整段剥离**（`BbsCodeRender` 的 `stripReplyTo` prop，正则见 `REPLY_TO_TEMPLATE`，连带尾部 `<br/>`），因为作者与时间已在评论头行展示；正文楼层里的 `[b]Reply to …[/b]` 仍按既定约定转成 quote 块（见 9.30 / ts-nga-local 同款）。
 - `[实测]` `/topic/35183539` 主楼首条评论剥离前渲染出「Reply to Topic Post by Vuxbom (2023-01-27 16:38)」，剥离后只剩「虽然支持用爱发电，也……」（`/topic/48072949` 评论同理）。
 
-### 9.40 `[flash]` / `[media]` / `[iframe]` 的形态与按后缀分派（`[权威]` 官方 JS + 本地合成用例验证，2026-12-10）
+### 9.42 `[flash]` / `[media]` / `[iframe]` 的形态与按后缀分派（`[权威]` 官方 JS + 本地合成用例验证，2026-12-10）
 
 **官方契约**（`bbscode.js:3577-3647` `ubbcode.parseFlash`）：
 

@@ -8,10 +8,15 @@
  *
  * 「收藏夹」入口是主题收藏（`topic_favor_v2 list_folder`）的管理页 `/favor-topics`，
  * 与「版面」下拉里的「收藏版面」（`forum_favor2`，版面收藏）是两套数据，故单列图标入口。
+ *
+ * 「签到 / 任务」入口（清单勾选图标）是 `/checkin`：签到状态 + 签到、可做的签到任务
+ * （`check_in get_stat|check_in`、`mission get|checkin_count_add`），见
+ * `views/CheckInView.vue`。设置里开了「自动签到 / 自动完成任务」时，外壳在启动与切换账号时
+ * 按当前账号静默执行一次（`utils/autoTask.ts`，对齐 nga-kot 的 AutoCheckIn/AutoMissionWorker）。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Menu, Search, Setting, Star } from '@element-plus/icons-vue'
+import { Bell, Checked, Menu, Search, Setting, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import PidPeekDialog from '@/components/PidPeekDialog.vue'
@@ -21,6 +26,7 @@ import { useAccountsStore } from '@/stores/accounts'
 import { useNoticesStore } from '@/stores/notices'
 import { useSettingsStore } from '@/stores/settings'
 import { useThemeStore } from '@/stores/theme'
+import { runAutoTasksWithToast } from '@/utils/autoTask'
 import { setImageMode } from '@/utils/imageSource'
 import type { TopicSearchRouteQuery } from '@/api/search'
 
@@ -53,6 +59,8 @@ const forumNavActive = computed(() => forumNavs.some((n) => route.path === n.pat
 const searchNavActive = computed(() => route.path === '/topic-search')
 /** 是否处于收藏夹页（收藏夹 icon 高亮依据） */
 const favorNavActive = computed(() => route.path === '/favor-topics')
+/** 是否处于签到 / 任务页（签到 icon 高亮依据） */
+const checkinNavActive = computed(() => route.path === '/checkin')
 
 /**
  * 顶部搜索 icon：进入搜索页，按当前路由预选范围。
@@ -83,7 +91,14 @@ onMounted(() => {
   // 首屏即应用已保存的界面主题（官方配色）
   themeStore.init()
   syncPolling()
+  // 自动签到 / 自动任务：开了开关才发请求，一个账号每次打开页面跑一遍
+  void runAutoTasksWithToast()
 })
+// 切换账号：换号后再跑一次（同一账号不会重复执行）
+watch(
+  () => accounts.activeUid,
+  () => void runAutoTasksWithToast(),
+)
 onBeforeUnmount(() => {
   notices.stopPolling()
   notices.disposeStorageListener()
@@ -140,6 +155,17 @@ onBeforeUnmount(() => {
           @click="router.push('/favor-topics')"
         >
           <el-icon><Star /></el-icon>
+        </button>
+        <!-- 签到 / 任务：签到状态、立即签到、可做的签到任务 -->
+        <button
+          type="button"
+          class="nav-item nav-checkin"
+          :class="{ 'is-checkin-active': checkinNavActive }"
+          title="签到 / 任务"
+          aria-label="签到任务"
+          @click="router.push('/checkin')"
+        >
+          <el-icon><Checked /></el-icon>
         </button>
         <!-- 本地持有提醒消息即显示入口（角标为未读数） -->
         <button
@@ -274,6 +300,22 @@ onBeforeUnmount(() => {
 }
 .nav-favor:hover,
 .nav-favor.is-favor-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
+}
+/* 签到 / 任务入口：样式对齐收藏夹/铃铛，处于签到页时高亮 */
+.nav-checkin {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+}
+.nav-checkin:hover,
+.nav-checkin.is-checkin-active {
   color: var(--nga-color-primary);
   border-bottom-color: var(--nga-color-primary);
 }
