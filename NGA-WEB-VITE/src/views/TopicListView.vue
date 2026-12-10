@@ -25,6 +25,7 @@ import TopicSearchDialog from '@/components/TopicSearchDialog.vue'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import { toSearchQuery, type SearchScopeOption, type TopicSearchParams } from '@/api/search'
 import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
+import { authorDisplayName, isAnonymousAuthor } from '@/utils/anonymous'
 import { useForumNamesStore } from '@/stores/forumNames'
 import { useFavorForumsStore } from '@/stores/favorForums'
 import { favorAdd, favorDel, parseSubForums, type SubForumEntry } from '@/api/forum'
@@ -830,7 +831,12 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
       <el-table-column label="作者" width="140">
         <template #default="{ row }">
           <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">
-            <span class="author u-link" @click="router.push({ name: 'user-center', params: { uid: String(row.authorid) } })">
+            <!-- 匿名作者（authorid<0 / author 仍是 #anony_*）：换成中文匿名名，不可点（匿名无个人主页） -->
+            <span v-if="isAnonymousAuthor(row)" class="author anon-author" title="匿名作者">
+              {{ authorDisplayName(row) }}
+              <span class="st-badge anon">匿名</span>
+            </span>
+            <span v-else class="author u-link" @click="router.push({ name: 'user-center', params: { uid: String(row.authorid) } })">
               {{ row.author }}
             </span>
           </el-tooltip>
@@ -975,6 +981,18 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
 .subject {
   font-size: 14px;
   cursor: pointer;
+}
+/* 匿名作者：名字不可点（无个人主页），后跟「匿名」小徽章 */
+.author.anon-author {
+  cursor: default;
+}
+.st-badge.anon {
+  margin-left: 4px;
+  padding: 0 3px;
+  font-size: 11px;
+  color: var(--nga-color-highlight, #efb973);
+  border: 1px solid currentColor;
+  border-radius: 3px;
 }
 /* 官方标题颜色语义（topic_misc _BIT1） */
 .subject.red {

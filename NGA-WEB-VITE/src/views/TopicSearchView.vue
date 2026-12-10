@@ -29,6 +29,7 @@ import { useAccountsStore } from '@/stores/accounts'
 import { decodeHtmlEntities } from '@/utils/html'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
 import { titleStyleFromBit1, typeBadges, unpackTopicMisc } from '@/utils/topicMisc'
+import { authorDisplayName, isAnonymousAuthor } from '@/utils/anonymous'
 
 const route = useRoute()
 const router = useRouter()
@@ -254,7 +255,12 @@ const pagerTotal = computed(() => {
         </el-table-column>
         <el-table-column label="作者" width="150">
           <template #default="{ row }">
-            <span class="author u-link" @click="router.push({ name: 'user-center', params: { uid: String(row.authorid) } })">
+            <!-- 匿名作者（authorid<0 / author 仍是 #anony_*）：换成中文匿名名并标注，不可点 -->
+            <span v-if="isAnonymousAuthor(row)" class="author anon-author" title="匿名作者">
+              {{ authorDisplayName(row) }}
+              <span class="st-badge anon">匿名</span>
+            </span>
+            <span v-else class="author u-link" @click="router.push({ name: 'user-center', params: { uid: String(row.authorid) } })">
               {{ row.author }}
             </span>
             <div class="muted time" :class="{ 'stale-date': isStaleDate(row.postdate) }">
@@ -377,6 +383,18 @@ const pagerTotal = computed(() => {
 }
 .author {
   color: var(--nga-txt1);
+}
+/* 匿名作者：名字不可点 + 小徽章 */
+.author.anon-author {
+  cursor: default;
+}
+.st-badge.anon {
+  margin-left: 4px;
+  padding: 0 3px;
+  font-size: 11px;
+  color: var(--nga-color-highlight, #efb973);
+  border: 1px solid currentColor;
+  border-radius: 3px;
 }
 .u-link {
   cursor: pointer;
