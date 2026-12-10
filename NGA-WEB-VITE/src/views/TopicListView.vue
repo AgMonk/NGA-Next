@@ -504,12 +504,17 @@ interface RowLike {
 }
 
 /**
- * 行标题点击。
+ * 行标题点击 → 打开**主题**（`/topic/:tid`，第 1 页），不再带 `pid`。
  *
- * 作者回复视角有 `__P`（命中的那条回复）→ 带 `pid` 进详情页，由 `to=1` 换算页码并高亮；
- * 其余（主题视角/入口行）走普通 `openTopic`。
+ * 回复视角（作者回复/本版回复）里，`__P` 只是「命中的那条回复」，用于行内摘要与
+ * 「跳转到该回复」按钮；点标题是「打开这个话题」，落到该回复属于越界行为。
  */
 function openRowTopic(row: RowLike): void {
+  openTopic(row)
+}
+
+/** 「跳转到该回复」：带 `pid` 进详情页，由 `to=1` 换算页码并高亮该楼 */
+function openReply(row: RowLike): void {
   const pid = isAuthorReplies.value ? replyPid(row) : undefined
   const tid = topicTid(row)
   if (pid && tid) {
@@ -517,11 +522,6 @@ function openRowTopic(row: RowLike): void {
     return
   }
   openTopic(row)
-}
-
-/** 「跳转到该回复」：与点标题同一条 to=1 路径 */
-function openReply(row: RowLike): void {
-  openRowTopic(row)
 }
 
 /** 入口行样式（版面镜像/合集入口）：row-style 内联样式，不依赖 CSS 特异性 */
