@@ -661,7 +661,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
             </el-dropdown>
           </div>
           <div class="sub-content">
-            <BbsCodeRender :bbcode="sub.content ?? ''" />
+            <BbsCodeRender :bbcode="sub.content ?? ''" strip-reply-to />
           </div>
         </div>
       </div>
@@ -691,7 +691,7 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
             </el-dropdown>
           </div>
           <div class="sub-content">
-            <BbsCodeRender :bbcode="sub.content ?? ''" />
+            <BbsCodeRender :bbcode="sub.content ?? ''" strip-reply-to />
           </div>
         </div>
       </div>

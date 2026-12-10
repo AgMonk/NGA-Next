@@ -39,6 +39,15 @@ interface RenderOptions {
   linkify?: boolean
 }
 
+/**
+ * 官方客户端在**评论（楼中楼）**开头塞的「引用主题帖」模板：
+ *   `[b]Reply to [tid=48072949]Topic[/tid] Post by [uid=666120]Vincero[/uid] (2026-12-09 21:32)[/b]<br/><br/>正文`
+ * （`Reply` 形态同理，`[b]` 可缺省）。官方 bbscode.js:657/677 把它当引用链脚手架处理；
+ * 评论视图里作者/时间行已经在头部展示，这段模板对用户没有信息量，直接剥掉。
+ */
+const REPLY_TO_TEMPLATE =
+  /^\s*(?:\[b\]\s*)?Reply to \[(?:pid|tid)=[\d,]+\](?:Reply|Topic)\[\/(?:pid|tid)\]\s*(?:\[b\]\s*)?Post by [\s\S]{0,200}?\(\d{4}-\d{1,2}-\d{1,2} \d{1,2}:\d{2}\)\s*(?:\[\/b\])?\s*(?:<br\s*\/?>\s*)*/i
+
 export default defineComponent({
   name: 'BbsCodeRender',
   props: {
@@ -53,6 +62,8 @@ export default defineComponent({
      * 回调，把新取的回复插到**当前块上方**，而不是重置整个弹窗。
      */
     pidPlus: { type: Function as PropType<(pid: number) => void>, default: undefined },
+    /** 楼中楼/热评：剥掉开头的「Reply to … Post by … (时间)」模板（用户要求 2026-12-10） */
+    stripReplyTo: { type: Boolean, default: false },
   },
   setup(props) {
     const router = useRouter()
@@ -62,6 +73,8 @@ export default defineComponent({
     const preparedBbcode = computed(() => {
       let bbcode = props.bbcode
       if (!bbcode) return ''
+      // 楼中楼评论的引用模板先剥离，否则下面会被当成 `[b]Reply to …` 转成 quote 块
+      if (props.stripReplyTo) bbcode = bbcode.replace(REPLY_TO_TEMPLATE, '')
       // 预设回复模板套 quote（ts-nga-local BbsCodeNode.ts:247-248 同款）：
       // 官方客户端回复的 `[b]Reply to xxx[/b]` 头部以 quote 块呈现
       bbcode = bbcode.replace(/(\[b]Reply to.+?\[\/b])/g, '[quote]$1[/quote]')
