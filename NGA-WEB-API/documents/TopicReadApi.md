@@ -470,6 +470,12 @@ curl -sS -X POST \
 
 `[实测]` 要点：①投票后主题 `vote` 字段统计段更新为 `_optid~人数,总投注额,1`（如 `1,0,1`=1 票）；②**改票**：间隔数秒立即改投另一选项返回 `"操作过快 请稍后重试"`（频率限制形态，非改票禁止，真实改票语义未验证）；③投票数据结构：主题 `vote` 字段为 `~` 分隔键值流 `选项id~选项文本~…~max_select~n~end~时间戳~type~0|1|2~min~..~max~..~done~胜出id~_选项统计…`（投注型 `type~1` 含 `min/max` 投注额上下限）。
 
+**读取位置（`[权威]` 官方 JS + 快照回放，2026-12-10）**：`vote` 字符串同时出现在 `__T.post_misc_var.vote` 与主楼 `__R[0].vote`（**page 级都会下发**，任意页都能渲染投票块）；HTML 降级形态对应 `commonui.postArg.setDefault(...)` 的第 9 个实参（下标 8）。键义与分组规则见 `00-conventions.md` §9.44；`done` 是**逗号分隔的胜出 id 列表**（Kotlin 只按单值解析）。
+
+**投注提交形态（`[权威]` 官方 JS `read.js:2712-2738`）**：与投票同一接口，`voteid` 为 **`选项id,投注额` 成对**（`submit` 对 `type==1` 先 push `name` 再 push `value`），如 `214988,500,214989,800`；金额须落在 `min~max` 铜币内，项数受 `max_select` 限制。
+
+**客户端实现（web-vite `api/topicRead.ts` `submitVote`）**：`__output=11` 取纯 JSON（同 agree，`raw=3` 不带 `__output` 会回 HTML 框架页）；**响应不回传统计**，投完须重读主题刷新。结算 `voteSettle` 仅「已截止 + admincheck」可用，客户端不提供入口。
+
 错误：`doRequestIfErr`，`read.js:2740`。
 
 ---

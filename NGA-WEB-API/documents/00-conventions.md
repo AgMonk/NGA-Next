@@ -1268,6 +1268,31 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 - web-vite 处理：评论/热评子项渲染时**整段剥离**（`BbsCodeRender` 的 `stripReplyTo` prop，正则见 `REPLY_TO_TEMPLATE`，连带尾部 `<br/>`），因为作者与时间已在评论头行展示；正文楼层里的 `[b]Reply to …[/b]` 仍按既定约定转成 quote 块（见 9.30 / ts-nga-local 同款）。
 - `[实测]` `/topic/35183539` 主楼首条评论剥离前渲染出「Reply to Topic Post by Vuxbom (2023-01-27 16:38)」，剥离后只剩「虽然支持用爱发电，也……」（`/topic/48072949` 评论同理）。
 
+### 9.38 收藏的去重键是 `(tid, pid)`，不是 tid（`[实测]` 2026-12-10，临时夹内完整闭环后删除）
+
+收藏接口 `topic_favor_v2&__act=add`（`folder/tid/pid`）与 `del`（`tidarray/folder/page`）的键语义：
+
+- **服务端不按 tid 去重**：夹内已有该主题主楼收藏（`pid=0`）时，再收藏同一 tid 的某楼层 → "操作成功"，`thread.php?favor=` 出现**两行同 tid**。
+- **去重键是 `(tid, pid)`**：重复收藏同一组合才回 `已经收藏了这个帖子, 操作成功`。
+- `pid` 必须是同 `tid` 下的真实回复；跨主题 pid → `error:["帖子不存在"]`。
+- **行内区分**：楼层收藏行多一个 `__P` 对象 `{tid,pid,authorid,type,postdate,subject,content}`（`content` 为正文 BBCode，开头引用块已剥掉，见 9.39）；主楼收藏行没有 `__P`。两行的 `tpcurl`（`fav=:F…`）完全相同，**不能**用该标记区分。
+- **删除**：`tidarray=<tid>` 只删主楼那条，`<tid>_<pid>` 只删楼层那条；键不匹配仍回"操作成功"但不生效 —— 客户端必须按行携带正确的键（`favorRowKey()`）。
+- `folder=-1`（随收藏建夹）两次实测不一致：一次新夹 `type=2 + default:1` 抢默认、一次 `type=0` 不抢 → 不要依赖新建夹的默认标记。
+
+> 官方 UI 侧对应：`commonui.favor(e,o,tid,pid)` 在 `pid>0` 时标题为「收藏回复到」，主楼为「收藏主题到」；楼层「更多」菜单里的「收藏」就是这条入口。
+
+
+
+
+### 9.39 收藏列表里 `__P.content` 剥掉了开头引用块（`[实测]` 2026-12-10，`/topic/35183539`）
+
+楼层收藏行 `__P.content` **不是**该楼原始 BBCode：服务端把正文**开头的 `[quote]…[/quote]` 整块删掉**再放进来，其余原样保留（`<br/>`、`[s:…]`、`[b]` 都在，**无截断**）。
+
+- `pid=669214317`：`read.php` 正文 = `[quote][pid=669210656…]…[/quote]` + `你id都臭了还搁这跳呢`；`__P.content` 只剩后一句。
+- `pid=669218593`：正文 262 字（引用块 ≈90 字 + 正文 ≈170 字），`__P.content` 78 字，与引用块之后的尾部**逐字一致** → 只剥引用、不截断。
+
+因此列表若要展示含引用的完整正文，必须按 pid 单独取（`read.php?pid=<pid>&__output=11`，前端 `fetchReplyByPid`）；`__P.content` 可当"无引用正文"直接渲染，但要走 BBCode 渲染器（否则露出 `[s:a2:…]`）。
+
 ### 9.42 `[flash]` / `[media]` / `[iframe]` 的形态与按后缀分派（`[权威]` 官方 JS + 本地合成用例验证，2026-12-10）
 
 **官方契约**（`bbscode.js:3577-3647` `ubbcode.parseFlash`）：
@@ -1287,3 +1312,82 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 3. 后缀不认识时回退到**标签本意**：`[img]` 仍按图片渲染（老附件路径可能无扩展名），`[flash]`/`[media]` 降级为链接（老 `.swf` 落这里）。
 4. `[iframe]`：相对路径 → `/static/attach/attachments/…`（`sandbox="allow-same-origin"`）；bilibili 视频页 → 官方播放器 iframe；其它外链 → 普通链接（不内嵌任意站点）。
 5. 验证：合成 BBCode 用例覆盖 `[flash]./a.mp4`、`[media=video]https://…/flower.mp4`、`[media]./a.mp3`、`[flash]./a.swf`、`[iframe]./a.html`、`[iframe]bilibili`、`[iframe]https://example.com`，弹窗实测 `readyState=4`、`duration=5.05s`、播放中（`paused=false`），关闭后 `<video>` 已卸载。
+
+### 9.41 关注三接口的 `__output=8` 形态与响应结构（`[实测]` 2026-12-10，UA=`NGA_WP_JW`，经 `/api-1` 转发端点）
+
+`follow_v2` 的读写三个入口（`get_push_list` / `get_follow` / `follow`）**统一可用 `__output=8`**：GBK 字节直出、纯 JSON（`{"data":…,"time":…}`），比官方 JS 的 `__output=3`/`raw=3` 少一层 `<html><script>window.script_muti_get_var_store=…</script></body></html>` 包裹。客户端内核默认补 `11` 的接口里，**`get_follow` 必须避开 `11`**（K6：返回 `["请求错误"]`）。
+
+**① 关注动态 `__lib=follow_v2&__act=get_push_list&page=N`（POST body `__output=8`）**
+
+`data` 为 5 段数字键对象：
+
+| 段 | 内容 | 实测形态 |
+|---|---|---|
+| `data[0]` | 动态条目，**35 条/页** | `{"0":{"0":动态id,"1":type,"2":uid,"3":tid,"4":pid,"5":target,"6":时间戳,…,"summary":"你关注的 [uid=…]…[/uid] 发布了主题 [tid=…]…[/tid]"},"1":{…}}` |
+| `data[1]` | 用户表 `uid → BaseUserInfo` | `{uid,username,avatar,groupid,bit_data,credit,postnum,rvrc,…}` |
+| `data[2]` | 总页数 | 数字（示例账号 115） |
+| `data[3]` | 当前页 | 数字 |
+| `data[4]` | 主题表 `tid → TopicInfo` | `{tid,fid,author,authorid,subject,replies,postdate,lastpost,…}`（`subject` 经 HTML 实体转义，见 9.27） |
+
+- `type`：`1`=关注用户发布主题、`2`=发布回复（`pid` 非 0）、`3`=收藏主题/回复（此时 `field 2` 是收藏者 uid、`field 5` 是被收藏主题的作者 uid）。
+- **无关注时**各段为空：`{"0":{},"1":"","2":"","3":"","4":""}` —— `data[1]`/`data[4]` 必须按「可能不是对象」处理。
+- 条目自带的 `summary` 已含 `[uid]`/`[tid]` BBCode，用户表/主题表查不到对应 id 时可原样当兜底文案渲染。
+
+**② 关注列表 `__lib=follow_v2&__act=get_follow&page=N`（POST body `__output=8`）**
+
+- `data[0]` 为数字键对象，条目 `uid` / `username` / `groupid` / `bit_data` / `avatar`（与 9.7 节一致）。
+- **不返回总数、不返回页码上限**：超出末页时 `data[0]` 是空对象（`{"0":{}}`，无 `data[1]`）→ 客户端翻页只能「请求下一页，空则提示没有更多」。
+- 实测该账号 3 人一页装下；新增关注后条目顺序变为「最新关注在前」。
+
+**③ 关注 / 取关 `__lib=follow_v2&__act=follow`（POST body `id`/`type`/`__output=8`）**
+
+- 回执 `{"data":{"0":"操作成功"}}`（`__output=11` 为 `{"data":["操作成功"]}`，双形态见 `parseEnvelope`/`replyText`）。
+- `id` 与 `type` 放在 POST 表单即可（官方 JS 是 `type` 拼 query、`id` 放表单，两种位置服务端都接受）。
+- 对**不存在关注关系**的 uid 执行 `type=8` 同样回「操作成功」（幂等，不报错）；`type=1` 重复关注亦然。
+
+**④ 头像域名**：关注列表 `avatar` 大量仍是 `http://img.nga.178.com/avatars/…`（老版附件基域），与 `img.nga.cn` 同一后端。实测 `GET /static/attach/avatars/…`（经 nginx 代理到 img.nga.cn）返回 200，故客户端 `toProxyUrl` 把 `img.nga.178.com` 一并映射到 `/static/attach/`；直连 `img.nga.cn` 在本机被网络拦截（T14），必须有这条回退。
+
+**⑤ `ucp get` 的 `follow` 字段 = 「当前登录者是否关注了该用户」**（`[实测]` 2026-12-10，四账号交叉）：已关注的用户返回 `follow:1`，未关注返回 `follow:0`，查看自己时**字段缺失**。它与 `follow_num`（本人「关注了多少人」）不是一回事：`ucp get` 只对本人返回 `follow_num`，看别人时只有 `follow_by_num`（被关注数）。客户端据此在用户中心渲染「已关注 / 关注」按钮，写入仍走 `follow_v2&__act=follow`（`type=1/8`）。
+
+### 9.40 道具商店 / 库存 / 使用（`[实测]` 2026-12-10，账号 uid=993945，经 `/api-1` 转发）
+
+**库存** `POST nuke.php?func=item&act=list&raw=3&__output=8`，表单 `page=1&actDscp=list`：`data["0"]` 为数字键对象 + `itemInfo`，一页 **14 条**，无 `morePage`（缺省即无下一页），`currentPage=1`。
+
+**商店** `POST nuke.php?func=item&act=store&raw=3&__output=8`，表单 `page/actDscp=buy`：一页 **51 条**，`currentPage`/`morePage` 都在（第 1、2 页 `morePage=1`，第 3 页缺省），每项 `id/t_index/uid/count/price/time/trade_bit/bit/type/sub_type`。
+
+- **商店条目的 `bit` 不含 `if_buy`**：徽章 `1543`、对人 `13447`、对贴 `9398`，都没有 `8`。故**不能**用 `bit&if_buy` 判断能否购买；可买性按大类 + `if_buy_and_use_only` 判断（徽章/激活码走 `buy`，对人/对贴走 `buy_and_use`）。
+- **价格**：`price` 单位 1/1000 铜币；`trade_bit&1` 表示 **N 币**计价（礼物类 5/10…5/20 全部 N 币，`price≈10247` → 10.25 N币）。
+- **`buy_and_use` 的失败文案**（裸 `error`，无 `data`）：
+  - `版主才能购买` —— id=1932466（5/26 播放视频/JS沙盒，铜币 100.14）
+  - `暂停销售 等待补货` —— id=1352607（5/20 红包，`count=9` 但已停售）
+  - `你的资金不足` —— id=79506（5/10 便当，N币 余额 0）
+  - `三个月内必须有1威望或以上的加分` —— id=1385287（5/21 高亮主题，对非本人主题使用）
+- **`use`（库存）对人成功**：`id=1724461`（3/1 变羊术，`count=1`）+ `arg=63137267` → 成功并**消耗该道具**（库存 14 → 13 条，该 id 消失）；文案形态同 9.9（`操作成功 … 的头像被变成poi 持续三天`）。
+- **结论**：`对贴` 的成功路径需**非楼作者**账号 + N 币余额；`arg` 按官方 JS `tid\tpid\trecommend` 实现。
+- **`[实测]` 2026-12-10 补测（账号 uid=25020670，N币 659）**：`act=store&type=5&useArg=47523310\t890141583\t0&actDscp=buyanduse` 返回 11 条；`buy_and_use id=79506`（5/10 便当，10.25 N币）对 `arg=47523310\t0\t0`（整帖）与 `arg=47523310\t890141583\t0`（1 楼）**均返回 `操作成功`**，`money_n` 659 → 649 → 638.75（每次扣 10.25，商品不错库）。对贴商品 `bit=9398/9406` 同时含 `16`（对主题）与 `32`（对回复），两种目标都可选。
+- **新错误形态**：`不能对自己使用` —— 以楼作者本人账号对自己的帖子使用对贴道具时返回（自帖不能自用），故「对贴」验证必须换非作者账号。
+
+### 9.43 发帖写入链路（prepare / sendPost / 评论贴条）（`[实测]` 2026-12-10，账号 uid=993945，个人版面 `fid=-993945` 与本人测试主题）
+
+契约细节见 `PostApi.md`「实测补充（2026-12-10）」，客户端落地在 `web-vite/src/api/post.ts`。要点：
+
+1. **prepare 不能带 `step`**：`step=2` 若落在 query 会被当成提交（`2048:内容过短或过长`）。参数（`action/fid/tid/pid/comment`）放 body、`__output=8&__inchst=UTF8` 放 query，返回**纯 JSON**（GBK 字节）。
+2. **`content` 预填是服务端行为**：`reply`+具体 pid → `[b]Reply to …[/b]` 脚手架；`quote`+具体 pid → 完整 `[quote]…[/quote]` 块（曾观测到空串，**不稳定契约**，前端「有就用、无则不拼」）；`comment=1` 时为空，提交后服务端自动补前缀。
+3. **sendPost 不能走 `parseEnvelope`**：成功响应里 `error.0` 也可能有值。判断统一看 `data.__MESSAGE[0]==''`（失败为非空码），新主题还可从 `error.__MESSAGE` 的 `0":"…"` + `2`=tid 判定；回复类 `__MESSAGE[5]` 可能为 **0**，tid/pid 从 `[6]` 的 `/read.php?tid=…&page=e#pid…Anchor` 解析。
+4. **`cost_info` 官方 web 不渲染**（`post.js` 无引用，`genFormFromApiData` 不传），SPA 自行展示；`warning` 才是官方红字来源。
+5. **发言间隔对 prepare 同样生效**（`39:你在N秒后方可发言`，约 30~45s），批量写实测必须串行等待。
+6. **写操作实测只在 `fid=-993945`（个人版面）做**（AGENTS.md 写操作实测约束）；公共版面只做只读。
+7. 贴条落库：评论行 `type=1` + `reply_to`/`comment_to_id`，并额外生成一条 `subject="对回复(<pid>)发表了一条评论"` 的占位行（无 `type`/`content`），`__ROWS` 同步 +1。
+
+### 9.44 主题投票 / 投注 / 帖子礼物的客户端解析契约（`[权威]` 官方 JS + Kotlin 模型 + 快照回放，2026-12-10，**未发写请求实测**）
+
+本轮为 web-vite「主题详情页显示礼物 + 投票/投注」实现整理，读侧证据来自既有 `.tmp` 快照（`c2-check-48028922.txt` 投注帖、`c0/c1/k5` 投票帖），写侧形态沿用 §11 与 agree 的既有实测规律，未新增写请求：
+
+1. **`vote` 字段位置**：`read.php?__output=8` 的 `__T.post_misc_var.vote` 与主楼 `__R[0].vote` 是**同一份字符串**（page 级都会下发，故任意页都能渲染投票块）；HTML 降级形态对应 `commonui.postArg.setDefault(...)` 的 **第 9 个实参（下标 8）**。
+2. **`vote` 字符串 = `~` 分隔键值流**（官方 `__NUKE.scDe` 直接 pairs）：数字键 = 选项 id → 文本（`===` 为分组边界，仅 `tid>38056407` 生效）；`_<选项id>` = `票数,投注铜币,总人数`（总人数取各条最大值）；另有 `max_select/end/type/min/max/done/opt/priv`。`done` 为**逗号分隔的胜出 id 列表**（Kotlin 只按单值解析，客户端按列表处理更稳）。
+3. **投票/投注提交同一接口**：`POST nuke.php?__lib=vote&__act=vote&tid=&voteid=&raw=3`，`voteid` 语义随 `type`：
+   - 投票：选项 id 逗号串（受 `max_select` 限制）；
+   - 投注：**`选项id,投注额` 成对**（官方 `submit` 对 `type==1` 先 push `name` 再 push `value`），如 `214988,500,214989,800`；金额须在 `min~max` 铜币内。
+4. **写响应取纯 JSON**：与 `topic_recommend` 同款，`raw=3` 不带 `__output` 会回 HTML 框架页，显式 `__output=11` 才是纯 JSON（成功 `{"data":["操作成功 用力刷新查看结果"]}`）。**统计不会在响应里回传**，客户端须重新 `read.php` 取数。
+5. **结算不做**：`voteSettle` 官方只在「已截止 + `__GP.admincheck`」显示，Old God 组亦「权限不够」（§9.14），客户端不提供入口，仅在 `done` 时展示胜出项。
+6. **帖子礼物字段**：Kotlin `ReplyInfo`/`PostMiscVar` 的 `@JsonAlias("14")` + `GiftDeserializer` → 回复对象根部与主楼 `post_misc_var` 均可能出现 `"14"`，值为 **道具 sub_type → 数量** 的对象（也兼容 `[{id,count}]`）；HTML 降级形态是 `postArg.proc` 的 **第 16 个字符串实参 `atItem`**（`id,count,id,count…`，官方 `atItems._CREATE` 字符串分支）。图标统一 `ngabbs/nga_classic/items/5_<id>.png`（1/2 号为 `.gif`），名称取官方 `atItems._INFO` 表。⚠️ **尚未取得含礼物的 `read.php` 快照**（本机到 `bbs.nga.cn` 网络不通），字段名以 Kotlin 映射为准，首次联网时应补一次只读核对。

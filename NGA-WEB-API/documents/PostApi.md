@@ -375,3 +375,27 @@ curl -sS -X POST \
 - `getRecentAttach`、`phpRawurlencode`、`getPostHint`、`perCheck`：响应字段仅从 JS 使用方式反推，字段全集待确认；`perCheck` 当前为注释代码，不作为已确认官方接口。
 - ~~所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）未执行实测~~。`[实测]` **`sendPost` 的 reply 与 modify 已在授权主题中实测成功**；`attachUpload`/`attachDel`/`perCheck` 仍未实测。
 - `[实测]` 编辑备份产生条件（2026-12-07 两轮验证）：**发布后约 5 分钟内编辑不产生备份**（43 秒后编辑，0/45 秒复查均无备份）；**距发布/上次编辑超过约 5 分钟后编辑立即产生备份**（10 分钟后编辑，`edit_history` 即时返回新备份）。备份内容为**编辑前版本**，正文前缀 `[beforeeditby]<uid>` 标记编辑者（如 v1→v2 无备份、v2→v3 备份了 v2）。精确阈值未测。
+
+---
+
+## 实测补充（2026-12-10，web-vite 发帖功能落地）
+
+> 账号：uid=993945（hjg719，Old God）；写操作全部在**个人版面 `fid=-993945`（松下村塾）** 与本人历史测试主题 `tid=48062810` 内完成（AGENTS.md 写操作实测约束）。
+
+1. **prepare 的 `step` 陷阱**：`prepare` 只看 `action`，但 `step=2` 若出现在 **query** 里会被服务端当成「提交」（返回 `2048:内容过短或过长(6~65530 byte)`，`error.__MESSAGE[0]=2048`）。客户端 prepare 只带 `action/fid/tid/pid/comment`（放 body）+ `__output=8&__inchst=UTF8`（query），**不带 step**；提交才带 `step=2&nojump=1&lite=htmljs`。
+2. **prepare 响应**：`Content-Type: text/javascript; charset=GBK`，**纯 JSON**（`{"data":{…},"encode":"gbk","time":…}`），无 HTML/JS 变量包裹；GB18030 解码后可直接 `JSON.parse`。字段同 §1，另实测 `__CU{uid,group_bit,admincheck,rvrc}`、`__GLOBAL._ATTACH_BASE_VIEW`、`__F{bit_data|bit_data,fid,name}`。
+3. **`content` 预填（服务端行为，随动作而异）**：
+   - `action=reply` + 具体 `pid`：返回回复脚手架 `[b]Reply to [pid=<pid>,<tid>,1]Reply[/pid] Post by [uid=<uid>]<名字>[/uid] (<yyyy-MM-dd HH:mm>)[/b]\n\n`；`pid=0`（回复主题）时为**空串**。
+   - `action=quote` + 具体 `pid`：实测返回**完整引用块** `[quote][pid=<pid>,<tid>,1]Reply[/pid] [b]Post by [uid=<uid>]<名字>[/uid] (<时间>):[/b]\n\n<原文>[/quote]\n\n`；另有一次同参数返回空串（同账号、同主题不同楼层），说明服务端是否给引用块并非稳定契约 → 客户端策略：**`content` 有就用，没有就不自行拼**（与官方 `genForm` 只回填 `d.content` 一致）。
+   - `comment=1`：实测 `content` 为空串，但**提交后服务端会自动补** `[b]Reply to [pid=…]Reply[/pid] Post by [uid=…]名字[/uid] (时间)[/b]<br/><br/>` 前缀（提交内容里没有也会补；官方 `comment_sub` 的 `c+x.value` 与此不冲突，`c` 非空时服务端识别已有前缀不重复补）。
+4. **`cost_info`**：prepare 恒返回固定串 `匿名主题50银币 匿名回复1银币 贴条回复1银币 投票10银币 版主免费 付费会员免费(每月限量)`。官方 web 表单**不渲染**它（`genFormFromApiData` 只取 `warning`，`post.js` 全文无 `cost_info` 引用），仅「匿名(100铜币)」这类勾选文案写死；SPA 重建表单后由前端自行展示（web-vite 在表单与评论弹窗各显示一行「消耗提示：…」）。
+5. **`warning`**：本账号（版主/免费额度）在 reply/quote/comment 三种 prepare 下均为 `undefined`；官方评论弹窗只是「有 warning 才显示红字 + 银色说明」，前端按此实现即可。
+6. **sendPost 成功形态（两种，必须都兼容）**：
+   - 回复/引用/评论（实测）：`data.__MESSAGE = ["", "发贴完毕 ...", "", 200, "", 0, "/read.php?tid=<tid>&_ff=<fid>&page=e#pid<新pid>Anchor"]`——注意 **`[5]` 为 0**，tid 只能从 `[6]` 解析；同时 `error.0=":发贴完毕 ..."`，所以**不能用 `parseEnvelope`（遇 error 即抛）**。
+   - 新主题（实测 tid=48077781）：`error.__MESSAGE={"0":":发贴完毕 ...","1":"","2":<新tid>}` **与** `data.__MESSAGE` 同时存在（`data.__MESSAGE[5]` 也是新 tid）。`0` 以 `:` 开头即成功，冒号后是文案。
+   - 失败形态：`data.__MESSAGE[0]` 非空（如 `39` 冷却、`2048` 内容长度）+ `__MESSAGE[1]` 为官方文案。
+7. **发言间隔**：`39:你在N秒后方可发言` 对 **prepare 同样生效**（回复后立刻 prepare quote/comment 会被拦，实测约 30~45s 冷却）。批量联调必须串行等待，不要重试硬闯。
+8. **版面 fid 可为负数**：个人版面 `-993945`，prepare `action=new&fid=-993945` 正常；该版面 `__F.bit_data` 为**空串**（`Number('')===0`，解析时按 0 处理），`tid` 也可为空串。
+9. **编辑主楼**：`action=modify&pid=0` prepare 回填 `subject` 与 `content`（尾部空格保留）；提交成功后跳转地址为 `pid=<pid>&to=1` 形态（与 §2 静态推导一致）；编辑表单**没有**匿名勾选（`post.js` 的 `mode!=__MODIFY` 分支）。实测编辑成功，列表页显示「编辑于 …」。
+10. **贴条（评论）落库形态**：`__R` 里评论行 `type=1`、`reply_to`/`comment_to_id` 指向目标 pid，并**额外生成一条占位行**（`subject="对回复(<pid>)发表了一条评论"`、无 `type`/`content`），`__ROWS` 也随之 +1；读端渲染占位行会显示「（无正文）」，属 `read.php` 原始数据形态。
+

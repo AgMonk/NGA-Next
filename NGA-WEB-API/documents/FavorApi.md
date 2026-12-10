@@ -88,7 +88,7 @@ curl -sS -X POST \
 | `__output` | string/int | 否 | query | `3`（JS） | — | JS 显式指定 | `[权威]` `common.js:6084` | 静态推导 |
 | `folder` | long | 是 | body（JS）/query（Kotlin） | 收藏夹 ID；JS 新建收藏夹传 `-1` | — | JS 从单选框 `_id` 读取并 `|0`；`[实测]`（9.9 节）`folder=-1` 新建收藏夹**可用**：新夹自动命名「未命名的收藏夹#NNN」并**直接成为默认夹**（`type=2 + default:1`），原默认夹变 `type=0`；此前报错（"帖子不存在"/"帐号声望不足"）源于测试主题不可收藏与声望门槛 | `[权威]` `common.js:6073,6084`；`[次要]` `FavorApi.kt:56`；`[实测]` 9.9 节 | 实测确认 |
 | `tid` | long | 是 | body（JS）/query（Kotlin） | 主题 ID | — | JS `tid|0` | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:57` | 静态推导 |
-| `pid` | long | 否 | body（JS）/query（Kotlin） | 回复 ID；主楼 JS 传 `0` | — | Kotlin 可空 | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:58` | 静态推导 |
+| `pid` | long | 否 | body（JS）/query（Kotlin） | 回复 ID；主楼 JS 传 `0` | — | `[实测]` 2026-12-10：`pid` 指向「本 tid 下的一条回复」即收藏该楼层；`pid=0` 收藏主楼。**去重键是 `(tid,pid)` 而不是 tid**（详见下方实测） | `[权威]` `common.js:6084`；`[次要]` `FavorApi.kt:58` | 实测确认 |
 
 **请求示例（JS 形态；`[实测]` 2026-12-07 闭环成功）**：
 ```bash
@@ -102,6 +102,20 @@ curl -sS -X POST \
 ```
 **响应结构示意（`[实测]` 2026-12-07：可逆闭环验证）**：成功返回 `{ "data": { "0": "操作成功" }, "time": <ts> }`（script 包裹），与 Kotlin `NgaResponse<List<String>>` 声明吻合（`FavorApi.kt:59`）。`thread.php?favor=<夹ID>` 列表即时出现该主题。
 **`[实测]` 观察与告警**：实测时 `folder` 误传字符串 `null`，服务端仍返回"操作成功"且主题被收藏——**`folder` 参数校验宽松**，客户端必须自行保证 `folder` 为真实收藏夹 ID（可先用 `list_folder`（#6）获取），否则收藏将落入未知归属。
+
+**`[实测]` 楼层收藏与去重规则（2026-12-10，经 `/api-1` 转发、`__output=11`，临时夹内做完整闭环后删除）**：
+
+1. **服务端不按 tid 去重**：夹内已有该主题主楼收藏（`pid=0`）时，再 `add` 同一 tid 的某个楼层 `pid` → 返回"操作成功"，`thread.php?favor=` 变成**两行同 tid**（`__ROWS` 从 1 变 2）。
+2. **去重键是 `(tid, pid)`**：重复收藏同一 `(tid, pid)` 才返回 `{"0":"已经收藏了这个帖子, 操作成功"}`（主楼重复、同一楼层重复都是这条文案）。
+3. `pid` 必须是该 `tid` 下的真实回复：传了不匹配的 pid（用别的主题的楼层 pid）→ `error:["帖子不存在"]`。
+4. **列表区分方式**：楼层收藏行的 `__T` 里多一个 `__P` 对象 —— `{tid, pid, authorid, type, postdate, subject, content}`（`content` 是该楼正文的 BBCode，**开头引用块被剥掉**，见第 7 条）；主楼收藏行**没有 `__P`**。两行的 `tpcurl`（`fav=:F…`）**完全相同**，该标记按 tid 生成，不能用来区分主楼/楼层。
+5. **`del` 键与 add 同构**：`tidarray=<tid>` 只删主楼那条；`tidarray=<tid>_<pid>` 只删楼层那条；两者互不影响，删除不匹配的键返回"操作成功"但不生效。
+6. `folder=-1`（随收藏新建夹）两次实测表现不一致：一次新夹 `type=2 + default:1` 抢走默认标记，一次 `type=0` 未抢。**客户端不应依赖新建夹的默认标记**，需要默认夹时用 `modify_folder`（#7）显式设置。
+7. **`__P.content` 是"去掉引用块"的正文，不是完整 BBCode（2026-12-10 实测）**：服务端把该楼正文**开头的 `[quote]…[/quote]` 整块剥掉**再放进来，其余原样保留（`<br/>`、`[s:…]` 表情、`[b]` 等都在，**不截断**）。
+   - `pid=669214317`：`read.php` 正文是「`[quote][pid=669210656…]…[/quote]` + 你id都臭了还搁这跳呢」，`__P.content` 只剩 `你id都臭了还搁这跳呢`。
+   - `pid=669218593`：正文 262 字（引用块 ~90 字 + 正文 ~170 字），`__P.content` 78 字 —— 与正文引用块之后的尾部**逐字一致**，说明只剥引用、无截断。
+   - 因此列表里要看到**含引用的完整正文**必须走 `read.php?pid=<pid>`（`__output=11`，前端 `fetchReplyByPid`）；`__P.content` 可直接当「无引用的正文」渲染，但要渲染 BBCode（否则露出 `[s:a2:…]`）。
+
 **错误**：`error` / 空 `data` 按 `lib.js:367-399`。
 
 ---
@@ -163,6 +177,7 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?__lib=topic_favor_v2&__act=del&__output=3'
 ```
 **响应结构示意（`[实测]` 2026-12-07）**：成功返回 `{ "data": { "0": "操作成功" }, "time": <ts> }`（script 包裹）；`thread.php?favor=<夹ID>` 列表即时移除该主题（实测 `__ROWS` −1）。实测 `folder` 误传字符串 `null` 时同样"操作成功"——**`folder` 校验宽松**（同 #3 告警）。
+**`[实测]` `tidarray` 的键语义（2026-12-10）**：与 `add` 的去重键 `(tid, pid)` 同构 —— 传裸 `tid` 只删该主题的**主楼收藏**，传 `{tid}_{pid}` 只删**该楼层收藏**；夹内两者并存时互不影响（`__ROWS` 各 −1）。传不匹配的键仍回"操作成功"但列表无变化，客户端必须按行携带正确的键（前端 `favorRowKey()`）。
 **错误**：按 `lib.js:367-399`。
 
 ---
