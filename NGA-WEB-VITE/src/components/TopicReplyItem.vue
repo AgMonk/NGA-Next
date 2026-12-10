@@ -9,17 +9,22 @@
  *   来源客户端、附件数；
  * - 操作下拉对齐 ReplyToolIcon：快速回复（回复/引用/评论）、用户（只看/只看(匿名)/
  *   用户主题/用户回复/本版主题/本版精华/本版回复）、分享（官方地址/论坛代码）、
- *   更多（编辑/收藏/关闭提醒/举报/道具/源码）；
- * - 写操作全部占位（不发请求）；只看为只读筛选、源码为只读弹窗、分享为本地复制；
+ *   更多（编辑/收藏/关闭提醒/举报/编辑历史/道具/源码）；
+ * - 已接的写操作：赞踩、回复提醒开关（`set_post_tag`）、举报（`log_post report`）、
+ *   编辑历史（本人楼层，只读）、附件删除（本人楼层，`del_attach`）；编辑/道具仍走占位；
  * - 作者列：头像（按设置方形/完整）、用户名、账号状态徽章、用户组与声望等级（一行）、
  *   威望与发帖数（一行，发帖 <100 标红）、IP 属地（dark tag，无前缀）与注册时长
  *   （不足 3 个月才显示）、徽章、匿名名。
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import type { AlterLog, ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import type { AttachItem, AlterLog, ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
 import { isImageAttach, levelNameOf, rateReply, type CustomLevel } from '@/api/topicRead'
+import { setPostNotice } from '@/api/notice'
+import { deleteAttachment } from '@/api/post'
+import EditHistoryDialog from '@/components/EditHistoryDialog.vue'
+import ReportDialog from '@/components/ReportDialog.vue'
 import { notImplemented } from '@/utils/placeholder'
 import { fmtUnixTimeSec } from '@/utils/format'
 import { useSettingsStore } from '@/stores/settings'
@@ -424,7 +429,7 @@ function onSubCommand(cmd: string, pid: number) {
   else notImplemented(cmd)
 }
 
-/** 更多下拉：收藏本楼层 / 源码只读展示，其余占位 */
+/** 更多下拉：收藏本楼层 / 源码只读展示 / 编辑历史 / 举报 / 提醒开关 */
 function onMoreCommand(cmd: string) {
   if (cmd === '收藏') {
     // 官方 `commonui.favor(e,o,tid,pid)`：楼层「收藏」传本楼 pid，标题变「收藏回复到」；
@@ -456,7 +461,80 @@ function onMoreCommand(cmd: string) {
     emit('modify', props.item.pid)
     return
   }
+  if (cmd === '编辑历史') {
+    editHistoryVisible.value = true
+    return
+  }
+  if (cmd === '举报') {
+    reportVisible.value = true
+    return
+  }
+  if (cmd === '关闭提醒' || cmd === '开启提醒') {
+    void toggleNotice(cmd === '关闭提醒')
+    return
+  }
   notImplemented(cmd)
+}
+
+/* ---------------- 编辑历史 / 举报 / 提醒开关 ---------------- */
+
+/** 编辑历史：服务端只允许作者本人或版主查询（他人楼层返回空），故入口只给本人楼层 */
+const editHistoryVisible = ref(false)
+const reportVisible = ref(false)
+const noticeBusy = ref(false)
+/** 正在删除的附件下标（-1 = 空闲） */
+const attachDeleting = ref(-1)
+
+/**
+ * 删除本楼附件（`del_attach`，PostApi.md §4）。
+ *
+ * 只有作者本人/版主能删；`aid` 要传**落盘文件名**（`AttachItem.fileName`），
+ * 传上传串里的 `aid` 服务端会回「无指定附件」（实测 2026-12-10）。
+ */
+async function delAttach(a: AttachItem, index: number) {
+  if (!a.fileName || attachDeleting.value >= 0) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除附件「${a.name ?? a.fileName}」？删除后无法恢复。`,
+      '删除附件',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return // 取消
+  }
+  attachDeleting.value = index
+  try {
+    const msg = await deleteAttachment({ fileName: a.fileName, tid: props.item.tid, pid: props.item.pid })
+    props.item.attachments.splice(index, 1)
+    ElMessage.success(msg || '附件已删除')
+    if (!props.item.attachments.length) attachVisible.value = false
+  } catch (e) {
+    ElMessage.error((e as Error).message || '删除附件失败')
+  } finally {
+    attachDeleting.value = -1
+  }
+}
+
+/**
+ * 关闭 / 开启本楼回复提醒（NoticeApi.md §4，`set_post_tag`）。
+ * 没有读取当前状态的接口（`get_post_tag` 返回静态关闭），所以菜单给「关闭/开启」两项，
+ * 由用户自己选，成功后只提示服务端文案。
+ */
+async function toggleNotice(off: boolean) {
+  if (noticeBusy.value) return
+  noticeBusy.value = true
+  try {
+    const msg = await setPostNotice({
+      tid: props.item.tid,
+      pid: props.item.pid,
+      off,
+    })
+    ElMessage.success(msg || (off ? '已关闭提醒' : '已开启提醒'))
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    noticeBusy.value = false
+  }
 }
 
 /** IP 属地：开启设置后按需订阅（缓存命中同步回调，未命中入队串行查询） */
@@ -636,7 +714,9 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
             <el-dropdown-menu>
               <el-dropdown-item command="编辑">编辑</el-dropdown-item>
               <el-dropdown-item command="收藏">收藏</el-dropdown-item>
+              <el-dropdown-item v-if="isOwnPost" command="编辑历史">编辑历史</el-dropdown-item>
               <el-dropdown-item command="关闭提醒">关闭提醒</el-dropdown-item>
+              <el-dropdown-item command="开启提醒">开启提醒</el-dropdown-item>
               <el-dropdown-item divided command="举报">举报</el-dropdown-item>
               <el-dropdown-item command="道具">道具</el-dropdown-item>
               <el-dropdown-item command="源码">源码</el-dropdown-item>
@@ -818,7 +898,41 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </a>
       </div>
       <div v-if="!imageAttachs.length && !fileAttachs.length" class="muted">（无附件）</div>
+      <!-- 本人楼层：逐条删除（`del_attach`，需落盘文件名） -->
+      <div v-if="isOwnPost && item.attachments.length" class="attach-del">
+        <div class="sub-title">管理</div>
+        <div v-for="(a, i) in item.attachments" :key="`del-${i}`" class="attach-del-row">
+          <span class="muted attach-del-name" :title="a.name ?? a.fileName">{{ a.name ?? a.fileName }}</span>
+          <el-button
+            size="small"
+            text
+            type="danger"
+            :loading="attachDeleting === i"
+            :disabled="!a.fileName"
+            @click="delAttach(a, i)"
+          >
+            删除
+          </el-button>
+        </div>
+      </div>
     </el-dialog>
+
+    <!-- 编辑历史（仅本人楼层；服务端他人楼层返回空） -->
+    <EditHistoryDialog
+      v-if="isOwnPost"
+      v-model="editHistoryVisible"
+      :tid="item.tid"
+      :pid="item.pid"
+      :lou="item.lou"
+    />
+    <!-- 举报：预置理由取自服务端，失败回退安卓端词表 -->
+    <ReportDialog
+      v-model="reportVisible"
+      :tid="item.tid"
+      :pid="item.pid"
+      :fid="detail.fid"
+      :lou="item.lou"
+    />
   </div>
 </template>
 
@@ -1195,6 +1309,24 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 }
 .attach-file {
   font-size: 13px;
+}
+.attach-del {
+  margin-top: 10px;
+  border-top: 1px dashed #dcdfe6;
+  padding-top: 6px;
+}
+.attach-del-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.attach-del-name {
+  max-width: 80%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .source-text {
   white-space: pre-wrap;

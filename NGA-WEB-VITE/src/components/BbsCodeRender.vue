@@ -35,6 +35,7 @@ import { smileUrlOf } from '@/utils/smiles'
 import { notImplemented } from '@/utils/placeholder'
 import { mediaKindOf, mediaNameOf } from '@/utils/media'
 import BrokenImage from '@/components/BrokenImage.vue'
+import BiliEmbed from '@/components/BiliEmbed.vue'
 import { usePidPeekStore } from '@/stores/pidPeek'
 import { useVideoPlayerStore } from '@/stores/videoPlayer'
 
@@ -256,17 +257,42 @@ export default defineComponent({
     }
 
     /**
+     * 常见视频站 → 官方播放器 iframe 地址（不支持内嵌的站返回 undefined，降级成链接）。
+     *
+     * B 站由 `BiliEmbed` 组件接管（要按需解析 `b23.tv` 短链），这里只处理
+     * 优酷 / 腾讯视频两种「有稳定 embed 域名」的站点。
+     */
+    function playerIframeOf(url: string): string | undefined {
+      const youku = /v\.youku\.com\/v_show\/id_([0-9A-Za-z=]+)\.html/i.exec(url)?.[1]
+      if (youku) return `https://player.youku.com/embed/${youku}`
+      const qq = /v\.qq\.com\/(?:x\/page|cover\/[0-9A-Za-z]+\/[0-9A-Za-z]+)\/([0-9A-Za-z]+)\.html/i.exec(url)?.[1]
+      if (qq) return `https://v.qq.com/txp/iframe/player.html?vid=${qq}`
+      return undefined
+    }
+
+    /** 是否 B 站链接（含短链；短链交给 `BiliEmbed` 异步解析） */
+    function isBiliUrl(url: string): boolean {
+      return /bilibili\.com\/video\//i.test(url) || /(?:b23\.tv|bili2233\.cn)\//i.test(url)
+    }
+
+    /**
      * `img` / `flash` / `media` 统一入口：按**地址后缀**决定图 / 视频 / 音频。
      *
      * - 图片：走原 `[img]` 的 el-image 预览（保留 `[img=W,H]` 显示尺寸）；
      * - 视频：缩略片 + 弹窗播放；
      * - 音频：`<audio controls>`；
+     * - **视频站链接**（`[flash]`/`[media]` 里贴 B 站/优酷/腾讯）：内嵌官方播放器；
      * - **后缀不认识**时回退到标签本意：`[img]` 仍按图片处理（老附件路径偶尔没有扩展名，
      *   以前也是照图渲染），`[flash]`/`[media]` 才降级成链接（老 `.swf` 落这里）。
      */
     function renderMedia(node: TagNode): VNode {
       const { url, dims } = mediaUrlOf(node)
       if (!url) return h('span', { class: 'bb-muted' }, `[${node.name}]`)
+      if (node.name !== 'img') {
+        if (isBiliUrl(url)) return h(BiliEmbed, { url })
+        const player = playerIframeOf(url)
+        if (player) return h('iframe', { class: 'bb-iframe', src: player, allowfullscreen: true, frameborder: '0', scrolling: 'no' })
+      }
       const kind = mediaKindOf(url)
       if (kind === 'video') return renderVideo(url, mediaNameOf(url))
       if (kind === 'audio') return renderAudio(url, mediaNameOf(url))
@@ -500,11 +526,13 @@ export default defineComponent({
           // - 其它外链 → **不内嵌**，降级为普通链接（任意站点 iframe 风险不可控）。
           const raw = (value || textOf(node.children)).trim()
           if (!raw) return h('span', { class: 'bb-muted' }, '[嵌入内容]')
-          const bv = /bilibili\.com\/video\/(BV[0-9A-Za-z]+)/i.exec(raw)?.[1]
-          if (bv) {
+          // B 站（含 b23.tv 短链，播放器由组件按需解析）：统一交给 BiliEmbed
+          if (isBiliUrl(raw)) return h(BiliEmbed, { url: raw })
+          const player = playerIframeOf(raw)
+          if (player) {
             return h('iframe', {
-              class: 'bb-iframe bb-iframe-bili',
-              src: `https://player.bilibili.com/player.html?bvid=${bv}&high_quality=1&autoplay=0`,
+              class: 'bb-iframe',
+              src: player,
               allowfullscreen: true,
               frameborder: '0',
               scrolling: 'no',

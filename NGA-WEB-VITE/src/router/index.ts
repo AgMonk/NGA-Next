@@ -111,6 +111,17 @@ const router = createRouter({
     },
     {
       /**
+       * 私信中心：会话列表 + 阅读 + 回复 + 参与者管理 + 删除。
+       * query：`mid`（会话 ID，提醒消息里的私信项可直达）。
+       * 契约见 api/message.ts 与 NGA-WEB-API/documents/MessageApi.md。
+       */
+      path: '/messages',
+      name: 'messages',
+      component: () => import('@/views/MessagesView.vue'),
+      meta: { title: '私信' },
+    },
+    {
+      /**
        * 道具商店 / 我的道具：`func=item&act=store|list`，使用 `act=use`。
        * 「使用」的目标（用户 uid / 主题+回复）在页内手动填写，
        * 契约见 api/item.ts 与 NGA-WEB-API/documents/ItemApi.md。

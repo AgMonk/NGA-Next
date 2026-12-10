@@ -24,11 +24,13 @@ import {
   fetchTopicKeys,
   preparePost,
   sendPost,
+  uploadAttachment,
   type PostAction,
   type PrepareInfo,
   type QuotedPreview,
   type SendPostResult,
   type TopicKeyInfo,
+  type UploadedAttachment,
 } from '@/api/post'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import { useAccountsStore } from '@/stores/accounts'
@@ -256,6 +258,78 @@ function addSmile(code: string) {
   smileVisible.value = false
 }
 
+/* ── 附件（12.4）─────────────────────────────────────────
+ * 契约：`uploadAttachment`（PostApi.md §3）：
+ * - 每次上传一个文件，响应给 `attachments`（`~` 分隔键值串）与 `attachments_check`；
+ * - 多个附件按官方 `add1Attach` 的累积方式：**各自后面补 `\t`** 拼成一个串；
+ * - 未随帖发布的附件是临时文件，服务端会自动清理，本地移除即可；
+ * - 编辑（modify）模式下**不提供附件增删**：编辑表单需要带回全部已有附件，
+ *   而 prepare 不下发已有附件列表，贸然提交会覆盖/丢失原附件。
+ */
+interface AttachEntry {
+  att: UploadedAttachment
+  /** 服务端返回的单条 `attachments` 串 */
+  raw: string
+  /** 服务端返回的 `attachments_check` */
+  check: string
+}
+
+const attachList = ref<AttachEntry[]>([])
+const uploading = ref(false)
+const attachInput = ref<HTMLInputElement>()
+
+const attachmentsRaw = computed(() =>
+  attachList.value.length ? attachList.value.map((a) => a.raw).join('\t') : undefined,
+)
+const attachmentsCheck = computed(() =>
+  attachList.value.length ? attachList.value.map((a) => a.check).join('\t') : undefined,
+)
+const attachAllowed = computed(() => !isModify.value && !!prepare.value?.attachUrl)
+
+function pickAttach() {
+  attachInput.value?.click()
+}
+
+async function onAttachFiles(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  const info = prepare.value
+  if (!info?.attachUrl || !info.auth) {
+    ElMessage.warning('当前状态不能上传附件')
+    return
+  }
+  uploading.value = true
+  try {
+    for (const file of files) {
+      const r = await uploadAttachment({
+        attachUrl: info.attachUrl,
+        auth: info.auth,
+        fid: info.fid || props.fid,
+        file,
+      })
+      attachList.value.push({ att: r.attachment, raw: r.attachments, check: r.attachmentsCheck })
+    }
+    ElMessage.success('附件已上传（发布后才会挂到帖子里）')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err))
+  } finally {
+    uploading.value = false
+  }
+}
+
+/** 本地移除（未发布的附件无需调服务端删除，临时文件会过期清理） */
+function removeAttach(i: number) {
+  attachList.value.splice(i, 1)
+}
+
+function fmtSize(bytes: number): string {
+  if (!bytes) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
 /* ── 提交 ──────────────────────────────────────────────── */
 
 async function submit() {
@@ -295,6 +369,8 @@ async function submit() {
       anony: isModify.value ? undefined : anony.value,
       hidden: showSubject.value ? hiddenOnly.value : undefined,
       modifyAppend: isModify.value && Boolean(info?.raw?.modify_append),
+      attachments: attachmentsRaw.value,
+      attachmentsCheck: attachmentsCheck.value,
     })
     emit('success', result)
   } catch (e) {
@@ -449,6 +525,28 @@ async function submit() {
       />
       <div class="pf-count muted">{{ textLength }} 字</div>
 
+      <!-- 附件：上传 / 列表 / 移除（编辑模式不支持，避免覆盖已有附件） -->
+      <div v-if="!isModify" class="pf-attach">
+        <div class="pf-attach-head">
+          <el-button size="small" :loading="uploading" :disabled="!attachAllowed" @click="pickAttach">
+            上传附件
+          </el-button>
+          <span class="muted">
+            图片会被服务端重新压缩（可能转成 jpg）；未发布的附件不会保留。
+          </span>
+        </div>
+        <input ref="attachInput" type="file" multiple hidden @change="onAttachFiles" />
+        <div v-if="attachList.length" class="pf-attach-list">
+          <div v-for="(a, i) in attachList" :key="`${a.att.aid}-${i}`" class="pf-attach-item">
+            <span class="pf-attach-name" :title="a.att.orgName">
+              {{ a.att.isImg ? '🖼' : '📎' }} {{ a.att.orgName || a.att.name }}
+            </span>
+            <span class="muted">{{ fmtSize(a.att.size) }}</span>
+            <el-button size="small" text type="danger" @click="removeAttach(i)">移除</el-button>
+          </div>
+        </div>
+      </div>
+
       <!-- 开关：官方编辑表单没有匿名勾选（`post.js` 的 `mode!=__MODIFY` 分支） -->
       <div class="pf-opts">
         <el-checkbox v-if="!isModify" v-model="anony">匿名发帖（{{ anonyCost }}）</el-checkbox>
@@ -475,6 +573,35 @@ async function submit() {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.pf-attach {
+  border: 1px dashed #dcdfe6;
+  border-radius: 4px;
+  padding: 8px 10px;
+}
+.pf-attach-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pf-attach-list {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-attach-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.pf-attach-name {
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pf-head {
   display: flex;

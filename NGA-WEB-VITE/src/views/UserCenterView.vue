@@ -3,7 +3,8 @@
  * 用户中心（参考 ts-nga-local User.vue 布局无关、功能对齐）
  *
  * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；
- * 「关注 / 取关」已接（FollowApi），道具、私信、拉黑、发言跳转为占位（未实现）。
+ * 「关注 / 取关」已接（FollowApi），道具、私信（新会话弹窗）、编辑签名/头像已接；
+ * 拉黑、发言跳转仍为占位（未实现）。
  *
  * ⚠️ **路由参数 uid ≠ 生效账号**：`route.params.uid` 是「正在查看的用户」，
  * 而请求用的 Cookie 来自**生效账号**（本标签页绑定的账号，见
@@ -14,11 +15,15 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchOldNames, fetchUserInfo, type OldName, type UserInfo } from '@/api/user'
+import { fetchAvatarEditInfo } from '@/api/avatar'
 import { followUser, unfollowUser } from '@/api/follow'
 import { fmtUnixTime } from '@/utils/format'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
 import ItemUseDialog from '@/components/ItemUseDialog.vue'
+import SignatureEditDialog from '@/components/SignatureEditDialog.vue'
+import AvatarEditDialog from '@/components/AvatarEditDialog.vue'
+import NewMessageDialog from '@/components/NewMessageDialog.vue'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
@@ -31,6 +36,10 @@ const loading = ref(false)
 const errorText = ref('')
 /** 道具弹窗（对人）：目标就是当前被查看的 uid */
 const itemUseVisible = ref(false)
+/* 本人专属弹窗：编辑签名 / 编辑头像 / 发起私信 */
+const signVisible = ref(false)
+const avatarVisible = ref(false)
+const messageVisible = ref(false)
 /** 能否对该用户使用道具：需要有生效账号，且目标是实名用户（匿名 uid 为负） */
 const canUseItem = computed(() => !!accounts.active && Number(uid.value) > 0)
 /** 曾用名（仅在 `usernameChanged` 为真时拉取；`ucp` 有 503 频率限制，不为每位用户多打一次） */
@@ -86,7 +95,25 @@ async function loadOldNames() {
 
 function todo(name: string) {
   void name
-  // 占位：道具/私信/拉黑/发言跳转未实现
+  // 占位：拉黑 / 发言跳转未实现
+}
+
+/** 签名保存后同步到页面（不重拉 ucp：该接口有 503 频率限制） */
+function onSignSaved(sign: string) {
+  if (info.value) info.value.sign = sign
+}
+
+/**
+ * 头像保存后同步：走 `set_avatar get&edit=1`（轻量、无 ucp 频率限制），
+ * 而不是重拉整个用户信息。
+ */
+async function onAvatarSaved() {
+  try {
+    const d = await fetchAvatarEditInfo(uid.value)
+    if (info.value) info.value.avatars = d.avatars
+  } catch {
+    // 取不到就保持旧列表，用户可手动刷新
+  }
 }
 
 /* ---------------- 关注 / 取关 ---------------- */
@@ -216,7 +243,7 @@ watch(
         </div>
       </div>
 
-      <!-- 操作按钮组：「关注 / 取关」与「道具」已接，其余仍为占位 -->
+      <!-- 操作按钮组：「关注 / 取关」「道具」「私信」已接，拉黑/发言仍为占位 -->
       <div class="actions">
         <el-button size="small" :disabled="!canUseItem" @click="itemUseVisible = true">道具</el-button>
         <el-button
@@ -229,10 +256,12 @@ watch(
         >
           {{ info.followed ? '已关注' : '关注' }}
         </el-button>
-        <el-button size="small" disabled @click="todo('私信')">私信</el-button>
+        <el-button size="small" :disabled="isSelf || !accounts.active" @click="messageVisible = true">
+          私信
+        </el-button>
         <el-button size="small" type="danger" plain disabled @click="todo('拉黑')">拉黑</el-button>
         <el-button size="small" disabled @click="todo('发言跳转')">发言</el-button>
-        <span class="todo-hint">「私信 / 拉黑 / 发言」占位（未实现）</span>
+        <span class="todo-hint">「拉黑 / 发言」占位（未实现）</span>
       </div>
 
       <h3>基本信息</h3>
@@ -266,17 +295,28 @@ watch(
         </ul>
       </template>
 
-      <template v-if="info.title || info.honor || info.sign">
-        <h3>头衔 / 签名</h3>
+      <template v-if="info.title || info.honor || info.sign || isSelf">
+        <h3>
+          头衔 / 签名
+          <el-button v-if="isSelf" size="small" text type="primary" @click="signVisible = true">
+            编辑签名
+          </el-button>
+        </h3>
         <div class="block">
           <div v-if="info.title" class="line">头衔：{{ info.title }}</div>
           <div v-if="info.honor" class="line">荣誉：{{ info.honor }}</div>
           <div v-if="info.sign" class="line">签名：{{ info.sign }}</div>
+          <div v-else-if="isSelf" class="line muted">签名：（未设置）</div>
         </div>
       </template>
 
-      <template v-if="info.avatars.length > 1">
-        <h3>头像（{{ info.avatars.length }}）</h3>
+      <template v-if="info.avatars.length > 1 || isSelf">
+        <h3>
+          头像（{{ info.avatars.length }}）
+          <el-button v-if="isSelf" size="small" text type="primary" @click="avatarVisible = true">
+            编辑头像
+          </el-button>
+        </h3>
         <div class="block avatars">
           <template v-for="(a, i) in info.avatars" :key="`${i}-${imgSrc(a)}`">
             <BrokenImage v-if="imgBroken(a)" class="avatar-img" title="头像加载失败" />
@@ -291,6 +331,7 @@ watch(
               @error="imgErr(a)"
             />
           </template>
+          <span v-if="isSelf && !info.avatars.length" class="muted">（未设置头像）</span>
         </div>
       </template>
 
@@ -324,6 +365,23 @@ watch(
       mode="user"
       :uid="uid"
       :uname="info.username"
+    />
+
+    <!-- 编辑签名（本人） -->
+    <SignatureEditDialog
+      v-if="isSelf"
+      v-model="signVisible"
+      :uid="uid"
+      @saved="onSignSaved"
+    />
+    <!-- 编辑头像（本人）：上传 / 设置 / 删除 -->
+    <AvatarEditDialog v-if="isSelf" v-model="avatarVisible" :uid="uid" @saved="onAvatarSaved" />
+    <!-- 发起私信 -->
+    <NewMessageDialog
+      v-if="info"
+      v-model="messageVisible"
+      :to="uid"
+      :to-name="info.username"
     />
   </div>
 </template>

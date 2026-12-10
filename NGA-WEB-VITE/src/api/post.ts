@@ -13,7 +13,8 @@
  *   非空 = 失败（`[1]` 为官方错误文案）。**不能复用 `parseEnvelope`**——成功响应里
  *   `error.0` 也可能有值（例如「发贴完毕…你因使用贴条功能消耗了-1000铜币」）。
  */
-import { NgaApiError, parseEnvelope, rawRequest } from '@/api/http'
+import { NgaApiError, accountHeader, parseEnvelope, rawRequest } from '@/api/http'
+import { parseJsLiteral } from '@/api/jsLiteral'
 
 /** 发帖动作（对应官方 `post.php?action=`） */
 export type PostAction = 'new' | 'reply' | 'quote' | 'modify'
@@ -82,6 +83,10 @@ export interface SendPostParams {
   replyOnce?: boolean
   /** 编辑时追加而非覆盖（保留原文可见） */
   modifyAppend?: boolean
+  /** 附件：上传接口返回的 `attachments` 串（`~` 分隔键值对） */
+  attachments?: string
+  /** 附件校验串：上传接口返回的 `attachments_check` */
+  attachmentsCheck?: string
 }
 
 /** 提交结果 */
@@ -289,6 +294,9 @@ export async function sendPost(p: SendPostParams): Promise<SendPostResult> {
     modify_append: p.modifyAppend ? 1 : undefined,
     comment: p.comment ? 1 : undefined,
     anony: p.anony ? 1 : undefined,
+    // 附件：官方 genForm 的 attachments / attachments_check 原样回传
+    attachments: p.attachments || undefined,
+    attachments_check: p.attachmentsCheck || undefined,
     __inchst: 'UTF-8',
   }
   const payload = await rawRequest('post.php', {}, 'POST', body)
@@ -378,4 +386,163 @@ export async function fetchTopicKeys(fid: number): Promise<TopicKeyInfo[]> {
     // 分类是可选增强：版面没开分类或接口报错时静默降级（不阻塞发帖）
     return []
   }
+}
+
+/* ==================== 附件上传 / 删除 ====================
+ * 契约来源：`PostApi.md` §3 `attachUpload`、§4 `attachDel`（官方 `post.js:819-1000`、
+ * `bbscode.js:4852-4854`）。
+ *
+ * - 上传：`POST <attach_url>`（prepare 响应给 `https://img8.nga.cn/attach.php`），
+ *   `multipart/form-data`，字段 `func=upload / v2=1 / origin_domain=bbs.nga.cn /
+ *   auth=<prepare.auth> / fid=<fid> / __output=1 / attachment_file1=<文件> /
+ *   attachment_file1_url_utf8_name=<文件名>`；
+ * - 响应 `__output=1` 是**单引号 JS 对象字面量**（不是 JSON），形如
+ *   `{data:{attachments:'fid~..~name~..',attachments_check:'..',url:'..'}}`；
+ * - `attachments` 是 `~` 分隔的键值串（`fid/aid/ext/name/size/url_utf8_org_name/isimg/thumb/...`），
+ *   提交时原样回传 `attachments` + `attachments_check` 才会挂到帖子里；
+ * - 服务端会把图片重压缩/转格式（实测 PNG→JPG），**不能假设扩展名不变**；
+ * - **未随帖发布的附件是临时文件**，会被系统清理（几分钟后 `attach_del` 返回「无附件」）。
+ *
+ * 上传端点与页面不同源，统一经 `/upload` 反代（与头像上传同一入口）。
+ */
+
+/** 上传后的单个附件（`attachments` 串解析结果，键名照抄服务端） */
+export interface UploadedAttachment {
+  /** 服务端附件标识（删除时用 `aid`，官方也接受 `name`） */
+  aid: string
+  /** 落盘文件名（如 `-laxlQ59-8rifKwT1kShi-b9.jpg`） */
+  name: string
+  /** 扩展名（服务端转换后的真实值） */
+  ext: string
+  /** 原始文件名（URL 编码前） */
+  orgName: string
+  /** 字节数 */
+  size: number
+  /** 是否图片（1/0） */
+  isImg: boolean
+  /** 附件相对路径（`./mon_...` 形态，可用于预览与正文 BBCode） */
+  path: string
+  /** 服务端下发的水印/压缩位（原样保留） */
+  watermark?: string
+  /** 服务端下发的缩略图标记（原样保留） */
+  thumb?: string
+}
+
+/** `~` 分隔键值串 → 普通对象 */
+export function parseAttachmentPairs(raw: string): Record<string, string> {
+  const parts = raw.split('~')
+  const out: Record<string, string> = {}
+  for (let i = 0; i + 1 < parts.length; i += 2) out[parts[i]] = parts[i + 1]
+  return out
+}
+
+/**
+ * 单条 `attachments` 串 → 附件对象。
+ *
+ * `[实测]`：`url_utf8_org_name` 是**未编码的原文件名**（如 `attach-test.png`），
+ * 不能再 `decodeURIComponent`（原文件名含 `%` 时会抛 URIError）；这里只做容错尝试。
+ */
+export function parseAttachment(raw: string): UploadedAttachment {
+  const o = parseAttachmentPairs(raw)
+  const orgRaw = o.url_utf8_org_name ?? o.name ?? ''
+  let orgName = orgRaw
+  try {
+    if (/%[0-9a-f]{2}/i.test(orgRaw)) orgName = decodeURIComponent(orgRaw)
+  } catch {
+    orgName = orgRaw
+  }
+  return {
+    aid: o.aid ?? '',
+    name: o.name ?? '',
+    ext: o.ext ?? '',
+    orgName,
+    size: Number(o.size ?? 0) || 0,
+    isImg: String(o.isimg ?? '0') === '1',
+    path: o.path ?? '',
+    watermark: o.watermark,
+    thumb: o.thumb,
+  }
+}
+
+/**
+ * 上传响应 → 宽松解析。
+ *
+ * `__output=1` 是裸 JS 对象字面量（键无引号、值单引号），还可能带
+ * `window.script_muti_get_var_store=` 前缀（`[实测]` 2026-12-10），交给 `parseJsLiteral`。
+ */
+function parseUploadPayload(text: string): Record<string, unknown> | null {
+  try {
+    return parseJsLiteral<Record<string, unknown>>(text)
+  } catch {
+    return null
+  }
+}
+
+/** 上传一个附件；返回附件对象与需要回传的两个串 */
+export async function uploadAttachment(p: {
+  /** prepare 响应的 `attach_url` */
+  attachUrl: string
+  /** prepare 响应的 `auth` */
+  auth: string
+  fid: number
+  file: File
+}): Promise<{ attachment: UploadedAttachment; attachments: string; attachmentsCheck: string }> {
+  const form = new FormData()
+  form.append('func', 'upload')
+  form.append('v2', '1')
+  form.append('origin_domain', 'bbs.nga.cn')
+  form.append('auth', p.auth)
+  form.append('fid', String(p.fid))
+  form.append('__output', '1')
+  form.append('attachment_file1', p.file, p.file.name)
+  form.append('attachment_file1_url_utf8_name', encodeURIComponent(p.file.name))
+
+  // 上传端点不同源，走同源 `/upload` 反代；多账号切换必须带上账号头（nginx/dev 据此拼 Cookie）
+  const resp = await fetch('/upload', { method: 'POST', body: form, headers: accountHeader() })
+  const text = await resp.text()
+  if (!resp.ok) throw new NgaApiError(`附件上传失败：HTTP ${resp.status}`)
+  const payload = parseUploadPayload(text)
+  if (!payload) throw new NgaApiError(`附件上传失败：响应无法解析（${text.slice(0, 120)}）`)
+  if (payload.error_code !== undefined) {
+    throw new NgaApiError(`附件上传失败（错误码 ${String(payload.error_code)}）`)
+  }
+  const data = (payload.data ?? {}) as Record<string, unknown>
+  const attachments = String(data.attachments ?? '')
+  const attachmentsCheck = String(data.attachments_check ?? '')
+  if (!attachments) throw new NgaApiError('附件上传失败：服务端未返回附件信息')
+  return {
+    attachment: parseAttachment(attachments),
+    attachments,
+    attachmentsCheck,
+  }
+}
+
+/**
+ * 删除已挂到帖子上的附件。
+ *
+ * `[实测]` 2026-12-10：`aid` 必须传**落盘文件名**（`attachments` 串 / `attachs` 里的 `name`，
+ * 形如 `-laxlQ71-dpqgK3ToS6o-4g.jpg`）。传上传串里的 `aid`（`-laxlQ71-dpqg`）或带路径的
+ * `attachurl` 都会回 `无指定附件`；成功文案「操作成功 图片附件将从服务器删除」。
+ * 未发布的临时附件传 `tid=0&pid=0` 回「无附件」（服务端本就会清理）。
+ */
+export async function deleteAttachment(p: {
+  /** 落盘文件名（`name`），不是上传串里的 `aid` */
+  fileName: string
+  tid?: number
+  pid?: number
+}): Promise<string> {
+  const payload = await rawRequest(
+    'nuke.php',
+    {
+      __lib: 'del_attach',
+      __act: 'del_attach',
+      __output: 3,
+      __inchst: 'UTF8',
+    },
+    'POST',
+    { aid: p.fileName, tid: p.tid ?? 0, pid: p.pid ?? 0, raw: 3 },
+  )
+  const data = parseEnvelope<unknown>(payload)
+  const first = Array.isArray(data) ? data[0] : (data as Record<string, unknown> | null)?.['0']
+  return String(first ?? '操作成功')
 }

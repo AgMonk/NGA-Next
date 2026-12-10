@@ -19,7 +19,15 @@
  * - `__U`：uid 条目 + `__GROUPS`（memberid→[名,bit,id]）+ `__MEDALS`（子类型id→[icon,名,描述,id]）
  *   + `__REPUTATIONS`（声望种类id→{0:种类名, uid:值}）；负数 uid 为匿名桶（`#anony_xxx`）
  */
-import { NgaApiError, parseEnvelope, phpRequest, rawRequest, readPageHtml, quoteBareKeys } from './http'
+import {
+  htmlRequest,
+  NgaApiError,
+  parseEnvelope,
+  phpRequest,
+  rawRequest,
+  readPageHtml,
+  quoteBareKeys,
+} from './http'
 import { decodeNgaText, decodeUnicodeEscapes, stripUnsafeHtml } from '@/utils/html'
 import { toProxyUrl } from '@/utils/imageUrl'
 import { normalizeBuffs, resolvePortrait, type BuffMap } from '@/utils/buffAvatar'
@@ -34,6 +42,8 @@ export interface AttachItem {
   url: string
   /** 原始文件名（url_utf8_org_name 优先） */
   name?: string
+  /** 落盘文件名（`name` 字段，如 `-laxlQ71-dpqgK3ToS6o-4g.jpg`）：删除附件要用它 */
+  fileName?: string
   sizeKb?: number
   /** NGA 附件 type（0=图片） */
   type?: string
@@ -459,6 +469,8 @@ function normalizeAttachs(attachs: unknown): AttachItem[] {
       url: toProxyUrl(url) ?? url,
       name: decodeAttachOrgName(typeof a.url_utf8_org_name === 'string' ? a.url_utf8_org_name : undefined)
         ?? (typeof a.name === 'string' ? a.name : undefined),
+      // 落盘文件名：`[实测]` del_attach 的 `aid` 传它才认（传上传串里的 `aid` 会回「无指定附件」）
+      fileName: typeof a.name === 'string' ? a.name : undefined,
       sizeKb: Number(a.size) || undefined,
       type: a.type !== undefined ? String(a.type) : undefined,
       ext: typeof a.ext === 'string' ? a.ext : undefined,
@@ -1360,6 +1372,174 @@ export async function rateReply(p: {
   const pick = (k: string): unknown =>
     Array.isArray(data) ? data[Number(k)] : (data as Record<string, unknown> | null)?.[k]
   return { message: String(pick('0') ?? '操作成功'), delta: Number(pick('1') ?? 0) }
+}
+
+/* ==================== 编辑历史 / 举报 ====================
+ * 契约来源：`TopicReadApi.md` §12 `editHistory`、§8 `report`、§14 `get_report_predef`。
+ *
+ * 编辑历史：
+ * - `POST nuke.php?__lib=edit_history&__act=edit_history&tid=&pid=&page=`（官方 `read.js:3135`，
+ *   `__output=3`；Kotlin 为 GET + `__output=8`，两者数据一致，仅信封不同）；
+ * - `data["0"]` 下数字键条目：`[0]=备份 ID`、`[1]=时间戳`、`[2]=版本页 URL`
+ *   （`./read.php?tid=&pid=&view_edit_bakup=<id>`）；
+ * - **权限**：仅作者本人 / 版主可查，他人一律 `error.0 = "权限不够"`——普通账号只能查自己的，
+ *   因此入口只在「本人楼层」出现，避免给用户一个必然失败的按钮。
+ *
+ * 举报：
+ * - `POST nuke.php?__lib=log_post&__act=report`，body `tid/pid/info`；
+ * - 成功 `data[0] = "操作成功"`；hidden 帖也可举报（`[实测]` 2026-12-08）；
+ * - 预置理由 `POST nuke.php?__lib=log_post&__act=get_report_predef&fid=&stid=`，
+ *   `data[0]` 为「分类名 → 制表符分隔理由串」的对象；安卓端另有本地兜底词表。
+ */
+
+/** 一条编辑历史（旧版本快照） */
+export interface EditHistoryEntry {
+  /** 备份 ID（`view_edit_bakup=` 的值） */
+  backupId: number
+  /** 备份时间（unix 秒） */
+  time: number
+  /** 版本页相对 URL（`./read.php?...`，原样保留便于排查） */
+  url: string
+}
+
+function numKeyedValues(data: unknown): unknown[] {
+  if (Array.isArray(data)) return data
+  if (!data || typeof data !== 'object') return []
+  return Object.keys(data as Record<string, unknown>)
+    .filter((k) => /^\d+$/.test(k))
+    .sort((a, b) => Number(a) - Number(b))
+    .map((k) => (data as Record<string, unknown>)[k])
+}
+
+/** 查某条回复（主楼 pid=0）的编辑历史；仅本人或版主有权限 */
+export async function fetchEditHistory(p: {
+  tid: number
+  /** 回复 pid；主楼传 0 */
+  pid?: number
+  page?: number
+}): Promise<EditHistoryEntry[]> {
+  const payload = await rawRequest(
+    'nuke.php',
+    {
+      __lib: 'edit_history',
+      __act: 'edit_history',
+      tid: p.tid,
+      pid: p.pid ?? 0,
+      page: p.page ?? 1,
+      __output: 3,
+      __inchst: 'UTF8',
+    },
+    'POST',
+  )
+  const data = parseEnvelope<unknown>(payload)
+  // 形态：data["0"] = { "0": [id,time,url], "1": [...] }；少数情况 data 本身即条目容器
+  const box = data && typeof data === 'object' ? (data as Record<string, unknown>)['0'] : undefined
+  const entries = numKeyedValues(box ?? data)
+  const list: EditHistoryEntry[] = []
+  for (const item of entries) {
+    const row = Array.isArray(item) ? item : numKeyedValues(item)
+    if (row.length < 3) continue
+    const backupId = Number(row[0])
+    const time = Number(row[1])
+    if (!Number.isFinite(backupId) || !Number.isFinite(time)) continue
+    list.push({ backupId, time, url: String(row[2] ?? '') })
+  }
+  return list
+}
+
+/** 举报主题 / 回复；返回服务端提示文案 */
+export async function reportPost(p: {
+  tid: number
+  /** 回复 pid；主楼传 0 */
+  pid?: number
+  /** 举报理由（空串则服务端按默认处理） */
+  info?: string
+}): Promise<string> {
+  const payload = await rawRequest(
+    'nuke.php',
+    { __lib: 'log_post', __act: 'report', __output: 11, __inchst: 'UTF8' },
+    'POST',
+    { tid: p.tid, pid: p.pid ?? 0, info: p.info ?? '', raw: 3 },
+  )
+  const data = parseEnvelope<unknown>(payload)
+  const first = numKeyedValues(data)[0]
+  return String(first ?? '操作成功')
+}
+
+/**
+ * 取某个备份版本的正文（HTML 形态的版本页）。
+ *
+ * 版本页 `read.php?tid=&pid=&view_edit_bakup=<id>` 里，旧正文位于
+ * `<p id='postcontent0' class='postcontent ubbcode'>…</p>`（`[实测]` 2026-12-10），
+ * 内容为 BBCode 原文，开头带 `[beforeeditby]<uid>[/beforeeditby]` 前缀（编辑器回填用，
+ * 展示时剥掉）。取不到时抛错，由调用方提示。
+ */
+export async function fetchEditVersion(p: {
+  tid: number
+  pid: number
+  backupId: number
+}): Promise<{ content: string }> {
+  const html = await htmlRequest('read.php', {
+    tid: p.tid,
+    pid: p.pid,
+    view_edit_bakup: p.backupId,
+  })
+  const m = /<p[^>]*id=['"]postcontent\d*['"][^>]*>([\s\S]*?)<\/p>/i.exec(html)
+  if (!m) throw new NgaApiError('版本页缺少正文（可能备份已过期）')
+  const content = decodeHtmlEntities(m[1])
+    .replace(/^\s*\[beforeeditby\][\s\S]*?\[\/beforeeditby\]/i, '')
+    .trim()
+  return { content }
+}
+
+/** 版本页正文里的 HTML 实体回退（正文是 BBCode，实体只来自页面转义） */
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+}
+
+/** 安卓端 `ReplyPopupMenuListener` 的本地兜底举报理由（服务端预置拉取失败时用） */export const REPORT_REASONS_FALLBACK = ['挖坟', '海豹', '造谣', '引战', '人身攻击', '广告']
+
+/**
+ * 举报预置理由：服务端按版面下发（`fid`/`stid`），`data["0"]` 形如
+ * `{ common: "不友善的发言\t政治敏感内容\t…" }`，值按**字面制表符**分隔。
+ * 取不到时回退安卓端词表。
+ */
+export async function fetchReportReasons(p: {
+  fid?: number
+  stid?: number
+}): Promise<string[]> {
+  try {
+    const payload = await rawRequest(
+      'nuke.php',
+      {
+        __lib: 'log_post',
+        __act: 'get_report_predef',
+        fid: p.fid ?? 0,
+        stid: p.stid ?? 0,
+        __output: 3,
+        __inchst: 'UTF8',
+      },
+      'POST',
+    )
+    const data = parseEnvelope<unknown>(payload)
+    const box = data && typeof data === 'object' ? (data as Record<string, unknown>)['0'] : data
+    const out: string[] = []
+    if (box && typeof box === 'object') {
+      for (const v of Object.values(box as Record<string, unknown>)) {
+        if (typeof v === 'string') out.push(...v.split('\t'))
+      }
+    }
+    const cleaned = out.map((s) => s.trim()).filter(Boolean)
+    return cleaned.length ? cleaned : REPORT_REASONS_FALLBACK
+  } catch {
+    return REPORT_REASONS_FALLBACK
+  }
 }
 
 /* ==================== 投票 / 投注（提交） ====================

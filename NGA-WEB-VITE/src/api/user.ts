@@ -13,7 +13,7 @@
  * **medal 语义（实测 2026-12-09）**：逗号分隔的徽章 sub_type 列表（如 `260` / `423,260`），
  * 需再用 `func=item&act=info&types=2,<subType>,...` 取名称与图标。
  */
-import { htmlRequest, nukeRequest } from './http'
+import { htmlRequest, nukeRequest, parseEnvelope, rawRequest } from './http'
 import { fetchMedalInfo, type ItemTypeInfo } from './item'
 import { normalizeBuffs, resolvePortrait } from '@/utils/buffAvatar'
 
@@ -366,6 +366,55 @@ export async function fetchOldNames(uid: string | number): Promise<OldName[]> {
     }
   }
   return list
+}
+
+/* ==================== 签名（查询 / 设置） ====================
+ * 契约来源：`AccountApi.md` §签名、官方 `common.js:293-302`（getSign / setSign）。
+ *
+ * - 查询：`GET nuke.php?__lib=set_sign&__act=get&uid=&raw=3` → `data[0]` 为签名原文
+ *   （BBCode，空串表示没有签名）；
+ * - 设置：`POST nuke.php?__lib=set_sign&__act=set&uid=&sign=&disable=&raw=3`，
+ *   `sign` 为 BBCode 原文，`disable` 是版主「禁止修改签名 N 天」，本客户端不传。
+ *
+ * **只能改自己的签名**：服务端按会话账号校验 uid，改他人一律报权限错误。
+ * 官方 `__output=3` 返回 HTML 包裹的 `window.script_muti_get_var_store`，http 层已解包。
+ */
+
+/** 查自己的签名（`data[0]`，空串 = 未设置） */
+export async function fetchSignature(uid: string | number): Promise<string> {
+  const data = await nukeRequest<Record<string, unknown>>('set_sign', 'get', {
+    uid,
+    raw: 3,
+    __output: 3,
+  })
+  const v = data?.['0'] ?? data
+  return typeof v === 'string' ? v : String(v ?? '')
+}
+
+/** 设置自己的签名（传空串 = 清除签名）；返回服务端提示文案 */
+export async function setSignature(
+  uid: string | number,
+  sign: string,
+  disable?: number,
+): Promise<string> {
+  const payload = await rawRequest(
+    'nuke.php',
+    {
+      __lib: 'set_sign',
+      __act: 'set',
+      uid,
+      disable: disable ?? '',
+      raw: 3,
+      __output: 3,
+      __inchst: 'UTF8',
+    },
+    'POST',
+    { sign },
+  )
+  // 成功形态：data[0] = 提示文案；失败形态由 parseEnvelope 抛 error[0]
+  const d = parseEnvelope<Record<string, unknown> | unknown[]>(payload)
+  const first = Array.isArray(d) ? d[0] : (d as Record<string, unknown> | null)?.['0']
+  return String(first ?? '操作成功')
 }
 
 /**

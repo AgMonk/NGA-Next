@@ -59,6 +59,65 @@ export default defineConfig({
             }
           })
         })
+
+        /**
+         * `/upload` → attach.php（头像 / 附件上传）。
+         *
+         * 与 `/api-1` 的区别：body 是 **multipart/form-data**，必须原样转发 Buffer 与
+         * Content-Type，不能像上面那样改写成 urlencoded。
+         *
+         * 默认走同一个中转端点（它把 `/upload` 原样转给 attach.php，实测可用）；
+         * 若部署机可直连 NGA，可用 `VITE_NGA_UPLOAD_TARGET` 指到 `https://img8.nga.cn/attach.php`。
+         */
+        const uploadTarget =
+          process.env.VITE_NGA_UPLOAD_TARGET ?? `${target}/upload`
+        server.middlewares.use('/upload', (req, res) => {
+          const raw = req.headers['x-nga-account']
+          let cookie = ''
+          if (typeof raw === 'string' && raw) {
+            try {
+              const a = JSON.parse(raw) as { uid: string; uname?: string; cid: string }
+              const parts = [`ngaPassportUid=${a.uid}`]
+              if (a.uname) parts.push(`ngaPassportUrlencodedUname=${a.uname}`)
+              parts.push(`ngaPassportCid=${a.cid}`)
+              cookie = parts.join('; ')
+            } catch {
+              /* 以未登录态转发 */
+            }
+          }
+          const chunks: Buffer[] = []
+          req.on('data', (c: Buffer) => chunks.push(c))
+          req.on('end', async () => {
+            try {
+              // connect 的挂载会剥掉 `/upload` 前缀（req.url 变成 `/?opt=…`），
+              // 这里只取查询串拼到上传端点上，避免出现 `/upload/` 这种 404 路径。
+              const qs = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''
+              const upstream = `${uploadTarget}${qs}`
+              const body = Buffer.concat(chunks)
+              const r = await fetch(upstream, {
+                method: req.method,
+                headers: {
+                  'User-Agent': 'NGA_WP_JW',
+                  Referer: 'https://bbs.nga.cn',
+                  origin: 'https://bbs.nga.cn',
+                  ...(req.headers['content-type']
+                    ? { 'Content-Type': String(req.headers['content-type']) }
+                    : {}),
+                  ...(cookie ? { Cookie: cookie } : {}),
+                },
+                ...(req.method === 'GET' || req.method === 'HEAD' ? {} : { body }),
+              })
+              const buf = Buffer.from(await r.arrayBuffer())
+              res.writeHead(r.status, {
+                'Content-Type': r.headers.get('content-type') ?? 'application/json',
+              })
+              res.end(buf)
+            } catch (e) {
+              res.writeHead(502, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: `附件转发失败：${(e as Error).message}` }))
+            }
+          })
+        })
       },
     },
   ],

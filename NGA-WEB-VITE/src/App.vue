@@ -23,7 +23,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Checked, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
+import { Bell, ChatDotRound, Checked, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import PidPeekDialog from '@/components/PidPeekDialog.vue'
@@ -72,6 +72,8 @@ const followNavActive = computed(() => route.path === '/follows')
 const itemNavActive = computed(() => route.path === '/items')
 /** 是否处于签到 / 任务页（签到 icon 高亮依据） */
 const checkinNavActive = computed(() => route.path === '/checkin')
+/** 是否处于私信页（信封 icon 高亮依据） */
+const messageNavActive = computed(() => route.path === '/messages')
 
 /**
  * 顶部搜索 icon：进入搜索页，按当前路由预选范围。
@@ -181,6 +183,17 @@ onBeforeUnmount(() => {
           @click="router.push('/follows')"
         >
           <el-icon><Promotion /></el-icon>
+        </button>
+        <!-- 私信中心：会话列表 + 阅读 + 回复 + 参与者管理 -->
+        <button
+          type="button"
+          class="nav-item nav-messages"
+          :class="{ 'is-message-active': messageNavActive }"
+          title="私信"
+          aria-label="私信"
+          @click="router.push('/messages')"
+        >
+          <el-icon><ChatDotRound /></el-icon>
         </button>
         <!-- 道具商店（商店 / 我的道具）入口 -->
         <button
@@ -394,6 +407,11 @@ onBeforeUnmount(() => {
 }
 .nav-bell:hover {
   color: var(--nga-color-primary);
+}
+.nav-messages:hover,
+.nav-messages.is-message-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
 }
 .nav-bell .badge {
   min-width: 16px;

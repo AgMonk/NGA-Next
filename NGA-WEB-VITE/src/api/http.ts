@@ -57,7 +57,7 @@ interface EnvelopeCode {
  * @param account 指定账号；省略时用「本标签页生效账号」。自动签到 / 自动任务需要
  *   对所有已登记账号（不只是当前账号）发请求，故支持显式指定。
  */
-function accountHeader(account?: NgaAccount): Record<string, string> {
+export function accountHeader(account?: NgaAccount): Record<string, string> {
   const acc = account ?? useAccountsStore().active
   if (!acc) return {}
   return {

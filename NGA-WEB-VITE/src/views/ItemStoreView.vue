@@ -28,6 +28,7 @@ import {
   buyItem,
   fetchInventoryPage,
   fetchItemStore,
+  giveItem,
   itemPriceText,
   itemTypeLabel,
   useItem,
@@ -185,6 +186,61 @@ function canUse(card: ItemCard): boolean {
   return [ItemType.ACTIVATION_CODE, ItemType.MEDAL, ItemType.TO_USER, ItemType.TO_REPLY].includes(
     card.type as 1 | 2 | 3 | 5,
   )
+}
+
+/* ---------------- 赠送道具（ItemApi §14 `give`） ---------------- */
+
+/**
+ * 赠送入口只按状态位展示：`BIT4 = 可交易/可赠送` 且库存 > 0。
+ *
+ * ⚠️ 服务端还会校验**目标用户**：bot 系统账号、Old God 组等会回
+ * 「不可赠与用户」（`[实测]` 2026-12-08）。`[实测]` 2026-12-10 追加：普通用户（uid 25020670）
+ * 同样被判「不可赠与用户」，徽章类回「不可使用状态」——**该接口目前对所有可用目标都拒绝**，
+ * 因此这里不预先过滤目标，只把服务端文案原样提示，弹窗里也写明这一限制。
+ */
+function canGive(card: ItemCard): boolean {
+  return Boolean(card.bit & ItemBit.STORE) && card.count > 0
+}
+
+const giveVisible = ref(false)
+const giveTarget = ref<ItemCard | null>(null)
+const giveUid = ref('')
+const giveBusy = ref(false)
+
+function openGive(card: ItemCard) {
+  giveTarget.value = card
+  giveUid.value = ''
+  giveVisible.value = true
+}
+
+async function submitGive() {
+  const card = giveTarget.value
+  const uid = giveUid.value.trim()
+  if (!card) return
+  if (!/^\d+$/.test(uid)) {
+    ElMessage.warning('请输入目标用户 uid（数字）')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定把 1 个「${card.name}」赠送给 UID ${uid}？赠送后不可撤销。`,
+      '赠送道具',
+      { type: 'warning', confirmButtonText: '赠送' },
+    )
+  } catch {
+    return
+  }
+  giveBusy.value = true
+  try {
+    const msg = await giveItem(card.id, uid)
+    ElMessage.success(msg || '已赠送')
+    giveVisible.value = false
+    await loadInventory(1)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    giveBusy.value = false
+  }
 }
 
 /**
@@ -474,7 +530,8 @@ const useCountText = computed(() => {
               <el-button v-if="canUse(card)" size="small" type="primary" plain @click="openUse(card, 'use')">
                 使用
               </el-button>
-              <span v-else class="muted">暂不支持</span>
+              <el-button v-if="canGive(card)" size="small" @click="openGive(card)">赠送</el-button>
+              <span v-if="!canUse(card) && !canGive(card)" class="muted">暂不支持</span>
             </div>
           </div>
           <div v-if="!invLoading && !invItems.length" class="empty">
@@ -551,6 +608,35 @@ const useCountText = computed(() => {
         <el-button type="primary" :loading="submitting" @click="submitUse">
           {{ useMode === 'buyAndUse' ? '购买并使用' : '使用' }}
         </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 赠送道具（`func=item&act=give`）：目标用户 uid 手动填写 -->
+    <el-dialog v-model="giveVisible" title="赠送道具" width="420px" :close-on-click-modal="false">
+      <div v-if="giveTarget">
+        <div class="use-head">
+          <el-image v-if="giveTarget.url" :src="giveTarget.url" class="icon" fit="contain" />
+          <div>
+            <div class="name">{{ giveTarget.name }}</div>
+            <div class="sub">
+              <span class="tag">{{ itemTypeLabel(giveTarget.type) }}</span>
+              <span class="count">库存 {{ giveTarget.count }} 个</span>
+            </div>
+          </div>
+        </div>
+        <el-form label-width="88px" class="use-form">
+          <el-form-item label="目标 uid">
+            <el-input v-model="giveUid" placeholder="接收者的 uid（数字）" clearable style="width: 200px" />
+          </el-form-item>
+        </el-form>
+        <p class="tip">
+          赠送 1 个且不可撤销。实测该接口限制很严：普通用户、bot、Old God 目标多回
+          「不可赠与用户」，徽章类道具回「不可使用状态」——失败时直接展示服务端提示。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="giveVisible = false">取消</el-button>
+        <el-button type="primary" :loading="giveBusy" @click="submitGive">赠送</el-button>
       </template>
     </el-dialog>
   </div>

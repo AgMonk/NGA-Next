@@ -14,7 +14,7 @@
  * **注意**：`get_all` 响应是**裸 JS 对象字面量**（键名无引号），http 层用 `parseLooseJson` 兼容。
  * 且 `get_all` 拉取后 `unread` 归零、`lasttime` 更新——即**读取即已读**。
  */
-import { nukeRequest } from './http'
+import { nukeRequest, parseEnvelope, rawRequest } from './http'
 
 /** 分组位（官方 KEY 的 _BIT_*） */
 export const NoticeBit = {
@@ -189,4 +189,31 @@ export function allNotices(data: NoticeData): NoticeItem[] {
 export async function clearNotices(): Promise<string> {
   const data = await nukeRequest<{ 0?: string }>('noti', 'del', { __output: 8 }, 'POST')
   return String((data as unknown[])[0] ?? data?.['0'] ?? '操作成功')
+}
+
+/**
+ * 单条回复的「提醒开关」（NoticeApi.md §4）：
+ * `POST nuke.php?__lib=noti&__act=set_post_tag&__output=3`，body `no_hint/tid/pid`。
+ *
+ * `no_hint`：`1` = 关闭这条回复的提醒，`0` = 重新开启。
+ * `[实测]` 2026-12-07 为 toggle 语义的写接口——**没有读取当前状态的接口**
+ * （`__act=get_post_tag` 返回静态关闭），因此客户端只能按用户意图直接设置，
+ * 由文案明确「关闭/开启」而不是展示开关状态。
+ */
+export async function setPostNotice(p: {
+  tid: number
+  /** 回复 pid；主楼传 0 */
+  pid: number
+  /** true = 关闭提醒（no_hint=1），false = 开启（no_hint=0） */
+  off: boolean
+}): Promise<string> {
+  const payload = await rawRequest(
+    'nuke.php',
+    { __lib: 'noti', __act: 'set_post_tag', __output: 3, __inchst: 'UTF8' },
+    'POST',
+    { no_hint: p.off ? 1 : 0, tid: p.tid, pid: p.pid || 0 },
+  )
+  const data = parseEnvelope<Record<string, unknown> | unknown[]>(payload)
+  const first = Array.isArray(data) ? data[0] : (data as Record<string, unknown> | null)?.['0']
+  return String(first ?? (p.off ? '已关闭提醒' : '已开启提醒'))
 }

@@ -70,11 +70,16 @@ server {
         proxy_set_header User-Agent NGA_WP_JW;
     }
 
-    # 上传附件（P1 发帖链路使用）
+    # 上传（头像 / 附件）：attach.php 需要 Referer + Cookie（头像与「设置头像」都校验会话）
+    # 默认与 /api-1 走同一中转端点（它把 /upload 原样转给 attach.php，实测可用）；
+    # 若部署机可直连 NGA，把 proxy_pass 换成 https://img8.nga.cn/attach.php。
     location ^~ /upload {
-        proxy_pass https://img8.nga.cn/attach.php;
+        proxy_pass http://47.120.45.174:9081;
         proxy_set_header origin https://bbs.nga.cn;
+        proxy_set_header Referer https://bbs.nga.cn;
         proxy_set_header User-Agent NGA_WP_JW;
+        proxy_set_header Cookie $nga_cookie;
+        client_max_body_size 16m;   # 官方上限：单文件 15MB、头像 5 张
     }
 }
 
