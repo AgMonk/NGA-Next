@@ -991,14 +991,19 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
   let curPage = Number(page) || 1
   let rowsPage = 20
   if (pageRaw) {
-    try {
-      const pageData = JSON.parse(quoteBareKeys(pageRaw)) as Record<string, number | string>
-      totalPages = Number(pageData['1']) || 1
-      curPage = Number(pageData['2']) || curPage
-      rowsPage = Number(pageData['3']) || 20
-    } catch {
-      // 页码数据异常：保持默认
+    // ⚠️ 不能用 JSON.parse(quoteBareKeys(pageRaw))：`__PAGE` 是 JS 字面量，键 `0` 的值是
+    // 单引号字符串（{0:'/read.php?tid=…',1:11306,2:11306,3:20}），quoteBareKeys 只补键引号、
+    // 不动值的单引号，JSON.parse 必失败 → catch 静默 → totalPages=1（实测 bug：
+    // /topic/37938704?page=e 时 JSON 又被固定字节截断 → 降级 HTML → 页码全丢 → 跳回 page=1）。
+    // 故按「键 → 数字」直接提取，不依赖对象整体可解析。
+    const numOf = (key: string): number | undefined => {
+      const m = new RegExp(`(?:^|[,{\\s])['"]?${key}['"]?\\s*:\\s*(-?\\d+)`).exec(pageRaw)
+      const n = m ? Number(m[1]) : NaN
+      return Number.isFinite(n) ? n : undefined
     }
+    totalPages = numOf('1') ?? 1
+    curPage = numOf('2') ?? curPage
+    rowsPage = numOf('3') ?? 20
   }
   // `page=e`（末页）在 HTML 形态下没有 `__PAGE`（截断降级）时会退化成第 1 页，
   // 导致视图把 URL replace 回 page=1（用户实测问题）。能拿到总页数时以总页数为准。

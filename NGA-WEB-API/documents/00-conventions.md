@@ -1391,3 +1391,10 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 4. **写响应取纯 JSON**：与 `topic_recommend` 同款，`raw=3` 不带 `__output` 会回 HTML 框架页，显式 `__output=11` 才是纯 JSON（成功 `{"data":["操作成功 用力刷新查看结果"]}`）。**统计不会在响应里回传**，客户端须重新 `read.php` 取数。
 5. **结算不做**：`voteSettle` 官方只在「已截止 + `__GP.admincheck`」显示，Old God 组亦「权限不够」（§9.14），客户端不提供入口，仅在 `done` 时展示胜出项。
 6. **帖子礼物字段**：Kotlin `ReplyInfo`/`PostMiscVar` 的 `@JsonAlias("14")` + `GiftDeserializer` → 回复对象根部与主楼 `post_misc_var` 均可能出现 `"14"`，值为 **道具 sub_type → 数量** 的对象（也兼容 `[{id,count}]`）；HTML 降级形态是 `postArg.proc` 的 **第 16 个字符串实参 `atItem`**（`id,count,id,count…`，官方 `atItems._CREATE` 字符串分支）。图标统一 `ngabbs/nga_classic/items/5_<id>.png`（1/2 号为 `.gif`），名称取官方 `atItems._INFO` 表。⚠️ **尚未取得含礼物的 `read.php` 快照**（本机到 `bbs.nga.cn` 网络不通），字段名以 Kotlin 映射为准，首次联网时应补一次只读核对。
+
+### 9.45 `read.php` 末页请求的 JSON 截断与 HTML `__PAGE` 的单引号值（`[实测]` 2026-12-10，tid=37938704，22.6 万回复/11306 页）
+
+修复「`/topic/<tid>?page=e` 被跳回 page=1、翻页器只剩 1 页」时的两个契约发现：
+
+1. **`page=e` 的 JSON 形态可被稳定固定字节截断**：`read.php?tid=37938704&page=e&__output=8` 连续 5 次均返回 **11779 字节截断响应**（`__ROWS`/`__PAGE` 位于响应尾部被咬掉，`JSON.parse` 失败）；同参数 HTML 形态 49295 字节完整。9.5 记的「偶发截断」在长主题末页上可**稳定复现**——客户端页码兜底只能靠 HTML 降级。
+2. **HTML 的 `__PAGE` 是 JS 字面量且键 `0` 的值是单引号字符串**：`__PAGE = {0:'/read.php?tid=…',1:11306,2:11306,3:20};`。键 `1/2/3` 分别是**总页数/当前页/每页楼数**。`quoteBareKeys` 只补键引号、不动值的单引号，`JSON.parse` 对整体必失败（`Expected property name`）——解析必须按「键 → 数字」逐个提取，不能整体 parse。客户端落地：web-vite `parseTopicHtml` 的 `numOf('1'/'2'/'3')` 提取。
