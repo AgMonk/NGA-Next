@@ -501,4 +501,11 @@ curl -sS -X POST \
 
 5. **错误码补充**：`58` = 此回复被锁定（此前未记录）。与已知的 `23`（非作者/版主）、`39`（发言冷却）、`56`（版面 ID 不存在）、`2048`（参数/长度/未登录）并列。注意 **fid 缺失会被前置拦成 `56:版面ID0不存在`**，所以必须先拿到 `fid`。
 
-6. **客户端可行做法（尚未实现，记录备选）**：在「该楼层当前不可见」占位里加「为什么看不到？」→ 用该楼 `tid/fid/pid` 发一次只读 `action=reply` prepare → 原样显示 `__MESSAGE[1]`，并把 `view_privilege` 链接接到 `PrivilegeDialog`。注意 prepare 同样受发言冷却（`39`）影响，结果要缓存，不要每次渲染都请求。
+6. **客户端可行做法（已落地，见 `NGA-WEB-VITE/src/api/replyDiagnosis.ts`）**：用该楼 `tid/fid/pid` 发一次只读 `action=reply` prepare → 显示 `__MESSAGE[1]`，有 `view_privilege` 链接时带上 `id=<fid>`。落地位置只有两处，都是**手上确实有 pid** 的场景：
+
+   - 主题页 hash 锚点定位失败时（`TopicReadView.scrollAndReport`）：`#P<pid>` / `#pid<pid>Anchor` 解析出 pid，`tid/fid` 已在 `detail` 里，只需一次 prepare；
+   - 点 `[pid]` 旁 `+` 打开的「回复内容」弹窗取不到回复时（`PidPeekDialog` / `store/pidPeek`）：弹窗只有 pid，需先用 `read.php?pid=&__output=11` 的 `__T` 补 `tid/fid`（该楼不可见时 `__T` 照常返回），再发 prepare。
+
+   ⚠️ **不能在「该楼层当前不可见」的占位块上加按钮**：占位槽只有 `lou`，`item` 是 `undefined`，**拿不到 pid**，无法发起诊断（用户指正，2026-12-11）。
+
+   ⚠️ 两类错误要过滤掉，否则会把"我方状态"误报成"这楼看不见的原因"：`39`（发言冷却）、`2048`（未登录/参数）。另外结果要缓存（每块只诊断一次），不要随渲染重复请求。
