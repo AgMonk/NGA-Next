@@ -41,6 +41,8 @@ async function load() {
   versionText.value = ''
   try {
     list.value = await fetchEditHistory({ tid: props.tid, pid: props.pid })
+    // 打开即预览最新一版，省掉「列表有内容但右侧空白」的一步
+    if (list.value.length) void openVersion(list.value[0])
   } catch (e) {
     errorText.value = e instanceof Error ? e.message : String(e)
   } finally {

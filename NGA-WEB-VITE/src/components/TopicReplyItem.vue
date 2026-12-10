@@ -462,7 +462,7 @@ function onMoreCommand(cmd: string) {
     return
   }
   if (cmd === '编辑历史') {
-    editHistoryVisible.value = true
+    openEditHistory()
     return
   }
   if (cmd === '举报') {
@@ -482,6 +482,17 @@ function onMoreCommand(cmd: string) {
 const editHistoryVisible = ref(false)
 const reportVisible = ref(false)
 const noticeBusy = ref(false)
+
+/**
+ * 打开编辑历史弹窗。
+ *
+ * 服务端只给作者本人（或版主）返回历史，他人楼层一律空对象，所以**他人楼层不提供入口**：
+ * 「编辑于 …」文字对本人可点，对他人只是普通文本（点击也不提示「功能暂未开放」）。
+ */
+function openEditHistory() {
+  if (!isOwnPost.value) return
+  editHistoryVisible.value = true
+}
 /** 正在删除的附件下标（-1 = 空闲） */
 const attachDeleting = ref(-1)
 
@@ -730,8 +741,14 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
           回复 #{{ item.replyTo }}
         </span>
         <span class="muted">{{ timeText }}</span>
-        <!-- 最后编辑时间：紧随发布时间，直接显示，不再收进「编辑」tooltip -->
-        <span v-if="item.lastEditTime" class="muted clickable" @click="notImplemented('编辑历史')">
+        <!-- 最后编辑时间：紧随发布时间直接显示；本人楼层可点开编辑历史，他人楼层仅文本 -->
+        <span
+          v-if="item.lastEditTime"
+          class="muted"
+          :class="{ clickable: isOwnPost }"
+          :title="isOwnPost ? '查看编辑历史' : '仅本人楼层可查看编辑历史'"
+          @click="openEditHistory"
+        >
           编辑于 {{ fmtUnixTimeSec(item.lastEditTime) }}
         </span>
         <span v-if="item.attachments.length" class="muted clickable attach-toggle" @click="attachVisible = true">
