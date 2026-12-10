@@ -43,6 +43,13 @@ export interface SearchScopeOption {
   id: string
   name: string
   kind: 'forum' | 'set'
+  /**
+   * 是否来自「当前账号收藏」。
+   *
+   * 顶部导航进入搜索页时会把这些收藏的版面/合集默认列为备选范围，
+   * 表单上打「收藏」小标，便于和当前版面/子版面区分（不影响提交语义）。
+   */
+  fromFavor?: boolean
 }
 
 export interface TopicSearchParams {

@@ -183,14 +183,17 @@ function pick(item: ForumSearchItem) {
                 :disabled="!!stid"
                 @change="(v: unknown) => toggleForum(o.id, v)"
               >
-                {{ o.name }} <span class="scope-id">fid {{ o.id }}</span>
+                {{ o.name }} <span v-if="o.fromFavor" class="tag-favor">收藏</span>
+                <span class="scope-id">fid {{ o.id }}</span>
               </el-checkbox>
               <el-checkbox
                 v-else
                 :model-value="stid === o.id"
                 @change="(v: unknown) => toggleSet(o.id, v)"
               >
-                {{ o.name }} <span class="tag-set">合集</span> <span class="scope-id">stid {{ o.id }}</span>
+                {{ o.name }} <span class="tag-set">合集</span>
+                <span v-if="o.fromFavor" class="tag-favor">收藏</span>
+                <span class="scope-id">stid {{ o.id }}</span>
               </el-checkbox>
             </div>
           </div>
@@ -296,6 +299,14 @@ function pick(item: ForumSearchItem) {
   font-size: 11px;
   border: 1px solid var(--nga-color-primary);
   color: var(--nga-color-primary);
+  border-radius: 3px;
+  padding: 0 4px;
+  margin-left: 4px;
+}
+.tag-favor {
+  font-size: 11px;
+  border: 1px solid var(--nga-txt2);
+  color: var(--nga-txt2);
   border-radius: 3px;
   padding: 0 4px;
   margin-left: 4px;

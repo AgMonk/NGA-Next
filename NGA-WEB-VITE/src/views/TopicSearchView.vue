@@ -4,6 +4,7 @@
  *
  * 本页是搜索请求的唯一执行页：
  * - 顶部导航 icon 进入时只带范围（fid/stid），**不执行搜索请求**，用户填写后再搜；
+ *   此时还会把当前账号收藏的版面/合集默认列为备选范围（打「收藏」小标）；
  * - 主题列表页弹窗确认后带完整 query（key/type/recommend/范围），挂载即执行。
  *
  * 契约见 src/api/search.ts 与 NGA-WEB-API/documents/TopicListApi.md §3/§3.1。
@@ -26,6 +27,7 @@ import { fetchForumList } from '@/api/topicList'
 import { parseSubForums } from '@/api/forum'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
+import { useFavorForumsStore } from '@/stores/favorForums'
 import { decodeHtmlEntities } from '@/utils/html'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
 import { titleStyleFromBit1, typeBadges, unpackTopicMisc } from '@/utils/topicMisc'
@@ -46,6 +48,13 @@ const loading = ref(false)
 const searched = ref(false)
 const errorText = ref('')
 let lastQueryKey = ''
+/**
+ * 是否「从顶部导航进入」（首帧 query 无关键词）。
+ *
+ * 收藏候选项只在导航入口保留：弹窗入口进来就有明确关键词+范围，
+ * 再铺一屏收藏只会干扰；而导航入口后续连续搜索时，收藏列表继续可用。
+ */
+const enteredWithoutKey = !current.value.key
 
 /** 页面标题：依据 query 的搜索类型 */
 const typeLabel = computed(() =>
@@ -54,6 +63,9 @@ const typeLabel = computed(() =>
 
 /** 根据范围 query 拉取候选名称（当前版面 + 子版面 + 子合集）；不触发搜索请求 */
 async function loadScopeOptions(params: TopicSearchParams) {
+  // 顶部导航进入时，当前账号收藏的版面/合集默认作为备选范围
+  const favOpts = enteredWithoutKey ? await loadFavorScopeOptions() : []
+  const favOf = (id: string, kind: 'forum' | 'set') => favOpts.find((o) => o.id === id && o.kind === kind)
   const opts: SearchScopeOption[] = []
   const stid = params.scope.stid
   if (stid) {
@@ -61,27 +73,77 @@ async function loadScopeOptions(params: TopicSearchParams) {
       const d = await fetchForumList({ stid }, 1)
       const f = d.__F as { name?: string; set_topic_subject?: string } | undefined
       const name = decodeHtmlEntities(f?.set_topic_subject) || decodeHtmlEntities(f?.name) || `合集 ${stid}`
-      opts.push({ id: stid, name, kind: 'set' })
+      opts.push({ id: stid, name, kind: 'set', fromFavor: !!favOf(stid, 'set') })
     } catch {
-      opts.push({ id: stid, name: `合集 ${stid}`, kind: 'set' })
+      opts.push({ id: stid, name: `合集 ${stid}`, kind: 'set', fromFavor: !!favOf(stid, 'set') })
     }
   } else if (params.scope.fids.length) {
     const first = params.scope.fids[0]
     try {
       const d = await fetchForumList({ fid: first }, 1)
       const f = d.__F as { name?: string; sub_forums?: unknown } | undefined
-      opts.push({ id: first, name: decodeHtmlEntities(f?.name) || `版面 ${first}`, kind: 'forum' })
+      opts.push({
+        id: first,
+        name: decodeHtmlEntities(f?.name) || `版面 ${first}`,
+        kind: 'forum',
+        fromFavor: !!favOf(first, 'forum'),
+      })
       for (const s of parseSubForums(f?.sub_forums)) {
-        opts.push({ id: String(s.id), name: s.name, kind: s.isSet ? 'set' : 'forum' })
+        opts.push({
+          id: String(s.id),
+          name: s.name,
+          kind: s.isSet ? 'set' : 'forum',
+          fromFavor: !!favOf(String(s.id), s.isSet ? 'set' : 'forum'),
+        })
       }
     } catch {
-      opts.push({ id: first, name: `版面 ${first}`, kind: 'forum' })
+      opts.push({ id: first, name: `版面 ${first}`, kind: 'forum', fromFavor: !!favOf(first, 'forum') })
     }
     for (const fid of params.scope.fids.slice(1)) {
-      if (!opts.some((o) => o.id === fid)) opts.push({ id: fid, name: `版面 ${fid}`, kind: 'forum' })
+      if (!opts.some((o) => o.id === fid)) {
+        const fav = favOf(fid, 'forum')
+        opts.push({ id: fid, name: fav?.name ?? `版面 ${fid}`, kind: 'forum', fromFavor: !!fav })
+      }
     }
   }
+  for (const o of favOpts) {
+    if (!opts.some((x) => x.id === o.id && x.kind === o.kind)) opts.push(o)
+  }
   scopeOptions.value = opts
+}
+
+/**
+ * 当前账号收藏的版面/合集 → 备选搜索范围。
+ *
+ * 收藏条目形态（`api/forum.ts: FavorForum`，实测）：版面 `{id, fid, name}`、合集 `{id, stid, name}`
+ * （合集不带 `fid`）。这里按 `stid` 有无判 kind，`id` 统一转字符串（fid 可为负，个人版面）。
+ * 未登录 / 拉取失败时返回空数组——搜索页不因收藏拉不到而报错。
+ */
+async function loadFavorScopeOptions(): Promise<SearchScopeOption[]> {
+  const uid = accounts.activeUid
+  if (!uid) return []
+  const favorites = useFavorForumsStore()
+  if (!favorites.cached(uid)) {
+    try {
+      await favorites.fetch()
+    } catch {
+      return []
+    }
+  }
+  const groups = favorites.cached(uid) ?? []
+  const out: SearchScopeOption[] = []
+  for (const group of groups) {
+    for (const f of group) {
+      const isSet = f.stid !== undefined && f.stid !== null && String(f.stid) !== ''
+      const id = String(isSet ? f.stid : f.fid ?? '')
+      if (!id || id === 'undefined') continue
+      const kind: SearchScopeOption['kind'] = isSet ? 'set' : 'forum'
+      if (out.some((o) => o.id === id && o.kind === kind)) continue
+      const name = decodeHtmlEntities(f.name) || `${isSet ? '合集' : '版面'} ${id}`
+      out.push({ id, name, kind, fromFavor: true })
+    }
+  }
+  return out
 }
 
 async function doSearch(params: TopicSearchParams) {
