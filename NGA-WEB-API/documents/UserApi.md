@@ -13,7 +13,7 @@
 | 2 | 用户发布的回复 `listReply` | GET | `/thread.php` | `[权威]`（仅链接）+ `[次要]` | 请求行为未在 JS 中直接发起 |
 | 3 | 用户信息 `info` | GET | `/nuke.php` | `[权威]` + `[次要]` | `lite`/`__output` 差异待确认 |
 | 4 | 用户信息（HTML 模式）`infoHtml` | GET | `/nuke.php` | `[次要]`（`[权威]` 仅链接） | 解析依赖 Kotlin 拦截器 |
-| 5 | 曾用名 `oldName` | POST | `/nuke.php` | `[权威]` + `[次要]` | 方法差异待确认 |
+| 5 | 曾用名 `oldName` | GET | `/nuke.php` | `[权威]` + `[次要]` | `[实测]` 两位置皆可 |
 | 6 | 最近主题 `recentTopic` | GET | `/nuke.php` | `[次要]` / `[待确认]` | JS 证据在注释块中 |
 | 7 | 获取头像 `getAvatar` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 8 | 设置头像 `setAvatar` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
@@ -188,7 +188,7 @@ curl -sS \
 | `__lib` | string | 是 | query（URL） | `ucp` | — | 模块名 | `[权威]` `ucp.js:167`；`[次要]` `UserApi.kt:107` | 静态推导 |
 | `__act` | string | 是 | query（URL） | `oldname` | — | 动作名 | `[权威]` `ucp.js:167`；`[次要]` `UserApi.kt:108` | 静态推导 |
 | `__output` | string/int | 是（JS） | query（URL） | `3` | — | JS 显式指定 | `[权威]` `ucp.js:167` | 静态推导 |
-| `uid` | long | 是 | body（JS）/query（Kotlin） | 用户 ID | — | 方法位置差异待确认 | `[权威]` `ucp.js:168`；`[次要]` `UserApi.kt:112` | 静态推导 |
+| `uid` | long | 是 | body（JS）/query（Kotlin） | 用户 ID | — | `[实测]` 2026-12-10：query 与表单两种位置都返回同一结构 | `[权威]` `ucp.js:168`；`[次要]` `UserApi.kt:112` | 已实测 |
 
 **请求示例（静态推导，未执行实测；官方 JS 形态）**：
 ```bash
@@ -198,7 +198,16 @@ curl -sS -X POST \
   --data-urlencode 'uid=<UID>' \
   'https://bbs.nga.cn/nuke.php?__lib=ucp&__act=oldname&__output=3'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<List<List<OldName>>>`（`UserApi.kt:113`）；`OldName.kt:15-23` 的别名为 `time`（截止时间）、`username`。JS 回调仅把整个响应传给 `commonui.alert(d,'',12)`（`ucp.js:164-166`），未逐字段读取。
+**响应结构示意（`[实测]` 2026-12-10，uid=17601424，经 `/api-1` 转发端点、`__output=11`）**：
+```json
+[[{"time": 1680179991, "username": "苗尚青"}]]
+```
+- **两层数组**：外层按 uid 分组（一次可查多个 uid，对应 Kotlin `List<List<OldName>>`），内层是该用户的曾用名列表；改名多次时内层多条。
+- `time` = 该名字的**截止时间**（unix 秒，`1680179991` → `2023-03-30 20:39`），`username` = 曾用名。
+- 未改过名的用户返回空数组（内层为空 / 外层为空），不报错。
+- **入口可见性**：`ucp get` 用户对象的 `usernameChanged` 非 0 才代表该用户改过名（官方 `ucp.js:160` 用同一标记决定是否显示「改名」链接）；客户端据此决定是否发起本请求，避免给未改名用户多打一次 `ucp`（503 频率限制）。
+- 实测链路：`nukeRequest('ucp','oldname',{uid})`（`__output=11` + `__inchst=UTF8`）可用；`uid` 放 query 亦可（`doRequest2` 官方形态是放表单），两种位置都返回同一结构。
+- web-vite 实现：`src/api/user.ts: fetchOldNames()` + `UserInfo.usernameChanged`，界面在 `views/UserCenterView.vue` 的基本信息下方「曾用名（N）」区块，逐条展示「名字（至 YYYY-MM-DD HH:mm）」。失败（含 503）静默不展示，不影响用户中心主体。
 **错误**：`error[0]` 由 `lib.js:367-377` 处理；JS 未做额外分支。
 
 ---
