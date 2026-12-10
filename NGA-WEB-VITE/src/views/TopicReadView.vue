@@ -91,6 +91,7 @@ async function scrollToAnchor(hash: string) {
     if (m) el = document.getElementById(`P${m[1]}`)
   }
   if (!el) return
+  scrolledHash = hash
 
   const target = el
   alignAnchor(target)
@@ -243,6 +244,8 @@ const floorSlots = computed<FloorSlot[]>(() => {
 })
 /** 最近一次成功加载的 pageKey（用于跳过 URL 归一引起的重复请求） */
 let loadedKey = ''
+/** 最近一次**已完成定位**的 hash（同一 hash 不重复滚动，换 pid 时才滚） */
+let scrolledHash = ''
 
 /**
  * query.pid 存在时先走官方 to=1 定位，换算页码后落到锚点（用户批准的新增要求）
@@ -258,12 +261,33 @@ async function syncLoad() {
       errorText.value = ''
       try {
         const loc = await fetchReplyLocation(pid)
+        const targetTid = String(loc.tid || route.params.tid)
+        const hash = loc.pid ? `#P${loc.pid}` : `#P${pid}`
+        // 目标楼层就在**当前已加载的这一页**时不能走「replace → 等 watch 重新加载」：
+        // watch 会命中下面的「已加载同一页」短路分支，既不再请求、也不滚动，
+        // loading 就永远挂着（用户实测：页内点 to=1 链接卡 loading 且不滚动）。
+        if (
+          detail.value &&
+          loadedKey === pageKey(Number(targetTid), loc.page, authoridParam(), anonymParam())
+        ) {
+          await router.replace({
+            name: 'topic-read',
+            params: { tid: targetTid },
+            query: { ...route.query, page: String(loc.page), pid: undefined },
+            hash,
+          })
+          // 先收掉遮罩再滚：v-loading 的 mask 会盖住页面，滚动视觉上像没生效
+          loading.value = false
+          await scrollToAnchor(hash)
+          return
+        }
         await router.replace({
-          params: { tid: String(loc.tid || route.params.tid) },
+          name: 'topic-read',
+          params: { tid: targetTid },
           query: { ...route.query, page: String(loc.page), pid: undefined },
-          hash: loc.pid ? `#P${loc.pid}` : `#P${pid}`,
+          hash,
         })
-        return // replace 触发 watch 再走正常加载
+        return // 换页：replace 触发 watch 走正常加载
       } catch (e) {
         errorText.value = e instanceof Error ? e.message : String(e)
         loading.value = false
@@ -277,7 +301,13 @@ async function syncLoad() {
   const wanted = pageParam()
   const author = authoridParam()
   const anonym = anonymParam()
-  if (detail.value && typeof wanted === 'number' && loadedKey === pageKey(tid, wanted, author, anonym)) return
+  if (detail.value && typeof wanted === 'number' && loadedKey === pageKey(tid, wanted, author, anonym)) {
+    // 走到这里说明是「同页导航」（页内锚点、to=1 落到本页、或上一步 replace 的回声）：
+    // 没有新数据要拉，但必须收掉 loading 并把锚点滚到位，否则遮罩会一直挂着。
+    if (loading.value) loading.value = false
+    if (route.hash && route.hash !== scrolledHash) await scrollToAnchor(route.hash)
+    return
+  }
   await load()
 }
 
