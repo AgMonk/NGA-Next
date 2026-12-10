@@ -629,6 +629,11 @@ function openModify(pid: number) {
  * 只滚动、不重新请求，新楼层不会出现在列表里（实测 2026-12-10 评论提交后页面无变化）。
  * 做法：先 `to=1` 换算页码 → 清掉 loadedKey 强制下一页导航走真实加载 →
  * replace 到目标页并带 `#P<pid>`。
+ *
+ * ⚠️ **必须退出「只看」状态**：`authorid`（只看作者）/ `anonym`（只看匿名）下，
+ * 页码是**过滤后的偏移**（第 4 页可能是全量第 1 页），拿它去跳全量页码会错位；
+ * 更关键的是刚发的楼层未必属于筛选对象，会被过滤掉从而"跳不到"（用户实测问题）。
+ * 所以这里显式把两个筛选参数置空，回到全量楼层再定位。
  */
 async function onPosted(result: SendPostResult) {
   ElMessage.success(result.message)
@@ -642,7 +647,14 @@ async function onPosted(result: SendPostResult) {
     await router.replace({
       name: 'topic-read',
       params: { tid: String(loc.tid || route.params.tid) },
-      query: { ...route.query, page: String(loc.page), pid: undefined },
+      query: {
+        ...route.query,
+        page: String(loc.page),
+        pid: undefined,
+        // 只看作者 / 只看匿名的分页语义与全量不一致，且新楼层可能不在筛选集内
+        authorid: undefined,
+        anonym: undefined,
+      },
       hash: `#P${result.pid}`,
     })
   } catch {
