@@ -105,6 +105,13 @@ async function goToReply(pid: number) {
         <div v-else-if="b.error" class="pid-block-error">
           <el-alert :title="b.error" type="error" :closable="false" show-icon />
           <el-button size="small" @click="store.retry(b.key)">重试</el-button>
+          <!-- 取不到回复时，服务端的原因（只读 prepare 问出来的，见 api/replyDiagnosis） -->
+          <div v-if="b.reason" class="pid-block-reason">
+            可能原因：{{ b.reason.message }}
+            <span v-if="b.reason.privilegeFid" class="pid-block-privilege">
+              （该版面需额外权限，fid {{ b.reason.privilegeFid }}）
+            </span>
+          </div>
         </div>
         <template v-else>
           <BbsCodeRender
@@ -182,9 +189,19 @@ async function goToReply(pid: number) {
 .pid-block-error {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .pid-block-error :deep(.el-alert) {
   flex: 1;
+}
+/* 诊断出的原因：独占一行，弱化显示（是补充说明，不是新的报错） */
+.pid-block-reason {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.pid-block-privilege {
+  opacity: 0.75;
 }
 </style>

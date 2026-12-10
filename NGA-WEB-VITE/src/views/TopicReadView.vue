@@ -13,6 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchReplyLocation, fetchTopic, type ReplyItem, type TopicDetail } from '@/api/topicRead'
 import type { QuotedPreview, SendPostResult } from '@/api/post'
+import { explainInvisibleReply } from '@/api/replyDiagnosis'
 import TopicReplyItem from '@/components/TopicReplyItem.vue'
 import QuickReplyDialog from '@/components/QuickReplyDialog.vue'
 import CommentDialog from '@/components/CommentDialog.vue'
@@ -214,12 +215,28 @@ async function scrollToAnchor(hash: string): Promise<boolean> {
  *
  * 之前锚点在当前页找不到时是静默返回，用户只看到"跳到主题却停在顶部"，
  * 分不清是没滚动还是楼层不在（已删/审核中/被屏蔽），故这里显式提示一次。
+ *
+ * 锚点是 `#P<pid>` 时还能再往前一步：用该 pid 发一次只读 prepare，让服务端说出
+ * 具体原因（如 `58:此回复被锁定`），比"可能已删除、审核中或被屏蔽"这种猜测有用。
+ * `tid`/`fid` 这里已从 `detail` 拿到，诊断只多一个请求。
  */
 async function scrollAndReport(hash: string) {
   // 先收掉 v-loading 遮罩再滚：遮罩盖住页面时，滚动视觉上像没生效
   loading.value = false
   const ok = await scrollToAnchor(hash)
-  if (!ok && hash) ElMessage.warning('目标楼层不在当前页（可能已删除、审核中或被屏蔽）')
+  if (ok || !hash) return
+  const m = /^#(?:P|pid)(\d+)/i.exec(hash)
+  const pid = m ? Number(m[1]) : 0
+  if (!pid) {
+    ElMessage.warning('目标楼层不在当前页（可能已删除、审核中或被屏蔽）')
+    return
+  }
+  const reason = await explainInvisibleReply(pid, { tid: detail.value?.tid, fid: detail.value?.fid })
+  ElMessage.warning(
+    reason
+      ? `目标楼层不可见：${reason.message}`
+      : '目标楼层不在当前页（可能已删除、审核中或被屏蔽）',
+  )
 }
 
 async function load() {

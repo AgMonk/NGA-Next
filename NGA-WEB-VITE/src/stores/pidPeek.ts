@@ -12,7 +12,9 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
 import { fetchReplyByPid, type ReplyItem, type TopicUser } from '@/api/topicRead'
+import { explainInvisibleReply, type InvisibleReason } from '@/api/replyDiagnosis'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
+import { useAccountsStore } from '@/stores/accounts'
 
 export interface PidPeekBlock {
   /** 列表内唯一键（同一 pid 重复点击不新增，故与 pid 一一对应） */
@@ -20,6 +22,8 @@ export interface PidPeekBlock {
   pid: number
   loading: boolean
   error: string
+  /** 取不到回复时再问服务端「为什么」（只读 prepare 诊断，见 api/replyDiagnosis） */
+  reason?: InvisibleReason
   tid?: number
   subject?: string
   reply?: ReplyItem
@@ -34,6 +38,7 @@ export const usePidPeekStore = defineStore('pidPeek', () => {
   const blocks = ref<PidPeekBlock[]>([])
   /** 最近插入的块，供弹窗滚动到它（插在上方时视线要跟上） */
   const lastInsertedKey = ref(0)
+  const accounts = useAccountsStore()
 
   function errorTextOf(e: unknown): string {
     if (e instanceof NgaRateLimitError) return e.message
@@ -41,9 +46,23 @@ export const usePidPeekStore = defineStore('pidPeek', () => {
     return e instanceof Error ? e.message : String(e)
   }
 
+  /**
+   * 取不到回复时再问服务端一次「为什么」。
+   *
+   * 弹窗里只有 pid（没有待查楼的 tid/fid），`explainInvisibleReply` 会先用
+   * `read.php?pid=` 的 `__T` 补齐归属，再发只读 prepare；未登录时直接跳过
+   * （prepare 没有身份只会回 2048）。每个块只诊断一次，不随渲染重复请求。
+   */
+  async function loadReason(block: PidPeekBlock) {
+    if (!accounts.active || block.reason) return
+    const reason = await explainInvisibleReply(block.pid, { tid: block.tid })
+    if (reason) block.reason = reason
+  }
+
   async function load(block: PidPeekBlock) {
     block.loading = true
     block.error = ''
+    block.reason = undefined
     try {
       const res = await fetchReplyByPid(block.pid)
       block.tid = res.tid
@@ -53,6 +72,7 @@ export const usePidPeekStore = defineStore('pidPeek', () => {
       block.anonymous = res.anonymous
     } catch (e) {
       block.error = errorTextOf(e)
+      void loadReason(block)
     } finally {
       block.loading = false
     }
