@@ -93,6 +93,8 @@ curl -sS \
 
 错误：按 0.1 节处理；本接口官方侧仅见页面链接，未见专用错误码。
 
+**web-vite 用法与降级（`[实测]` 2026-12-10）**：`[pid]` 旁的「+」用它做「回复速览」，参数只带 `pid`（**不带 `to=1`**，`to=1` 只回 location，见 §7）。实测 `pid=890367100` 回 `__R__ROWS=1`、`__T.subject`/`__F`/`__U` 齐全，可直接渲染作者名与正文；该形态 `lou` 为相对值（恒 0），不可当楼层号。**截断降级**：`read.php` 偶发固定字节截断（`00-conventions.md` 9.5）会发生在同一 `pid` 上，JSON 解析失败时回落到 §2 的 HTML 形态（`read.php?pid=<PID>`，`text/html; charset=GBK`）——该页实测**不止一条**楼层（是包含该楼的那一页），客户端用与主题详情相同的 HTML 解析后**按 pid 挑楼层**；降级页若同样截断、挑不到该 pid，须报「响应被截断/重试」而不是「回复不存在」（客户端实现：`api/topicRead.ts: fetchReplyByPid / fetchReplyFromHtml`）。
+
 ---
 
 ## 2. `readReplyHtml` — 查询单个回复（HTML 模式）
@@ -243,6 +245,7 @@ curl -sS \
 - **附件与 `[img]` 相对路径基址（`[实测]` 2026-12-09）**：正文 BBCode `[img]./mon_201802/07/x.png` 与 `attachs[n].url` 的相对路径均基于 `img.nga.cn/attachments/`（官方 `bbscode.js:4512` 为 `__ATTACH_BASE_VIEW+'/attachments'`）——代理/改写时需补 `attachments/` 前缀（如站内 `/static/attach/attachments/mon_xxx` → 200，不加前缀 → 404）。`[img]` 实测样本：`./mon_201802/07/-bqqbQ5-avriK1gToS5k-77.png`。
 - **表情 BBCode 形态（`[实测]` 2026-12-09）**：正文表情以**分组命名**为主（如 `[s:a2:干杯]`），并非旧数字形态；code → 图片 URL 映射由官方 `bbscode.js` 表驱动（提取版见 `NGA-BBSCODE-SMILES/data/groups.json`，url 基址 `img4.nga.cn/ngabbs/post/smile/...`）。
 - **游客响应会对 `__U` 做匿名化（`[实测]` 2026-12-09）**：不带 Cookie（未登录）请求时 `__U` 照常返回、字段骨架完整，但 `username` 统一为 `UID:<uid>` 占位串、`avatar` 为空串（登录态返回真实用户名与头像路径），因此**"无头像"不能与"游客匿名化"混为一谈**：客户端渲染头像时应以 `avatar` 非空为唯一判据，不要把空 `avatar` 画成占位头像；匿名楼层（负 uid 桶）仍走 `#anony_` → 中文匿名名映射。
+- **正文换行是 HTML 标签而非 BBCode（`[实测]` 2026-12-10）**：`__R[n].content` 里的换行统一写成 **`<br/>`**（HTML 空标签，NGA 渲染流程先转 HTML 再转 BBCode），并非 `[br]` 之类的 BBCode 语法；`[quote]`、`[img]`、`[s:…]` 等其他标签仍是 BBCode 原生形态。**任何"展示 BBCode 源码"的地方都要把 `<br\s*/?>` 还原成 `\n`**，否则用户会看到满屏 `<br/>` 字面量（web-vite 源码弹窗即按此处理，见 `TopicReplyItem.vue: sourceForDisplay()`）；正常渲染正文时由 BBCode 解析链在预处理阶段统一换行。
 - **不可见楼层是"空槽位"，不占 `__R`（`[实测]` 2026-12-10）**：`tid=48045991` 第 3 页 `__R` 只有 19 条、`lou` 从 40 连续到 54 后直接跳到 56，而 `__ROWS=1399` 恰为最大 `lou`（1398）+1、`__PAGE={总页数 70, 当前页 3, 每页 20}` 仍按 20 槽位算。即：审核中/审核不通过/隐藏/已删的楼层**不返回行，但楼层号槽位保留**，`lou` 是主题内的绝对槽位（主楼 #0），不是本页序号；分页也按槽位推进。客户端按 `[(page-1)*rowsPage, min(page*rowsPage-1, __ROWS-1)]` 生成槽位、缺行补"不可见楼层"占位即可，无需再请求。注意 `authorid`/`opt=512` 等筛选视角的分页是**过滤后的偏移**，与 `lou` 槽位不对应，不能套用该规则。
 
 错误：官方读取页面加载器在 HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时解析 `<!--msginfostart-->...<!--msginfoend-->` 展示；`msgcodestart=15` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:705-732`。

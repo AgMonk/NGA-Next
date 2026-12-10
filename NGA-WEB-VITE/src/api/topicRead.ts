@@ -685,12 +685,31 @@ export interface SingleReplyResult {
  *
  * ⚠️ 该形态下 `lou` 是相对值（恒为 0），**不能当楼层号**（00-conventions 实测备注），
  * 调用方只用 `content`/`subject`/`postdate`/作者。
+ *
+ * 与 `fetchTopic` 一样带**截断降级**：`read.php` 偶发返回固定字节截断（`00-conventions.md` 9.5，
+ * 与 `__output` 无关），JSON 解析失败时改走 HTML 形态（`read.php?pid=<PID>`）自行解析，
+ * 页面里按 pid 挑出对应楼层。业务错误（官方文案）不降级，原样抛出。
  */
 export async function fetchReplyByPid(pid: number): Promise<SingleReplyResult> {
-  const data = await phpRequest<Record<string, unknown>>('read.php', { pid })
-  const detail = normalizeTopicRead(data, 'json')
-  const reply = detail.items.find((i) => i.pid === pid) ?? detail.items[0]
-  if (!reply) throw new NgaApiError('该回复不存在或已被删除')
+  try {
+    const data = await phpRequest<Record<string, unknown>>('read.php', { pid })
+    return pickSingleReply(normalizeTopicRead(data, 'json'), pid)
+  } catch (e) {
+    const retriable = e instanceof NgaApiError && /^(非 JSON|HTTP |空响应)/.test(e.message)
+    if (!retriable) throw e
+    return fetchReplyFromHtml(pid)
+  }
+}
+
+/** 从已解析的主题结果里取出目标 pid 的那一条（JSON / HTML 共用） */
+function pickSingleReply(
+  detail: TopicDetail,
+  pid: number,
+  missingMsg = '该回复不存在或已被删除',
+): SingleReplyResult {
+  const reply =
+    detail.items.find((i) => i.pid === pid) ?? (detail.items.length === 1 ? detail.items[0] : undefined)
+  if (!reply) throw new NgaApiError(missingMsg)
   return {
     tid: detail.tid || reply.tid,
     subject: detail.subject,
@@ -699,6 +718,19 @@ export async function fetchReplyByPid(pid: number): Promise<SingleReplyResult> {
     groups: detail.groups,
     anonymous: detail.anonymous,
   }
+}
+
+/**
+ * 单条回复的 HTML 降级形态：`read.php?pid=<PID>`（不带 `__output`）。
+ *
+ * 服务端此时回 `text/html; charset=GBK` 的整页（该楼所在的一页，实测可能不止一条），
+ * 用与主题详情相同的 `parseTopicHtml` 解析后按 pid 取楼层。
+ * 降级页也可能同样被截断——解析不到该 pid 时按「响应被截断/内容不可用」报错，
+ * 不再谎称「回复不存在」。
+ */
+export async function fetchReplyFromHtml(pid: number): Promise<SingleReplyResult> {
+  const html = await readPageHtml({ pid, __inchst: 'UTF8' })
+  return pickSingleReply(parseTopicHtml(html, 0, 1), pid, '解析回复失败：响应可能被截断，请重试')
 }
 
 /* ==================== 请求入口（含截断降级） ==================== */
@@ -854,6 +886,17 @@ export async function fetchTopicFromHtml(
     ...(anonymPid ? { pid: anonymPid, opt: 512 } : {}),
     __inchst: 'UTF8',
   })
+  return parseTopicHtml(html, tid, page)
+}
+
+/**
+ * 解析 `read.php` 的 HTML 页面为 `TopicDetail`（截断降级共用）。
+ *
+ * 与 JSON 形态（`normalizeTopicRead`）并列：正文取 `postcontent<lou>`、楼层参数取
+ * `commonui.postArg.proc(...)` 相邻脚本。`tid`/`page` 只是兜底值——页面里的
+ * `__CURRENT_TID` / `__PAGE` / `postArg.setDefault` 优先。
+ */
+export function parseTopicHtml(html: string, tid: number, page?: number | string): TopicDetail {
   const doc = new DOMParser().parseFromString(html, 'text/html')
 
   // 主题级：__CURRENT_TID / __PAGE / postArg.setDefault
