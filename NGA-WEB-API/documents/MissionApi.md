@@ -2,15 +2,15 @@
 
 > 对应 Kotlin 文件：`D:/work/source/kotlin/nga-web-api/src/main/kotlin/com/gin/nga/api/MissionApi.kt`（`MissionApi.kt:25-63`）
 > 主要官方 JS 来源：`NGA-OFFICIAL-JS/data/commonSpec.js:1799-1802`；`NGA-OFFICIAL-JS/scripts.json:5`。已检查 `ucp.js`、`userItem.js`、`common.js`、`admin.js`、`aipi.js`、`bbscodeSpec.js`、`notification.js`、`armory.js`，未发现用户侧 `mission` 模块的请求；官方 JS 仅出现任务管理入口。
-> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#4，UA=`NGA_WP_JW`）**；写操作（#2）**未执行实测**。
+> 来源标记：`[权威]` 官方 JS；`[次要]` Kotlin；`[实测]` 本地只读请求；`[待确认]` 证据不足。**2026-12-07 已实测只读接口（#1/#4，UA=`NGA_WP_JW`）**；**2026-12-10 已实测签到任务完整闭环（#1 有数据 + #2 成功写操作，`__output=11`，见 §5）**。
 > 公共鉴权与错误形态见 `00-conventions.md:31-44,149-176,173-176`；`doRequestIfErr` 规则见 `lib.js:367-399`。
 
 ## 接口清单
 
 | # | 接口 | 方法 | 路径 | 来源 | 契约状态 |
 |---:|---|---|---|---|---|
-| 1 | 任务列表 `list` | GET | `/nuke.php` | `[次要]` / `[待确认]` | 官方 JS 未发现用户侧请求 |
-| 2 | 检查并完成任务 `check` | POST | `/nuke.php` | `[次要]` / `[待确认]` | 写操作，未执行实测 |
+| 1 | 任务列表 `list` | GET | `/nuke.php` | `[次要]` + `[实测]`（2026-12-10） | `__output=11` 可用，`data=[[mission,…]]` |
+| 2 | 检查并完成任务 `check` | POST | `/nuke.php` | `[次要]` + `[实测]`（2026-12-10） | 写操作，签到任务闭环成功（§5） |
 | 3 | 任务管理入口 `mission_manage` | 页面链接 | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 管理端页面，非 JSON 契约 |
 | 4 | 任务管理脚本 `mission_manage2 ui_js` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=2` 已确认 |
 
@@ -39,6 +39,14 @@ curl -sS \
   'https://bbs.nga.cn/nuke.php?__lib=mission&__act=get&available=1&event=1&type=1'
 ```
 **响应结构示意（`[实测]` 2026-12-07：请求可达但组合为空）**：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后请求可达，但 `available=1&event=1&type=1` 组合返回 `{ "data": { "0": {} }, "time": <ts> }`（空对象）——该参数组合当前无任务数据；有效 event/type 组合待进一步确认。Kotlin 侧声明 `NgaResponse<List<List<MissionInfo>>>`（`MissionApi.kt:43`），`MissionInfo.kt:17-54` 的别名为 `id/name/info/detail/stat/raw_detail/raw_stat`；`MissionDetail.kt:17-70` 使用数字键 `1/4/5/6/9/10/11/12/13/14/15/20/21/22` 映射任务字段；`MissionStatus.kt:16-50` 使用 `1/2/3/4/5/7` 映射计数与完成时间。这些均为 `[次要]` 解析约定，官方 JS 未验证。
+
+**`[实测]` 2026-12-10 补充（`__output=11`，签到任务闭环，详见 §5）**：
+- `event=1&type=1` 组合**本身有效**——2026-12-07 的「空」不是组合错误，而是当时**没有可做任务**：`available=1` 只返回「当前可做」的任务，签到任务做完当天即不再返回（本例签到前返回 1 条 `id=30 每日签到得N币`，签到+完成后返回 `[]`）；
+- 真实形态是**数组套数组**：`data = [[mission, …]]`，空为 `[]`（不是 `{"0":{}}`，那是 `__output=8` 的数字键形态）；
+- `id=30` 的 `raw_detail` 实测键：`1`(id)=30、`4`(type)=259、`5`(冷却天)=1、`6`(event)=1、`9`(name)、`10`(info)=""、`11`(结束)=1861977599、`12`(版面)=432、`15`(计数器类型)=1、`20`=0、`22`(开始)=1547049600；`raw_stat` 实测键：`1`(连续)=0、`2`(总计)=2、`3`(完成时间)、`4`(上次计数)、`6`(本周期是否已完成)=0、`7`(本周期起点)=1796832000（= 当天 00:00 +08:00）；
+- **可做判定**：`raw_stat[4]`（上次计数）**小于** `raw_stat[7]`（本周期起点）即可做；`raw_stat[6]` 实测未完成 `0` / 已完成 `1`，可直接当状态位；
+- 其它 `event/type` 组合（`[实测]` 同日）：`event=1/2/3` 各 `type` 均为空（签到任务已做完 + 无分享/组队任务），`event=4&type=1` 有 25 条（「看视频免广告(限时任务)」「每观看两次视频得1N币」等客户端任务）、`type=2` 18 条、`type=4` 5 条、`type=8` 空 → `type` 是位掩码（`1/2/4/8` 对应 `COUNTER/REPEAT/ACTIVE/NO_ACTIVE`），与 `MissionType.toBit()` 一致。
+
 **错误**：按 `lib.js:367-399`；任务特有业务错误未确认。
 
 ---
@@ -49,6 +57,7 @@ curl -sS \
 **请求**：`POST /nuke.php?__lib=mission&__act=checkin_count_add[&mid=<MISSION_ID>][&no_complete=1]`。
 **`__output`**：待确认；Kotlin 未显式指定，拦截器补 `11` 仅为客户端行为。
 **未执行实测**：写操作，未发起请求；下方响应仅为结构示意，不代表任务完成或奖励发放。
+> **更新（`[实测]` 2026-12-10）**：已在签到账号上实跑闭环（`mid=30`），成功形态见 §5；下方「静态推导」段落保留作为对照。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -118,12 +127,47 @@ curl -sS \
 
 ---
 
+## 5. `[实测]` 签到任务闭环（2026-12-10，`__output=11`，经 `/api-1` 转发端点）
+
+完整时间线（同一账号连续执行，`event=1&type=1&available=1`）：
+
+1. `check_in&__act=get_stat` → `now_day=20797`、`last_day=19932`（未签，见 `AccountApi.md` §1）；`data[1].money_n=0`。
+2. `mission&__act=get&available=1&event=1&type=1` → **1 条**：`id=30 每日签到得N币`，`raw_stat={1:0, 2:2, 3:1722103006, 4:1722103006, 6:0, 7:1796832000}`。
+3. `check_in&__act=check_in`（POST）→ `["签到成功 (任务进度更新)", status]`，`continued=1`。
+4. `mission&__act=checkin_count_add&mid=30`（POST）成功，响应：
+
+```json
+{ "data": [
+    { "30": 0 },
+    [ {},
+      { "30": { "id": 30, "name": "每日签到得N币", "stat": "目前已经连续签到1天(任务计数)\n共计签到3天(任务计数)\n\n",
+                "raw_stat": { "1": 1, "2": 3, "3": 1796882789, "4": 1796882789, "6": 1, "7": 1796832000 } } },
+      { "30": "获得声望 N币(61) 1, " },
+      {} ],
+    null ],
+  "time": 1796882789 }
+```
+
+5. 再查 `mission get` → `[]`（任务当天已完成，`available=1` 不再返回）；`get_stat` 的 `money_n` 由 `0` → `1`。
+
+**结论（与 Kotlin 反序列化器的差异）**：
+
+- **`data[0]` 的值不可当完成标志**：`MissionCheckBodyDeserializer` 判 `== "7"`，实测成功时为 **`0`**（键是 mid）。完成与否以 `data[1][1][<mid>].raw_stat` 为准（`6=1`，且 `4`(上次计数) == `3`(完成时间) > `7`(周期起点)）。
+- **奖励文案在 `data[1][2][<mid>]`**，是服务端自然语言（可含「获得声望 …」前缀与尾部逗号空格），直接展示即可，不要二次解析成结构化奖励。
+- 更新后的完整 `MissionInfo` 在 `data[1][1][<mid>]`；`data[1][0]` 与 `data[1][3]` 为 `{}`，`data[2]` 为 `null`。
+- **签到会推进任务计数**：`stat` 文本、`raw_stat[1]/[2]` 同步变化（连续 0→1、总计 2→3），所以正确顺序是「先签到 → 再查/做任务」。
+- 业务错误（条件不满足、重复提交）未实测；`no_complete=1` 未实测。
+
+**web-vite 落点**：`src/api/checkin.ts`（`fetchCheckIn` / `postCheckIn` / `fetchMissions` / `checkMission`）、`src/views/CheckInView.vue`（签到卡 + 任务列表 + 自动开关）、`src/utils/autoTask.ts`（自动签到 / 自动任务）、`src/utils/format.ts: fmtDayIndex`（天数纪元 → 日期）。
+
+---
+
 ## 待确认项
 
-1. 用户侧 `mission` 模块在官方 JS 中完全未出现；`list`/`check` 的 `__lib`、`__act`、`available=1`、`event/type/mid` 均仅有 `[次要]` Kotlin 证据。**`[静态确认]`（9.16 节）维持**，且 Kotlin 注释补充语义指引：`event`=任务触发类型（`MissionEvent.id`，签到任务选 `SIGN_IN`）、`type`=任务类型位或（`MissionType.toBit`，签到选 `COUNTER`）——**后续实测应优先尝试 `event=<SIGN_IN_id>&type=<COUNTER_bit>` 组合**（9.7 的 `event=1&type=1` 组合为空可能即因组合错误）。
+1. ~~用户侧 `mission` 模块在官方 JS 中完全未出现；`list`/`check` 的 `__lib`、`__act`、`available=1`、`event/type/mid` 均仅有 `[次要]` Kotlin 证据。~~ **已实测确认**（2026-12-10，§5）：`list` 与 `checkin_count_add` 均按 Kotlin 形态可用，`event=1&type=1` 就是「签到任务」组合；2026-12-07 的组合为空实为「没有可做任务」而非组合错误。
 2. `MissionEvent` 与 `MissionType` 的取值和位掩码语义来自 Kotlin 枚举（`MissionEvent.kt:17-32`、`MissionType.kt:9-66`）；服务端是否仍支持这些值、是否扩展待确认。
 3. `check` 的 `no_complete=1` 在 Kotlin 注释中称“不要自动提交”，服务端默认行为与返回值未确认。
-4. `MissionCheckBodyDeserializer.kt:26` 用 `"7"` 判定完成；该数字含义未确认。
+4. ~~`MissionCheckBodyDeserializer.kt:26` 用 `"7"` 判定完成；该数字含义未确认。~~ **实测不符**：成功时 `data[0][<mid>]` 为 `0`（不是 `7`），完成判定须改看 `data[1][1][<mid>].raw_stat`（§5）。
 5. 官方 JS 中仅有 staff 可见的任务管理入口（`commonSpec.js:1799-1802`）；其后续接口（如 `missionManage.list()` 内部请求）未在所提供脚本中定义，待确认。
-6. `check` 为写操作，未执行实测；成功响应、奖励发放与业务错误码未验证。
-7. `AccountApi.md` 中的 `check_in` 签到模块与本文 `mission` 模块的关联（签到是否触发任务）未确认。
+6. ~~`check` 为写操作，未执行实测；成功响应、奖励发放与业务错误码未验证。~~ **已实测闭环**（`mid=30`，§5）：成功响应、奖励文案、N币到账（`money_n` 0→1）均确认；业务错误码仍未验证。
+7. ~~`AccountApi.md` 中的 `check_in` 签到模块与本文 `mission` 模块的关联（签到是否触发任务）未确认。~~ **已确认**：签到会推进计数（`stat` 与 `raw_stat[1]/[2]` 同步变化），正确顺序为「先签到 → 再查/做任务」。

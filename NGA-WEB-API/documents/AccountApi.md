@@ -43,6 +43,20 @@ curl -sS \
 ```
 **响应结构示意（`[实测]` 2026-12-07：需带 `__output=8`；**9.15 节**：`__output=11`（Kotlin 默认形态）亦有效，data 结构相同**）：裸 GET（无 `__output`）返回**站点首页 HTML**；加 `__output=8` 后成功，`data[0]` = 签到状态对象，实测字段 `uid/continued/sum/last_continued/last_continued_day/last_time/last_day/week/now_day/bak_continued`——与 Kotlin `CheckInStatus.kt:22-48` 别名**完全吻合**；`data[1]` = 签到信息（`uid/sum/money/money_n/have_common_exam`）；**`data[2]` = 每日随机文案**（两次请求分别 "银色黎明是守序中立阵营"/"Pikapi?"，9.8 节）。Kotlin 形态有效。
 **`now_day` 语义（`[实测]` 2026-12-08，9.14 节）**：`now_day=20795` 为**天数纪元**（自 1970-01-01 起的天数），**非 yyyymmdd**；当日是否已签用 `now_day`（或 `last_continued_day`）与当天纪元天数比较（`Math.floor(Date.now()/86400000)`）。
+**`__output=11` 完整样本（`[实测]` 2026-12-10，签到前，经 `/api-1` 转发端点）**：
+
+```json
+{ "data": [
+    { "uid": 993945, "continued": 0, "sum": 146, "last_continued": 1, "last_continued_day": 19932,
+      "last_time": 1722103006, "week": 64, "bak_continued": null, "last_day": 19932, "now_day": 20797 },
+    { "uid": 993945, "money": 459121, "money_n": 0, "have_common_exam": 0 },
+    [ "我们做朋友好吗?" ] ],
+  "time": 1796882771 }
+```
+
+- **今日是否已签 = `now_day === last_day`**（本例 20797 ≠ 19932，未签）；`last_day`/`now_day` 同为天数纪元，`19932` ↔ `last_time=1722103006`（2024-07-28），`20797` ↔ 2026-12-10，与 9.14 节一致。
+- `data[1].money` 是**金币**、`money_n` 是 **N币**（本例 N币 0；完成「每日签到得N币」任务后变 1，见 `MissionApi.md` §5）。
+- `data[2]` 始终是数组（可能多句），遍历拼接即可。
 **错误**：按 `lib.js:367-399`；具体业务错误未确认。
 
 ---
@@ -66,7 +80,24 @@ curl -sS -X POST \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=check_in&__act=check_in&__output=8'
 ```
-**响应结构示意（`[实测]` 2026-12-07：账号当日已签到）**：POST `__lib=check_in&__act=check_in&__output=8` 返回**裸 JSON**（非 script 包裹）：`{ "error": { "0": "你今天已经签到了(以当前服务器时间 2026-12-07 16:29:21 计算)" }, "time": <ts> }`——已签到错误形态；成功响应结构（`CheckInResultDeserializer` 的 `data[0]` 消息 + `data[1]` status）仍未实测。注意请求须携带 `Content-Length`（空 body 会被 nginx 以 411 拒绝，9.8 节工程注意）。
+**响应结构示意（`[实测]` 2026-12-07：账号当日已签到）**：POST `__lib=check_in&__act=check_in&__output=8` 返回**裸 JSON**（非 script 包裹）：`{ "error": { "0": "你今天已经签到了(以当前服务器时间 2026-12-07 16:29:21 计算)" }, "time": <ts> }`——已签到错误形态。注意请求须携带 `Content-Length`（空 body 会被 nginx 以 411 拒绝，9.8 节工程注意）。
+
+**成功形态（`[实测]` 2026-12-10，`__output=11`，`now_day=20797 ≠ last_day=19932`）**：
+
+```json
+{ "data": [
+    "签到成功 (任务进度更新)",
+    { "uid": 993945, "continued": 1, "sum": 147, "last_continued": 1, "last_continued_day": 20797,
+      "last_time": 1796882771, "week": 8, "bak_continued": "continued", "now_day": 20797, "last_day": 20797 } ],
+  "time": 1796882771 }
+```
+
+- **`data` 只有两项**：`[0]` 回执文案（本例「签到成功 (任务进度更新)」，文案可变）、`[1]` 签到后的 `CheckInStatus`；**没有** `get_stat` 里的钱包段与随机文案（Kotlin `CheckInResultDeserializer` 也只读这两项）。
+- **`bak_continued` 会从 `null` 变成字符串 `"continued"`**（签到后），不要当布尔用。
+- 回执里的 `now_day === last_day` 即本次签到成功，可直接用于刷新 UI，不必再查 `get_stat`。
+- `continued`/`sum` 同步 +1（本例 0→1、146→147），`week` 会变成「本周第几天」（8）。
+- 已签到再 POST 走上面的 `error.0` 形态（HTTP 200）。
+
 **错误**：按 `lib.js:367-399`；重复签到等业务错误未确认。
 
 ---
@@ -313,10 +344,10 @@ curl -sS -X POST \
 
 ## 待确认项
 
-1. ~~`check_in` 模块在官方 JS 中完全未出现；签到状态与签到动作的 `__lib/__act` 组合、参数与响应仅来自 `[次要]` Kotlin。~~ Kotlin 形态经实测验证有效（`get_stat`/`check_in` 均 `__output=8` 可达，9.7/9.8 节）；成功签到的响应结构仍未实测（当日已签到）。
+1. ~~`check_in` 模块在官方 JS 中完全未出现；签到状态与签到动作的 `__lib/__act` 组合、参数与响应仅来自 `[次要]` Kotlin。~~ Kotlin 形态经实测验证有效（`get_stat`/`check_in` 均 `__output=8` 可达，9.7/9.8 节）；**成功签到响应结构已实测**（2026-12-10，`__output=11`：`data[0]` 回执文案 + `data[1]` 签到后状态，无钱包段/随机文案，见 §2）。
 2. `signatureSet` 与 `setSign` 的 `uid/sign/disable` 位置不同：Kotlin 用 query/body 混合，官方 JS 全部放 POST 表单；`disable` 语义与是否必需待确认。
 3. 屏蔽配置查询的 `__output`：官方 JS 为 `3`，Kotlin 固定 `8`；两者响应形态是否一致待确认。
 4. `raw=3` 与 `__output=3` 的关系未在官方 JS 中定义；本文未把 `raw=3` 当作 `__output` 契约。
 5. `blockConfigSet` 的 `data` 三行文本格式来自 JS 构造与 Kotlin 反序列化双向推导，第一行固定 `1` 的含义未确认。
-6. ~~所有写操作（签到、签名、屏蔽配置、背景设置）均未执行实测~~。`[实测]` 签到 `checkInPost`（9.8 节，已签到错误形态；成功形态未测）；**签名 `setSign`**（9.11.2/9.12 节，写通道闭环；含 URL/复杂 BBCode 的修改疑似进入审核/延迟生效期，见 9.12 节空窗现象）；**屏蔽配置 `blockConfigSet`**（9.12 节闭环 PASS，`data[1]` 递增版本号、无缓存延迟）；**背景设置 `setUcpBg`**（9.12 节闭环 PASS，无当前 bgid 查询接口）。
+6. ~~所有写操作（签到、签名、屏蔽配置、背景设置）均未执行实测~~。`[实测]` 签到 `checkInPost`（9.8 节已签到错误形态；**2026-12-10 成功形态已测**，见 §2）；**签名 `setSign`**（9.11.2/9.12 节，写通道闭环；含 URL/复杂 BBCode 的修改疑似进入审核/延迟生效期，见 9.12 节空窗现象）；**屏蔽配置 `blockConfigSet`**（9.12 节闭环 PASS，`data[1]` 递增版本号、无缓存延迟）；**背景设置 `setUcpBg`**（9.12 节闭环 PASS，无当前 bgid 查询接口）。
 7. `ucp.js` 中的账号链接（注销、更换邮箱、`login` 模块等，`ucp.js:719-918`）在官方 JS 中是页面跳转或独立登录模块，未作为本文件 JSON 接口展开。
