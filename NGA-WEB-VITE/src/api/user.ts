@@ -102,6 +102,14 @@ export interface UserInfo {
   totalGifts?: number
   /** 是否改过名（`usernameChanged` 非 0；官方据此显示「改名/曾用名」入口） */
   usernameChanged?: boolean
+  /**
+   * **当前登录者是否已关注该用户**（`follow`，`[实测]` 2026-12-10：关注=1、未关注=0、
+   * 看自己时字段缺失）。
+   *
+   * 不要和 `followNum`（`follow_num`，该用户关注了多少人）混淆：`ucp get` 只对
+   * 本人返回 `follow_num`，看别人时只有 `follow_by_num`（被关注数）。
+   */
+  followed: boolean
 }
 
 interface RawBuff {
@@ -259,6 +267,7 @@ export async function fetchUserInfo(uid: string | number): Promise<UserInfo> {
     totalAgree,
     totalGifts,
     usernameChanged: Number(o.usernameChanged ?? 0) !== 0,
+    followed: Number(o.follow ?? 0) === 1,
   }
 }
 

@@ -3,7 +3,7 @@
  * 用户中心（参考 ts-nga-local User.vue 布局无关、功能对齐）
  *
  * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；
- * 道具、关注、私信、拉黑、发言跳转为占位（未实现）。
+ * 「关注 / 取关」已接（FollowApi），道具、私信、拉黑、发言跳转为占位（未实现）。
  *
  * ⚠️ **路由参数 uid ≠ 生效账号**：`route.params.uid` 是「正在查看的用户」，
  * 而请求用的 Cookie 来自**生效账号**（本标签页绑定的账号，见
@@ -12,10 +12,13 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchOldNames, fetchUserInfo, type OldName, type UserInfo } from '@/api/user'
+import { followUser, unfollowUser } from '@/api/follow'
 import { fmtUnixTime } from '@/utils/format'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
+import ItemUseDialog from '@/components/ItemUseDialog.vue'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
@@ -26,6 +29,10 @@ const uid = computed(() => String(route.params.uid ?? ''))
 const info = ref<UserInfo>()
 const loading = ref(false)
 const errorText = ref('')
+/** 道具弹窗（对人）：目标就是当前被查看的 uid */
+const itemUseVisible = ref(false)
+/** 能否对该用户使用道具：需要有生效账号，且目标是实名用户（匿名 uid 为负） */
+const canUseItem = computed(() => !!accounts.active && Number(uid.value) > 0)
 /** 曾用名（仅在 `usernameChanged` 为真时拉取；`ucp` 有 503 频率限制，不为每位用户多打一次） */
 const oldNames = ref<OldName[]>([])
 
@@ -79,7 +86,49 @@ async function loadOldNames() {
 
 function todo(name: string) {
   void name
-  // 占位：道具/关注/私信/拉黑/发言跳转未实现
+  // 占位：道具/私信/拉黑/发言跳转未实现
+}
+
+/* ---------------- 关注 / 取关 ---------------- */
+
+/** 是否正在看自己（看自己时没有关注按钮） */
+const isSelf = computed(() => !!accounts.activeUid && String(accounts.activeUid) === uid.value)
+const followBusy = ref(false)
+
+/**
+ * 关注 / 取消关注该用户（FollowApi `type=1` / `type=8`）。
+ *
+ * 当前状态取自 `ucp get` 的 `follow` 字段（1=已关注、0/缺失=未关注，`[实测]` 2026-12-10），
+ * 写操作成功后只翻本地标志，不重拉整个用户信息（`ucp` 有 503 频率限制）。
+ */
+async function toggleFollow() {
+  const d = info.value
+  if (!d) return
+  if (!accounts.active) {
+    ElMessage.warning('请先在右上角导入账号 Cookie')
+    return
+  }
+  if (d.followed) {
+    try {
+      await ElMessageBox.confirm(`确定取消关注「${d.username}」？`, '取消关注', {
+        type: 'warning',
+        confirmButtonText: '取消关注',
+        confirmButtonClass: 'el-button--danger',
+      })
+    } catch {
+      return
+    }
+  }
+  followBusy.value = true
+  try {
+    const msg = d.followed ? await unfollowUser(d.uid) : await followUser(d.uid)
+    ElMessage.success(msg)
+    d.followed = !d.followed
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    followBusy.value = false
+  }
 }
 
 function firstAvatar(avatarUrl?: string[] | string): string | undefined {
@@ -167,14 +216,23 @@ watch(
         </div>
       </div>
 
-      <!-- 占位按钮组：道具/关注/私信/拉黑/发言跳转未实现 -->
+      <!-- 操作按钮组：「关注 / 取关」与「道具」已接，其余仍为占位 -->
       <div class="actions">
-        <el-button size="small" disabled @click="todo('道具')">道具</el-button>
-        <el-button size="small" disabled @click="todo('关注')">关注 / 取关</el-button>
+        <el-button size="small" :disabled="!canUseItem" @click="itemUseVisible = true">道具</el-button>
+        <el-button
+          v-if="!isSelf"
+          size="small"
+          :type="info.followed ? 'default' : 'primary'"
+          :loading="followBusy"
+          :title="info.followed ? '已关注，点击取消关注' : `关注 ${info.username}`"
+          @click="toggleFollow"
+        >
+          {{ info.followed ? '已关注' : '关注' }}
+        </el-button>
         <el-button size="small" disabled @click="todo('私信')">私信</el-button>
         <el-button size="small" type="danger" plain disabled @click="todo('拉黑')">拉黑</el-button>
         <el-button size="small" disabled @click="todo('发言跳转')">发言</el-button>
-        <span class="todo-hint">以上功能占位（未实现）</span>
+        <span class="todo-hint">「私信 / 拉黑 / 发言」占位（未实现）</span>
       </div>
 
       <h3>基本信息</h3>
@@ -258,6 +316,15 @@ watch(
         </ul>
       </template>
     </template>
+
+    <!-- 道具：对当前被查看的用户使用（从自己的仓库里挑「对人」道具） -->
+    <ItemUseDialog
+      v-if="info"
+      v-model="itemUseVisible"
+      mode="user"
+      :uid="uid"
+      :uname="info.username"
+    />
   </div>
 </template>
 

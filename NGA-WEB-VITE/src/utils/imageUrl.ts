@@ -6,7 +6,8 @@
  * - `/static/res/`    → img4.nga.cn（表情、徽章、版面 icon 等静态资源）
  *
  * 数据来源的 URL 形态：
- * - `__U[uid].avatar`：`https://img.nga.cn/avatars/...`（可含 `|` 多头像分隔）
+ * - `__U[uid].avatar`：`https://img.nga.cn/avatars/...`（可含 `|` 多头像分隔）；
+ *   关注列表的 `avatar` 仍常见 `http://img.nga.178.com/avatars/...`（同一附件后端，见 toProxyUrl）
  * - `__R[i].attachs[n].url`：相对路径（`./mon_...` 或 `mon_...`），基于 img.nga.cn 根
  * - BBCode `[img]`/`[attach]`：`./mon_...` 相对路径
  * - 徽章/表情：img4.nga.178.com（构造后传入本函数）
@@ -69,6 +70,10 @@ export function toProxyUrl(url: string | undefined | null): string | undefined {
     // img.nga.cn（头像/附件基域）
     const mAttach = /^https?:\/\/img\.nga\.cn\/(.*)$/i.exec(u)
     if (mAttach) return `/static/attach/${mAttach[1]}`
+    // img.nga.178.com：老版头像/附件基域（关注列表 `avatar` 实测仍大量用它），
+    // 与 img.nga.cn 同一后端，统一走 `/static/attach/`（实测 2026-12-10：代理 200）。
+    const mAttach178 = /^https?:\/\/img\.nga\.178\.com\/(.*)$/i.exec(u)
+    if (mAttach178) return `/static/attach/${mAttach178[1]}`
     // img4.nga.178.com / img4.nga.cn（静态资源）
     const mRes = /^https?:\/\/img4\.nga\.(?:178\.com|cn)\/(.*)$/i.exec(u)
     if (mRes) return `/static/res/${mRes[1]}`
