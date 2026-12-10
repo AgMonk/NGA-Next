@@ -12,6 +12,7 @@
  */
 import { ref, watch } from 'vue'
 import { displaySrc, reportImageError } from '@/utils/imageSource'
+import BrokenImage from '@/components/BrokenImage.vue'
 
 /** 官方 f 表（commonSpec.js:1840，逐字拷贝） */
 const F: (number | string)[] = [
@@ -78,7 +79,7 @@ function onErr() {
     alt=""
     @error="onErr"
   />
-  <span v-else class="forum-icon fallback" />
+  <BrokenImage v-else class="forum-icon fallback" title="版面图标加载失败" />
 </template>
 
 <style scoped>

@@ -23,6 +23,8 @@ export const imageMode = ref<ImageMode>('direct')
 
 /** 首选方式失败的地址集合（reactive：作为渲染依赖，变更即重渲染） */
 const failed = reactive(new Set<string>())
+/** 回退方式也失败的地址集合（两种都试过 → 渲染「裂开的图片」占位） */
+const failedAlt = reactive(new Set<string>())
 
 /** 设置变更时调用：切换方式并清空失败记录（否则会带着旧方式的结论继续回退） */
 export function setImageMode(mode: ImageMode): void {
@@ -30,6 +32,7 @@ export function setImageMode(mode: ImageMode): void {
   if (imageMode.value === next) return
   imageMode.value = next
   failed.clear()
+  failedAlt.clear()
 }
 
 /** 当前方式下的地址（首选） */
@@ -62,14 +65,37 @@ export function displaySrcList(urls: Array<string | null | undefined>): string[]
 /**
  * 记录一次加载失败。
  *
- * 返回 `true` 表示「已切到另一种方式」（同一次降级链上不需要再继续降级），
- * `false` 表示没有可回退的形态（站外图、或两种都试过了）。
+ * 第一次失败（且还有另一种方式）→ 记进首选失败表，返回 `true`，调用方下次渲染就换方式；
+ * 另一种方式也失败、或压根没有另一种方式（站外图）→ 记进耗尽表，返回 `false`，
+ * 调用方据此把该图渲染成「裂开的图片」占位（`imageExhausted()` 为真）。
  */
 export function reportImageError(url?: string | null): boolean {
   const primary = primarySrc(url)
   const alt = fallbackSrc(url)
-  if (!primary || !alt || alt === primary) return false
-  if (failed.has(primary)) return false
-  failed.add(primary)
-  return true
+  if (!primary) return false
+  const hasAlt = !!alt && alt !== primary
+  if (!hasAlt) {
+    failed.add(primary)
+    failedAlt.add(primary)
+    return false
+  }
+  if (!failed.has(primary)) {
+    failed.add(primary)
+    return true
+  }
+  failedAlt.add(alt!)
+  return false
+}
+
+/**
+ * 两种方式都失败（该图已无路可走）→ 渲染「裂开的图片」占位。
+ *
+ * 站外图没有第二种方式，因此**一次**失败即视为耗尽。
+ */
+export function imageExhausted(url?: string | null): boolean {
+  const primary = primarySrc(url)
+  if (!primary) return false
+  const alt = fallbackSrc(url)
+  if (failedAlt.has(primary)) return true // 站外图（无第二种方式）一次失败即耗尽
+  return !!alt && alt !== primary && failedAlt.has(alt)
 }

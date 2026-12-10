@@ -14,7 +14,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchUserInfo, type UserInfo } from '@/api/user'
 import { fmtUnixTime } from '@/utils/format'
-import { displaySrc, reportImageError } from '@/utils/imageSource'
+import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
+import BrokenImage from '@/components/BrokenImage.vue'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
@@ -73,6 +74,19 @@ function imgSrc(source?: string): string | undefined {
 function imgErr(source?: string): void {
   reportImageError(source)
 }
+/** 两条取图路径都失败 → 「裂开的图片」占位 */
+function imgBroken(source?: string): boolean {
+  return imageExhausted(source)
+}
+/**
+ * 主头像源地址：buff 改写结果（131 换脸）优先，111 隐藏时不展示。
+ * 头像相册（`info.avatars`）保持原图，不受 buff 影响。
+ */
+const headAvatar = computed<string | undefined>(() => {
+  const d = info.value
+  if (!d || d.avatarHidden) return undefined
+  return d.avatarDisplay ?? firstAvatar(d.avatars)
+})
 /** 头像缩略列表的预览地址（保持与缩略图同一方式） */
 const avatarPreviewList = computed(() =>
   (info.value?.avatars ?? []).map((a) => displaySrc(a)).filter((u): u is string => !!u),
@@ -117,7 +131,10 @@ watch(
 
     <template v-else-if="info">
       <div class="head">
-        <el-avatar :size="56" :src="imgSrc(firstAvatar(info.avatars))" shape="square">
+        <!-- 主头像按 buff 改写（131 变羊/变POI 换脸、111 隐藏）；头像相册仍展示原图。
+             el-avatar 自身在 img 加载失败时只回退成插槽文案，故这里接管 error 走
+             「直连 ↔ 站内代理」降级（imgErr），下次渲染即换另一条链路。 -->
+        <el-avatar :size="56" :src="imgSrc(headAvatar)" shape="square" @error="imgErr(headAvatar)">
           {{ info.username.slice(0, 2) }}
         </el-avatar>
         <div class="head-main">
@@ -151,7 +168,8 @@ watch(
         <h3>勋章（{{ info.medals.length }}）</h3>
         <ul class="block list medal-list">
           <li v-for="m in info.medals" :key="m.subTypeId">
-            <img :src="imgSrc(m.url)" :alt="m.name" class="medal-icon" loading="lazy" @error="imgErr(m.url)" />
+            <BrokenImage v-if="imgBroken(m.url)" class="medal-icon" :title="`${m.name}加载失败`" />
+            <img v-else :src="imgSrc(m.url)" :alt="m.name" class="medal-icon" loading="lazy" @error="imgErr(m.url)" />
             <b>{{ m.name }}</b>
             <span v-if="m.description" class="muted">：{{ m.description }}</span>
           </li>
@@ -170,17 +188,19 @@ watch(
       <template v-if="info.avatars.length > 1">
         <h3>头像（{{ info.avatars.length }}）</h3>
         <div class="block avatars">
-          <el-image
-            v-for="(a, i) in info.avatars"
-            :key="`${i}-${imgSrc(a)}`"
-            :src="imgSrc(a)"
-            :initial-index="i"
-            :preview-src-list="avatarPreviewList"
-            fit="cover"
-            class="avatar-img"
-            loading="lazy"
-            @error="imgErr(a)"
-          />
+          <template v-for="(a, i) in info.avatars" :key="`${i}-${imgSrc(a)}`">
+            <BrokenImage v-if="imgBroken(a)" class="avatar-img" title="头像加载失败" />
+            <el-image
+              v-else
+              :src="imgSrc(a)"
+              :initial-index="i"
+              :preview-src-list="avatarPreviewList"
+              fit="cover"
+              class="avatar-img"
+              loading="lazy"
+              @error="imgErr(a)"
+            />
+          </template>
         </div>
       </template>
 

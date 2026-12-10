@@ -27,10 +27,11 @@ import { ElImage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
 import { toProxyUrl } from '@/utils/imageUrl'
-import { displaySrc, reportImageError } from '@/utils/imageSource'
+import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
 import { smileUrlOf } from '@/utils/smiles'
 import { notImplemented } from '@/utils/placeholder'
+import BrokenImage from '@/components/BrokenImage.vue'
 
 interface RenderOptions {
   /** 文本节点是否把 NGA 站内裸链识别成链接（链接标签内部关闭，避免嵌套 <a>） */
@@ -229,6 +230,8 @@ export default defineComponent({
             if (Number(dims[1]) > 0) style.width = `${dims[1]}px`
             if (Number(dims[2]) > 0) style.height = `${dims[2]}px`
           }
+          // 两条取图路径都失败 → 「裂开的图片」占位（保留 [img=W,H] 的显示尺寸）
+          if (imageExhausted(srcRaw)) return h(BrokenImage, { style, title: `${p.dscp ?? '图片'}加载失败` })
           const index = imageSrcs.value.indexOf(src)
           return h(ElImage, {
             // key 跟随最终地址：切换「直连/站内」或失败回退时强制重建组件实例，
@@ -340,6 +343,7 @@ export default defineComponent({
           const raw = smileUrlOf(node.rawParams)
           const url = raw ? displaySrc(raw) : undefined
           if (url && raw) {
+            if (imageExhausted(raw)) return h(BrokenImage, { inline: true, title: '表情加载失败' })
             return h('img', {
               src: url,
               class: 'bb-smile',

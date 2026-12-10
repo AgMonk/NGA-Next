@@ -18,7 +18,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import type { ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
+import type { AlterLog, ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
 import { isImageAttach, levelNameOf, rateReply, type CustomLevel } from '@/api/topicRead'
 import { notImplemented } from '@/utils/placeholder'
 import { fmtUnixTimeSec } from '@/utils/format'
@@ -26,7 +26,8 @@ import { useSettingsStore } from '@/stores/settings'
 import { useAccountsStore } from '@/stores/accounts'
 import { lookupIpLoc } from '@/utils/ipLoc'
 import { formatFromClient } from '@/utils/fromClient'
-import { displaySrc, reportImageError } from '@/utils/imageSource'
+import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
+import BrokenImage from '@/components/BrokenImage.vue'
 
 const props = defineProps<{
   item: ReplyItem
@@ -106,6 +107,68 @@ const timeText = computed(() =>
 )
 /** 来源客户端可读化（Kotlin FromClient 映射；未映射 type 返回空串不显示） */
 const clientText = computed(() => formatFromClient(props.item.fromClient))
+
+/* ===== 操作记录（alterinfo L/U/A 段；E 段的编辑时间已单独展示） ===== */
+
+/** 记录类型标题 */
+function logLabel(log: AlterLog): string {
+  if (log.type === 'punishment') return '处罚'
+  if (log.type === 'canceled') return '取消处罚'
+  if (log.type === 'reward') {
+    if ((log.reputation ?? 0) > 0) return '加分'
+    if ((log.reputation ?? 0) < 0) return '扣分'
+    return '评分'
+  }
+  return '操作'
+}
+
+/** 记录类型图标：处罚/扣分为 ✗，加分/评分为 ✓，撤销为 ↺ */
+function logIcon(log: AlterLog): string {
+  if (log.type === 'punishment') return '✗'
+  if (log.type === 'canceled') return '↺'
+  if (log.type === 'reward') return (log.reputation ?? 0) < 0 ? '✗' : '✓'
+  return '·'
+}
+
+/** 图标/文字配色类 */
+function logTone(log: AlterLog): string {
+  if (log.type === 'punishment') return 'negative'
+  if (log.type === 'canceled') return 'neutral'
+  if (log.type === 'reward') return (log.reputation ?? 0) < 0 ? 'negative' : 'positive'
+  return 'neutral'
+}
+
+/** 带符号的数值片段（`scale` 用于铜币 → G 的换算），0/缺失返回 undefined */
+function signedNum(value: number | undefined, unit: string, scale = 1): string | undefined {
+  if (!value) return undefined
+  const n = value / scale
+  const abs = Math.abs(n)
+  const text = Number.isInteger(abs) ? String(abs) : abs.toFixed(2)
+  return `${n > 0 ? '+' : '-'}${text}${unit}`
+}
+
+/** 一行内的信息片段：处罚/评分数值 + 理由；数值缺失即跳过 */
+function logSegments(log: AlterLog): string[] {
+  if (log.type === 'other') return [log.raw ?? '']
+  const seg: string[] = []
+  if (log.type === 'punishment') {
+    if (log.forumId) seg.push(`版面 ${log.forumId}`)
+    if (log.days) seg.push(`禁言 ${log.days} 天`)
+    if (log.reputation) seg.push(`扣除声望 ${Math.abs(log.reputation)}`)
+    if (log.prestige) seg.push(`扣除威望 ${Math.abs(log.prestige)}`)
+    if (log.money) seg.push(`扣除 ${Math.abs(log.money) / 10000}G`)
+  } else if (log.type === 'reward') {
+    const rep = signedNum(log.reputation, ' 声望')
+    const pre = signedNum(log.prestige, ' 威望')
+    const money = signedNum(log.money, 'G', 10000)
+    if (rep) seg.push(rep)
+    if (pre) seg.push(pre)
+    if (money) seg.push(money)
+  }
+  if (log.reason) seg.push(`理由：${log.reason}`)
+  if (log.remark) seg.push(log.remark)
+  return seg
+}
 const imageAttachs = computed(() => props.item.attachments.filter(isImageAttach))
 
 /**
@@ -119,6 +182,10 @@ function imgSrc(source?: string): string | undefined {
 }
 function imgErr(source?: string): void {
   reportImageError(source)
+}
+/** 两条取图路径都失败 → 用「裂开的图片」占位（`BrokenImage.vue`） */
+function imgBroken(source?: string): boolean {
+  return imageExhausted(source)
 }
 /** 附件缩略图的预览列表（同样按当前方式解析，保证点击预览能取到图） */
 const attachPreviewList = computed(() => imageAttachs.value.map((a) => displaySrc(a.url)).filter((u): u is string => !!u))
@@ -322,12 +389,18 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
     <div class="author-col">
       <template v-if="!isAnonymous && user">
         <!-- 无头像的用户不补占位头像（只有匿名用户才用占位头像） -->
+        <BrokenImage
+          v-if="user.avatarUrl && imgBroken(user.avatarUrl)"
+          class="avatar avatar-square"
+          title="头像加载失败"
+        />
         <img
-          v-if="user.avatarUrl"
+          v-else-if="user.avatarUrl"
           :src="imgSrc(user.avatarUrl)"
           class="avatar"
           :class="[settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square', { 'avatar-static': !canGoUser }]"
           :alt="user.username"
+          :title="user.avatarFaceBuffed ? '道具换脸头像（BUFF 131）' : undefined"
           loading="lazy"
           @click="goUser"
           @error="imgErr(user.avatarUrl)"
@@ -360,7 +433,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </div>
         <span v-if="user.medals.length" class="medals">
           <el-tooltip v-for="m in user.medals" :key="m.id" :content="`${m.name}：${m.description}`" placement="top">
-            <img :src="imgSrc(m.url)" class="medal" :alt="m.name" loading="lazy" @error="imgErr(m.url)" />
+            <BrokenImage v-if="imgBroken(m.url)" class="medal" :title="`${m.name}加载失败`" />
+            <img v-else :src="imgSrc(m.url)" class="medal" :alt="m.name" loading="lazy" @error="imgErr(m.url)" />
           </el-tooltip>
         </span>
       </template>
@@ -487,7 +561,12 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 
       <!-- 正文：统一 BBCode 渲染（HTML 降级模式的 postcontent 内容同为 BBCode 源码） -->
       <div v-if="item.content" class="reply-content">
-        <BbsCodeRender :bbcode="item.content" />
+        <BbsCodeRender :bbcode="item.content" /><span
+          v-if="user?.avatarBuffAppend"
+          class="buff-tail"
+          :title="`道具换脸小尾巴（BUFF 131 v0=${user.buffs?.[131]?.v0}）`"
+          >……{{ user.avatarBuffAppend }}~</span
+        >
       </div>
       <div v-else class="reply-content muted">（无正文）</div>
 
@@ -496,6 +575,21 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         <div class="sig-sep" />
         <div class="sig-body">
           <BbsCodeRender :bbcode="user.signature" />
+        </div>
+      </div>
+
+      <!-- 操作记录（alterinfo 的 L/U/A 段：处罚/取消处罚/评分；编辑时间仍在发布时间旁展示） -->
+      <div v-if="item.alterLogs?.length" class="alter-logs">
+        <div class="sub-title">操作记录</div>
+        <div
+          v-for="(log, i) in item.alterLogs"
+          :key="i"
+          class="alter-log"
+          :class="`tone-${logTone(log)}`"
+        >
+          <span class="alter-icon">{{ logIcon(log) }}</span>
+          <span class="alter-label">{{ logLabel(log) }}</span>
+          <span v-for="(seg, j) in logSegments(log)" :key="j" class="alter-seg">{{ seg }}</span>
         </div>
       </div>
 
@@ -568,17 +662,19 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
     <!-- 附件弹窗：图片（点击预览大图）+ 文件下载 -->
     <el-dialog v-model="attachVisible" append-to-body title="附件列表" width="640px">
       <div v-if="imageAttachs.length" class="attach-images">
-        <el-image
-          v-for="(a, i) in imageAttachs"
-          :key="`${i}-${imgSrc(a.url)}`"
-          :src="imgSrc(a.url)"
-          :preview-src-list="attachPreviewList"
-          :initial-index="i"
-          fit="contain"
-          class="attach-img"
-          :alt="a.description ?? a.name"
-          @error="imgErr(a.url)"
-        />
+        <template v-for="(a, i) in imageAttachs" :key="`${i}-${imgSrc(a.url)}`">
+          <BrokenImage v-if="imgBroken(a.url)" class="attach-img" :title="`${a.name}加载失败`" />
+          <el-image
+            v-else
+            :src="imgSrc(a.url)"
+            :preview-src-list="attachPreviewList"
+            :initial-index="i"
+            fit="contain"
+            class="attach-img"
+            :alt="a.description ?? a.name"
+            @error="imgErr(a.url)"
+          />
+        </template>
       </div>
       <div v-if="fileAttachs.length" class="attach-files">
         <a
@@ -795,6 +891,11 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
 .reply-content {
   margin-top: 6px;
 }
+/* 换脸道具小尾巴：官方 `[color=silver]……<append>~[/color]`，接在正文末尾行内显示 */
+.buff-tail {
+  color: #a8b0bd;
+  white-space: nowrap;
+}
 .signature {
   margin-top: 10px;
 }
@@ -812,7 +913,48 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
   border-top: 1px dashed var(--el-border-color);
   padding-top: 8px;
 }
-.sub-replies.hot {
+/* 操作记录：轻量列表，压在楼中楼评论上方；✗ 红 / ✓ 绿 / ↺ 灰 */
+.alter-logs {
+  margin-top: 10px;
+  border-top: 1px dashed var(--el-border-color);
+  padding-top: 8px;
+}
+.alter-log {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--nga-txt2, #8a93a6);
+}
+.alter-icon {
+  font-weight: 700;
+}
+.alter-label {
+  font-weight: 600;
+}
+.tone-negative .alter-icon,
+.tone-negative .alter-label {
+  color: var(--el-color-danger, #f56c6c);
+}
+.tone-positive .alter-icon,
+.tone-positive .alter-label {
+  color: var(--el-color-success, #67c23a);
+}
+.tone-neutral .alter-icon,
+.tone-neutral .alter-label {
+  color: var(--el-color-warning, #e6a23c);
+}
+.alter-seg {
+  color: var(--nga-txt2, #8a93a6);
+}
+.alter-seg + .alter-seg::before {
+  content: '·';
+  margin-right: 6px;
+  opacity: 0.6;
+}.sub-replies.hot {
   border-top-color: var(--nga-color-highlight, #efb973);
 }
 .sub-title {
