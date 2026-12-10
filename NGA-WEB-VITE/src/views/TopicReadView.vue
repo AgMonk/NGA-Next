@@ -11,7 +11,7 @@
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchReplyLocation, fetchTopic, type TopicDetail } from '@/api/topicRead'
+import { fetchReplyLocation, fetchTopic, type ReplyItem, type TopicDetail } from '@/api/topicRead'
 import TopicReplyItem from '@/components/TopicReplyItem.vue'
 import { notImplemented } from '@/utils/placeholder'
 import { useAccountsStore } from '@/stores/accounts'
@@ -195,6 +195,51 @@ const onlyView = computed<'author' | 'anonymous' | null>(() => {
   if (authoridParam()) return 'author'
   if (anonymParam()) return 'anonymous'
   return null
+})
+
+/** 楼层槽位：有 item 为正常楼层，无 item 为「当前账号看不到的楼层」占位 */
+interface FloorSlot {
+  key: string
+  lou: number
+  item?: ReplyItem
+}
+
+/**
+ * 按「总楼层数 + 当前页」补齐不可见楼层占位。
+ *
+ * 依据（实测 2026-12-10，tid=48045991 第 3 页）：本页 `__R` 只有 19 条，lou 从 40 到 59 中间缺 55，
+ * 而 `__ROWS=1399` 恰为最大 lou（1398）+1 —— 即**楼层号是固定槽位**，看不见的楼层
+ * （审核中 / 审核不通过 / 隐藏 / 已删）不返回行，但槽位仍在，服务端总分页也按槽位算。
+ *
+ * 于是：本页应覆盖 `[(page-1)*rowsPage, min(page*rowsPage-1, rows-1)]` 的连续 lou，
+ * 缺哪一格补哪一格，正文给统一提示，避免楼层号"跳号"让人以为少加载了。
+ *
+ * 只在无筛选（全部楼层）时生效：只看作者/只看匿名的分页是**过滤后的偏移**，
+ * 与 lou 槽位不对应，硬套会凭空造出占位。
+ */
+const floorSlots = computed<FloorSlot[]>(() => {
+  const d = detail.value
+  if (!d) return []
+  const items = d.items ?? []
+  if (onlyView.value) return items.map((it) => ({ key: `${it.pid}-${it.lou}`, lou: it.lou, item: it }))
+
+  const size = d.rowsPage > 0 ? d.rowsPage : rowsPage.value
+  const start = (d.page - 1) * size
+  const end = Math.min(d.page * size - 1, d.rows - 1)
+  if (!Number.isFinite(start) || start < 0 || end < start) {
+    return items.map((it) => ({ key: `${it.pid}-${it.lou}`, lou: it.lou, item: it }))
+  }
+  const byLou = new Map<number, ReplyItem>()
+  for (const it of items) byLou.set(it.lou, it)
+  const slots: FloorSlot[] = []
+  for (let lou = start; lou <= end; lou++) {
+    const item = byLou.get(lou)
+    slots.push({ key: item ? `${item.pid}-${lou}` : `hidden-${lou}`, lou, item })
+    byLou.delete(lou)
+  }
+  // 理论上不该有越界行（服务端页与 lou 槽位一致）；真出现就按原样追加，不丢数据
+  for (const [lou, item] of byLou) slots.push({ key: `${item.pid}-${lou}`, lou, item })
+  return slots
 })
 /** 最近一次成功加载的 pageKey（用于跳过 URL 归一引起的重复请求） */
 let loadedKey = ''
@@ -466,20 +511,31 @@ onUnmounted(() => cancelAnchorWatch())
 
       <!-- 楼层列表 -->
       <div class="reply-list">
-        <TopicReplyItem
-          v-for="it in detail.items"
-          :key="`${it.pid}-${it.lou}`"
-          :item="it"
-          :detail="detail"
-          :ip-loc-map="ipLocMap"
-          :active-pid="activePid"
-          :only-view="onlyView"
-          @jump-pid="jumpPid"
-          @filter-author="onFilterAuthor"
-          @filter-anonymous="onFilterAnonymous"
-          @ip-loc="onIpLoc"
-        />
-        <div v-if="!detail.items.length && !loading" class="muted empty">本页无可见楼层</div>
+        <template v-for="slot in floorSlots" :key="slot.key">
+          <TopicReplyItem
+            v-if="slot.item"
+            :item="slot.item"
+            :detail="detail"
+            :ip-loc-map="ipLocMap"
+            :active-pid="activePid"
+            :only-view="onlyView"
+            @jump-pid="jumpPid"
+            @filter-author="onFilterAuthor"
+            @filter-anonymous="onFilterAnonymous"
+            @ip-loc="onIpLoc"
+          />
+          <!-- 当前账号看不到的楼层：占位并提示可能原因（楼层号来自本页槽位推算） -->
+          <div v-else class="floor-hidden">
+            <div class="floor-hidden-head">
+              <span class="lou-pid">#{{ slot.lou }}</span>
+              <span class="floor-hidden-title">该楼层当前不可见</span>
+            </div>
+            <div class="floor-hidden-body">
+              该楼层当前不可见，可能状态为： 审核中、审核不通过、隐藏
+            </div>
+          </div>
+        </template>
+        <div v-if="!floorSlots.length && !loading" class="muted empty">本页无可见楼层</div>
       </div>
 
       <!-- 分页（底部） -->
@@ -557,6 +613,37 @@ onUnmounted(() => cancelAnchorWatch())
 }
 .reply-list {
   border-top: 1px solid var(--el-border-color-lighter);
+}
+/* 不可见楼层占位：与楼层同宽同分隔线，弱化配色 + 虚线边，避免被误认为空楼层 */
+.floor-hidden {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  border-left: 3px solid var(--el-color-warning-light-5, #b88230);
+  background: repeating-linear-gradient(
+    45deg,
+    var(--el-fill-color-lighter) 0 8px,
+    transparent 8px 16px
+  );
+  color: var(--nga-txt2, #8a93a6);
+}
+.floor-hidden-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.floor-hidden .lou-pid {
+  color: var(--nga-txt2, #8a93a6);
+  font-size: 12px;
+}
+.floor-hidden-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-color-warning, #e6a23c);
+}
+.floor-hidden-body {
+  font-size: 12px;
+  line-height: 1.6;
 }
 .empty {
   padding: 24px 0;
