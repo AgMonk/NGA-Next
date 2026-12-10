@@ -1268,5 +1268,22 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 - web-vite 处理：评论/热评子项渲染时**整段剥离**（`BbsCodeRender` 的 `stripReplyTo` prop，正则见 `REPLY_TO_TEMPLATE`，连带尾部 `<br/>`），因为作者与时间已在评论头行展示；正文楼层里的 `[b]Reply to …[/b]` 仍按既定约定转成 quote 块（见 9.30 / ts-nga-local 同款）。
 - `[实测]` `/topic/35183539` 主楼首条评论剥离前渲染出「Reply to Topic Post by Vuxbom (2023-01-27 16:38)」，剥离后只剩「虽然支持用爱发电，也……」（`/topic/48072949` 评论同理）。
 
+### 9.40 `[flash]` / `[media]` / `[iframe]` 的形态与按后缀分派（`[权威]` 官方 JS + 本地合成用例验证，2026-12-10）
 
+**官方契约**（`bbscode.js:3577-3647` `ubbcode.parseFlash`）：
 
+```
+\[(flash|media)(?:=(video|audio))?\](.{1,512}?)\[\/\1\]
+```
+
+- **参数位是类型提示**（`=video` / `=audio`），`[flash=URL]` 这种"参数即地址"的老写法在官方正则里**没有**——地址恒在标签内部，最长 512 字符；
+- 地址以 `./` 开头时按附件处理（`commonui.getAttachBase(u)+'/'+u.substr(2)`），附件类型取自 `attach.check`：`video` → `<video>`（`gif.mp4` 循环播放、`mp.mp4` 走另一分支、其余按 `tvb=8`），`audio` → `<video>` 同款播放器，`other` → 链接；扩展名判定与标签名无关。
+- `[iframe]` 官方 `parseFlash` 不处理，走通用 iframe 分支；参考实现 `ts-nga-local`（`ContentRender.vue:74-85`）的做法是：`http(s)` 开头且能认出 bilibili 视频 → `player.bilibili.com/player.html?bvid=`；`http(s)` 其他站点 → 只给链接；相对路径（`./xxx`）→ `/static/attach/attachments/xxx` 内嵌且 `sandbox="allow-same-origin"`。
+
+**web-vite 落地**（`src/utils/media.ts` + `BbsCodeRender.vue: renderMedia`）：
+
+1. `img` / `flash` / `media` 三个标签共用一条渲染链路，**先取地址、再看后缀**：`value` 是 `W,H`（`[img=300,200]`）或 `video`/`audio`（类型提示）时地址取 children 文本，否则 `value || children`。
+2. 后缀分派：图片（jpg/jpeg/gif/png/webp/bmp/avif/svg…）→ el-image（保留 `[img=W,H]` 尺寸、参与楼层内左右翻页预览）；`mp4/m4v/webm/mov/…` → 正文只出「首帧缩略片 + ▶」，点击弹全局播放窗（`stores/videoPlayer` + `components/VideoPlayerDialog.vue`，`destroy-on-close` 保证关闭即停）；`mp3/m4a/wav/…` → `<audio controls>`。
+3. 后缀不认识时回退到**标签本意**：`[img]` 仍按图片渲染（老附件路径可能无扩展名），`[flash]`/`[media]` 降级为链接（老 `.swf` 落这里）。
+4. `[iframe]`：相对路径 → `/static/attach/attachments/…`（`sandbox="allow-same-origin"`）；bilibili 视频页 → 官方播放器 iframe；其它外链 → 普通链接（不内嵌任意站点）。
+5. 验证：合成 BBCode 用例覆盖 `[flash]./a.mp4`、`[media=video]https://…/flower.mp4`、`[media]./a.mp3`、`[flash]./a.swf`、`[iframe]./a.html`、`[iframe]bilibili`、`[iframe]https://example.com`，弹窗实测 `readyState=4`、`duration=5.05s`、播放中（`paused=false`），关闭后 `<video>` 已卸载。

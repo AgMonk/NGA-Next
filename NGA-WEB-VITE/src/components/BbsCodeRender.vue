@@ -4,7 +4,9 @@
  *
  * 输入来自 `@/utils/bbscode` 的 parse() AST。按标签规范名分发：
  * - 样式/引用/列表/表格/代码/折叠/图片/表情/内部链接等常用标签真实渲染；
- * - media/flash/album/iframe/dice/crypt 等降级为占位文本（本期范围外）；
+ * - `img`/`flash`/`media` 混用按**地址后缀**分派（图 / mp4 弹窗播放 / 音频 / 链接）；
+ *   `iframe` 按 ts-nga-local 的方式内嵌站内附件、bilibili 换官方播放器；
+ * - album/dice/crypt 等降级为占位文本（本期范围外）；
  * - 未知标签降级为原文文本。
  *
  * **站内链接识别**（utils/ngaLink）：`[url]` 与正文裸链只要指向 NGA 站点
@@ -31,8 +33,10 @@ import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSourc
 import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
 import { smileUrlOf } from '@/utils/smiles'
 import { notImplemented } from '@/utils/placeholder'
+import { mediaKindOf, mediaNameOf } from '@/utils/media'
 import BrokenImage from '@/components/BrokenImage.vue'
 import { usePidPeekStore } from '@/stores/pidPeek'
+import { useVideoPlayerStore } from '@/stores/videoPlayer'
 
 interface RenderOptions {
   /** 文本节点是否把 NGA 站内裸链识别成链接（链接标签内部关闭，避免嵌套 <a>） */
@@ -68,6 +72,7 @@ export default defineComponent({
   setup(props) {
     const router = useRouter()
     const pidPeek = usePidPeekStore()
+    const videoPlayer = useVideoPlayerStore()
 
     /** BBCode 预处理（预设回复模板/匿名名/换行占位），只做一次 */
     const preparedBbcode = computed(() => {
@@ -96,20 +101,34 @@ export default defineComponent({
       return parse({ source: src, options: { preserveHtmlEntities: true } }).children
     })
 
-    /** `[img]` 节点的实际图片地址（含 `[img=W,H]` 尺寸形态） */
-    function imageSrcOf(node: TagNode): string {
-      const value = node.params.value ?? ''
+    /**
+     * 媒体类标签（`img` / `flash` / `media`）的**地址**。
+     *
+     * - `[img=W,H]url[/img]`：参数是显示尺寸，地址在 children；
+     * - `[flash=video]url[/flash]`、`[media=audio]url[/media]`：参数是**类型提示**（官方
+     *   `bbscode.js:3579`），地址在 children；
+     * - `[flash]url[/flash]`、`[media]url[/media]`、`[flash]http://…[/flash]`：地址可能落在
+     *   参数位（`[flash=URL]` 这种老写法）也可能在 children，两个位置都兜住。
+     */
+    function mediaUrlOf(node: TagNode): { url: string; dims?: RegExpExecArray } {
+      const value = (node.params.value ?? '').trim()
       const dims = /^(\d+)[,x](\d+)$/i.exec(value)
-      const srcRaw = dims ? textOf(node.children) : value || textOf(node.children)
-      return srcRaw.trim()
+      if (dims) return { url: textOf(node.children).trim(), dims }
+      // 类型提示不是地址
+      if (/^(video|audio)$/i.test(value)) return { url: textOf(node.children).trim() }
+      return { url: (value || textOf(node.children)).trim() }
     }
 
     /** 收集本楼层内的全部图片（渲染顺序）→ el-image 预览可左右翻页 */
     function collectImages(nodes: BbscodeNode[], out: string[] = []): string[] {
       for (const n of nodes) {
         if (n.type !== 'tag') continue
-        if (n.name === 'img') {
-          const raw = imageSrcOf(n)
+        // `[img]` 与混用的 `[flash]`/`[media]`：后缀是图片（或 `[img]` 且后缀未知）都进预览列表
+        if (n.name === 'img' || n.name === 'flash' || n.name === 'media') {
+          const raw = mediaUrlOf(n).url
+          const kind = mediaKindOf(raw)
+          const isImage = n.name === 'img' ? kind !== 'video' && kind !== 'audio' : kind === 'image'
+          if (!isImage) continue
           const src = displaySrc(raw)
           if (src) out.push(src)
           continue
@@ -204,6 +223,97 @@ export default defineComponent({
       return h(ordered ? 'ol' : 'ul', { class: 'bb-list' }, items)
     }
 
+    /** 媒体地址 → 可播放/可加载地址（`./mon_x` 相对路径走站内附件代理） */
+    function mediaSrc(url: string): string {
+      return toProxyUrl(url) ?? url
+    }
+
+    /**
+     * 视频：正文里只渲染**缩略片 + 播放按钮**，点击交给全局弹窗播放（`stores/videoPlayer`）。
+     * 不直接内联 `<video controls>`：一页 20 楼多个视频会同时建连接，且会把楼层撑得极高。
+     */
+    function renderVideo(url: string, name: string): VNode {
+      const src = mediaSrc(url)
+      return h(
+        'div',
+        {
+          class: 'bb-video',
+          title: `播放视频${name ? `：${name}` : ''}`,
+          onClick: () => videoPlayer.open(src, name),
+        },
+        [
+          // muted + preload=metadata：只取首帧当封面，不自动出声
+          h('video', { class: 'bb-video-thumb', src, preload: 'metadata', muted: true, playsinline: true }),
+          h('span', { class: 'bb-video-play', 'aria-hidden': 'true' }, '▶'),
+          h('span', { class: 'bb-video-name' }, name || '视频'),
+        ],
+      )
+    }
+
+    /** 音频：直接给原生播放器（体积小、不会同时发起多路请求） */
+    function renderAudio(url: string, name: string): VNode {
+      return h('audio', { class: 'bb-audio', src: mediaSrc(url), controls: true, preload: 'none', title: name })
+    }
+
+    /**
+     * `img` / `flash` / `media` 统一入口：按**地址后缀**决定图 / 视频 / 音频。
+     *
+     * - 图片：走原 `[img]` 的 el-image 预览（保留 `[img=W,H]` 显示尺寸）；
+     * - 视频：缩略片 + 弹窗播放；
+     * - 音频：`<audio controls>`；
+     * - **后缀不认识**时回退到标签本意：`[img]` 仍按图片处理（老附件路径偶尔没有扩展名，
+     *   以前也是照图渲染），`[flash]`/`[media]` 才降级成链接（老 `.swf` 落这里）。
+     */
+    function renderMedia(node: TagNode): VNode {
+      const { url, dims } = mediaUrlOf(node)
+      if (!url) return h('span', { class: 'bb-muted' }, `[${node.name}]`)
+      const kind = mediaKindOf(url)
+      if (kind === 'video') return renderVideo(url, mediaNameOf(url))
+      if (kind === 'audio') return renderAudio(url, mediaNameOf(url))
+      if (kind === 'other' && node.name !== 'img') {
+        return h('span', { class: 'bb-media-link' }, [
+          h(
+            'a',
+            { href: mediaSrc(url), class: 'bb-link', target: '_blank', rel: 'noopener noreferrer' },
+            mediaNameOf(url) || `[${node.name}]`,
+          ),
+        ])
+      }
+
+      // 站外图床（如 i0.hdslb.com 的 GIF）对任何站外 Referer 返回 403，靠 index.html 的
+      // `<meta name="referrer" content="no-referrer">` 压制 Referer（缩略图 + 预览层一起生效）。
+      const src = displaySrc(url)
+      if (!src) return h('span', { class: 'bb-muted' }, '[图片]')
+      const style: Record<string, string> = {}
+      if (dims) {
+        if (Number(dims[1]) > 0) style.width = `${dims[1]}px`
+        if (Number(dims[2]) > 0) style.height = `${dims[2]}px`
+      }
+      // 两条取图路径都失败 → 「裂开的图片」占位（保留 [img=W,H] 的显示尺寸）
+      if (imageExhausted(url)) {
+        return h(BrokenImage, { style, title: `${node.params.dscp ?? '图片'}加载失败` })
+      }
+      const index = imageSrcs.value.indexOf(src)
+      return h(ElImage, {
+        // key 跟随最终地址：切换「直连/站内」或失败回退时强制重建组件实例，
+        // 否则 el-image 内部的 imageSrc 状态会停留在旧地址（实测：prop 已更新、
+        // 内部 <img> 仍是旧 src 且不再重试）
+        key: src,
+        src,
+        class: 'bb-img',
+        alt: node.params.dscp ?? url,
+        fit: 'scale-down',
+        lazy: true,
+        style,
+        previewSrcList: imageSrcs.value.length ? imageSrcs.value : [src],
+        initialIndex: index > 0 ? index : 0,
+        previewTeleported: true,
+        hideOnClickModal: true,
+        // 首选方式失败 → 记进失败表，重渲染时自动换另一种方式（`utils/imageSource.ts`）
+        onError: () => reportImageError(url),
+      })
+    }
+
     function renderTag(node: TagNode): VNode | string {
       const kids = renderNodes(node.children)
       const p = node.params
@@ -251,42 +361,13 @@ export default defineComponent({
           if (!href) return h('span', { class: 'bb-muted' }, '[链接]')
           return h('a', { href, class: 'bb-link', target: '_blank', rel: 'noopener noreferrer' }, inner)
         }
-        case 'img': {
-          // [img]./x[/img] 无参；[img=W,H]./x[/img] 为显示尺寸（宽,高，官方编辑器产物），
-          // 参数不是 URL——URL 恒取 children 文本。点击查看大图（el-image 预览层）。
-          // 站外图床（如 i0.hdslb.com 的 GIF）对任何站外 Referer 返回 403，靠 index.html 的
-          // `<meta name="referrer" content="no-referrer">` 压制 Referer（缩略图 + 预览层一起生效）。
-          const dims = /^(\d+)[,x](\d+)$/i.exec(value)
-          const srcRaw = imageSrcOf(node)
-          const src = displaySrc(srcRaw)
-          if (!src) return h('span', { class: 'bb-muted' }, '[图片]')
-          const style: Record<string, string> = {}
-          if (dims) {
-            if (Number(dims[1]) > 0) style.width = `${dims[1]}px`
-            if (Number(dims[2]) > 0) style.height = `${dims[2]}px`
-          }
-          // 两条取图路径都失败 → 「裂开的图片」占位（保留 [img=W,H] 的显示尺寸）
-          if (imageExhausted(srcRaw)) return h(BrokenImage, { style, title: `${p.dscp ?? '图片'}加载失败` })
-          const index = imageSrcs.value.indexOf(src)
-          return h(ElImage, {
-            // key 跟随最终地址：切换「直连/站内」或失败回退时强制重建组件实例，
-            // 否则 el-image 内部的 imageSrc 状态会停留在旧地址（实测：prop 已更新、
-            // 内部 <img> 仍是旧 src 且不再重试）
-            key: src,
-            src,
-            class: 'bb-img',
-            alt: p.dscp ?? srcRaw,
-            fit: 'scale-down',
-            lazy: true,
-            style,
-            previewSrcList: imageSrcs.value.length ? imageSrcs.value : [src],
-            initialIndex: index > 0 ? index : 0,
-            previewTeleported: true,
-            hideOnClickModal: true,
-            // 首选方式失败 → 记进失败表，重渲染时自动换另一种方式（`utils/imageSource.ts`）
-            onError: () => reportImageError(srcRaw),
-          })
-        }
+        case 'img':
+        case 'flash':
+        case 'media':
+          // 三个标签混用（老帖的附件视频写成 `[flash]./x.mp4[/flash]`，也有 `[media]…jpg[/media]`），
+          // 一律按**地址后缀**分派：图片 → el-image 预览、mp4 等 → 缩略片 + 弹窗播放、
+          // 音频 → <audio>、后缀不认识 → 链接。详见 `utils/media.ts`。
+          return renderMedia(node);
         case 'attach': {
           const src = value || textOf(node.children)
           const name = p.filename ?? decodeURIComponent(src.split('/').pop() ?? src)
@@ -411,10 +492,40 @@ export default defineComponent({
           return h('span', { class: 'bb-muted' }, `🎲 ${textOf(node.children)}`)
         case 'crypt':
           return h('span', { class: 'bb-muted' }, '[加密内容]')
-        case 'media':
-        case 'flash':
+        case 'iframe': {
+          // 参考 ts-nga-local `ContentRender.vue:74-85` 的 flash/iframe 落地方式：
+          // - 站内附件（`./xxx.swf` 等相对路径）→ `/static/attach/attachments/xxx` 内嵌，
+          //   用 `sandbox="allow-same-origin"` 掐掉脚本能力（同参考实现）；
+          // - bilibili 视频页 → 换成官方播放器 iframe（`player.bilibili.com/player.html?bvid=`）；
+          // - 其它外链 → **不内嵌**，降级为普通链接（任意站点 iframe 风险不可控）。
+          const raw = (value || textOf(node.children)).trim()
+          if (!raw) return h('span', { class: 'bb-muted' }, '[嵌入内容]')
+          const bv = /bilibili\.com\/video\/(BV[0-9A-Za-z]+)/i.exec(raw)?.[1]
+          if (bv) {
+            return h('iframe', {
+              class: 'bb-iframe bb-iframe-bili',
+              src: `https://player.bilibili.com/player.html?bvid=${bv}&high_quality=1&autoplay=0`,
+              allowfullscreen: true,
+              frameborder: '0',
+              scrolling: 'no',
+            })
+          }
+          if (/^https?:/i.test(raw)) {
+            return h(
+              'a',
+              { href: raw, class: 'bb-link', target: '_blank', rel: 'noopener noreferrer' },
+              raw,
+            )
+          }
+          return h('iframe', {
+            class: 'bb-iframe',
+            src: mediaSrc(raw),
+            sandbox: 'allow-same-origin',
+            frameborder: '0',
+            scrolling: 'no',
+          })
+        }
         case 'album':
-        case 'iframe':
           return h('span', { class: 'bb-muted' }, `[${node.name} 内容暂不支持预览]`)
         case 'urlreplace':
           return h('span', textOf(node.children))
@@ -438,7 +549,7 @@ export default defineComponent({
     /** 块级标签：`[l]/[r]` 浮动块紧邻这些标签时，中间的裸空行应被折叠 */
     const BLOCK_TAGS = new Set([
       'quote', 'align', 'left', 'right', 'list', 'table', 'code', 'collapse',
-      'heading', 'randomblock', 'iframe', 'album', 'media',
+      'heading', 'randomblock', 'iframe', 'album', 'media', 'flash',
     ])
 
     /**
@@ -498,6 +609,80 @@ export default defineComponent({
 .bbs-render .bb-smile {
   display: inline-block;
   vertical-align: text-bottom;
+}
+/* 视频（`[flash]`/`[media]`/`[img]` 里后缀为 mp4 等的地址）：缩略片 + 播放按钮，点击开弹窗 */
+.bbs-render .bb-video {
+  position: relative;
+  display: inline-block;
+  max-width: min(100%, 480px);
+  margin: 6px 0;
+  background: #000;
+  border-radius: 4px;
+  overflow: hidden;
+  cursor: pointer;
+  vertical-align: top;
+}
+.bbs-render .bb-video-thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  pointer-events: none;
+}
+.bbs-render .bb-video-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  padding-left: 4px;
+  font-size: 22px;
+  color: #fff;
+  background: rgb(0 0 0 / 55%);
+  border: 1px solid rgb(255 255 255 / 70%);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.bbs-render .bb-video-name {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: #fff;
+  text-align: left;
+  background: linear-gradient(transparent, rgb(0 0 0 / 65%));
+  pointer-events: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bbs-render .bb-video:hover .bb-video-play {
+  background: var(--nga-color-primary, #f0a020);
+  border-color: var(--nga-color-primary, #f0a020);
+}
+.bbs-render .bb-audio {
+  display: block;
+  max-width: min(100%, 420px);
+  margin: 6px 0;
+}
+/* `[iframe]`：站内附件嵌入式内容（脚本能力已被 sandbox 关闭） */
+.bbs-render .bb-iframe {
+  display: block;
+  width: 100%;
+  max-width: 892px;
+  height: 499px;
+  margin: 6px 0;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: #fff;
+}
+.bbs-render .bb-media-link {
+  display: inline;
 }
 .bbs-render .bb-link {
   color: var(--nga-color-link, #80c0c0);

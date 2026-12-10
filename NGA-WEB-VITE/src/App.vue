@@ -15,6 +15,7 @@ import { Bell, Menu, Search, Setting, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import PidPeekDialog from '@/components/PidPeekDialog.vue'
+import VideoPlayerDialog from '@/components/VideoPlayerDialog.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { useNoticesStore } from '@/stores/notices'
@@ -170,6 +171,8 @@ onBeforeUnmount(() => {
     <NoticesDrawer v-model="drawerVisible" />
     <!-- `[pid]` 回复速览弹窗：正文里任意 `[pid]` 的「+」都开这一个框 -->
     <PidPeekDialog />
+    <!-- 正文视频（`[flash]`/`[media]`/`[img]` 里后缀为 mp4 等的地址）播放弹窗 -->
+    <VideoPlayerDialog />
   </el-container>
 </template>
 
