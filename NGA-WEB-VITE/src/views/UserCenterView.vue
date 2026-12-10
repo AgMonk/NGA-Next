@@ -2,7 +2,8 @@
 /**
  * 用户中心（参考 ts-nga-local User.vue 布局无关、功能对齐）
  *
- * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；
+ * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；签名是 BBCode，
+ * 用 `BbsCodeRender` 渲染（url/collapse/img/quote），不直接输出原文。`
  * 「关注 / 取关」已接（FollowApi），道具、私信（新会话弹窗）、编辑签名/头像已接；
  * 拉黑、发言跳转仍为占位（未实现）。
  *
@@ -20,6 +21,7 @@ import { followUser, unfollowUser } from '@/api/follow'
 import { fmtUnixTime } from '@/utils/format'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
+import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import ItemUseDialog from '@/components/ItemUseDialog.vue'
 import SignatureEditDialog from '@/components/SignatureEditDialog.vue'
 import AvatarEditDialog from '@/components/AvatarEditDialog.vue'
@@ -305,7 +307,12 @@ watch(
         <div class="block">
           <div v-if="info.title" class="line">头衔：{{ info.title }}</div>
           <div v-if="info.honor" class="line">荣誉：{{ info.honor }}</div>
-          <div v-if="info.sign" class="line">签名：{{ info.sign }}</div>
+          <div v-if="info.sign" class="line sign-line">
+            <span class="sign-label">签名：</span>
+            <div class="sign-body">
+              <BbsCodeRender :bbcode="info.sign" />
+            </div>
+          </div>
           <div v-else-if="isSelf" class="line muted">签名：（未设置）</div>
         </div>
       </template>
@@ -435,6 +442,20 @@ h3 {
   font-size: 13px;
   color: var(--nga-txt1);
   line-height: 1.8;
+}
+/* 签名是 BBCode（url/collapse/img/quote），按楼层同款渲染器输出，不能直接输出原文 */
+.sign-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.sign-label {
+  flex-shrink: 0;
+}
+.sign-body {
+  min-width: 0;
+  flex: 1;
+  word-break: break-word;
 }
 .list {
   margin: 0;
