@@ -9,12 +9,16 @@
  * 正文照旧交给 `BbsCodeRender`，所以块内的 `[pid]` 也有 `+`，可以一路往上追。
  */
 import { computed, nextTick, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
+import { fetchReplyLocation } from '@/api/topicRead'
 import { usePidPeekStore, type PidPeekBlock } from '@/stores/pidPeek'
 import { useAccountsStore } from '@/stores/accounts'
 
 const store = usePidPeekStore()
 const accounts = useAccountsStore()
+const router = useRouter()
 
 /** 弹窗显隐（el-dialog 用 v-model，写回 store） */
 const visible = computed({
@@ -54,6 +58,28 @@ watch(
 function onPlus(b: PidPeekBlock, pid: number) {
   store.expandAbove(b.key, pid)
 }
+
+/**
+ * 点块标题里的 pid：走 **to=1** 定位后跳到主题内该楼。
+ *
+ * 与正文 `[pid]` 的跳转同一套口径：`read.php?pid=&to=1` 换算真实页码
+ * （快照页码不可靠），落 `#P<pid>` 锚点；跳转后关掉弹窗，否则新页面被盖住。
+ */
+async function goToReply(pid: number) {
+  if (!Number.isFinite(pid) || pid <= 0) return
+  try {
+    const loc = await fetchReplyLocation(pid)
+    store.close()
+    await router.push({
+      name: 'topic-read',
+      params: { tid: String(loc.tid || 0) },
+      query: { page: String(loc.page) },
+      hash: `#P${loc.pid || pid}`,
+    })
+  } catch (e) {
+    ElMessage.error(`定位回复失败：${e instanceof Error ? e.message : String(e)}`)
+  }
+}
 </script>
 
 <template>
@@ -66,7 +92,14 @@ function onPlus(b: PidPeekBlock, pid: number) {
           <span v-if="groupOf(b)" class="pid-block-group">{{ groupOf(b) }}</span>
           <span v-if="b.reply?.postdate" class="pid-block-time">{{ b.reply.postdate }}</span>
           <span v-if="b.subject" class="pid-block-subject" :title="b.subject">{{ b.subject }}</span>
-          <span class="pid-block-pid">pid {{ b.pid }}</span>
+          <button
+            type="button"
+            class="pid-block-pid"
+            :title="`在主题中定位该楼（to=1）pid ${b.pid}`"
+            @click="goToReply(b.pid)"
+          >
+            pid {{ b.pid }}
+          </button>
         </div>
         <div v-if="b.loading" class="pid-block-loading">加载中…</div>
         <div v-else-if="b.error" class="pid-block-error">
@@ -124,10 +157,22 @@ function onPlus(b: PidPeekBlock, pid: number) {
   white-space: nowrap;
   color: var(--nga-color-primary);
 }
+/* pid 是可点的：点了按 to=1 定位跳转到该楼 */
 .pid-block-pid {
   margin-left: auto;
+  padding: 0;
   font-family: monospace;
-  opacity: 0.75;
+  font-size: 12px;
+  color: var(--nga-color-link, #80c0c0);
+  background: none;
+  border: none;
+  border-bottom: 1px dashed currentColor;
+  cursor: pointer;
+  opacity: 0.85;
+}
+.pid-block-pid:hover {
+  color: var(--nga-color-primary);
+  opacity: 1;
 }
 .pid-block-loading,
 .pid-block-empty {
