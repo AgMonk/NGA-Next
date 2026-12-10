@@ -7,7 +7,20 @@
 1. **接口路径/参数/调用方式**：以官方 JS 实际拼接结果为准（`NGA-OFFICIAL-JS/data/*.js`）。
 2. **数据的解析方式与语义（后端参考）**：在官方 JS 以外，**多参考 `D:\work\source\kotlin\nga-web-api`**（仓库地址：https://gitee.com/AgMonk/nga-web-api ）——模型定义（如 `TopicRow`/`ForumEntry`/`IndexForumsBody`）、状态位枚举（如 `TopicStatus`/`ReplyStatus`/`NoticeStatus`）、反序列化器（对象/数组双形态归一）与拦截器（编码剥离、JS 变量包裹剥离）是已验证的语义事实来源；官方 JS 未覆盖的字段语义（如 `type` 状态位、`bit` 位标志、GBK 编码端点）优先以 Kotlin 实现为准。
 3. **数据的解析方式与语义（前端参考）**：`D:\work\source\vue\ts-nga-local`（仓库地址：https://gitee.com/AgMonk/ts-nga-local ）——Vue3+TS 客户端，用于参考模型构建与字段解析（如 `UserDetail` 的 `reputation` 字符串拆分、`userForum` 取 `[1]`、`AccountStatus` 的 `bit` 位映射与文案）。**注意编码差异**：该项目 HTTP 层未做整包 GB18030 解码，靠 `decodeGBK` 处理百分号编码字段；NGA-WEB-VITE 的 HTTP 层已按 Content-Type 整包解码（见 `00-conventions.md` 9.18.2），**不要照搬其 `decodeGBK` 二次解码**。
-4. **只读实测**：本地 Cookie 实测用于核对；与上述来源冲突时登记到 `NGA-WEB-API/documents/implementation-differences.md`，不擅自取舍。
+4. **功能落地与交互参考（最全的客户端实现）**：`D:\work\source\android\nga-kot`——Kotlin/Android 客户端，`README.md` 声明覆盖官方九成以上常用功能。其接口层直接依赖 `com.gin.nga:nga-web-api`（`gradle/libs.versions.toml` 的 `libs.nga.web.api`，即上面第 2 项），所以**它不提供新的接口契约**，价值在于「一个功能怎么做完整」：
+   - 写操作全链路（发帖 `activity/PostActivity.kt` + `fragment/post/*`、私信 `activity/pm/*`、道具 `fragment/main/me/item/*`、投票 `VoteActivity`、举报、编辑历史 `EditHistoryProvider`、签到/任务）；
+   - 列表与阅读的完整分支（`fragment/topiclist/*`、`fragment/replylist/*`，含 HTML 模板降级 `ReplyPageHtmlFragment`）；
+   - 官方 BBCode 的另一种落地方式：`webview/BbsCodeWebView` 直接跑官方 `bbscode.js`，原生能力经 `JsAndroidInterface` 回传（可对照检查自研 bbscode 解析的缺项）；
+   - 边界处理（不可见/审核中楼层、被屏蔽内容、单收藏夹直接收藏不弹窗等）。
+   **它是只读参考**：接口参数仍以官方 JS 为准，Android 专属能力（通知栏、WorkManager、Room、WebView 渲染）不要往 Web 端硬搬。
+5. **只读实测**：本地 Cookie 实测用于核对；与上述来源冲突时登记到 `NGA-WEB-API/documents/implementation-differences.md`，不擅自取舍。
+
+## 写操作实测约束（强制）
+
+- **发帖类写操作只能在 `fid=-993945`（本账号「松下村塾」个人版面）内进行**：新主题、回复、引用、评论（贴条）、编辑、投票等一律如此。
+- **禁止在公共版面**（如 `fid=650` 原神等真实版面）**发布任何测试帖、测试回复或评论**，即使只是验证链路；公共版面只做只读请求（prepare 被频率限制拦下时同样不要重试提交）。
+- 写操作受「发言间隔」限制（约 30~45s，`39:你在N秒后方可发言`），批量实测时逐个间隔执行，不要靠重试硬闯。
+- 只读实测（`read.php`/`thread.php`/`nuke.php` 查询、`prepare` 准备）不受此限，但仍避免高频连发触发限流。
 
 ## 契约发现回灌（强制）
 
