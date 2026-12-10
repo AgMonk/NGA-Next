@@ -243,6 +243,7 @@ curl -sS \
 - **附件与 `[img]` 相对路径基址（`[实测]` 2026-12-09）**：正文 BBCode `[img]./mon_201802/07/x.png` 与 `attachs[n].url` 的相对路径均基于 `img.nga.cn/attachments/`（官方 `bbscode.js:4512` 为 `__ATTACH_BASE_VIEW+'/attachments'`）——代理/改写时需补 `attachments/` 前缀（如站内 `/static/attach/attachments/mon_xxx` → 200，不加前缀 → 404）。`[img]` 实测样本：`./mon_201802/07/-bqqbQ5-avriK1gToS5k-77.png`。
 - **表情 BBCode 形态（`[实测]` 2026-12-09）**：正文表情以**分组命名**为主（如 `[s:a2:干杯]`），并非旧数字形态；code → 图片 URL 映射由官方 `bbscode.js` 表驱动（提取版见 `NGA-BBSCODE-SMILES/data/groups.json`，url 基址 `img4.nga.cn/ngabbs/post/smile/...`）。
 - **游客响应会对 `__U` 做匿名化（`[实测]` 2026-12-09）**：不带 Cookie（未登录）请求时 `__U` 照常返回、字段骨架完整，但 `username` 统一为 `UID:<uid>` 占位串、`avatar` 为空串（登录态返回真实用户名与头像路径），因此**"无头像"不能与"游客匿名化"混为一谈**：客户端渲染头像时应以 `avatar` 非空为唯一判据，不要把空 `avatar` 画成占位头像；匿名楼层（负 uid 桶）仍走 `#anony_` → 中文匿名名映射。
+- **不可见楼层是"空槽位"，不占 `__R`（`[实测]` 2026-12-10）**：`tid=48045991` 第 3 页 `__R` 只有 19 条、`lou` 从 40 连续到 54 后直接跳到 56，而 `__ROWS=1399` 恰为最大 `lou`（1398）+1、`__PAGE={总页数 70, 当前页 3, 每页 20}` 仍按 20 槽位算。即：审核中/审核不通过/隐藏/已删的楼层**不返回行，但楼层号槽位保留**，`lou` 是主题内的绝对槽位（主楼 #0），不是本页序号；分页也按槽位推进。客户端按 `[(page-1)*rowsPage, min(page*rowsPage-1, __ROWS-1)]` 生成槽位、缺行补"不可见楼层"占位即可，无需再请求。注意 `authorid`/`opt=512` 等筛选视角的分页是**过滤后的偏移**，与 `lou` 槽位不对应，不能套用该规则。
 
 错误：官方读取页面加载器在 HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时解析 `<!--msginfostart-->...<!--msginfoend-->` 展示；`msgcodestart=15` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:705-732`。
 
