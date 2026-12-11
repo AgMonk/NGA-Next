@@ -13,7 +13,7 @@
  *   非空 = 失败（`[1]` 为官方错误文案）。**不能复用 `parseEnvelope`**——成功响应里
  *   `error.0` 也可能有值（例如「发贴完毕…你因使用贴条功能消耗了-1000铜币」）。
  */
-import { NgaApiError, accountHeader, parseEnvelope, rawRequest } from '@/api/http'
+import { NgaApiError, WRITE_BASE, accountHeader, parseEnvelope, rawRequest } from '@/api/http'
 import { parseJsLiteral } from '@/api/jsLiteral'
 
 /** 发帖动作（对应官方 `post.php?action=`） */
@@ -120,10 +120,47 @@ export interface SendPostParams {
   replyOnce?: boolean
   /** 编辑时追加而非覆盖：`1`=追加到末尾，`2`=追加到开头（官方 `post.js:1950-1953`） */
   modifyAppend?: number
-  /** 附件：上传接口返回的 `attachments` 串（`~` 分隔键值对） */
+/** 附件：上传接口返回的 `attachments` 串（`~` 分隔键值对） */
   attachments?: string
   /** 附件校验串：上传接口返回的 `attachments_check` */
   attachmentsCheck?: string
+  /** 新主题投票（官方 `post.js:2124-2225` / `common.js:436-442`；仅 `new`，或 `modify` 主楼且无既有投票） */
+  vote?: VoteCreateParams
+}
+
+/**
+ * 创建投票的参数（官方 `newvote*` 字段）。
+ *
+ * 官方字段顺序（`common.js:436-442`，POST 同名 form 字段）：
+ * `newvote` / `newvote_type` / `newvote_max` / `newvote_end` /
+ * `newvote_betmax` / `newvote_betmin` / `newvote_limit`。
+ *
+ * 类型（`post.js:2127-2134`）：
+ * - `0` 投票：每行一项，多组在分组标题前加 `===`；`max` 每人每组最多可选；
+ * - `1` 投注铜币：需版主/权限（`if_mod&14 && greater`，`post.js:2132`）；
+ * - `2` 评分（版主）：选项为评分项，`betmin/betmax` 表示 1~10 分区间。
+ *
+ * 可见性（`post_opt`，官方 `postOptBit._OPT_VOTE_REPLY_VIEW=2048`、
+ * `_OPT_VOTE_END_VIEW=4096`）：`1` 提交后可见 / `2` 结束后可见；两者都要求
+ * `newvote_end`（官方 `post.js:3328` 前置校验）。
+ */
+export interface VoteCreateParams {
+  /** 0 投票｜1 投注铜币｜2 评分 */
+  type: 0 | 1 | 2
+  /** 选项正文：每行一项（可含 `===` 分组标题） */
+  content: string
+  /** 每人最多可投（每组）；0/省略 = 不限 */
+  max?: number
+  /** 多少小时后结束（官方 `newvote_end`） */
+  endHours?: number
+  /** 投注/评分最大值 */
+  betMax?: number
+  /** 投注/评分最小值 */
+  betMin?: number
+  /** 参与投票的声望限制 */
+  limit?: number
+  /** 可见性：0 即时｜1 提交后可见｜2 结束后可见 */
+  view?: 0 | 1 | 2
 }
 
 /** 提交结果 */
@@ -286,13 +323,15 @@ export async function preparePost(p: {
     { __output: 8, __inchst: 'UTF8' },
     'POST',
     {
-      action: p.action,
+action: p.action,
       fid: p.fid,
       tid: p.tid,
       pid: p.pid,
       stid: p.stid,
       comment: p.comment ? 1 : undefined,
     },
+    undefined,
+    WRITE_BASE,
   )
   const p0 = payload as Record<string, unknown> | null
   const msg = readMessage(payload)
@@ -337,6 +376,40 @@ export async function preparePost(p: {
 /* ==================== 提交 ==================== */
 
 /**
+ * 投票参数 → 官方 `newvote*` 字段 + `post_opt` 位。
+ *
+ * 官方（`post.js:1665-1700`、`common.js:436-442`）：
+ * - 字段名 `newvote / newvote_type / newvote_max / newvote_end / newvote_betmax /
+ *   newvote_betmin / newvote_limit`；
+ * - 可见性不走字段，而是 `post_opt` 位：`1` → `_OPT_VOTE_REPLY_VIEW(2048)`、
+ *   `2` → `_OPT_VOTE_END_VIEW(4096)`；
+ * - 两种可见性都要求 `newvote_end`（官方前置校验「投票后可见/结束后可见 必须有结束时间」）。
+ *
+ * 只在 `new`（新主题）或 `modify`（编辑，且服务端表明无既有投票）时下发；
+ * 其它动作一律不发，避免把回复/引用误变成投票主题。
+ */
+function voteBodyOf(
+  vote: VoteCreateParams | undefined,
+  action: PostAction,
+): Record<string, string | number | undefined> {
+  if (!vote || (action !== 'new' && action !== 'modify')) return {}
+  const content = vote.content.trim()
+  if (!content) return {}
+  const optBit = vote.view === 1 ? 2048 : vote.view === 2 ? 4096 : 0
+  return {
+    newvote: content,
+    // 官方 select 的 value：'0' 投票 / '1' 投注 / '2' 评分（空值表示无投票，这里不发）
+    newvote_type: vote.type,
+    newvote_max: vote.max && vote.max > 0 ? vote.max : undefined,
+    newvote_end: vote.endHours && vote.endHours > 0 ? vote.endHours : undefined,
+    newvote_betmax: vote.betMax && vote.betMax > 0 ? vote.betMax : undefined,
+    newvote_betmin: vote.betMin && vote.betMin > 0 ? vote.betMin : undefined,
+    newvote_limit: vote.limit && vote.limit > 0 ? vote.limit : undefined,
+    post_opt: optBit || undefined,
+  }
+}
+
+/**
  * 提交发帖（`post.php`，官方 `genForm` 字段）。
  *
  * 字段取舍（对齐官方 `genForm`，空串/0 官方会丢弃，这里同样不发送）：
@@ -363,12 +436,14 @@ export async function sendPost(p: SendPostParams): Promise<SendPostResult> {
     modify_append: p.modifyAppend ? p.modifyAppend : undefined,
     comment: p.comment ? 1 : undefined,
     anony: p.anony ? 1 : undefined,
-    // 附件：官方 genForm 的 attachments / attachments_check 原样回传
+// 附件：官方 genForm 的 attachments / attachments_check 原样回传
     attachments: p.attachments || undefined,
     attachments_check: p.attachmentsCheck || undefined,
+    ...voteBodyOf(p.vote, p.action),
     __inchst: 'UTF-8',
   }
-  const payload = await rawRequest('post.php', {}, 'POST', body)
+  // 写请求走 `/nga-write`（中转端点对 post.php 的 POST 不注入 Cookie，见 api/http.ts）
+  const payload = await rawRequest('post.php', {}, 'POST', body, undefined, WRITE_BASE)
   const p0 = payload as Record<string, unknown> | null
 
   // 形态一（回复/引用/编辑实测）：`data.__MESSAGE[0]` 空串 = 成功，[1] 文案、[5] tid、[6] 跳转地址

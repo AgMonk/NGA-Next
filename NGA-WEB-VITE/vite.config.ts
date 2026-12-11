@@ -112,9 +112,65 @@ export default defineConfig({
                 'Content-Type': r.headers.get('content-type') ?? 'application/json',
               })
               res.end(buf)
-            } catch (e) {
+} catch (e) {
               res.writeHead(502, { 'Content-Type': 'application/json' })
               res.end(JSON.stringify({ error: `附件转发失败：${(e as Error).message}` }))
+            }
+          })
+        })
+
+        /**
+         * `/nga-write` → 写操作（`post.php` 提交/准备）。
+         *
+         * 与 `/api-1` 的差异：**直接附带 Cookie 头**。实测（2026-12-11）中转端点对
+         * `post.php` 的 POST 不组装登录态（只剩 `2048:你没有登录`），带 `Cookie` 头
+         * 才返回真实业务结果；读接口仍走 `/api-1`（可按路径缓存，写不能）。
+         *
+         * 目标默认与 `/api-1` 同源中转端点；部署机若能直连 NGA，可用
+         * `VITE_NGA_WRITE_TARGET=https://bbs.nga.cn` 指到官方站点。
+         */
+        const writeTarget = process.env.VITE_NGA_WRITE_TARGET ?? target
+        server.middlewares.use('/nga-write', (req, res) => {
+          const raw = req.headers['x-nga-account']
+          let cookie = ''
+          if (typeof raw === 'string' && raw) {
+            try {
+              const a = JSON.parse(raw) as { uid: string; uname?: string; cid: string }
+              const parts = [`ngaPassportUid=${a.uid}`]
+              if (a.uname) parts.push(`ngaPassportUrlencodedUname=${a.uname}`)
+              parts.push(`ngaPassportCid=${a.cid}`)
+              cookie = parts.join('; ')
+            } catch {
+              /* 以未登录态转发 */
+            }
+          }
+          const chunks: Buffer[] = []
+          req.on('data', (c: Buffer) => chunks.push(c))
+          req.on('end', async () => {
+            try {
+              const qs = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''
+              const path = (req.url ?? '/').split('?')[0] ?? '/'
+              const upstream = `${writeTarget}/api-1${path === '/' ? '/post.php' : path}${qs}`
+              const body = chunks.length ? Buffer.concat(chunks).toString() : undefined
+              const r = await fetch(upstream, {
+                method: req.method,
+                headers: {
+                  'User-Agent': 'NGA_WP_JW',
+                  Referer: 'https://bbs.nga.cn',
+                  origin: 'https://bbs.nga.cn',
+                  ...(cookie ? { Cookie: cookie } : {}),
+                  ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+                },
+                ...(body ? { body } : {}),
+              })
+              const buf = Buffer.from(await r.arrayBuffer())
+              res.writeHead(r.status, {
+                'Content-Type': r.headers.get('content-type') ?? 'application/json',
+              })
+              res.end(buf)
+            } catch (e) {
+              res.writeHead(502, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: `写请求转发失败：${(e as Error).message}` }))
             }
           })
         })

@@ -86,6 +86,25 @@ const subject = ref('')
 const content = ref('')
 const anony = ref(false)
 const hiddenOnly = ref(false)
+/**
+ * 投票创建（12.8，官方 `post.js:2124-2225`、`common.js:436-442`）。
+ *
+ * 只在**发新主题**时出现（官方：`mode==__NEW || (__MODIFY && !pid && !topic_vote)`；
+ * 本站不改既有投票，编辑主楼时不显示，避免误覆盖）。
+ * - `voteType` 用字符串承接 select 的 `''`（无投票）/`'0'` 投票/`'1'` 投注/`'2'` 评分；
+ * - `voteView` 走 `post_opt` 位（1 提交后可见 → 2048、2 结束后可见 → 4096），
+ *   两种情况都要求填 `voteEnd`（官方前置校验）。
+ */
+const voteType = ref<'' | '0' | '1' | '2'>('')
+const voteContent = ref('')
+const voteMax = ref<number | undefined>(1)
+const voteEnd = ref<number | undefined>()
+const voteBetMin = ref<number | undefined>()
+const voteBetMax = ref<number | undefined>()
+const voteLimit = ref<number | undefined>()
+const voteView = ref<0 | 1 | 2>(0)
+const voteOn = computed(() => isNew.value && voteType.value !== '')
+const voteNeedsBet = computed(() => voteType.value === '1' || voteType.value === '2')
 const showPreview = ref(false)
 const quotedOpen = ref(true)
 const taRef = ref<HTMLTextAreaElement>()
@@ -410,10 +429,22 @@ async function submit() {
     submitError.value = '内容过短'
     return
   }
-  if (grayKeys.value.length && isNew.value) {
+if (grayKeys.value.length && isNew.value) {
     const titled = grayKeys.value.some((k) => subject.value.includes(`[${k.name}]`))
     if (!titled) {
       submitError.value = '你必须从版主指定的主题分类(灰色)中选择一个或多个'
+      return
+    }
+  }
+  // 投票（12.8）：官方前置校验同款 —— 选项不能为空；
+  // 「提交后可见/结束后可见」必须填结束时间（`post.js:3328`）。
+  if (voteOn.value) {
+    if (!voteContent.value.trim()) {
+      submitError.value = '投票选项不能为空（每行一项）'
+      return
+    }
+    if (voteView.value !== 0 && !(voteEnd.value && voteEnd.value > 0)) {
+      submitError.value = '投票后可见/结束后可见 必须有结束时间'
       return
     }
   }
@@ -431,8 +462,20 @@ async function submit() {
       anony: isModify.value ? undefined : anony.value,
       hidden: showSubject.value ? hiddenOnly.value : undefined,
       modifyAppend: appendMode.value ? appendPos.value : undefined,
-      attachments: attachmentsRaw.value,
+attachments: attachmentsRaw.value,
       attachmentsCheck: attachmentsCheck.value,
+      vote: voteOn.value
+        ? {
+            type: Number(voteType.value) as 0 | 1 | 2,
+            content: voteContent.value,
+            max: voteMax.value,
+            endHours: voteEnd.value,
+            betMin: voteBetMin.value,
+            betMax: voteBetMax.value,
+            limit: voteLimit.value,
+            view: voteView.value,
+          }
+        : undefined,
     })
     emit('success', result)
   } catch (e) {
@@ -658,6 +701,57 @@ async function submit() {
             <el-button size="small" text type="danger" @click="removeAttach(i)">移除</el-button>
           </div>
         </div>
+      </div>
+
+<!-- 投票创建（12.8）：官方发新主题时的「投票」行（`post.js:2124-2225`） -->
+      <div v-if="isNew" class="pf-vote">
+        <div class="pf-vote-head">
+          <span class="pf-vote-label">投票</span>
+          <el-select v-model="voteType" size="small" style="width: 180px">
+            <el-option label="无投票" value="" />
+            <el-option label="投票" value="0" />
+            <el-option label="投注铜币" value="1" />
+            <el-option label="评分（版主）" value="2" />
+          </el-select>
+          <span class="muted">（提交后不能修改）</span>
+        </div>
+        <template v-if="voteOn">
+          <el-input
+            v-model="voteContent"
+            type="textarea"
+            :rows="4"
+            placeholder="每行一项；多组投票在分组标题前加 ===（例如 ===第一组）"
+          />
+          <div class="pf-vote-row">
+            <span>每人最多可投</span>
+            <el-input-number v-model="voteMax" :min="0" :max="99" size="small" controls-position="right" />
+            <span>项（每组）</span>
+            <span class="muted">0 = 不限</span>
+          </div>
+          <div class="pf-vote-row">
+            <span>可见性</span>
+            <el-select v-model="voteView" size="small" style="width: 140px">
+              <el-option label="即时公开结果" :value="0" />
+              <el-option label="投票后可见" :value="1" />
+              <el-option label="结束后可见" :value="2" />
+            </el-select>
+            <span>于</span>
+            <el-input-number v-model="voteEnd" :min="0" :max="720" size="small" controls-position="right" />
+            <span>小时后结束</span>
+            <span v-if="voteView !== 0" class="muted">（必填）</span>
+          </div>
+          <div v-if="voteNeedsBet" class="pf-vote-row">
+            <span>{{ voteType === '1' ? '投注' : '评分' }}最小值</span>
+            <el-input-number v-model="voteBetMin" :min="1" :max="99999" size="small" controls-position="right" />
+            <span>最大值</span>
+            <el-input-number v-model="voteBetMax" :min="1" :max="99999" size="small" controls-position="right" />
+          </div>
+          <div class="pf-vote-row">
+            <span>参与投票的声望限制</span>
+            <el-input-number v-model="voteLimit" :min="0" :max="99999" size="small" controls-position="right" />
+            <span class="muted">0 = 无限制</span>
+          </div>
+        </template>
       </div>
 
       <!-- 开关：官方编辑表单没有匿名勾选（`post.js` 的 `mode!=__MODIFY` 分支） -->
@@ -897,5 +991,24 @@ async function submit() {
 }
 .pf-err {
   margin: 0;
+}
+/* 投票创建区（12.8） */
+.pf-vote {
+  border: 1px dashed #dcdfe6;
+  border-radius: 4px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pf-vote-head,
+.pf-vote-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.pf-vote-label {
+  font-weight: 600;
 }
 </style>
