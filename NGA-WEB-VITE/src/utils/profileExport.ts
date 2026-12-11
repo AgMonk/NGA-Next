@@ -224,22 +224,6 @@ function htmlBars(rows: DistributionRow[]): string {
     .join('\n')
 }
 
-function htmlTable(rows: DistributionRow[], valueHead: string): string {
-  if (!rows.length) return '<p class="empty">（无记录）</p>'
-  const body = rows
-    .map(
-      (r) =>
-        `<tr><td>${htmlForum(r)}</td><td class="num">${r.value}</td><td class="num">${pct(r.ratio)}</td></tr>`,
-    )
-    .join('\n')
-  return `<table class="tbl">
-<thead><tr><th>版面</th><th class="num">${esc(valueHead)}</th><th class="num">占比</th></tr></thead>
-<tbody>
-${body}
-</tbody>
-</table>`
-}
-
 /** 生成自包含的单文件 HTML 报告（站内实体一律用官方绝对地址，可直接点击跳转） */
 export function buildStandaloneHtml(d: ProfileReportData): string {
   const meta = metaLines(d).map((l) => `<li>${esc(l)}</li>`).join('')
@@ -308,19 +292,16 @@ ${g.topics
   <h2>主题的版面分布</h2>
   <div class="card">
     ${htmlBars(d.topicRows)}
-    ${htmlTable(d.topicRows, '主题数')}
   </div>
 
   <h2>回复的版面分布</h2>
   <div class="card">
     ${htmlBars(d.replyRows)}
-    ${htmlTable(d.replyRows, '回复数')}
   </div>
 
   <h2>主题 + 回复的版面分布</h2>
   <div class="card">
     ${htmlBars(d.allRows)}
-    ${htmlTable(d.allRows, '合计')}
   </div>
 
   <h2>主题明细（按版面）</h2>

@@ -501,7 +501,7 @@ onBeforeUnmount(() => {
         <header class="pa-card-head">
           <h3>导出</h3>
           <span class="pa-muted">
-            三种格式口径一致；图片为概览图（前 12 个版面）不含链接，可点击跳转的完整明细见 HTML / BBCode
+            三个分布区只出图（前 12 个版面，其余归入「其他」）；图片不含链接，可点击跳转的完整明细见 HTML / BBCode
           </span>
         </header>
         <div class="pa-export-row">
