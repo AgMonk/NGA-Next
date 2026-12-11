@@ -33,8 +33,10 @@ import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSourc
 import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
 import { smileUrlOf } from '@/utils/smiles'
 import { mediaKindOf, mediaNameOf } from '@/utils/media'
+import { isBiliUrl } from '@/utils/bili'
 import BrokenImage from '@/components/BrokenImage.vue'
 import BiliEmbed from '@/components/BiliEmbed.vue'
+import AlbumBlock from '@/components/AlbumBlock.vue'
 import { usePidPeekStore } from '@/stores/pidPeek'
 import { useVideoPlayerStore } from '@/stores/videoPlayer'
 
@@ -272,9 +274,55 @@ export default defineComponent({
       return undefined
     }
 
-    /** 是否 B 站链接（含短链；短链交给 `BiliEmbed` 异步解析） */
-    function isBiliUrl(url: string): boolean {
-      return /bilibili\.com\/video\//i.test(url) || /(?:b23\.tv|bili2233\.cn)\//i.test(url)
+    /**
+     * `[album]` 内的图片地址（官方 `bbscode.js:711-727`）。
+     *
+     * 两种写法都要收：
+     * - 裸地址，每行一张：`[album=标题]https://a.jpg\n./b.jpg[/album]`；
+     * - 标签包裹：`[album]…[img]https://a.jpg[/img][url]https://b.jpg[/url]…[/album]`。
+     * 只收 `http(s)://` 与 `./` 开头的地址（官方同样只认这两种），去重保序。
+     */
+    function albumImagesOf(node: TagNode): string[] {
+      const out: string[] = []
+      const push = (raw: string) => {
+        const v = raw.trim()
+        if (!v) return
+        if (!/^(?:https?:\/\/|\.\/)/i.test(v)) return
+        if (!out.includes(v)) out.push(v)
+      }
+      const walk = (nodes: BbscodeNode[]) => {
+        for (const n of nodes) {
+          if (n.type === 'text') {
+            // 裸地址可能一行多个/制表分隔，按空白切
+            for (const tok of n.content.split(/[\s\u3000]+/)) push(tok)
+            continue
+          }
+          if (n.type !== 'tag') continue
+          if (n.name === 'img' || n.name === 'url') {
+            push(n.params.value ?? '')
+            push(textOf(n.children))
+            continue
+          }
+          walk(n.children)
+        }
+      }
+      walk(node.children)
+      return out
+    }
+
+    /**
+     * 相册封面：首图，附件域（含 `./` 相对路径）补 `.thumb.jpg` 取缩略
+     * （官方 `bbscode.js:722-724`：`ifUrlAttach(a) && 末尾不是 .thumb.jpg → 追加`）。
+     */
+    function albumCoverOf(images: string[]): string | undefined {
+      const first = images[0]
+      if (!first) return undefined
+      const isAttach =
+        /^\s*\.\//.test(first) ||
+        /^https?:\/\/(?:img\d?\.ngacn\.cc|img\d?\.nga\.cn|ngaimg\.178\.com|img\d?\.nga\.178\.com|img\.nga\.donews\.com|img\.nga\.bnbsky\.com|user-file\.nga\.178\.com)\//i.test(
+          first,
+        )
+      return isAttach && !/\.thumb\.jpg$/i.test(first) ? `${first}.thumb.jpg` : first
     }
 
     /**
@@ -521,15 +569,25 @@ export default defineComponent({
         case 'crypt':
           return h('span', { class: 'bb-muted' }, '[加密内容]')
         case 'iframe': {
-          // 参考 ts-nga-local `ContentRender.vue:74-85` 的 flash/iframe 落地方式：
-          // - 站内附件（`./xxx.swf` 等相对路径）→ `/static/attach/attachments/xxx` 内嵌，
-          //   用 `sandbox="allow-same-origin"` 掐掉脚本能力（同参考实现）；
-          // - bilibili 视频页 → 换成官方播放器 iframe（`player.bilibili.com/player.html?bvid=`）；
+          // 官方 `[iframe(=W,H)]url[/iframe]`（`bbscode.js:751-776`）：参数是**尺寸**，
+          // 地址在标签内部；host 需在内嵌白名单里才渲染（官方 `checkIframeTable` 只有
+          // wow.178.com / challonge.com / music.163.com）。
+          //
+          // 本站落地：
+          // - B 站（视频页 / 官方播放器页 / b23.tv 短链）→ `BiliEmbed`，尺寸透传；
+          // - 优酷 / 腾讯视频 → 官方播放器 iframe；
+          // - 站内附件（`./xxx.swf` 等相对路径）→ `/static/attach/…` 内嵌并掐掉脚本；
           // - 其它外链 → **不内嵌**，降级为普通链接（任意站点 iframe 风险不可控）。
-          const raw = (value || textOf(node.children)).trim()
+          //
+          // ⚠️ 参数解析：`[iframe=800,450]` 会被通用 key=value 解析成 `value='800,450'`，
+          // 此时地址只能在 children 里，不能把尺寸当地址（否则整楼显示 "800,450" 链接）。
+          const dims = /^(\d{1,4})(?:\s*,\s*(\d{1,4}))?$/.exec(value.trim())
+          const raw = (dims ? textOf(node.children) : value || textOf(node.children)).trim()
           if (!raw) return h('span', { class: 'bb-muted' }, '[嵌入内容]')
-          // B 站（含 b23.tv 短链，播放器由组件按需解析）：统一交给 BiliEmbed
-          if (isBiliUrl(raw)) return h(BiliEmbed, { url: raw })
+          const frameW = dims?.[1] ? Number(dims[1]) : undefined
+          const frameH = dims?.[2] ? Number(dims[2]) : undefined
+          // B 站（含 b23.tv 短链与 `player.bilibili.com/player.html?bvid=`，播放器由组件按需解析）
+          if (isBiliUrl(raw)) return h(BiliEmbed, { url: raw, width: frameW, height: frameH })
           const player = playerIframeOf(raw)
           if (player) {
             return h('iframe', {
@@ -555,8 +613,17 @@ export default defineComponent({
             scrolling: 'no',
           })
         }
-        case 'album':
-          return h('span', { class: 'bb-muted' }, `[${node.name} 内容暂不支持预览]`)
+        case 'album': {
+          // 官方 `bbscode.js:711-737`：每行一张图，首图作封面（附件域取 `.thumb.jpg`），
+          // 文案「标题 + 共 N 张图片 点击查看全部」，点击打开相册查看器。
+          const images = albumImagesOf(node)
+          if (!images.length) return h('span', { class: 'bb-muted' }, '[相册]')
+          return h(AlbumBlock, {
+            title: value,
+            images,
+            cover: albumCoverOf(images),
+          })
+        }
         case 'urlreplace':
           return h('span', textOf(node.children))
         case 'fixsize':

@@ -12,6 +12,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AccountSwitcher: typeof import('./src/components/AccountSwitcher.vue')['default']
+    AlbumBlock: typeof import('./src/components/AlbumBlock.vue')['default']
     AvatarEditDialog: typeof import('./src/components/AvatarEditDialog.vue')['default']
     BbsCodeRender: typeof import('./src/components/BbsCodeRender.vue')['default']
     BiliEmbed: typeof import('./src/components/BiliEmbed.vue')['default']
