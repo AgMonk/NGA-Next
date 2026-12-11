@@ -70,7 +70,7 @@
 | A2 | `UserApi.md` | `info` 官方 JS 有 `lite=js`，Kotlin 用 `__output=8` | 并列记录，标 `[待确认]` |
 | A3 | `AccountApi.md` | 屏蔽配置查询/修改官方 JS 用 `__output=3`，Kotlin 用 `8` | 并列记录，标 `[待确认]` |
 | A4 | `AccountApi.md` / `UserApi.md` / `ItemApi.md` | 多处 Kotlin 用 GET/query，官方 JS 走 POST 表单 | 按实现分别记录请求方法，标 `[待确认]` |
-| A5 | `UserApi.md` | `recentTopic` 仅有注释块证据 | 标 `[待确认]`，不作为已确认官方契约 |
+| A5 | `UserApi.md` | `recentTopic` 仅有注释块证据 | **已解决（`[实测]` 2026-12-11）**：`__output` 必传（`11`=UTF-8 JSON / `8`=GBK JSON，不传回 HTML），`data[0]` 为条目集合、无分页、匿名回空数组；契约见 `UserApi.md` §6 |
 | A6 | `MissionApi.md` | 任务用户侧接口与 `check_in` 均无官方 JS 确认 | 标 `[次要]`/`[待确认]` |
 | A7 | `AccountApi.md` / `UserApi.md` | `__U[uid].bit` / `bit_data` 的账号状态判定顺序：ts-nga-local `buildAccountStatus` 用 `find((it & bitData) === it)` 按枚举顺序取首个命中，`NUKE(1<<22)` 排在 `LOCK((1<<22)\|(1<<23))` 之前，会把「锁定(注)」误判成 NUKED | **`[实测]`（2026-12-09）**：位语义本身无误（`ucp get` 的 `bit` 与同页 `__U.bit_data` 完全一致，如 uid 64830256 → 38806016、62576158 → 173289989），只需改判定顺序。web-vite `utils/accountStatus.ts` 与 `api/user.ts: accountStatusOf` 统一为「位 24 已注销优先 → `0xE00000` 锁定字段精确组合匹配：仅 22=NUKED、(22\|23)=锁定(注)、(21\|23)=锁定(广)、仅 23=锁定(安)、(21\|22)=锁定(安)」，两处结果一致；参考实现的 `find` 顺序差异登记于此，不回改参考项目 |
 | A7 | `ItemApi.md` | Kotlin `@Join` 分隔符与 `ItemUseArg` 格式未独立验证 | 标 `[次要]`/`[待确认]` |
@@ -115,7 +115,7 @@
 - `raw=1/3` 与 `__output` 的关系。
 - 多处 Kotlin GET/query 与官方 JS POST 表单的差异。
 - `info` 的 `lite=js` 与 Kotlin `__output=8`；屏蔽配置查询 `__output=3`（JS，`[实测]` 可用）与 `8`（Kotlin）的形态对照仍未实测。
-- `recentTopic` 仅注释块证据。
+- `[实测]` 2026-12-11 已解决：`recentTopic`（`__lib=load_topic&__act=load_topic_by_uid`）`__output` 必传，`11`/`8` 分别给 UTF-8/GBK JSON，不传回整页 HTML；`data[0]` 即条目集合、`page` 无效（全量返回）、匿名回空 `[[ ]]`（`UserApi.md` §6）。
 - 任务用户侧接口与 `check_in` 缺少官方 JS 确认（`check_in` Kotlin 形态已实测可达，见 9.7/9.8）。
 - Kotlin `@Join` 分隔符仍未从依赖库确认；`ItemUseArg` 对人道具 `arg`=uid 已实测（9.9/9.12）。
 - `[实测]` 新增差异：`stack` 为全库同类合并且原 id 不可复原（9.11.1/9.12）；`set_count` 普通账号报"权限不够"（9.12）；`set_sign` 读原文正确形态为 GET + `uid` + `opt` 槽位 + `__output=3`（9.11.2 修正，POST `raw=3` 疑似走缓存）。

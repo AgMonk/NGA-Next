@@ -212,19 +212,19 @@ curl -sS -X POST \
 
 ---
 
-## 6. 最近主题 `recentTopic` `[次要]` / `[待确认]`
+## 6. 最近主题 `recentTopic` `[实测]`（2026-12-11 确认接口形态；原 `[次要]` / `[待确认]`）
 
 **来源**：`[次要]` `UserApi.kt:120-129`（`@GET(nuke.php)`，`__lib=load_topic&__act=load_topic_by_uid&uid`）；`[权威]` 证据位于注释块 `ucp.js:438-467`，其中 URL 为 `/nuke.php?__lib=load_topic&__act=load_topic_by_uid&uid=<UID>&raw=1` 且读取 `d.data[0]`；因整体被 `/* ... */` 注释，不能视为当前生效的官方契约。
 **请求**：`GET /nuke.php?__lib=load_topic&__act=load_topic_by_uid&uid=<UID>&raw=1`（注释代码）；Kotlin 未带 `raw`。
-**`__output`**：待确认；JS 注释代码传 `raw=1`，Kotlin 未指定，拦截器补 `11` 仅为客户端行为。
+**`__output`**：**必须显式传**（`[实测]` 2026-12-11）：`11` → UTF-8 JSON（推荐）、`8` → GBK JSON；**不传则返回整页 HTML**（NGA 登录/框架页，无法解析）。`raw=1`（注释块形态）返回 `window.script_muti_get_var_store={…}` 的 JSONP 壳，同样可用但需剥前缀。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
-| `__lib` | string | 是 | query | `load_topic` | — | 模块名 | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:123` | 待确认 |
-| `__act` | string | 是 | query | `load_topic_by_uid` | — | 动作名 | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:124` | 待确认 |
-| `uid` | long | 是 | query | 用户 ID | — | — | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:128` | 待确认 |
-| `raw` | int | 否 | query | `1`（仅注释代码） | — | 旧式输出参数 | `[权威]` 注释 `ucp.js:443` | 待确认 |
-| `__output` | string/int | 否 | query | 未确认 | — | Kotlin 补 `11` 非服务端契约 | `[次要]` `QueryParameterInterceptor.kt:20-23` | 待确认 |
+| `__lib` | string | 是 | query | `load_topic` | — | 模块名 | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:123` | `[实测]` |
+| `__act` | string | 是 | query | `load_topic_by_uid` | — | 动作名 | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:124` | `[实测]` |
+| `uid` | long | 是 | query | 用户 ID | — | 缺省回 `参数错误` | `[权威]` 注释 `ucp.js:443`；`[次要]` `UserApi.kt:128` | `[实测]` |
+| `raw` | int | 否 | query | `1`（仅注释代码） | — | 旧式输出参数：`raw=1` 回 JSONP 壳 `window.script_muti_get_var_store={…}` | `[权威]` 注释 `ucp.js:443` | `[实测]` |
+| `__output` | string/int | 是（实测） | query | `11`（UTF-8 JSON，推荐）/ `8`（GBK JSON）；不传记为 HTML | — | Kotlin 拦截器补 `11` 与实测一致 | `[次要]` `QueryParameterInterceptor.kt:20-23` | `[实测]` |
 
 **请求示例（Kotlin 形态，静态推导，未执行实测）**：
 ```bash
@@ -233,8 +233,15 @@ curl -sS \
   -H 'Referer: https://bbs.nga.cn' \
   'https://bbs.nga.cn/nuke.php?__lib=load_topic&__act=load_topic_by_uid&uid=<UID>'
 ```
-**响应结构示意（静态推导，未实测）**：Kotlin 声明 `NgaResponse<List<LinkedHashMap<Int, TopicInfoSimple>>>`（`UserApi.kt:129`）；注释代码遍历 `d.data[0]` 并读取 `tid`、`subject`、`postdate`、`quote_from`（`ucp.js:451-457`），与 `TopicInfoSimple.kt:18-59` 的别名一致。
-**错误**：注释代码直接检查 `d.error`（`ucp.js:447-450`），与 `lib.js:367-377` 一致；当前版本是否仍调用待确认。
+**响应结构（`[实测]` 2026-12-11，uid=39841854 共 35 条）**：
+
+- `__output=11`：`{"data":[[{…},{…}]], "time": <unix 秒>}` —— `data[0]` 是**数组**；条目字段实测为 `tid`、`fid`（可为负，个人版面 `-993945`）、`subject`、`type`（观测值 `0/2/4/32/64/544/8192`）、`postdate`（unix 秒）、`quote_from`（0 = 非引用）、`authorid`、`recommend`（观测 `"recommend"`）。
+- `__output=8`：`{"data":{"0":{"0":{…},"1":{…}}}, "time": …}` —— `data` 是「分组 → 索引 → 条目」两层 map，`data[0]` 为索引 map（`for…in` 两种形态都成立，与 `ucp.js:451` 一致）；subject 为 GBK 原文，需按 §1.3 解码。
+- 顺序：严格按 `postdate` 降序；**无分页**（追加 `page=2` 返回与首页字节数相同的同一批 35 条，`page` 被忽略）。
+- 截断：`ucp.js:457` 的 `if(i++>10)break` 只展示前 11 条，属于**前端截断**，不是接口上限（接口给全量）。
+- 缺 `tid` 的条目（注释块 `else` 分支只显示 `subject` 灰字）本次未出现，保留原判断待后续观察。
+**错误**：缺 `uid` → `{"error":["参数错误"], "time": …}`；**匿名（不带登录态 Cookie）不报错，返回空 `{"data":[[]]}`** —— 使用方必须区分「登录态失效」与「该用户确实没有主题」（二者的 JSON 形态相同）。
+**与 Kotlin 的差异**：`List<LinkedHashMap<Int, TopicInfoSimple>>`（`UserApi.kt:129`）对应 `__output=11` 的 `data`（外层数组、内层 `data[0]`），字段别名与 `TopicInfoSimple.kt:18-59` 一致。
 
 ---
 
