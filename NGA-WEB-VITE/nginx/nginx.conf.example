@@ -252,6 +252,54 @@ http {
             # add_header X-Cache-Status $upstream_cache_status;
         }
 
+        # --------------------- 第三方表情数据（gitee：AgMonk/nga-common-asset）
+        # Gitee raw 文件一律 302 → raw.giteeusercontent.com（带动态签名 query），
+        # 两跳响应均无 Access-Control-Allow-Origin（实测 2026-12-11），浏览器 fetch
+        # 直连必被 CORS 拦。两条 location 链式跟随：/gitee/ 命中 302 后由
+        # proxy_redirect 把 Location 改写为同源 /gitee-raw/，浏览器再经代理取回
+        # 最终文件——全程同源，无跨域。
+        # 前端约定（api/thirdPartyEmote.ts）：url.json 里的绝对地址把 https://gitee.com
+        # 替换为 /gitee；表情图片 mon_* 仍是 NGA 附件（./mon_x → /static/attach/attachments/）。
+        location ^~ /gitee/ {
+            proxy_pass https://gitee.com/;
+
+            proxy_http_version 1.1;
+            proxy_set_header Connection        "";
+            proxy_set_header Host              gitee.com;
+            proxy_set_header User-Agent        "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+            proxy_set_header Accept-Encoding   "";
+
+            proxy_ssl_server_name  on;
+            proxy_ssl_name         gitee.com;
+            proxy_ssl_verify       off;
+            proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+            # 关键：raw 文件 302 的 Location（raw.giteeusercontent.com/…?signature=…）
+            # 改写为本站代理路径，query 由浏览器原样带回下一跳
+            proxy_redirect https://raw.giteeusercontent.com/ /gitee-raw/;
+            proxy_hide_header  Set-Cookie;
+            proxy_connect_timeout  5s;
+            proxy_read_timeout     30s;
+        }
+        location ^~ /gitee-raw/ {
+            proxy_pass https://raw.giteeusercontent.com/;
+
+            proxy_http_version 1.1;
+            proxy_set_header Connection        "";
+            proxy_set_header Host              raw.giteeusercontent.com;
+            proxy_set_header User-Agent        "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+            proxy_set_header Accept-Encoding   "";
+
+            proxy_ssl_server_name  on;
+            proxy_ssl_name         raw.giteeusercontent.com;
+            proxy_ssl_verify       off;
+            proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+            proxy_hide_header  Set-Cookie;
+            proxy_connect_timeout  5s;
+            proxy_read_timeout     30s;
+        }
+
         # 上游 3xx 处理（供上面 error_page 使用）：一律把上游 Location 原样回给前端
         # - to=1（`read.php?pid=…&to=1`）：Location 是楼层定位结果
         #   `/read.php?tid=…&page=N#pid…Anchor`，前端换算页码后跳转；

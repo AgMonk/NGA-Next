@@ -20,6 +20,13 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { preparePost, sendPost, type PrepareInfo, type SendPostResult } from '@/api/post'
 import { useAccountsStore } from '@/stores/accounts'
+import PostTextArea from '@/components/PostTextArea.vue'
+import {
+  officialSmileCompletion,
+  thirdPartyEmoteCompletion,
+  type CompletionOption,
+} from '@/utils/postCompletion'
+import { fetchThirdPartyEmoteCategories } from '@/api/thirdPartyEmote'
 
 const props = withDefaults(
   defineProps<{
@@ -53,6 +60,16 @@ const text = ref('')
 const anony = ref(false)
 const submitting = ref(false)
 const submitError = ref('')
+
+/**
+ * 自动补全规则：官方表情（@）+ 第三方表情（#，异步加载成功后并入，失败静默）；
+ * BBCode（[）内置在 PostTextArea。
+ */
+const thirdPartyOptions = ref<CompletionOption[]>([])
+void fetchThirdPartyEmoteCategories()
+  .then((cats) => (thirdPartyOptions.value = [thirdPartyEmoteCompletion(cats)]))
+  .catch((e) => console.warn('[CommentDialog] 第三方表情加载失败', e))
+const autoCompletionOptions = computed(() => [officialSmileCompletion(), ...thirdPartyOptions.value])
 
 const warnings = computed(() => prepare.value?.warnings ?? [])
 const costInfo = computed(() => prepare.value?.costInfo ?? '')
@@ -141,12 +158,12 @@ async function submit() {
       </div>
       <div v-if="costInfo" class="cd-cost">消耗提示：{{ costInfo }}</div>
       <el-alert v-if="prepareError" type="error" :title="prepareError" show-icon :closable="false" />
-      <textarea
+      <PostTextArea
         v-model="text"
-        class="cd-textarea"
-        rows="5"
+        :rows="5"
         placeholder="说点什么…"
         :disabled="Boolean(prepareError)"
+        :auto-completion="autoCompletionOptions"
       />
       <div class="cd-count muted">{{ text.length }} / 300</div>
       <el-checkbox v-model="anony">匿名(100铜币)</el-checkbox>
@@ -193,21 +210,6 @@ async function submit() {
 .cd-cost {
   color: #909399;
   font-size: 12px;
-}
-.cd-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
-  padding: 6px 8px;
-  font-family: inherit;
-  font-size: 13px;
-  line-height: 1.6;
-  resize: vertical;
-  outline: none;
-}
-.cd-textarea:focus {
-  border-color: #409eff;
 }
 .cd-count {
   text-align: right;

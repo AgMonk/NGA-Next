@@ -68,6 +68,7 @@ declare module 'vue' {
     NoticesDrawer: typeof import('./src/components/NoticesDrawer.vue')['default']
     PidPeekDialog: typeof import('./src/components/PidPeekDialog.vue')['default']
     PostForm: typeof import('./src/components/PostForm.vue')['default']
+    PostTextArea: typeof import('./src/components/PostTextArea.vue')['default']
     PrivilegeDialog: typeof import('./src/components/PrivilegeDialog.vue')['default']
     QuickReplyDialog: typeof import('./src/components/QuickReplyDialog.vue')['default']
     ReportDialog: typeof import('./src/components/ReportDialog.vue')['default']

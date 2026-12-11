@@ -1,0 +1,61 @@
+/**
+ * 第三方表情包数据（gitee：AgMonk/nga-common-asset）
+ *
+ * 数据链路（参考 ts-nga-local `ResourceStore.thirdPartyEmoteCategory`）：
+ * 1. `emotes/url.json`：分类 JSON 的绝对地址列表；
+ * 2. 各分类 JSON：`{name, groups: [{author, name, data: [{img, name?}]}]}`，
+ *    `img` 是 NGA 附件相对路径（`./mon_xxx`，基于 `img.nga.cn/attachments/`），
+ *    发帖时以 `[img]./mon_xxx[/img]` 原样插入（官方渲染端原生解析该形态），
+ *    本站展示走 `/static/attach/attachments/`（utils/imageUrl.ts 的 attachProxyUrl）。
+ *
+ * 跨域：gitee raw 文件一律 302 → raw.giteeusercontent.com（两跳均无 CORS 头，
+ * 实测 2026-12-11），浏览器直连必被拦；统一走站内代理 `/gitee/`（nginx 两条
+ * location 链式跟随 302 并改写 Location 为同源，见 nginx/nginx.conf.example）。
+ */
+export interface ThirdPartyEmote {
+  img: string
+  name?: string
+}
+
+export interface ThirdPartyEmoteGroup {
+  author: string
+  name: string
+  data: ThirdPartyEmote[]
+  source?: string
+  version?: string
+}
+
+export interface ThirdPartyEmoteCategory {
+  name: string
+  groups: ThirdPartyEmoteGroup[]
+}
+
+const INDEX_URL = '/gitee/AgMonk/nga-common-asset/raw/master/emotes/url.json'
+
+/** 会话级缓存：两个弹窗/表单共用同一份 Promise，全站只拉一次 */
+let cachePromise: Promise<ThirdPartyEmoteCategory[]> | undefined
+
+async function fetchJson<T>(url: string, label: string): Promise<T> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`${label}加载失败：HTTP ${res.status}`)
+  return (await res.json()) as T
+}
+
+/**
+ * 拉取全部分类（url.json → 并行拉各分类）。
+ * 失败后清缓存：下次调用（重开弹窗等）可重试；调用方决定失败是否静默。
+ */
+export function fetchThirdPartyEmoteCategories(): Promise<ThirdPartyEmoteCategory[]> {
+  cachePromise ??= (async () => {
+    const urls = await fetchJson<string[]>(INDEX_URL, '第三方表情索引')
+    return Promise.all(
+      urls.map((u) =>
+        fetchJson<ThirdPartyEmoteCategory>(u.replace('https://gitee.com', '/gitee'), `第三方表情分类(${u})`),
+      ),
+    )
+  })()
+  void cachePromise.catch(() => {
+    cachePromise = undefined
+  })
+  return cachePromise
+}

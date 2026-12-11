@@ -44,6 +44,9 @@ export default defineConfig({
       '/upload': toNginx(),
       '/static/res/': toNginx(),
       '/static/attach/': toNginx(),
+      // 第三方表情数据（gitee raw 的 302 由 nginx 两条 location 链式跟随，
+      // 前缀同时覆盖 /gitee/ 与 /gitee-raw/，见 nginx.conf.example）
+      '/gitee': toNginx(),
     },
   },
 })

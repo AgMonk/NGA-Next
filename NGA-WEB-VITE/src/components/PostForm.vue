@@ -36,6 +36,14 @@ import {
 } from '@/api/post'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import BbsCodeToolDialogs from '@/components/BbsCodeToolDialogs.vue'
+import PostTextArea from '@/components/PostTextArea.vue'
+import {
+  officialSmileCompletion,
+  thirdPartyEmoteCompletion,
+  type CompletionOption,
+} from '@/utils/postCompletion'
+import { fetchThirdPartyEmoteCategories, type ThirdPartyEmoteCategory } from '@/api/thirdPartyEmote'
+import { attachProxyUrl } from '@/utils/imageUrl'
 import { useAccountsStore } from '@/stores/accounts'
 import { SMILE_GROUPS } from '@/utils/smiles-data'
 import { toProxyUrl } from '@/utils/imageUrl'
@@ -109,7 +117,43 @@ const voteOn = computed(() => isNew.value && voteType.value !== '')
 const voteNeedsBet = computed(() => voteType.value === '1' || voteType.value === '2')
 const showPreview = ref(false)
 const quotedOpen = ref(true)
-const taRef = ref<HTMLTextAreaElement>()
+/** 正文编辑器（PostTextArea 实例：bracket/insertAt/replaceRange/getSelection/focus） */
+const taRef = ref<InstanceType<typeof PostTextArea>>()
+/**
+ * 自动补全规则：官方表情（@，带图预览）+ 第三方表情（#，异步加载成功后并入，
+ * 失败仅少一组候选不影响发帖）；BBCode 与颜色（[）内置在 PostTextArea。
+ * 第三方数据同时供表情弹窗的「第三方」tab 使用。
+ */
+const thirdPartyCats = ref<ThirdPartyEmoteCategory[]>()
+const thirdPartyOptions = ref<CompletionOption[]>([])
+void fetchThirdPartyEmoteCategories()
+  .then((cats) => {
+    thirdPartyCats.value = cats
+    thirdPartyOptions.value = [thirdPartyEmoteCompletion(cats)]
+  })
+  .catch((e) => console.warn('[PostForm] 第三方表情加载失败', e))
+const autoCompletionOptions = computed(() => [officialSmileCompletion(), ...thirdPartyOptions.value])
+
+/* ── 表情弹窗：第三方分组（二级 tabs；tab name 用「分类/组名」防跨分类重名）── */
+
+/** 第三方组扁平列表：官方数据无此平铺结构，展开成 tab 序列 */
+const thirdPartyTabs = computed(() =>
+  (thirdPartyCats.value ?? []).flatMap((cat) =>
+    cat.groups.map((g) => ({ name: `${cat.name}/${g.name}`, label: g.name, data: g.data })),
+  ),
+)
+const thirdPartyGroup = ref('')
+/** 加载完成后默认选中第一个第三方组（弹窗切到「第三方」tab 即有内容） */
+watch(
+  thirdPartyTabs,
+  (tabs) => {
+    if (tabs.length && !thirdPartyGroup.value) thirdPartyGroup.value = tabs[0].name
+  },
+  { immediate: true },
+)
+const currentThirdParty = computed(() =>
+  thirdPartyTabs.value.find((t) => t.name === thirdPartyGroup.value),
+)
 
 const keys = ref<TopicKeyInfo[]>([])
 const keyName = ref('')
@@ -219,36 +263,11 @@ function onKeyChange(name: string) {
 /* ── BBCode 工具栏 ─────────────────────────────────────── */
 
 function surround(before: string, after = before) {
-  const el = taRef.value
-  if (!el) {
-    content.value += before + after
-    return
-  }
-  const start = el.selectionStart ?? content.value.length
-  const end = el.selectionEnd ?? start
-  const selected = content.value.slice(start, end)
-  content.value = content.value.slice(0, start) + before + selected + after + content.value.slice(end)
-  void nextTick(() => {
-    el.focus()
-    const pos = start + before.length + selected.length
-    el.setSelectionRange(pos, pos)
-  })
+  taRef.value?.bracket(before, after)
 }
 
 function insertText(text: string) {
-  const el = taRef.value
-  if (!el) {
-    content.value += text
-    return
-  }
-  const start = el.selectionStart ?? content.value.length
-  const end = el.selectionEnd ?? start
-  content.value = content.value.slice(0, start) + text + content.value.slice(end)
-  void nextTick(() => {
-    el.focus()
-    const pos = start + text.length
-    el.setSelectionRange(pos, pos)
-  })
+  taRef.value?.insertAt(text)
 }
 
 /**
@@ -276,33 +295,25 @@ let pendingSel: { start: number; end: number } | null = null
 
 /** 打开插入弹窗，并把当前选区带进去（折叠作正文、列表按行拆条目） */
 function openTool(kind: ToolKind) {
-  const el = taRef.value
-  const start = el?.selectionStart ?? content.value.length
-  const end = el?.selectionEnd ?? start
-  pendingSel = { start, end }
-  toolDialogs.value?.open(kind, content.value.slice(start, end))
+  const sel = taRef.value?.getSelection() ?? { start: content.value.length, end: content.value.length }
+  pendingSel = sel
+  toolDialogs.value?.open(kind, content.value.slice(sel.start, sel.end))
 }
 
 /** 弹窗确认：按记录的区间替换文本（`cursor` 为插入后光标的相对偏移，缺省落在末尾） */
 function insertFromDialog(text: string, cursor?: number) {
-  const el = taRef.value
   const sel = pendingSel
   pendingSel = null
-  if (!el || !sel) {
+  if (!sel) {
     content.value += text
     return
   }
-  content.value = content.value.slice(0, sel.start) + text + content.value.slice(sel.end)
-  const pos = sel.start + (cursor ?? text.length)
-  void nextTick(() => {
-    el.focus()
-    el.setSelectionRange(pos, pos)
-  })
+  taRef.value?.replaceRange(sel.start, sel.end, text, cursor)
 }
 
 async function addLink() {
-  const el = taRef.value
-  const selected = el ? content.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) : ''
+  const sel = taRef.value?.getSelection() ?? { start: 0, end: 0 }
+  const selected = content.value.slice(sel.start, sel.end)
   try {
     const { value } = await ElMessageBox.prompt('链接地址（选中文字时作为显示文本）', '插入链接', {
       inputPlaceholder: 'https://…',
@@ -628,14 +639,29 @@ attachments: attachmentsRaw.value,
         <el-button size="small" text title="链接" @click="addLink">链接</el-button>
         <el-button size="small" text title="图片" @click="addImage">图片</el-button>
         <el-button size="small" text title="骰子" @click="openTool('dice')">骰子</el-button>
-        <el-popover v-model:visible="smileVisible" trigger="click" :width="compact ? 300 : 420" placement="bottom-start">
+        <el-popover v-model:visible="smileVisible" trigger="click" :width="compact ? 320 : 460" placement="bottom-start">
           <template #reference>
             <el-button size="small" text title="表情">表情</el-button>
           </template>
+          <!-- 官方组 + 第三方入口（name 用 __third 避开官方数字/命名组 id） -->
           <el-tabs v-model="smileGroup" class="pf-smile-tabs">
             <el-tab-pane v-for="t in smileTabs" :key="t.id" :label="t.name" :name="t.id" />
+            <el-tab-pane label="第三方" name="__third" />
           </el-tabs>
-          <div class="pf-smile-grid">
+          <!-- 第三方组：二级 tabs（数据来自 gitee nga-common-asset，见 api/thirdPartyEmote.ts） -->
+          <el-tabs
+            v-if="smileGroup === '__third'"
+            v-model="thirdPartyGroup"
+            class="pf-smile-tabs pf-smile-tabs--sub"
+          >
+            <el-tab-pane v-for="t in thirdPartyTabs" :key="t.name" :label="t.label" :name="t.name" />
+          </el-tabs>
+          <!-- 官方表情：默认组 26px 小表情，其余组官方本就是大图，放大一倍便于辨认 -->
+          <div
+            v-if="smileGroup !== '__third'"
+            class="pf-smile-grid"
+            :class="{ 'pf-smile-grid--large': smileGroup !== '0' }"
+          >
             <img
               v-for="s in currentSmiles"
               :key="s.code"
@@ -645,6 +671,18 @@ attachments: attachmentsRaw.value,
               loading="lazy"
               class="pf-smile"
               @click="addSmile(s.code)"
+            />
+          </div>
+          <div v-else class="pf-smile-grid pf-smile-grid--large">
+            <img
+              v-for="(e, i) in currentThirdParty?.data ?? []"
+              :key="`${e.img}-${i}`"
+              :src="attachProxyUrl(e.img)"
+              :alt="e.name || e.img"
+              :title="e.name || e.img"
+              loading="lazy"
+              class="pf-smile"
+              @click="addSmile(`[img]${e.img}[/img]`)"
             />
           </div>
         </el-popover>
@@ -677,14 +715,15 @@ attachments: attachmentsRaw.value,
         </div>
       </div>
 
-      <!-- 正文 -->
+      <!-- 正文（PostTextArea：CodeMirror + 自动补全，[ BBCode / @ 官方表情） -->
       <BbsCodeRender v-if="showPreview" :bbcode="content || '（空）'" class="pf-preview" />
-      <textarea
+      <PostTextArea
         v-else
         ref="taRef"
         v-model="content"
-        class="pf-textarea"
+        class="pf-editor"
         :rows="compact ? 6 : 12"
+        :auto-completion="autoCompletionOptions"
         :placeholder="
           appendMode ? '要追加到原帖的内容（支持 BBCode，至少 3 个字）' : '正文（支持 BBCode，至少 3 个字）'
         "
@@ -962,20 +1001,9 @@ attachments: attachmentsRaw.value,
   padding: 2px 6px;
   height: 24px;
 }
-.pf-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid #e4e7ed;
+/* 正文编辑器（PostTextArea）：与上方工具栏连体，压平上圆角 */
+.pf-editor {
   border-radius: 0 0 4px 4px;
-  padding: 8px;
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1.7;
-  resize: vertical;
-  outline: none;
-}
-.pf-textarea:focus {
-  border-color: #409eff;
 }
 .pf-preview {
   border: 1px solid #e4e7ed;
@@ -1006,6 +1034,10 @@ attachments: attachmentsRaw.value,
 .pf-smile-tabs {
   margin-top: -8px;
 }
+.pf-smile-tabs--sub {
+  margin-top: -2px;
+  border-bottom: 1px solid var(--el-border-color-lighter, #e4e7ed);
+}
 .pf-smile-tabs :deep(.el-tabs__item) {
   height: 28px;
   line-height: 28px;
@@ -1018,6 +1050,11 @@ attachments: attachmentsRaw.value,
   gap: 4px;
   max-height: 200px;
   overflow: auto;
+}
+/* 非默认组（官方命名组 / 第三方组）图片放大一倍：26 → 52，便于辨认大表情 */
+.pf-smile-grid--large .pf-smile {
+  width: 52px;
+  height: 52px;
 }
 .pf-smile {
   width: 26px;
