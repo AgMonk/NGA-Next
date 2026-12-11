@@ -99,7 +99,7 @@ export interface TopicUser {
 export interface ReplyItem {
   pid: number
   tid: number
-  /** 楼层号（0=主楼） */
+  /** 楼层号（0=主楼；`authorid` / `opt=512` 筛选视图仍为全帖绝对槽位，见 §9.47） */
   lou: number
   authorid: number
   subject?: string
@@ -866,8 +866,9 @@ export async function fetchTopic(
  *
  * `anonymPid`：楼层「只看(匿名)」——官方楼层菜单对匿名楼把「只看作者」换成
  * `read.php?tid=&pid=&opt=512`（read.js 菜单 23 的 `type & 262144` 分支）。
- * 实测（2026-12-10）：该形态返回**该匿名回复本身**（`__ROWS=1`，正文与楼层号正常），
- * 非匿名 pid 同样只回一条，故只在匿名楼层提供此入口。
+ * 实测（2026-12-11，TopicReadApi.md §17 / 00-conventions.md §9.47）：`pid` 只是入口锚点，
+ * 该视图返回**主题内全部匿名楼**（按 `__R__ROWS_PAGE` 分页），`__ROWS` 仍是全帖楼层总数、
+ * `__R__ROWS` 才是本页可见行数；筛选视图的 `lou` 保留全帖绝对楼层号，不重新编号。
  */
 async function requestTopic(
   tid: number,

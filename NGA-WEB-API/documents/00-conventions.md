@@ -1410,6 +1410,15 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 4. **`set_sign set` 的「空窗」是写入端没落库，不是审核延迟（修正 9.12 的推断）**：9.12 恢复 652 字符签名后读回持续为空，实际是写入形态不对。可用形态：写 `POST /nuke.php?__act=set&__output=3&__inchst=UTF8` + body `__lib=set_sign&__act=set&uid=<UID>&sign=<BBCode>&disable=&raw=3`（UTF-8 urlencoded）；读 `GET /nuke.php?__lib=set_sign&__act=get&uid=<UID>&opt=1&__output=3&__inchst=UTF8`。实测 627 字符签名（含 `url`/`collapse`/`img`/`pid`）**+4s 读回与原文逐字一致**。只读 `get` 若不带 `opt=1` 或换别的 `__output`，容易拿到空串，别据此判断「签名丢了」。
 5. **`del_attach` 的 `aid` 传「落盘文件名」**：`attachments` 串里有两组名字——`aid`（如 `-laxlQ71-dpqg`，短 ID）与 `name`（如 `-laxlQ71-dpqgK3ToS6o-4g.jpg`，落盘名）；删除必须传 **`name`**（`read.php` 的 `attachs[].name` 同值），传 `aid` 或带路径的 `attachurl` 都回 `无指定附件`。详见 `PostApi.md` 实测补充。
 
+### 9.47 `read.php` 筛选视图的 `__ROWS` / `__R__ROWS` 与绝对楼层号（`[实测]` 2026-12-11，匿名识破契约）
+
+为 web-vite「匿名识破」功能补的只读实测，纠正此前把 `__ROWS` 当筛选数的口径：
+
+1. **`__ROWS` 恒为全帖楼层总数**（含主楼，等于最大 `lou`+1），在**无筛选 / `authorid=<uid>` / `pid=<pid>&opt=512`** 三种视图中取值相同；**`__R__ROWS` 才是该视图本页可见行数**。`tid=47523310`：三视图 `__ROWS` 均为 4，`__R__ROWS` 分别为 4 / 3（`authorid=39841854`）/ 1（`pid=890632744&opt=512`）。此前 §17 记的「只看匿名 `__ROWS=1`」是把全帖总数误写成筛选数，已更正版见 `TopicReadApi.md` §17。
+2. **筛选视图不重排楼层号**：`lou` 仍是主题内绝对槽位，`authorid` 视图取 `lou=[0,1,2]`、`opt=512` 视图取 `lou=[3]`（`tid=47523310`）；`tid=37938704` 的 `opt=512` 视图跨页 `lou` 连续到 39。比较两侧楼层集合时直接比 `lou`，不要按页内顺序重新编号。
+3. **`pid+opt=512` 返回主题内全部匿名楼，而非单个匿名身份**：`pid` 只是入口锚点。`tid=37938704&pid=890503131` 第 1 页 19 条、`__R` 的 `authorid` 覆盖 `-1..-19`，第 2 页 20 条覆盖到 `-20`；`tid=48073226` 早期只见 1 条，是因该主题当时只有 1 个匿名楼。
+4. **匿名识破判定式**（用户口径，客户端已落地 `src/api/anonymousReveal.ts`）：对同一 `tid` 分别抓完 `authorid=<uid>` 与 `pid=<anonPid>&opt=512` 的所有页，若两侧 `__ROWS` 相等、可见 `lou` 集合**无交集**、且并集数量 **≥ `__ROWS × 90%`**，则判定该实名用户与匿名楼为同一人。覆盖率用全帖 `__ROWS` 作分母，不能用 `__R__ROWS`（后者是筛选行数，两侧天然不同）。
+
 **B 站短链转换（15.5）现状**：`nuke.php?__lib=url_conv&__act=bili_from_btv&__output=3` 只认 `id=<b23 短码>`（不是 `code`，对应 `bbscode.js:3855-3877`）。`[实测]` 2026-12-10 对 `BV1Zb4y1q7j3`、`eVBgYQM`、完整短链三种入参**一律返回 `data[0]=404`**（个别入参 `data[2]` 返回 `https://www.bilibili.com/video/Array`，属服务端自身异常）——接口当前不可用，客户端按「未找到视频」降级为外链，不能把它当稳定能力。
 
 **`[iframe]` 其它视频站**：`youku.com/v_show/id_<ID>.html` → `player.youku.com/embed/<ID>`、`v.qq.com/x/page/<VID>.html` → `v.qq.com/txp/iframe/player.html?vid=<VID>`（web-vite `BbsCodeRender.playerIframeOf`）；bilibili 支持 `BV/av/b23` 三种写法，`b23` 走上述不可用接口失败时降级为链接。

@@ -24,6 +24,7 @@ import CommentDialog from '@/components/CommentDialog.vue'
 import FavorTopicDialog from '@/components/FavorTopicDialog.vue'
 import ReportDialog from '@/components/ReportDialog.vue'
 import ItemUseDialog from '@/components/ItemUseDialog.vue'
+import AnonymousRevealDialog from '@/components/AnonymousRevealDialog.vue'
 import VoteBlock from '@/components/VoteBlock.vue'
 import { useAccountsStore } from '@/stores/accounts'
 
@@ -553,6 +554,14 @@ function onFilterAnonymous(pid: number) {
   void router.push({ query: q })
 }
 
+/** 匿名识破：目标来自匿名楼层「👤 → 识破匿名」，弹窗内选择实名用户后做楼层互补比对 */
+const revealVisible = ref(false)
+const revealTarget = ref<{ pid: number; lou: number; name: string } | null>(null)
+function onRevealAnonymous(payload: { pid: number; lou: number; name: string }) {
+  revealTarget.value = payload
+  revealVisible.value = true
+}
+
 /** 取消只看(匿名)：与取消只看作者同一套手感（回第 1 页 + 回顶 + 清 hash） */
 function clearAnonymousFilter() {
   cancelAnchorWatch()
@@ -912,6 +921,7 @@ onUnmounted(() => {
             @jump-pid="jumpPid"
             @filter-author="onFilterAuthor"
             @filter-anonymous="onFilterAnonymous"
+            @reveal-anonymous="onRevealAnonymous"
             @ip-loc="onIpLoc"
             @favor="openFavor"
             @item-use="openItemUse"
@@ -1035,6 +1045,18 @@ onUnmounted(() => {
       :tid="detail.tid"
       :pid="0"
       :fid="detail.fid"
+    />
+
+    <!-- 匿名识破：与匿名楼层「只看(匿名)」并列的入口 -->
+    <AnonymousRevealDialog
+      v-if="detail && revealTarget"
+      v-model="revealVisible"
+      :tid="detail.tid"
+      :anonym-pid="revealTarget.pid"
+      :anonym-name="revealTarget.name"
+      :lou="revealTarget.lou"
+      :users="Object.values(detail.users)"
+      :default-uid="detail.authorid"
     />
   </div>
 </template>

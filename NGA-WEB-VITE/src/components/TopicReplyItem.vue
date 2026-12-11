@@ -8,7 +8,7 @@
  *   推荐分、快速回复/用户/分享/更多四个下拉、回复目标、发布时间、最后编辑时间、
  *   来源客户端、附件数；
  * - 操作下拉对齐 ReplyToolIcon：快速回复（回复/引用/评论）、用户（只看/只看(匿名)/
- *   用户主题/用户回复/本版主题/本版精华/本版回复）、分享（官方地址/论坛代码）、
+ *   识破匿名/用户主题/用户回复/本版主题/本版精华/本版回复）、分享（官方地址/论坛代码）、
  *   更多（编辑/收藏/关闭提醒/举报/编辑历史/道具/源码）；
  * - 已接的写操作：赞踩、回复提醒开关（`set_post_tag`）、举报（`log_post report`）、
  *   编辑历史（本人楼层，只读）、附件删除（本人楼层，`del_attach`）、编辑与道具
@@ -57,6 +57,8 @@ const emit = defineEmits<{
   (e: 'filter-author', uid: number): void
   /** 「只看(匿名)」筛选（本楼 pid，走官方 `read.php?tid=&pid=&opt=512`） */
   (e: 'filter-anonymous', pid: number): void
+  /** 「识破匿名」：以本楼为匿名目标，打开对比实名用户的识破弹窗 */
+  (e: 'reveal-anonymous', payload: { pid: number; lou: number; name: string }): void
   /** IP 属地查询完成（父组件写入响应式缓存） */
   (e: 'ip-loc', uid: string, loc: string | null): void
   /** 「更多 → 收藏」：收藏本楼层（携带本楼 pid，区别于工具栏的整帖收藏） */
@@ -351,6 +353,7 @@ function goUser() {
  * 用户下拉（对齐 ts-nga-local ReplyToolIcon 的 userMenu）：
  * - 只看：无筛选作者时按 `authorid` 筛选本主题（站内 query，见 TopicReadView）；
  * - 只看(匿名)：匿名楼专用，走官方 `read.php?tid=&pid=&opt=512`（父组件换算成 query）；
+ * - 识破匿名：匿名楼专用，父组件打开识破弹窗，与「只看作者」视图做楼层互补比对；
  * - 用户主题/用户回复：`/user/:uid/topics|replies` → `thread.php?authorid=`；
  * - 本版主题/本版精华/本版回复：同两条路由 + `fid`/`recommend=1`
  *   （`thread.php?authorid=&fid=&recommend=1` / `&searchpost=1&fid=`，实测 2026-12-10）。
@@ -371,6 +374,14 @@ function onUserCommand(cmd: string) {
       return
     case '只看(匿名)':
       emit('filter-anonymous', props.item.pid)
+      return
+    case '识破匿名':
+      if (!isAnonymous.value || !props.item.pid) return
+      emit('reveal-anonymous', {
+        pid: props.item.pid,
+        lou: props.item.lou,
+        name: displayName.value,
+      })
       return
     case '用户主题':
     case '用户回复': {
@@ -719,6 +730,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
                 <el-dropdown-item v-if="!isAnonymous" command="只看">只看</el-dropdown-item>
                 <el-dropdown-item v-else command="只看(匿名)">只看(匿名)</el-dropdown-item>
               </template>
+              <!-- 匿名楼：与「只看(匿名)」并列，打开实名用户比对弹窗 -->
+              <el-dropdown-item v-if="isAnonymous" command="识破匿名" divided>识破匿名</el-dropdown-item>
               <!-- 匿名用户没有主页与全站发言，用户主题/回复类入口只对实名楼层开放 -->
               <template v-if="!isAnonymous">
                 <el-dropdown-item :divided="!onlyView" command="用户主题">用户主题</el-dropdown-item>
