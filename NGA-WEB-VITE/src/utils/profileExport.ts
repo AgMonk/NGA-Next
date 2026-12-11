@@ -231,13 +231,13 @@ export function buildStandaloneHtml(d: ProfileReportData): string {
     ? d.topicGroups
         .map(
           (g) => `<div class="detail-group"><h3>${htmlForum(g)} <span class="detail-count">${g.count} 条</span></h3>
-<table class="tbl">
-<thead><tr><th>时间</th><th>主题</th></tr></thead>
+<table class="tbl detail-table">
+<thead><tr><th class="col-time">时间</th><th>主题</th></tr></thead>
 <tbody>
 ${g.topics
   .map(
     (t) =>
-      `<tr><td class="num">${esc(fmtTime(t.time))}</td><td>${htmlTopic(t.tid, t.subject)}</td></tr>`,
+      `<tr><td class="col-time">${esc(fmtTime(t.time))}</td><td>${htmlTopic(t.tid, t.subject)}</td></tr>`,
   )
   .join('\n')}
 </tbody>
@@ -274,7 +274,10 @@ ${g.topics
   .tbl { width: 100%; border-collapse: collapse; margin-top: 10px; }
   .tbl th, .tbl td { padding: 6px 8px; border-bottom: 1px solid #eef1f5; text-align: left; }
   .tbl th { color: #6b7280; font-weight: 600; background: #fafbfc; }
-  .tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+  /* 主题明细：时间列固定宽度（略宽于 "YYYY-MM-DD HH:mm" ≈118px）并左对齐，主题列吃掉剩余宽度 */
+  .detail-table { table-layout: fixed; }
+  .detail-table .col-time { width: 132px; white-space: nowrap; }
+  .detail-table td:last-child { overflow-wrap: anywhere; }
   .detail-group { margin-top: 14px; }
   .detail-group h3 { font-size: 14px; margin: 0 0 6px; color: #2f6fe0; }
   .detail-count { font-weight: 400; color: #8a94a6; font-size: 12px; margin-left: 6px; }
