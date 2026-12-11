@@ -10,7 +10,7 @@
  * 契约见 src/api/search.ts 与 NGA-WEB-API/documents/TopicListApi.md §3/§3.1。
  */
 import { computed, onMounted, ref } from 'vue'
-import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import TopicSearchForm from '@/components/TopicSearchForm.vue'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import {
@@ -243,14 +243,20 @@ function replyPid(row: { __P?: { pid?: number } }): number | undefined {
  * - 主题命中：直接进详情页第一页。
  * 原 `tpcurl` 外链行为废弃（tpcurl 仅入口行出现，站内语义由 type 位/路由承担）。
  */
-function openTopic(row: { tid?: number; tpcurl?: string; __P?: { pid?: number } }) {
-  if (!row.tid) return
+/** 标题与「跳转到该回复」共用的导航目标（命中回复带 pid，详情页走 to=1 定位） */
+function topicLink(row: { tid?: number; __P?: { pid?: number } }): RouteLocationRaw {
+  if (!row.tid) return { name: route.name ?? 'topic-search', params: route.params, query: route.query }
   const pid = Number(row.__P?.pid)
-  void router.push({
+  return {
     name: 'topic-read',
     params: { tid: String(row.tid) },
     ...(Number.isFinite(pid) && pid > 0 ? { query: { pid: String(pid) } } : {}),
-  })
+  }
+}
+
+function openTopic(row: { tid?: number; __P?: { pid?: number } }) {
+  if (!row.tid) return
+  void router.push(topicLink(row))
 }
 
 /** 「跳转到该回复」：与点标题同一条 to=1 路径，语义上明确指向楼层 */
@@ -291,9 +297,9 @@ const pagerTotal = computed(() => {
         <el-table-column label="主题" min-width="55%">
           <template #default="{ row }">
             <div class="subj-row">
-              <span class="subject nga-link" :class="titleClass(row)" @click="openTopic(row)">
+              <router-link class="subject nga-link" :class="titleClass(row)" :to="topicLink(row)">
                 {{ rowSubject(row) }}
-              </span>
+              </router-link>
               <span v-if="row.recommend" class="tag">精</span>
               <span
                 v-for="b in typeBadges(row.type)"
@@ -322,9 +328,11 @@ const pagerTotal = computed(() => {
               {{ authorDisplayName(row) }}
               <span class="st-badge anon">匿名</span>
             </span>
-            <span v-else class="author u-link" @click="router.push({ name: 'user-center', params: { uid: String(row.authorid) } })">
-              {{ row.author }}
-            </span>
+            <router-link
+              v-else
+              class="author u-link"
+              :to="{ name: 'user-center', params: { uid: String(row.authorid) } }"
+            >{{ row.author }}</router-link>
             <div class="muted time" :class="{ 'stale-date': isStaleDate(row.postdate) }">
               <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">
                 <span>{{ fmtRelative(row.postdate) }}</span>

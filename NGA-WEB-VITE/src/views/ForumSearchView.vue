@@ -119,14 +119,9 @@ watch(() => route.query.key, () => void loadFromQuery())
 onMounted(() => void loadFromQuery())
 
 /**
- * 打开主题列表。
- *
- * 合集条目 `fid`=父版面 id、`stid`=合集 id（实测 2026-12-09），
- * 必须走独立的 stid 路由，否则 thread.php 报「56:版面ID<stid>不存在」。
+ * 合集条目 `fid`=父版面 id、`stid`=合集 id（实测 2026-12-09），必须走独立 stid 路由，
+ * 否则 thread.php 报「56:版面ID<stid>不存在」——模板里 `router-link :to="forumRouteOf(f)"` 直接复用。
  */
-function openForum(f: ForumSearchItem) {
-  router.push(forumRouteOf(f))
-}
 </script>
 
 <template>
@@ -149,19 +144,27 @@ function openForum(f: ForumSearchItem) {
     <el-empty v-else-if="searched && results.length === 0 && !searching" description="无匹配版面" />
 
     <div v-else-if="results.length" class="result-list">
-      <div v-for="f in results" :key="`${f.fid ?? ''}-${f.stid ?? ''}`" class="result-item" @click="openForum(f)">
-        <!-- 合集条目的 fid 是父版面 id，图标取父版面 -->
-        <ForumIcon :fid="f.fid ?? f.stid ?? 0" />
-        <div class="result-main">
-          <div class="result-name">
-            {{ f.name }}
-            <span v-if="f.stid" class="tag-collection">合集</span>
+<router-link
+        v-for="f in results"
+        :key="`${f.fid ?? ''}-${f.stid ?? ''}`"
+        custom
+        :to="forumRouteOf(f)"
+        v-slot="{ navigate }"
+      >
+        <div class="result-item" @click="navigate">
+          <!-- 合集条目的 fid 是父版面 id，图标取父版面 -->
+          <ForumIcon :fid="f.fid ?? f.stid ?? 0" />
+          <div class="result-main">
+            <div class="result-name">
+              {{ f.name }}
+              <span v-if="f.stid" class="tag-collection">合集</span>
+            </div>
+            <div v-if="f.parent?.name" class="result-parent">分类：{{ f.parent.name }}</div>
+            <div v-if="f.descrip" class="result-desc">{{ f.descrip }}</div>
           </div>
-          <div v-if="f.parent?.name" class="result-parent">分类：{{ f.parent.name }}</div>
-          <div v-if="f.descrip" class="result-desc">{{ f.descrip }}</div>
+          <span class="result-fid">fid {{ f.fid }}</span>
         </div>
-        <span class="result-fid">fid {{ f.fid }}</span>
-      </div>
+      </router-link>
     </div>
 
     <el-empty v-else-if="!searched" description="输入关键词搜索版面" />

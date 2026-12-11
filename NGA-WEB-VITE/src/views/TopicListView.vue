@@ -524,13 +524,26 @@ interface RowLike {
 }
 
 /**
- * 行标题点击 → 打开**主题**（`/topic/:tid`，第 1 页），不再带 `pid`。
+ * 行标题的导航目标（给 `router-link :to` 用）。
  *
- * 回复视角（作者回复/本版回复）里，`__P` 只是「命中的那条回复」，用于行内摘要与
- * 「跳转到该回复」按钮；点标题是「打开这个话题」，落到该回复属于越界行为。
+ * 入口行 → 版面/合集；普通主题 → 详情页第 1 页，**不带 `pid`**
+ * （回复视角里 `__P` 只是命中的那条回复，点标题是「打开话题」，落到该楼属于越界）。
+ *
+ * 取不到目标（被删、既无 tid 也无 fid）时返回当前路由对象：链接仍可点，但等于原位不动，
+ * 与原先 `openTopic` 直接 return 的观感一致。
  */
-function openRowTopic(row: RowLike): void {
-  openTopic(row)
+function rowLink(row: RowLike): RouteLocationRaw {
+  if (entryRow(row)) {
+    const s = rowStid(row)
+    if (s) return { name: 'topic-list-set', params: { stid: String(s) } }
+    const entrance = row.topic_misc_var?.['3']
+    const fidTarget = entrance && Number(entrance) > 0 ? entrance : row.quote_from || row.fid
+    if (fidTarget) return { name: 'topic-list', params: { fid: String(fidTarget) } }
+  } else {
+    const tidTarget = row.quote_from && Number(row.quote_from) > 0 ? row.quote_from : row.tid
+    if (tidTarget) return { name: 'topic-read', params: { tid: String(tidTarget) } }
+  }
+  return { name: route.name ?? 'topic-list', params: route.params, query: route.query }
 }
 
 /** 「跳转到该回复」：带 `pid` 进详情页，由 `to=1` 换算页码并高亮该楼 */
@@ -834,10 +847,10 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
         <template #default="{ row }">
           <div class="subj-row">
             <!-- 服务端对部分合集子主题行返回 subject:false（NGA 数据源问题），回退显示所属合集名 -->
-            <span class="subject nga-link" :class="titleClass(row)" @click="openRowTopic(row)">
+<router-link class="subject nga-link" :class="titleClass(row)" :to="rowLink(row)">
               {{ rowSubject(row) }}
               <span v-if="row.recommend && !recommendOn" class="nga-highlight tag">精</span>
-            </span>
+            </router-link>
             <span v-if="badges(row).length" class="status-badges">
               <span
                 v-for="b in badges(row)"
@@ -872,9 +885,11 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
               {{ authorDisplayName(row) }}
               <span class="st-badge anon">匿名</span>
             </span>
-            <span v-else class="author u-link" @click="router.push({ name: 'user-center', params: { uid: String(row.authorid) } })">
-              {{ row.author }}
-            </span>
+<router-link
+              v-else
+              class="author u-link"
+              :to="{ name: 'user-center', params: { uid: String(row.authorid) } }"
+            >{{ row.author }}</router-link>
           </el-tooltip>
           <div class="muted time" :class="{ 'stale-date': isStaleDate(row.postdate) }">
             <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">

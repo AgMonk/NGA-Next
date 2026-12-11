@@ -7,13 +7,13 @@
  * 数据内存缓存（forumsIndex store），刷新按钮强制重拉。
  */
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+
 import { flattenEntries, type ForumEntry, type ForumGroup } from '@/api/resource'
 import { useForumsIndexStore } from '@/stores/forumsIndex'
 import { forumRouteOf, isForumSet } from '@/utils/forumLink'
 import ForumIcon from '@/components/ForumIcon.vue'
 
-const router = useRouter()
+
 const store = useForumsIndexStore()
 
 const groups = computed<ForumGroup[]>(() => store.groups)
@@ -52,14 +52,10 @@ const filtered = computed<ForumGroup[]>(() => {
 const total = computed(() => flattenEntries(groups.value).length)
 
 /**
- * 打开主题列表。
- *
- * 全部版面接口的合集条目 `fid`=**父版面 id**、`stid`=合集 id（实测 2026-12-09），
- * 必须走独立的 stid 路由，否则 thread.php 报「56:版面ID<stid>不存在」。
+ * 合集条目必须走独立 stid 路由（`fid` 是父版面 id，实测 2026-12-09：
+ * thread.php 用 fid=stid 会报「56:版面ID<stid>不存在」），该规则由 `forumRouteOf` 承担，
+ * 模板里的 `router-link :to="forumRouteOf(e)"` 直接复用。
  */
-function open(e: ForumEntry) {
-  router.push(forumRouteOf(e))
-}
 
 onMounted(load)
 </script>
@@ -79,23 +75,29 @@ onMounted(load)
       <section v-for="s in g.subGroups" :key="s.name" class="subgroup">
         <div class="subgroup-name">{{ s.name || '未分组' }}</div>
         <div class="entry-grid">
-          <div
+<router-link
             v-for="e in s.forums"
             :key="`${e.stid ?? ''}${e.fid ?? ''}`"
-            class="entry-card"
-            :class="{ 'is-set': isForumSet(e) }"
-            @click="open(e)"
+            custom
+            :to="forumRouteOf(e)"
+            v-slot="{ navigate }"
           >
-            <!-- 合集条目的 fid 是父版面 id，图标取父版面 -->
-            <ForumIcon :fid="e.fid ?? e.stid ?? 0" />
-            <div class="entry-main">
-              <div class="entry-name">
-                {{ e.name }}
-                <span v-if="isForumSet(e)" class="set-tag">合集</span>
+            <div
+              class="entry-card"
+              :class="{ 'is-set': isForumSet(e) }"
+              @click="navigate"
+            >
+              <!-- 合集条目的 fid 是父版面 id，图标取父版面 -->
+              <ForumIcon :fid="e.fid ?? e.stid ?? 0" />
+              <div class="entry-main">
+                <div class="entry-name">
+                  {{ e.name }}
+                  <span v-if="isForumSet(e)" class="set-tag">合集</span>
+                </div>
+                <div v-if="e.info" class="entry-info">{{ e.info }}</div>
               </div>
-              <div v-if="e.info" class="entry-info">{{ e.info }}</div>
             </div>
-          </div>
+          </router-link>
         </div>
       </section>
     </section>

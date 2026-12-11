@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { StarFilled } from '@element-plus/icons-vue'
 import { favorDel, type FavorForum } from '@/api/forum'
@@ -9,7 +9,7 @@ import { useFavorForumsStore } from '@/stores/favorForums'
 import { forumRouteOf, isForumSet } from '@/utils/forumLink'
 import ForumIcon from '@/components/ForumIcon.vue'
 
-const router = useRouter()
+
 const accounts = useAccountsStore()
 const store = useFavorForumsStore()
 
@@ -29,14 +29,10 @@ const sections = computed(() => {
 const hasItems = computed(() => sections.value.some((s) => s.items.length > 0))
 
 /**
- * 打开主题列表。
- *
- * 合集条目服务端返回 `fid` 缺失、`stid`=合集 id（实测 2026-12-09），
- * 必须走独立的 stid 路由，否则 thread.php 报「56:版面ID<stid>不存在」。
+ * 合集条目服务端返回 `fid` 缺失、`stid`=合集 id（实测 2026-12-09），必须走独立 stid 路由，
+ * 否则 thread.php 报「56:版面ID<stid>不存在」——该规则由 `forumRouteOf` 承担，
+ * 模板里 `router-link :to="forumRouteOf(f)"` 直接复用。
  */
-function open(f: FavorForum) {
-  router.push(forumRouteOf(f))
-}
 
 /** 账号导入/切换后自动加载（有账号缓存则走缓存） */
 function load() {
@@ -99,7 +95,14 @@ onMounted(load)
     <section v-for="s in sections" :key="s.key" class="group" v-show="s.items.length > 0">
       <h3 class="group-title">{{ s.title }}</h3>
       <div class="forum-grid">
-        <div v-for="f in s.items" :key="`${s.key}-${f.id}`" class="forum-card" @click="open(f)">
+<router-link
+          v-for="f in s.items"
+          :key="`${s.key}-${f.id}`"
+          custom
+          :to="forumRouteOf(f)"
+          v-slot="{ navigate }"
+        >
+          <div class="forum-card" @click="navigate">
           <div class="forum-head">
             <!-- 合集收藏条目无 fid，回退用 stid 占位（图标按 id 查表，无图时显示占位块） -->
             <ForumIcon :fid="f.fid ?? f.stid ?? f.id" />
@@ -121,11 +124,12 @@ onMounted(load)
             </el-tooltip>
           </div>
           <div class="forum-info" v-if="f.info">{{ f.info }}</div>
-          <div class="forum-fid">
+<div class="forum-fid">
             <template v-if="f.stid">stid {{ f.stid }}</template>
             <template v-else>fid {{ f.fid }}</template>
           </div>
-        </div>
+          </div>
+        </router-link>
       </div>
     </section>
   </div>

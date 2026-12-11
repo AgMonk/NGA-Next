@@ -19,7 +19,7 @@
  * 未带 `folder` 时落到默认夹（`type & 2`）或列表首个。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Edit, Star, StarFilled } from '@element-plus/icons-vue'
 import {
@@ -161,14 +161,21 @@ function onPageChange(p: number) {
   })
 }
 
-function openTopic(row: RowLike) {
-  if (isDenied(row) || !row.tid) return
-  // 楼层收藏：带上 pid，阅读页会走官方 to=1 定位到该楼（TopicReadView 的 query.pid）
-  void router.push({
+/** 标题/整行共用的导航目标（楼层收藏带 pid，阅读页走官方 to=1 定位） */
+function topicLink(row: RowLike): RouteLocationRaw {
+  if (isDenied(row) || !row.tid) {
+    return { name: route.name ?? 'favor-topics', params: route.params, query: route.query }
+  }
+  return {
     name: 'topic-read',
     params: { tid: String(row.tid) },
     query: row.floorPid ? { pid: String(row.floorPid) } : {},
-  })
+  }
+}
+
+function openTopic(row: RowLike) {
+  if (isDenied(row) || !row.tid) return
+  void router.push(topicLink(row))
 }
 
 /**
@@ -514,7 +521,7 @@ watch(
                   <span class="st-badge">不可见</span>
                 </span>
                 <template v-else>
-                  <span class="subject nga-link" @click="openTopic(row)">{{ row.subject }}</span>
+                  <router-link class="subject nga-link" :to="topicLink(row)">{{ row.subject }}</router-link>
                   <span
                     v-if="row.floorPid"
                     class="st-badge floor"
@@ -550,11 +557,11 @@ watch(
             <el-table-column label="作者" width="140">
               <template #default="{ row }">
                 <span v-if="isAnonymousAuthor(row)" class="author">{{ authorDisplayName(row) }}</span>
-                <span
+                <router-link
                   v-else-if="row.authorid > 0"
                   class="author nga-link"
-                  @click="router.push({ name: 'user-center', params: { uid: String(row.authorid) } })"
-                >{{ row.author }}</span>
+                  :to="{ name: 'user-center', params: { uid: String(row.authorid) } }"
+                >{{ row.author }}</router-link>
                 <span v-else class="muted">—</span>
                 <div v-if="row.postdate" class="muted time">
                   <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">

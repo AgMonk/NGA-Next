@@ -13,7 +13,7 @@
  * 契约见 `api/follow.ts` 与 `NGA-WEB-API/documents/FollowApi.md`。
  */
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchFollowDynamics,
@@ -96,14 +96,17 @@ function typeLabel(d: FollowDynamic): string {
   return '收藏'
 }
 
-/** 打开动态指向的主题（回复 / 楼层收藏带 `pid`，详情页按 `to=1` 定位该楼） */
-function openFeed(d: FollowDynamic) {
-  if (!d.topicId) return
-  void router.push({
+/**
+ * 动态指向的主题链接（回复 / 楼层收藏带 `pid`，详情页按 `to=1` 定位该楼）。
+ * 无 `topicId` 时返回当前路由，链接仍可点但原位不动（原 `openFeed` 直接 return 的观感）。
+ */
+function feedLink(d: FollowDynamic): RouteLocationRaw {
+  if (!d.topicId) return { name: route.name ?? 'follows', params: route.params, query: route.query }
+  return {
     name: 'topic-read',
     params: { tid: String(d.topicId) },
     query: d.replyId ? { pid: String(d.replyId) } : {},
-  })
+  }
 }
 
 /* ---------------- 关注列表 ---------------- */
@@ -286,12 +289,12 @@ watch(
                   :to="`/user/${d.userId}`"
                 >{{ d.username || `UID ${d.userId}` }}</router-link>
                 <span class="action">{{ actionOf(d) }}</span>
-                <span
+                <router-link
                   v-if="d.subject"
                   class="subject nga-link"
                   :title="d.subject"
-                  @click="openFeed(d)"
-                >{{ d.subject }}</span>
+                  :to="feedLink(d)"
+                >{{ d.subject }}</router-link>
                 <!-- 主题表里查不到（主题被删/权限不足）时回落到服务端摘要，里面自带 uid/tid 站内链接 -->
                 <BbsCodeRender v-else-if="d.summary" :bbcode="d.summary" class="summary-fallback" />
               </div>
