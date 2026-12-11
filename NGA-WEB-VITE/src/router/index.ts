@@ -48,11 +48,15 @@ const router = createRouter({
       meta: { title: '版面搜索' },
     },
     {
-      /** 主题/回复搜索页：顶部导航进入只带范围不请求，列表页跳转带完整条件自动请求 */
-      path: '/topic-search',
+/**
+       * 搜索页（主题/回复搜索 + 找人）：顶部导航进入只带范围不请求，列表页跳转带完整条件自动请求。
+       * 地址 `/search`（原 `/topic-search`）；路由 name 仍沿用 `topic-search`，
+       * 站内跳转与高亮都按 name/`/search` 判定，无需同步改名。
+       */
+      path: '/search',
       name: 'topic-search',
       component: () => import('@/views/TopicSearchView.vue'),
-      meta: { title: '主题搜索' },
+      meta: { title: '搜索' },
     },
     {
       /**

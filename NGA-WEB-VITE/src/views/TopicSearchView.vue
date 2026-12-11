@@ -7,10 +7,16 @@
  *   此时还会把当前账号收藏的版面/合集默认列为备选范围（打「收藏」小标）；
  * - 主题列表页弹窗确认后带完整 query（key/type/recommend/范围），挂载即执行。
  *
+ * 页面地址 `/search`（原 `/topic-search`）。页面用标签分成两个互不干扰的入口：
+ * - 「搜贴」：原有的主题/回复搜索（表单 + 结果）；
+ * - 「搜人」：用户名 / UID 由用户显式选择，**不做形态自动判断**
+ *   （NGA 用户名允许纯数字，与 uid 重叠，自动猜会跳错人）。
+ *
  * 契约见 src/api/search.ts 与 NGA-WEB-API/documents/TopicListApi.md §3/§3.1。
  */
 import { computed, onMounted, ref } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import TopicSearchForm from '@/components/TopicSearchForm.vue'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import {
@@ -26,6 +32,7 @@ import {
 import { fetchForumList } from '@/api/topicList'
 import { parseSubForums } from '@/api/forum'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
+import { resolveUidByUsername } from '@/api/user'
 import { useAccountsStore } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
 import { decodeHtmlEntities } from '@/utils/html'
@@ -274,98 +281,183 @@ const pagerTotal = computed(() => {
   const hasNext = rows.value.length >= PAGE_SIZE
   return (page.value + (hasNext ? 1 : 0)) * PAGE_SIZE
 })
+
+/* ── 找人（用户名 / UID 由用户显式选择，不做形态判断）──────────────── */
+
+/**
+ * 查找方式：`username` 走 `ucp get&username=` 反查 uid；`uid` 直接跳转。
+ *
+ * **必须由用户选择**：NGA 用户名允许纯数字，与 uid 形态完全重叠，自动判断
+ * （`/^\d+$/` 当 uid）会把数字用户名的输入当 uid 直接跳错人。因此这里
+ * 一律按所选方式解释输入，不做任何推断或兜底改判。
+ */
+/** 当前标签：搜贴 / 搜人（本地状态，不写进 query，避免污染搜索条件） */
+const activeTab = ref<'topic' | 'user'>('topic')
+
+const findMode = ref<'username' | 'uid'>('username')
+const findInput = ref('')
+const findBusy = ref(false)
+
+const findPlaceholder = computed(() =>
+  findMode.value === 'uid' ? '输入数字 UID，如 39841854' : '输入用户名（中文 / 英文 / 纯数字均可）',
+)
+
+async function onFind() {
+  const value = findInput.value.trim()
+  if (!value) {
+    ElMessage.warning(findMode.value === 'uid' ? '请输入 UID' : '请输入用户名')
+    return
+  }
+  if (findBusy.value) return
+  if (findMode.value === 'uid') {
+    // UID 只能是数字；纯数字用户名请切到「用户名」，这里不自动改判
+    if (!/^\d+$/.test(value)) {
+      ElMessage.error('UID 只能是纯数字；纯数字用户名请先切到「用户名」')
+      return
+    }
+    void router.push({ name: 'user-center', params: { uid: value } })
+    return
+  }
+  // 用户名反查走 ucp get（需登录态），频率受限：api/user.ts 内已做缓存与在途复用
+  if (!accounts.active) {
+    ElMessage.warning('按用户名查找需要登录态：请先在右上角导入账号 Cookie（按 UID 查找不需要）')
+    return
+  }
+  findBusy.value = true
+  try {
+    const uid = await resolveUidByUsername(value)
+    void router.push({ name: 'user-center', params: { uid } })
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    findBusy.value = false
+  }
+}
 </script>
 
 <template>
   <div v-loading="loading" class="topic-search-view">
     <div class="page-head">
-      <h2>主题/回复搜索</h2>
-      <span v-if="searched" class="head-meta">当前类型：{{ typeLabel }}</span>
+      <h2>搜索</h2>
+      <span v-if="searched && activeTab === 'topic'" class="head-meta">当前类型：{{ typeLabel }}</span>
     </div>
 
-    <TopicSearchForm :initial="current" :options="scopeOptions" :submitting="loading" @submit="onSubmit" />
+    <!-- 搜贴 / 搜人 用标签分开：两者互不干扰，搜贴保留原有「导航进只有范围、不自动请求」的行为 -->
+    <el-tabs v-model="activeTab" class="search-tabs">
+      <el-tab-pane label="搜贴" name="topic">
+        <TopicSearchForm :initial="current" :options="scopeOptions" :submitting="loading" @submit="onSubmit" />
 
-    <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" class="result-alert" />
+        <el-alert v-if="errorText" type="warning" :title="errorText" show-icon :closable="false" class="result-alert" />
 
-    <template v-if="searched && !errorText">
-      <div class="result-head">
-        <span v-if="total !== null">共 {{ total }} 条结果</span>
-        <span v-else>回复搜索不提供总数</span>
-      </div>
-      <el-table v-if="rows.length" :data="rows" stripe style="width: 100%">
-        <el-table-column label="回复" width="76" prop="replies" align="center" />
-        <el-table-column label="主题" min-width="55%">
-          <template #default="{ row }">
-            <div class="subj-row">
-              <router-link class="subject nga-link" :class="titleClass(row)" :to="topicLink(row)">
-                {{ rowSubject(row) }}
-              </router-link>
-              <span v-if="row.recommend" class="tag">精</span>
-              <span
-                v-for="b in typeBadges(row.type)"
-                :key="b.key"
-                class="st-badge"
-                :class="b.kind"
-              >{{ b.label }}</span>
-            </div>
-            <div v-if="current.type === 'reply' && replyContent(row)" class="reply-block">
-              <div class="reply-block-head">
-                <span class="muted">回复 {{ replyPid(row) ? `#${row.__P?.pid}` : '' }}</span>
-                <el-button link type="primary" size="small" class="reply-jump" @click.stop="openReply(row)">
-                  跳转到该回复
-                </el-button>
-              </div>
-              <div class="reply-body">
-                <BbsCodeRender :bbcode="replyContent(row)" />
-              </div>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="作者" width="150">
-          <template #default="{ row }">
-            <!-- 匿名作者（authorid<0 / author 仍是 #anony_*）：换成中文匿名名并标注，不可点 -->
-            <span v-if="isAnonymousAuthor(row)" class="author anon-author" title="匿名作者">
-              {{ authorDisplayName(row) }}
-              <span class="st-badge anon">匿名</span>
-            </span>
-            <router-link
-              v-else
-              class="author u-link"
-              :to="{ name: 'user-center', params: { uid: String(row.authorid) } }"
-            >{{ row.author }}</router-link>
-            <div class="muted time" :class="{ 'stale-date': isStaleDate(row.postdate) }">
-              <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">
-                <span>{{ fmtRelative(row.postdate) }}</span>
-              </el-tooltip>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="最后回复" width="150">
-          <template #default="{ row }">
-            <span class="muted">{{ row.lastposter || '—' }}</span>
-            <div class="muted time" :class="{ 'stale-date': isStaleDate(row.lastpost) }">
-              <el-tooltip :content="`最后回复：${fmtUnixTime(row.lastpost)}`" placement="top">
-                <span>{{ fmtRelative(row.lastpost) }}</span>
-              </el-tooltip>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <el-empty v-else description="无匹配结果" />
+        <template v-if="searched && !errorText">
+          <div class="result-head">
+            <span v-if="total !== null">共 {{ total }} 条结果</span>
+            <span v-else>回复搜索不提供总数</span>
+          </div>
+          <el-table v-if="rows.length" :data="rows" stripe style="width: 100%">
+            <el-table-column label="回复" width="76" prop="replies" align="center" />
+            <el-table-column label="主题" min-width="55%">
+              <template #default="{ row }">
+                <div class="subj-row">
+                  <router-link class="subject nga-link" :class="titleClass(row)" :to="topicLink(row)">
+                    {{ rowSubject(row) }}
+                  </router-link>
+                  <span v-if="row.recommend" class="tag">精</span>
+                  <span
+                    v-for="b in typeBadges(row.type)"
+                    :key="b.key"
+                    class="st-badge"
+                    :class="b.kind"
+                  >{{ b.label }}</span>
+                </div>
+                <div v-if="current.type === 'reply' && replyContent(row)" class="reply-block">
+                  <div class="reply-block-head">
+                    <span class="muted">回复 {{ replyPid(row) ? `#${row.__P?.pid}` : '' }}</span>
+                    <el-button link type="primary" size="small" class="reply-jump" @click.stop="openReply(row)">
+                      跳转到该回复
+                    </el-button>
+                  </div>
+                  <div class="reply-body">
+                    <BbsCodeRender :bbcode="replyContent(row)" />
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="作者" width="150">
+              <template #default="{ row }">
+                <!-- 匿名作者（authorid<0 / author 仍是 #anony_*）：换成中文匿名名并标注，不可点 -->
+                <span v-if="isAnonymousAuthor(row)" class="author anon-author" title="匿名作者">
+                  {{ authorDisplayName(row) }}
+                  <span class="st-badge anon">匿名</span>
+                </span>
+                <router-link
+                  v-else
+                  class="author u-link"
+                  :to="{ name: 'user-center', params: { uid: String(row.authorid) } }"
+                >{{ row.author }}</router-link>
+                <div class="muted time" :class="{ 'stale-date': isStaleDate(row.postdate) }">
+                  <el-tooltip :content="`发布：${fmtUnixTime(row.postdate)}`" placement="top">
+                    <span>{{ fmtRelative(row.postdate) }}</span>
+                  </el-tooltip>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="最后回复" width="150">
+              <template #default="{ row }">
+                <span class="muted">{{ row.lastposter || '—' }}</span>
+                <div class="muted time" :class="{ 'stale-date': isStaleDate(row.lastpost) }">
+                  <el-tooltip :content="`最后回复：${fmtUnixTime(row.lastpost)}`" placement="top">
+                    <span>{{ fmtRelative(row.lastpost) }}</span>
+                  </el-tooltip>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-empty v-else description="无匹配结果" />
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          :page-size="PAGE_SIZE"
-          :total="pagerTotal"
-          :layout="total !== null ? 'prev, pager, next, total' : 'prev, pager, next'"
-          background
-          @current-change="onPageChange"
-        />
-      </div>
-    </template>
+          <div class="pager">
+            <el-pagination
+              v-model:current-page="page"
+              :page-size="PAGE_SIZE"
+              :total="pagerTotal"
+              :layout="total !== null ? 'prev, pager, next, total' : 'prev, pager, next'"
+              background
+              @current-change="onPageChange"
+            />
+          </div>
+        </template>
 
-    <el-empty v-else-if="!searched" description="填写条件后点击搜索" />
+        <el-empty v-else-if="!searched" description="填写条件后点击搜索" />
+      </el-tab-pane>
+
+      <!-- 搜人：方式由用户显式选择（用户名允许纯数字，不做自动判断） -->
+      <el-tab-pane label="搜人" name="user">
+        <div class="find-user">
+          <div class="find-row">
+            <el-radio-group v-model="findMode" size="small">
+              <el-radio-button value="username">用户名</el-radio-button>
+              <el-radio-button value="uid">UID</el-radio-button>
+            </el-radio-group>
+            <el-input
+              v-model="findInput"
+              class="find-input"
+              size="small"
+              :placeholder="findPlaceholder"
+              clearable
+              @keyup.enter="onFind"
+            >
+              <template #append>
+                <el-button :loading="findBusy" @click="onFind">找人</el-button>
+              </template>
+            </el-input>
+          </div>
+          <div class="find-hint muted">
+            用户名允许纯数字，系统不会替你猜：数字要当 UID 用请先切到「UID」，否则一律按用户名反查。
+            按用户名查找需登录态（走 <code>ucp get&username=</code>），按 UID 查找不需要。
+          </div>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -479,5 +571,23 @@ const pagerTotal = computed(() => {
   display: flex;
   justify-content: center;
   margin-top: 16px;
+}
+/* 搜人：标签页内的单行查询栏（标签已把「搜贴 / 搜人」分开，不再套独立卡片） */
+.find-user {
+  padding: 4px 0 0;
+}
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.find-input {
+  width: 340px;
+  max-width: 100%;
+}
+.find-hint {
+  margin-top: 6px;
+  line-height: 1.5;
 }
 </style>

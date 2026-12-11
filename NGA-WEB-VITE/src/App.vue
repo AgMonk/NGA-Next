@@ -62,8 +62,8 @@ const forumNavs = [
 ]
 /** 当前是否处于版面导航的任一路由（触发器高亮依据） */
 const forumNavActive = computed(() => forumNavs.some((n) => route.path === n.path))
-/** 是否处于搜索页（搜索 icon 高亮依据） */
-const searchNavActive = computed(() => route.path === '/topic-search')
+/** 是否处于搜索页（搜索 icon 高亮依据；地址 `/search`） */
+const searchNavActive = computed(() => route.path === '/search')
 /** 是否处于收藏夹页（收藏夹 icon 高亮依据） */
 const favorNavActive = computed(() => route.path === '/favor-topics')
 /** 是否处于关注页（动态 icon 高亮依据） */
