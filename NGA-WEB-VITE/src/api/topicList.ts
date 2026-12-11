@@ -105,14 +105,19 @@ export async function fetchForumList(
   page = 1,
   orderBy?: OrderBy,
   recommend = false,
+  content?: number,
 ): Promise<ForumListData> {
-  // 精华区：recommend=1（TopicListApi.md §2，Kotlin 形态实测有效，响应结构同 forumList）
+  // 精华（两个入口，官方 `common.js:166 digest(fid,stid)`）：
+  // - 版面：`recommend=1&order_by=postdatedesc&admin=1&fid=`（TopicListApi.md §2，实测有效）
+  // - 合集：`key=&content=36&stid=`（合集没有 recommend 语义，服务端按 content=36 过滤精华）
   const t: ForumTarget =
     typeof target === 'object' && target !== null
       ? target
       : { fid: target }
   return threadRequest<ForumListData>({
-    ...(t.stid !== undefined && t.stid !== null ? { stid: t.stid } : { fid: t.fid }),
+    ...(t.stid !== undefined && t.stid !== null
+      ? { stid: t.stid, ...(content ? { key: '', content } : {}) }
+      : { fid: t.fid }),
     page,
     order_by: orderBy,
     ...(recommend ? { recommend: 1 } : {}),

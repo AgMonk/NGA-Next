@@ -93,8 +93,13 @@ const total = ref<number | null>(0)
 // 官方默认按最后回复降序展示（thread.php 不带 order_by 的自然序）
 const page = ref(Number(route.query.page ?? 1) || 1)
 const orderBy = ref<OrderBy>((route.query.order_by as OrderBy) || 'lastpostdesc')
-// 精华区模式（thread.php?recommend=1）
+// 精华区模式（版面：thread.php?recommend=1；合集：thread.php?key=&content=36&stid=）
 const recommend = ref(route.query.recommend === '1')
+/**
+ * 合集精华模式（官方 `common.js:166 digest(fid,stid)`：合集没有 `recommend` 语义，
+ * 用 `key=&content=36&stid=` 过滤精华）。URL 用 `content=36` 表达，便于分享/回退。
+ */
+const contentDigest = ref(route.query.content === '36')
 /** 服务端页大小（`__T__ROWS_PAGE`）：作者检索/回复检索不一定等于版面的 35 */
 const pageSize = ref(PAGE_SIZE)
 // 子版面列表与弹窗（__F.sub_forums）
@@ -189,9 +194,11 @@ async function load() {
   loading.value = true
   errorText.value = ''
   try {
-    const data: ForumListData = recommend.value
+const data: ForumListData = recommend.value
       ? await fetchForumList(target.value, page.value, orderBy.value, true)
-      : await fetchForumList(target.value, page.value, orderBy.value)
+      : contentDigest.value
+        ? await fetchForumList(target.value, page.value, orderBy.value, false, 36)
+        : await fetchForumList(target.value, page.value, orderBy.value)
     // __output=8 的 __T 可能是对象键形态（{"0":row,...}），归一为数组并对文本字段反转义
     const rows: TopicRow[] = normalizeTopicRows(data.__T)
     topics.value = dedupByTid(rows)
@@ -321,11 +328,12 @@ function syncQuery() {
     })
     return
   }
-  void router.replace({
+void router.replace({
     query: {
       page: String(page.value),
       order_by: orderBy.value,
       ...(recommend.value ? { recommend: '1' } : {}),
+      ...(contentDigest.value ? { content: '36' } : {}),
     },
   })
 }
@@ -339,14 +347,26 @@ function toggleRecommend() {
     void router.push({ query: q })
     return
   }
-  recommend.value = !recommend.value
+if (isSet.value) {
+    // 合集：精华走 content=36（与版面 recommend=1 是两套入口）
+    contentDigest.value = !contentDigest.value
+  } else {
+    recommend.value = !recommend.value
+  }
   page.value = 1
   syncQuery()
   void load()
 }
 
-/** 作者模式：仅精华开关的展示态（作者模式看 query，版面模式看本地状态） */
-const recommendOn = computed(() => (isAuthorMode.value ? authorRecommend.value : recommend.value))
+/**
+ * 精华开关展示态：
+ * - 作者模式看 query（`recommend=1`）；
+ * - 合集看 `content=36`；
+ * - 普通版面看 `recommend=1`。
+ */
+const recommendOn = computed(() =>
+  isAuthorMode.value ? authorRecommend.value : isSet.value ? contentDigest.value : recommend.value,
+)
 
 // 合集名映射（indexForums stid→name）预加载
 forumNames.ensureLoaded()
