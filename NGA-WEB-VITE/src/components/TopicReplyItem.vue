@@ -301,11 +301,10 @@ function subName(sub: ReplyItem): string {
 function subTime(sub: ReplyItem): string {
   return sub.postTimestamp ? fmtUnixTimeSec(sub.postTimestamp) : sub.postdate ?? '—'
 }
-function goSubUser(sub: ReplyItem) {
-  if (sub.authorid < 0 || !sub.authorid) return
-  // 已注销的子项作者同样没有可用主页
-  if (props.detail.users[sub.authorid]?.accountStatus?.code === 'discard') return
-  void router.push({ name: 'user-center', params: { uid: String(sub.authorid) } })
+/** 子项作者是否可去主页（匿名/已注销都没有可用主页，模板据此选 router-link 或纯文本） */
+function canSubUser(sub: ReplyItem): boolean {
+  if (sub.authorid < 0 || !sub.authorid) return false
+  return props.detail.users[sub.authorid]?.accountStatus?.code !== 'discard'
 }
 
 /** 源码：只读弹窗展示 BBCode 原文 */
@@ -609,11 +608,12 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
             @error="imgErr(user.avatarUrl)"
           />
         </template>
-        <span
-          class="author-name"
-          :class="{ 'u-link': canGoUser, 'name-static': !canGoUser }"
-          @click="goUser"
-        >{{ user.username }}</span>
+        <router-link
+          v-if="canGoUser"
+          class="author-name u-link"
+          :to="{ name: 'user-center', params: { uid: String(item.authorid) } }"
+        >{{ user.username }}</router-link>
+        <span v-else class="author-name name-static">{{ user.username }}</span>
         <!-- 账号状态：已注销 / 锁定(注|广|安) / NUKED（__U.bit_data 的位判定） -->
         <el-tooltip v-if="user.accountStatus" :content="user.accountStatus.title" placement="top">
           <span class="acct-badge" :class="`acct-${user.accountStatus.code}`">{{ user.accountStatus.label }}</span>
@@ -844,7 +844,12 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         <div class="sub-title">评论（{{ item.comments.length }}）</div>
         <div v-for="sub in item.comments" :key="sub.pid" class="sub-item" :id="`P${sub.pid}`">
           <div class="sub-head">
-            <span class="sub-author u-link" @click="goSubUser(sub)">{{ subName(sub) }}</span>
+            <router-link
+              v-if="canSubUser(sub)"
+              class="sub-author u-link"
+              :to="{ name: 'user-center', params: { uid: String(sub.authorid) } }"
+            >{{ subName(sub) }}</router-link>
+            <span v-else class="sub-author">{{ subName(sub) }}</span>
             <span v-for="b in sub.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
             <span v-if="sub.commentToId" class="muted">回复 {{ sub.commentToId }}</span>
             <span class="spacer" />
@@ -874,7 +879,12 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         <div class="sub-title">热评（{{ item.hotReplies.length }}）</div>
         <div v-for="sub in item.hotReplies" :key="sub.pid" class="sub-item" :id="`P${sub.pid}`">
           <div class="sub-head">
-            <span class="sub-author u-link" @click="goSubUser(sub)">{{ subName(sub) }}</span>
+            <router-link
+              v-if="canSubUser(sub)"
+              class="sub-author u-link"
+              :to="{ name: 'user-center', params: { uid: String(sub.authorid) } }"
+            >{{ subName(sub) }}</router-link>
+            <span v-else class="sub-author">{{ subName(sub) }}</span>
             <span v-for="b in sub.statusBadges" :key="b.key" class="st-badge" :class="b.kind">{{ b.label }}</span>
             <span class="spacer" />
             <span class="muted u-link jump" @click="emit('jump-pid', sub.pid)">跳转</span>

@@ -473,7 +473,12 @@ watch(() => accounts.activeUid, () => {
           </p>
           <div v-loading="blockLoading" class="block-list">
             <div v-for="u in blockedPosters" :key="u.key" class="block-row">
-              <span class="block-name" @click="openPoster(u)">{{ u.name }}</span>
+              <router-link
+                v-if="u.uid"
+                class="block-name"
+                :to="{ name: 'user-center', params: { uid: String(u.uid) } }"
+              >{{ u.name }}</router-link>
+              <span v-else class="block-name" @click="openPoster(u)">{{ u.name }}</span>
               <span v-if="u.uid" class="block-uid">UID {{ u.uid }}</span>
               <el-button
                 class="row-action"

@@ -90,11 +90,14 @@ async function onOpen() {
 }
 
 /** 跳转到触发者用户中心（uid 缺失时为系统消息，无跳转） */
-function gotoUser(item: NoticeItem) {
-  if (!item.fromUid) return
+/**
+ * 通知里的链接点击：先标记已读并关闭抽屉，**跳转交给 router-link**。
+ *
+ * 三个入口（用户 / 主题 / 私信）侧效相同，统一走这里；守卫条件由模板 v-if 保证。
+ */
+function onNoticeLink(item: NoticeItem) {
   store.markRead(item)
   visible.value = false
-  router.push({ name: 'user-center', params: { uid: String(item.fromUid) } })
 }
 
 /**
@@ -118,12 +121,7 @@ function gotoFloor(item: NoticeItem, pid: number | undefined) {
 }
 
 /** 打开站内主题页 */
-function gotoTopic(item: NoticeItem) {
-  if (!item.tid) return
-  store.markRead(item)
-  visible.value = false
-  void router.push({ name: 'topic-read', params: { tid: String(item.tid) } })
-}
+
 
 /**
  * 私信：直达站内私信页并选中该会话（`/messages?mid=`）。
@@ -132,13 +130,7 @@ function gotoTopic(item: NoticeItem) {
  * 而 `_ABOUT_ID` 就是字段 **6**（同文件 `:32`），本仓库把字段 6 解到 `NoticeItem.tid`，
  * 所以私信提醒里的 `tid` 是**会话 mid**，不是主题号（见 `api/notice.ts` 该字段注释）。
  */
-function gotoMessage(item: NoticeItem) {
-  if (item.bit !== NoticeBit.MSG) return
-  store.markRead(item)
-  visible.value = false
-  if (item.tid) void router.push({ name: 'messages', query: { mid: String(item.tid) } })
-  else void router.push({ name: 'messages' })
-}
+
 
 /**
  * 渲染提醒文案（对齐官方 notification.js 的 TPL 模板语义，改为纯文本）。
@@ -356,11 +348,12 @@ async function onClear() {
           <span class="bit-tag" :class="`bit-${item.bit}`">{{ bitLabel(item) }}</span>
           <div class="notice-main">
             <div class="notice-text">
-              <a
+              <router-link
                 v-if="item.fromUid"
                 class="u-link"
-                @click.stop="gotoUser(item)"
-              >{{ actorName(item) }}</a>
+                :to="{ name: 'user-center', params: { uid: String(item.fromUid) } }"
+                @click.stop="onNoticeLink(item)"
+              >{{ actorName(item) }}</router-link>
               <span v-else>{{ actorName(item) }}</span>
               <span class="notice-body">{{ textOf(item) }}</span>
             </div>
@@ -372,8 +365,18 @@ async function onClear() {
                 class="u-link"
                 @click.stop="gotoFloor(item, f.pid)"
               >{{ f.label }}</a>
-              <a v-if="item.tid && item.bit !== NoticeBit.MSG" class="u-link" @click.stop="gotoTopic(item)">查看主题</a>
-              <a v-if="item.bit === NoticeBit.MSG" class="u-link" @click.stop="gotoMessage(item)">查看私信</a>
+              <router-link
+                v-if="item.tid && item.bit !== NoticeBit.MSG"
+                class="u-link"
+                :to="{ name: 'topic-read', params: { tid: String(item.tid) } }"
+                @click.stop="onNoticeLink(item)"
+              >查看主题</router-link>
+              <router-link
+                v-if="item.bit === NoticeBit.MSG"
+                class="u-link"
+                :to="item.tid ? { name: 'messages', query: { mid: String(item.tid) } } : { name: 'messages' }"
+                @click.stop="onNoticeLink(item)"
+              >查看私信</router-link>
             </div>
           </div>
         </li>
