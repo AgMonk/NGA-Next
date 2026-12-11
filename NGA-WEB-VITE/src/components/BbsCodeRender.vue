@@ -220,6 +220,48 @@ export default defineComponent({
       return h(ordered ? 'ol' : 'ul', { class: 'bb-list' }, items)
     }
 
+    /**
+     * 表格里的换行/纯空白：官方 `bbscode.js:959` 的表格正则把 `[table]/[tr]/[td]`
+     * 前后的空白与换行（`\s*\x07\s*`）一并吞掉。我们不吞就会渲染成 `<br>`，
+     * `<br>` 落在 `<table>`/`<tr>` 里会生成匿名行/单元格，把表格行撑开（tid=47523310 4 楼）。
+     */
+    function isTableBlank(n: BbscodeNode): boolean {
+      return n.type === 'newline' || (n.type === 'text' && n.content.trim() === '')
+    }
+
+    /** `[table]` / `[tr]` 的子节点：丢掉换行与纯空白，只保留行 / 单元格 */
+    function tableKids(children: BbscodeNode[]): VNode[] {
+      return children.filter((n) => !isTableBlank(n)).map((n) => renderNode(n))
+    }
+
+    /** `[td]` 内容：去掉与 `[td]`、`[/td]` 相邻的换行；单元格内部的换行仍保留为 `<br>` */
+    function trimTableEdges(children: BbscodeNode[]): BbscodeNode[] {
+      let start = 0
+      let end = children.length
+      while (start < end && isTableBlank(children[start])) start++
+      while (end > start && isTableBlank(children[end - 1])) end--
+      return children.slice(start, end)
+    }
+
+    /** `[table=80]`：官方按百分比宽度处理（`bbscode.js:998`） */
+    function tableWidthStyle(width?: string): Record<string, string> | undefined {
+      if (!width) return undefined
+      if (/^auto$/i.test(width)) return { width: 'auto' }
+      const n = Number(width)
+      return Number.isFinite(n) && n > 0 ? { width: `${n}%` } : undefined
+    }
+
+    /** `[td=30]` / `[td width=30 colspan=2 rowspan=3 top]`：宽度是百分比，不是 px（官方 tagTd） */
+    function cellStyle(p: Record<string, string>): Record<string, string> | undefined {
+      const style: Record<string, string> = {}
+      if (p.width) {
+        if (/^auto$/i.test(p.width)) style.width = 'auto'
+        else if (Number.isFinite(Number(p.width))) style.width = `${Number(p.width)}%`
+      }
+      if (p.verticalAlign) style.verticalAlign = p.verticalAlign
+      return Object.keys(style).length ? style : undefined
+    }
+
     /** 媒体地址 → 可播放/可加载地址（`./mon_x` 相对路径走站内附件代理） */
     function mediaSrc(url: string): string {
       return toProxyUrl(url) ?? url
@@ -383,7 +425,9 @@ export default defineComponent({
     }
 
     function renderTag(node: TagNode): VNode | string {
-      const kids = renderNodes(node.children)
+      // table/tr/td 自行处理子节点（要剔除换行），不预渲染，避免同一单元格渲染两次
+      const isTableTag = node.name === 'table' || node.name === 'tr' || node.name === 'td'
+      const kids = isTableTag ? [] : renderNodes(node.children)
       const p = node.params
       const value = p.value ?? ''
       switch (node.name) {
@@ -454,11 +498,16 @@ export default defineComponent({
         case 'list':
           return renderList(node)
         case 'table':
-          return h('table', { class: 'bb-table' }, kids)
+          // 官方 `bbscode.js` 的表格正则把 `[table]/[tr]/[td]` 前后的换行一并吞掉；
+          // 不吞的话这些换行会变成 `<br>`，在 table/tr 里生成匿名行/单元格，行与行被撑开。
+          return h('table', { class: 'bb-table', style: tableWidthStyle(p.width) }, tableKids(node.children))
         case 'tr':
-          return h('tr', kids)
-        case 'td':
-          return h('td', { style: p.width ? { width: `${p.width}px` } : undefined }, kids)
+          // 官方 `[tr th]` → `<tr class="th">`（表头行加粗 + 双线底边）
+          return h('tr', { class: p.th ? 'th' : undefined }, tableKids(node.children))
+        case 'td': {
+          const cell = trimTableEdges(node.children)
+          return h('td', { style: cellStyle(p), colspan: p.colspan, rowspan: p.rowspan }, renderNodes(cell))
+        }
         case 'code':
           // rawContent 分支内 \x07（换行占位）还原为换行；pre 包裹下正常显示
           return h('pre', { class: 'bb-code' }, textOf(node.children).replace(/\x07/g, '\n'))
@@ -862,6 +911,10 @@ export default defineComponent({
 .bbs-render .bb-table td {
   border: 1px solid var(--el-border-color);
   padding: 4px 8px;
+}
+.bbs-render .bb-table tr.th td {
+  font-weight: 600;
+  border-bottom-width: 2px;
 }
 .bbs-render .bb-heading {
   margin: 8px 0 4px;
