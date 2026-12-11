@@ -867,8 +867,11 @@ export async function fetchTopic(
  * `anonymPid`：楼层「只看(匿名)」——官方楼层菜单对匿名楼把「只看作者」换成
  * `read.php?tid=&pid=&opt=512`（read.js 菜单 23 的 `type & 262144` 分支）。
  * 实测（2026-12-11，TopicReadApi.md §17 / 00-conventions.md §9.47）：`pid` 只是入口锚点，
- * 该视图返回**主题内全部匿名楼**（按 `__R__ROWS_PAGE` 分页），`__ROWS` 仍是全帖楼层总数、
- * `__R__ROWS` 才是本页可见行数；筛选视图的 `lou` 保留全帖绝对楼层号，不重新编号。
+ * 该视图返回**主题内全部匿名楼**（按 `__R__ROWS_PAGE` 分页）；`__ROWS` 是**当前筛选视图**
+ * 的总数（`tid=37938704` 全帖 226224 / 只看匿名 163 / 只看作者 669，并非恒为全帖总数），
+ * `__R__ROWS` 是本页可见行数；筛选视图的 `lou` 保留全帖绝对楼层号，不重新编号。
+ * HTML 降级页无 `__ROWS`（JSON 固定字节截断且重试无效），可由 `__PAGE[1]`/`[3]`
+ * 的总页数与每页行数配合末页行数还原，见 `anonymousReveal.ts` 的 `collectView`。
  */
 async function requestTopic(
   tid: number,
