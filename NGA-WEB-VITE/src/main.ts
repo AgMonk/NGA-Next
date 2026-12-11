@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/dist/index.css'
 import App from './App.vue'
 import router from './router'
@@ -9,5 +10,6 @@ import './styles/theme.css'
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)
-app.use(ElementPlus)
+// 组件库统一中文：分页「条/页」、日期面板、空状态、确认框按钮等文案都取 zh-cn
+app.use(ElementPlus, { locale: zhCn })
 app.mount('#app')
