@@ -23,7 +23,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
-import { Bell, ChatDotRound, Checked, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
+import { Bell, ChatDotRound, Checked, DataAnalysis, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import PidPeekDialog from '@/components/PidPeekDialog.vue'
@@ -74,6 +74,8 @@ const itemNavActive = computed(() => route.path === '/items')
 const checkinNavActive = computed(() => route.path === '/checkin')
 /** 是否处于私信页（信封 icon 高亮依据） */
 const messageNavActive = computed(() => route.path === '/messages')
+/** 是否处于用户画像分析页（图表 icon 高亮依据） */
+const profileNavActive = computed(() => route.path === '/profile-analysis')
 
 /**
  * 顶部搜索 icon：进入搜索页，按当前路由预选范围。
@@ -190,6 +192,16 @@ onBeforeUnmount(() => {
           aria-label="私信"
         >
           <el-icon><ChatDotRound /></el-icon>
+        </router-link>
+        <!-- 用户画像分析：按时间范围统计指定用户的主题/回复版面分布，导出 BBCode/HTML/图片 -->
+        <router-link
+          class="nav-item nav-profile"
+          :class="{ 'is-profile-active': profileNavActive }"
+          to="/profile-analysis"
+          title="用户画像分析"
+          aria-label="用户画像分析"
+        >
+          <el-icon><DataAnalysis /></el-icon>
         </router-link>
         <!-- 道具商店（商店 / 我的道具）入口 -->
         <router-link
@@ -361,6 +373,24 @@ onBeforeUnmount(() => {
 }
 .nav-follow:hover,
 .nav-follow.is-follow-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
+}
+/* 用户画像分析入口：样式对齐私信/关注，处于该页时高亮 */
+.nav-profile {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+  text-decoration: none;
+  color: inherit;
+}
+.nav-profile:hover,
+.nav-profile.is-profile-active {
   color: var(--nga-color-primary);
   border-bottom-color: var(--nga-color-primary);
 }

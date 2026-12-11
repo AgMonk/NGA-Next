@@ -115,6 +115,18 @@ const router = createRouter({
     },
     {
       /**
+       * 用户画像分析：指定用户 + 时间范围 → 主题/回复按版面分布、标签分布，
+       * 导出 BBCode / 单文件 HTML / 单张图片。
+       * 查询由**后台任务**推进（检索接口有限流），见 `stores/profileAnalysis.ts`；
+       * 本路由只承载参数、进度与结果渲染，离开页面任务不中断。
+       */
+      path: '/profile-analysis',
+      name: 'profile-analysis',
+      component: () => import('@/views/ProfileAnalysisView.vue'),
+      meta: { title: '用户画像分析' },
+    },
+    {
+      /**
        * 私信中心：会话列表 + 阅读 + 回复 + 参与者管理 + 删除。
        * query：`mid`（会话 ID，提醒消息里的私信项可直达）。
        * 契约见 api/message.ts 与 NGA-WEB-API/documents/MessageApi.md。
