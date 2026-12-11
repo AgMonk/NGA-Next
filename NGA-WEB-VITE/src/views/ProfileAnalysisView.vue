@@ -17,9 +17,10 @@
  *   解析不到则按「个人版/合集」兜底展示。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, type RouteLocationRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ProfileDistribution from '@/components/ProfileDistribution.vue'
-import { resolveUidByUsername } from '@/api/user'
+import { fetchUcpUsername, resolveUidByUsername } from '@/api/user'
 import { useForumNamesStore } from '@/stores/forumNames'
 import { useProfileAnalysisStore } from '@/stores/profileAnalysis'
 import {
@@ -32,6 +33,7 @@ import {
   fmtMs,
   fmtTime,
   timeSpanOf,
+  type DistributionRow,
 } from '@/utils/profileStats'
 import {
   buildBbcode,
@@ -43,10 +45,11 @@ import {
 
 const store = useProfileAnalysisStore()
 const forumNames = useForumNamesStore()
+const route = useRoute()
 
 const job = computed(() => store.job)
 
-/** 日期选择器默认近一年（`YYYY-MM-DD`） */
+/** 今天往前 N 天（`YYYY-MM-DD`） */
 function isoDaysAgo(days: number): string {
   const d = new Date()
   d.setDate(d.getDate() - days)
@@ -54,8 +57,40 @@ function isoDaysAgo(days: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+/**
+ * N 个月前（`YYYY-MM-DD`）。按「日历月」回退并对月末做收缩
+ * （如 8/31 回退 6 个月落到 2/28/29，而不是溢出到 3 月）。
+ */
+function isoMonthsAgo(months: number): string {
+  const today = new Date()
+  const head = new Date(today.getFullYear(), today.getMonth() - months, 1)
+  const lastDay = new Date(head.getFullYear(), head.getMonth() + 1, 0).getDate()
+  const d = new Date(head.getFullYear(), head.getMonth(), Math.min(today.getDate(), lastDay))
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/** 日期选择器快捷选项：1 / 3 / 6 个月、一年（都以今天为终点） */
+const dateShortcuts = [
+  { text: '近 1 个月', value: () => [isoMonthsAgo(1), isoDaysAgo(0)] },
+  { text: '近 3 个月', value: () => [isoMonthsAgo(3), isoDaysAgo(0)] },
+  { text: '近 6 个月', value: () => [isoMonthsAgo(6), isoDaysAgo(0)] },
+  { text: '近一年', value: () => [isoMonthsAgo(12), isoDaysAgo(0)] },
+]
+
 const uidInput = ref('')
-const range = ref<[string, string]>([isoDaysAgo(365), isoDaysAgo(0)])
+/** 默认近 6 个月 */
+const range = ref<[string, string]>([isoMonthsAgo(6), isoDaysAgo(0)])
+
+/** 用户中心跳转带来的 uid（`/profile-analysis?uid=...`），进入页面即填入输入框 */
+const queryUid = computed(() => String(route.query.uid ?? '').trim())
+function applyQueryUid() {
+  if (job.value.status === 'running') return
+  if (/^\d+$/.test(queryUid.value)) uidInput.value = queryUid.value
+}
+applyQueryUid()
+watch(queryUid, applyQueryUid)
+
 const starting = ref(false)
 const exporting = ref<'bbcode' | 'html' | 'png' | ''>('')
 
@@ -82,12 +117,44 @@ function nameOf(fid: number): string {
   return `版面 ${fid}`
 }
 
+/* ── 跳转目标 ─────────────────────────────────────────── */
+
+/**
+ * 负 fid 能解析出合集名 → 是合集（`stid = -fid`）；否则是个人版面（`fid = -uid`）。
+ * 与 `nameOf` 的判定保持一致，导出与界面跳转共用同一口径。
+ */
+function stidOf(fid: number): number | undefined {
+  return fid < 0 && forumNames.stidName(-fid) ? -fid : undefined
+}
+
+/**
+ * 版面 → 站内路由：合集走独立 `stid` 路由（见 `utils/forumLink.ts` 的契约说明），
+ * 普通/个人版面（含负 fid）走 `/forum/:fid`；`fid=0` 是「其他」汇总行，不跳转。
+ */
+function forumRoute(fid: number, stid?: number): RouteLocationRaw | undefined {
+  if (stid) return { name: 'topic-list-set', params: { stid: String(stid) } }
+  return fid ? { name: 'topic-list', params: { fid: String(fid) } } : undefined
+}
+
+/** `ProfileDistribution` 的行 → 路由目标 */
+function distRoute(r: DistributionRow): RouteLocationRaw | undefined {
+  return forumRoute(r.fid, r.stid)
+}
+
+/** 给分布行补上合集 id（导出与跳转据此走 `stid`） */
+function markSets(rows: DistributionRow[]): DistributionRow[] {
+  return rows.map((r) => {
+    const stid = stidOf(r.fid)
+    return stid ? { ...r, stid } : r
+  })
+}
+
 /* ── 聚合 ─────────────────────────────────────────────── */
 
 const buckets = computed(() => buildForumBuckets(job.value.records))
-const topicRows = computed(() => distributionOf(buckets.value, 'topic', nameOf))
-const replyRows = computed(() => distributionOf(buckets.value, 'reply', nameOf))
-const allRows = computed(() => distributionOf(buckets.value, 'all', nameOf))
+const topicRows = computed(() => markSets(distributionOf(buckets.value, 'topic', nameOf)))
+const replyRows = computed(() => markSets(distributionOf(buckets.value, 'reply', nameOf)))
+const allRows = computed(() => markSets(distributionOf(buckets.value, 'all', nameOf)))
 /** 主题明细：按版面分组，供「主题明细」标签页筛选 + 分页 */
 const topicGroups = computed(() => buildForumTopicGroups(job.value.records))
 const span = computed(() => timeSpanOf(job.value.records))
@@ -193,9 +260,11 @@ const report = computed<ProfileReportData>(() => ({
   allRows: allRows.value,
   topicGroups: topicGroups.value.map((g) => ({
     fid: g.fid,
+    stid: stidOf(g.fid),
     name: nameOf(g.fid),
     count: g.count,
     topics: g.topics.map((r) => ({
+      tid: r.tid,
       subject: r.subject,
       time: r.time,
     })),
@@ -224,6 +293,10 @@ async function onStart() {
       uid = Number(resolved)
       uname = raw
       if (!Number.isFinite(uid) || uid <= 0) throw new Error(`未能解析用户名「${raw}」`)
+    } else {
+      // 只填了 uid：回查用户名（`nuke.php?func=ucp` 的 HTML 形态，无 ucp 频率限制），
+      // 导出的结果必须带目标用户名；取不到（未登录等）则回退显示 uid。
+      uname = (await fetchUcpUsername(uid)) ?? undefined
     }
     store.start({
       uid,
@@ -347,6 +420,7 @@ onBeforeUnmount(() => {
           value-format="YYYY-MM-DD"
           start-placeholder="开始日期"
           end-placeholder="结束日期"
+          :shortcuts="dateShortcuts"
           :disabled="job.status === 'running'"
         />
         <el-button type="primary" :loading="starting" :disabled="job.status === 'running'" @click="onStart">
@@ -426,7 +500,9 @@ onBeforeUnmount(() => {
       <section class="pa-card pa-export">
         <header class="pa-card-head">
           <h3>导出</h3>
-          <span class="pa-muted">三种格式口径一致；图片为概览图（前 12 个版面），完整明细见 HTML / BBCode</span>
+          <span class="pa-muted">
+            三种格式口径一致；图片为概览图（前 12 个版面）不含链接，可点击跳转的完整明细见 HTML / BBCode
+          </span>
         </header>
         <div class="pa-export-row">
           <el-button @click="onCopyBbcode">复制 BBCode</el-button>
@@ -439,17 +515,40 @@ onBeforeUnmount(() => {
 
     <el-empty v-else description="暂无数据：填写用户与时间范围后点「开始分析」" />
 
-    <!-- 结果弹窗：四个标签页 -->
+    <!-- 结果弹窗：四个标签页（分布只出图，不再重复表格；版面名可点击跳转） -->
     <el-dialog v-model="resultVisible" title="用户画像分析结果" width="1000px" top="4vh" class="pa-result-dialog">
+      <div class="pa-result-user">
+        <span class="pa-muted">目标用户</span>
+        <router-link class="pa-user-link" :to="{ name: 'user-center', params: { uid: String(job.uid) } }">
+          {{ job.uname || `uid ${job.uid}` }}
+        </router-link>
+        <span v-if="job.uname" class="pa-muted">（uid {{ job.uid }}）</span>
+        <span class="pa-muted">· 版面名与主题标题均可点击跳转</span>
+      </div>
       <el-tabs v-model="resultTab">
         <el-tab-pane label="主题的版面分布" name="topics">
-          <ProfileDistribution title="主题的版面分布" :rows="topicRows" value-label="主题数" />
+          <ProfileDistribution
+            title="主题的版面分布"
+            :rows="topicRows"
+            value-label="主题数"
+            :to-of="distRoute"
+          />
         </el-tab-pane>
         <el-tab-pane label="回复的版面分布" name="replies">
-          <ProfileDistribution title="回复的版面分布" :rows="replyRows" value-label="回复数" />
+          <ProfileDistribution
+            title="回复的版面分布"
+            :rows="replyRows"
+            value-label="回复数"
+            :to-of="distRoute"
+          />
         </el-tab-pane>
         <el-tab-pane label="主题 + 回复的版面分布" name="all">
-          <ProfileDistribution title="主题 + 回复的版面分布" :rows="allRows" value-label="合计" split />
+          <ProfileDistribution
+            title="主题 + 回复的版面分布"
+            :rows="allRows"
+            value-label="合计"
+            :to-of="distRoute"
+          />
         </el-tab-pane>
         <el-tab-pane label="主题明细" name="detail">
           <div class="pa-detail-filter">
@@ -477,7 +576,16 @@ onBeforeUnmount(() => {
                 <tbody>
                   <tr v-for="r in pagedDetailTopics" :key="`${r.tid}-${r.time}`">
                     <td class="num">{{ fmtTime(r.time) }}</td>
-                    <td class="pa-topic-forum" :title="nameOf(r.fid)">{{ nameOf(r.fid) }}</td>
+                    <td class="pa-topic-forum" :title="nameOf(r.fid)">
+                      <router-link
+                        v-if="forumRoute(r.fid, stidOf(r.fid))"
+                        class="pa-forum-link"
+                        :to="forumRoute(r.fid, stidOf(r.fid))!"
+                      >
+                        {{ nameOf(r.fid) }}
+                      </router-link>
+                      <span v-else>{{ nameOf(r.fid) }}</span>
+                    </td>
                     <td>
                       <router-link v-if="r.tid" :to="{ name: 'topic-read', params: { tid: String(r.tid) } }">
                         {{ r.subject || '（无标题）' }}
@@ -610,6 +718,30 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+.pa-result-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: -4px 0 10px;
+  font-size: 13px;
+}
+.pa-user-link {
+  color: var(--el-color-primary, #4080ff);
+  font-weight: 600;
+  text-decoration: none;
+}
+.pa-user-link:hover {
+  text-decoration: underline;
+}
+.pa-forum-link {
+  color: inherit;
+  text-decoration: none;
+}
+.pa-forum-link:hover {
+  color: var(--el-color-primary, #4080ff);
+  text-decoration: underline;
 }
 .pa-detail-filter {
   display: flex;

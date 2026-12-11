@@ -43,6 +43,11 @@ export interface ForumTopicGroup {
 /** 图表/表格里的一行分布 */
 export interface DistributionRow {
   fid: number
+  /**
+   * 合集 id：仅当 `fid = -stid` 且该 stid 能解析出合集名时由视图补上。
+   * 有值时导出/跳转走合集（`stid=` / `[stid=]` / `/set/<stid>`），否则走版面（含负 fid 的个人版面）。
+   */
+  stid?: number
   /** 版面名（由视图用 forumNames 解析后填入） */
   name: string
   value: number

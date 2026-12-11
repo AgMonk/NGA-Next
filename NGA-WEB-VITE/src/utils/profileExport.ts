@@ -15,6 +15,8 @@ import { fmtDuration, fmtMs, fmtTime } from '@/utils/profileStats'
 
 /** 某版面的主题明细（版面名在视图层解析好） */
 export interface ForumTopicEntry {
+  /** 主题 id（导出时拼 `[tid=]` / `read.php?tid=`） */
+  tid: number
   subject: string
   time: number
 }
@@ -22,6 +24,8 @@ export interface ForumTopicEntry {
 /** 版面分组：选中版面后对应一组主题 */
 export interface ForumTopicSummary {
   fid: number
+  /** 合集 id（`fid = -stid` 且能解析出合集名时由视图补上） */
+  stid?: number
   name: string
   count: number
   topics: ForumTopicEntry[]
@@ -63,6 +67,51 @@ function userName(d: ProfileReportData): string {
   return d.uname ? `${d.uname}（uid ${d.uid}）` : `uid ${d.uid}`
 }
 
+/** 目标用户展示名（不带 uid 后缀，供链接文字用） */
+function displayName(d: ProfileReportData): string {
+  return d.uname || `uid ${d.uid}`
+}
+
+/* ==================== 链接拼装（BBCode 用标签，HTML 用官方绝对地址） ==================== */
+
+/** 官方站根地址（HTML 导出用；与 `TopicListView` 分享链接同源） */
+const OFFICIAL_BASE = 'https://bbs.nga.cn'
+
+/** BBCode 用户链接：`[uid=]<名字>[/uid]` */
+function bbUser(uid: number, name: string): string {
+  return `[uid=${uid}]${name}[/uid]`
+}
+
+/** BBCode 版面链接：合集用 `[stid=]`，普通/个人版面（含负 fid）用 `[fid=]` */
+function bbForum(fid: number, stid: number | undefined, name: string): string {
+  if (stid) return `[stid=${stid}]${name}[/stid]`
+  if (fid) return `[fid=${fid}]${name}[/fid]`
+  return name
+}
+
+/** BBCode 主题链接：`[tid=]<标题>[/tid]` */
+function bbTopic(tid: number, subject: string): string {
+  const text = subject || '（无标题）'
+  return tid ? `[tid=${tid}]${text}[/tid]` : text
+}
+
+/** 官方用户中心绝对地址 */
+function userUrl(uid: number): string {
+  return `${OFFICIAL_BASE}/nuke.php?func=ucp&uid=${uid}`
+}
+
+/** 官方版面绝对地址：合集走 `stid=`，普通/个人版面（含负 fid）走 `fid=` */
+function forumUrl(fid: number, stid?: number): string {
+  return stid
+    ? `${OFFICIAL_BASE}/thread.php?stid=${stid}`
+    : `${OFFICIAL_BASE}/thread.php?fid=${fid}`
+}
+
+/** 官方主题绝对地址 */
+function topicUrl(tid: number): string {
+  return `${OFFICIAL_BASE}/read.php?tid=${tid}`
+}
+
 /** 报告头部的元信息行（三种导出共用文案） */
 export function metaLines(d: ProfileReportData): string[] {
   const cost = d.startedAt && d.finishedAt ? fmtDuration(d.finishedAt - d.startedAt) : '进行中'
@@ -92,16 +141,19 @@ function bbTable(rows: DistributionRow[]): string {
   if (!rows.length) return '[i]（无记录）[/i]'
   const head = '[tr][td]版面[/td][td]数量[/td][td]占比[/td][/tr]'
   const body = rows
-    .map((r) => `[tr][td]${r.name}[/td][td]${r.value}[/td][td]${pct(r.ratio)}[/td][/tr]`)
+    .map(
+      (r) =>
+        `[tr][td]${bbForum(r.fid, r.stid, r.name)}[/td][td]${r.value}[/td][td]${pct(r.ratio)}[/td][/tr]`,
+    )
     .join('\n')
   return `[table]\n${head}\n${body}\n[/table]`
 }
 
-/** 生成可直接贴进 NGA 的 BBCode */
+/** 生成可直接贴进 NGA 的 BBCode（用户/版面/主题均为官方站内标签，点击可跳转） */
 export function buildBbcode(d: ProfileReportData): string {
   const lines: string[] = []
   lines.push('[quote][b]用户画像分析[/b]')
-  lines.push(`用户：${userName(d)}`)
+  lines.push(`用户：${bbUser(d.uid, displayName(d))}`)
   for (const l of metaLines(d)) lines.push(l)
   lines.push('[/quote]')
   lines.push('')
@@ -121,10 +173,10 @@ export function buildBbcode(d: ProfileReportData): string {
     lines.push('[i]（无主题记录）[/i]')
   } else {
     for (const g of d.topicGroups) {
-      lines.push(`[b]${g.name}（${g.count} 条）[/b]`)
+      lines.push(`[b]${bbForum(g.fid, g.stid, g.name)}（${g.count} 条）[/b]`)
       lines.push('[list]')
       for (const t of g.topics) {
-        lines.push(`[*] ${fmtTime(t.time)} · ${t.subject || '（无标题）'}`)
+        lines.push(`[*] ${fmtTime(t.time)} · ${bbTopic(t.tid, t.subject)}`)
       }
       lines.push('[/list]')
       lines.push('')
@@ -143,6 +195,20 @@ function esc(s: string): string {
     .replace(/"/g, '&quot;')
 }
 
+/** 版面名 HTML：可点击时为官方绝对地址，汇总行（fid=0）为纯文本 */
+function htmlForum(r: { fid: number; stid?: number; name: string }): string {
+  if (!r.fid && !r.stid) return esc(r.name)
+  return `<a class="lnk" href="${forumUrl(r.fid, r.stid)}" target="_blank" rel="noopener">${esc(r.name)}</a>`
+}
+
+/** 主题标题 HTML：有 tid 时链到官方主题页 */
+function htmlTopic(tid: number, subject: string): string {
+  const text = esc(subject || '（无标题）')
+  return tid
+    ? `<a class="lnk" href="${topicUrl(tid)}" target="_blank" rel="noopener">${text}</a>`
+    : text
+}
+
 function htmlBars(rows: DistributionRow[]): string {
   const items = withOther(rows)
   if (!items.length) return '<p class="empty">（无记录）</p>'
@@ -150,7 +216,7 @@ function htmlBars(rows: DistributionRow[]): string {
   return items
     .map(
       (r) => `<div class="bar-row">
-  <span class="bar-label" title="${esc(r.name)}">${esc(r.name)}</span>
+  <span class="bar-label" title="${esc(r.name)}">${htmlForum(r)}</span>
   <span class="bar-track"><span class="bar-fill" style="width:${((r.value / max) * 100).toFixed(2)}%"></span></span>
   <span class="bar-value">${r.value}<em>${pct(r.ratio)}</em></span>
 </div>`,
@@ -163,7 +229,7 @@ function htmlTable(rows: DistributionRow[], valueHead: string): string {
   const body = rows
     .map(
       (r) =>
-        `<tr><td>${esc(r.name)}</td><td class="num">${r.value}</td><td class="num">${pct(r.ratio)}</td></tr>`,
+        `<tr><td>${htmlForum(r)}</td><td class="num">${r.value}</td><td class="num">${pct(r.ratio)}</td></tr>`,
     )
     .join('\n')
   return `<table class="tbl">
@@ -174,20 +240,20 @@ ${body}
 </table>`
 }
 
-/** 生成自包含的单文件 HTML 报告 */
+/** 生成自包含的单文件 HTML 报告（站内实体一律用官方绝对地址，可直接点击跳转） */
 export function buildStandaloneHtml(d: ProfileReportData): string {
   const meta = metaLines(d).map((l) => `<li>${esc(l)}</li>`).join('')
   const topicDetails = d.topicGroups.length
     ? d.topicGroups
         .map(
-          (g) => `<div class="detail-group"><h3>${esc(g.name)} <span class="detail-count">${g.count} 条</span></h3>
+          (g) => `<div class="detail-group"><h3>${htmlForum(g)} <span class="detail-count">${g.count} 条</span></h3>
 <table class="tbl">
 <thead><tr><th>时间</th><th>主题</th></tr></thead>
 <tbody>
 ${g.topics
   .map(
     (t) =>
-      `<tr><td class="num">${esc(fmtTime(t.time))}</td><td>${esc(t.subject || '（无标题）')}</td></tr>`,
+      `<tr><td class="num">${esc(fmtTime(t.time))}</td><td>${htmlTopic(t.tid, t.subject)}</td></tr>`,
   )
   .join('\n')}
 </tbody>
@@ -209,6 +275,8 @@ ${g.topics
   .wrap { max-width: 900px; margin: 0 auto; }
   h1 { font-size: 22px; margin: 0 0 8px; }
   h2 { font-size: 16px; margin: 24px 0 10px; padding-left: 8px; border-left: 4px solid #4080ff; }
+  .lnk { color: #2f6fe0; text-decoration: none; }
+  .lnk:hover { text-decoration: underline; }
   .meta { background: #fff; border-radius: 8px; padding: 12px 16px; margin: 0 0 8px; list-style: none;
     box-shadow: 0 1px 3px rgba(0,0,0,.06); }
   .meta li { line-height: 1.9; color: #4b5563; }
@@ -232,7 +300,7 @@ ${g.topics
 </head>
 <body>
 <div class="wrap">
-  <h1>用户画像分析 · ${esc(userName(d))}</h1>
+  <h1>用户画像分析 · <a class="lnk" href="${userUrl(d.uid)}" target="_blank" rel="noopener">${esc(displayName(d))}</a></h1>
   <ul class="meta">
     ${meta}
   </ul>

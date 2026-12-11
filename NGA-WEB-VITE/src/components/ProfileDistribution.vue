@@ -1,13 +1,17 @@
 <script setup lang="ts">
 /**
- * 版面分布卡片：条形图 + 明细表
+ * 版面分布卡片：条形图
  *
  * - 图：按数量倒序，取前 `chartTop` 项，其余合并为「其他」（长尾不把条形压扁）；
- * - 表：完整分布（数量 + 占比）；「主题 + 回复」维度额外分列主题/回复数。
+ * - 条形图本身已给出「版面名 + 数量 + 占比」，故不再在下方重复一张同样口径的表格
+ *   （结果弹窗里图、表内容重复，用户要求移除表格）；
+ * - 版面名可点击跳转：由父视图通过 `toOf` 传入路由目标（合集 `/set/<stid>`、版面 `/forum/<fid>`），
+ *   返回 undefined 的「其他」汇总行保持纯文本。
  *
  * 数据来自 `utils/profileStats.ts` 的 `distributionOf`，版面名由父视图用 forumNames 解析。
  */
 import { computed } from 'vue'
+import type { RouteLocationRaw } from 'vue-router'
 import { topWithOther, type DistributionRow } from '@/utils/profileStats'
 
 const props = withDefaults(
@@ -18,20 +22,22 @@ const props = withDefaults(
     valueLabel?: string
     /** 图表最多展示多少个版面 */
     chartTop?: number
-    /** 表格是否分列展示主题/回复数（仅「主题 + 回复」合计维度需要） */
-    split?: boolean
+    /** 版面行 → 跳转目标；undefined 表示不可跳转（汇总行） */
+    toOf?: (row: DistributionRow) => RouteLocationRaw | undefined
   }>(),
-  { valueLabel: '数量', chartTop: 12, split: false },
+  { valueLabel: '数量', chartTop: 12, toOf: undefined },
 )
 
 const chartRows = computed(() => topWithOther(props.rows, props.chartTop))
 const maxValue = computed(() => Math.max(...chartRows.value.map((r) => r.value), 1))
 const total = computed(() => props.rows.reduce((s, r) => s + r.value, 0))
-/** 「主题 + 回复」维度：表格分列展示主题/回复（其余维度不重复展示同一数字） */
-const hasSplit = computed(() => props.split)
 
 function pct(ratio: number): string {
   return `${(ratio * 100).toFixed(1)}%`
+}
+
+function toOf(row: DistributionRow): RouteLocationRaw | undefined {
+  return props.toOf?.(row)
 }
 </script>
 
@@ -43,40 +49,23 @@ function pct(ratio: number): string {
     </header>
 
     <div v-if="!rows.length" class="pd-empty">（无记录）</div>
-    <template v-else>
-      <div class="pd-chart">
-        <div v-for="r in chartRows" :key="`${r.fid}-${r.name}`" class="pd-bar-row">
-          <span class="pd-bar-label" :title="r.name">{{ r.name }}</span>
-          <span class="pd-bar-track">
-            <span class="pd-bar-fill" :style="{ width: `${(r.value / maxValue) * 100}%` }" />
-          </span>
-          <span class="pd-bar-value">{{ r.value }}<em>{{ pct(r.ratio) }}</em></span>
-        </div>
+    <div v-else class="pd-chart">
+      <div
+        v-for="r in chartRows"
+        :key="`${r.fid}-${r.name}`"
+        class="pd-bar-row"
+        :title="`${r.name}：${r.value} 条（${pct(r.ratio)}）`"
+      >
+        <span class="pd-bar-label">
+          <router-link v-if="toOf(r)" class="pd-bar-link" :to="toOf(r)!" :title="r.name">{{ r.name }}</router-link>
+          <template v-else>{{ r.name }}</template>
+        </span>
+        <span class="pd-bar-track">
+          <span class="pd-bar-fill" :style="{ width: `${(r.value / maxValue) * 100}%` }" />
+        </span>
+        <span class="pd-bar-value">{{ r.value }}<em>{{ pct(r.ratio) }}</em></span>
       </div>
-
-      <div class="pd-table-wrap">
-        <table class="pd-table">
-          <thead>
-            <tr>
-              <th>版面</th>
-              <th v-if="hasSplit" class="num">主题</th>
-              <th v-if="hasSplit" class="num">回复</th>
-              <th class="num">{{ valueLabel }}</th>
-              <th class="num">占比</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in rows" :key="r.fid">
-              <td class="pd-name" :title="r.name">{{ r.name }}</td>
-              <td v-if="hasSplit" class="num">{{ r.topics || '—' }}</td>
-              <td v-if="hasSplit" class="num">{{ r.replies || '—' }}</td>
-              <td class="num strong">{{ r.value }}</td>
-              <td class="num muted">{{ pct(r.ratio) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </template>
+    </div>
   </section>
 </template>
 
@@ -125,6 +114,14 @@ function pct(ratio: number): string {
   white-space: nowrap;
   font-size: 13px;
 }
+.pd-bar-link {
+  color: inherit;
+  text-decoration: none;
+}
+.pd-bar-link:hover {
+  color: var(--el-color-primary, #4080ff);
+  text-decoration: underline;
+}
 .pd-bar-track {
   flex: 1 1 auto;
   height: 14px;
@@ -149,46 +146,5 @@ function pct(ratio: number): string {
   margin-left: 6px;
   font-size: 12px;
   color: var(--nga-txt2, #8a94a6);
-}
-.pd-table-wrap {
-  margin-top: 10px;
-  max-height: 360px;
-  overflow: auto;
-  border-top: 1px solid var(--nga-border, #eef1f5);
-}
-.pd-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-.pd-table th,
-.pd-table td {
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--nga-border, #f1f3f6);
-  text-align: left;
-}
-.pd-table th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--nga-bg2, #fafbfc);
-  color: var(--nga-txt2, #6b7280);
-  font-weight: 600;
-}
-.pd-table .num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.pd-table .strong {
-  font-weight: 600;
-}
-.pd-table .muted {
-  color: var(--nga-txt2, #8a94a6);
-}
-.pd-name {
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

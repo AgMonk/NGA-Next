@@ -184,6 +184,12 @@ function gotoReplies() {
   void router.push({ name: 'user-replies', params: { uid: uid.value } })
 }
 
+/** 「画像分析」= 以该用户为目标的用户画像分析页（uid 经 query 带入并预填） */
+function gotoProfileAnalysis() {
+  if (!(Number(uid.value) > 0)) return
+  void router.push({ name: 'profile-analysis', query: { uid: uid.value } })
+}
+
 /** 签名保存后同步到页面（不重拉 ucp：该接口有 503 频率限制） */
 function onSignSaved(sign: string) {
   if (info.value) info.value.sign = sign
@@ -358,6 +364,9 @@ watch(
         </el-button>
         <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoTopics">主题</el-button>
         <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoReplies">回复</el-button>
+        <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoProfileAnalysis">
+          画像分析
+        </el-button>
       </div>
 
       <h3>基本信息</h3>
