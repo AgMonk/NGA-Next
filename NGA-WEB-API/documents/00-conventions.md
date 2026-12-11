@@ -1413,3 +1413,17 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 **B 站短链转换（15.5）现状**：`nuke.php?__lib=url_conv&__act=bili_from_btv&__output=3` 只认 `id=<b23 短码>`（不是 `code`，对应 `bbscode.js:3855-3877`）。`[实测]` 2026-12-10 对 `BV1Zb4y1q7j3`、`eVBgYQM`、完整短链三种入参**一律返回 `data[0]=404`**（个别入参 `data[2]` 返回 `https://www.bilibili.com/video/Array`，属服务端自身异常）——接口当前不可用，客户端按「未找到视频」降级为外链，不能把它当稳定能力。
 
 **`[iframe]` 其它视频站**：`youku.com/v_show/id_<ID>.html` → `player.youku.com/embed/<ID>`、`v.qq.com/x/page/<VID>.html` → `v.qq.com/txp/iframe/player.html?vid=<VID>`（web-vite `BbsCodeRender.playerIframeOf`）；bilibili 支持 `BV/av/b23` 三种写法，`b23` 走上述不可用接口失败时降级为链接。
+
+### 9.47 第三方表情资源（gitee：AgMonk/nga-common-asset）的 302 行为与同源代理约定（`[实测]` 2026-12-11，web-vite 自动补全落地）
+
+第三方表情包数据不在 NGA 侧，托管于 `gitee.com/AgMonk/nga-common-asset`（ts-nga-local 同源）。**只有 JSON 需要跨站拉取，图片是 NGA 附件**，全链路约定如下：
+
+1. **数据形态**：入口 `emotes/url.json` 是分类 JSON 的**绝对地址列表**；各分类 JSON 为 `{name, groups: [{author, name, data: [{img, name?}], source?, version?}]}`。`img` 是 NGA 附件相对路径（`./mon_2024xx/…`，基于 `img.nga.cn/attachments/`）——发帖以 `[img]./mon_xxx[/img]` **原样插入**（官方渲染端原生解析该形态，与附件 BBCode 相对路径语义一致，见 9.5/`imageUrl.ts`），站内展示统一走 `/static/attach/attachments/`（`attachProxyUrl`），无需换算绝对地址。
+2. **Gitee raw 一律 302 且不可浏览器直连**（`[实测]` `curl` 两跳头核对）：`gitee.com/<owner>/<repo>/raw/<branch>/<path>` → `302` → `raw.giteeusercontent.com/<同路径>?signature=<动态签名>`；302 响应带 `Access-Control-Allow-Credentials/Methods/Headers` 但**无 `Access-Control-Allow-Origin`**，200 跳同样没有——浏览器 fetch 直连必被 CORS 拦，且 signature 无法静态预知，**不能靠前端跟随**。
+3. **同源代理链（nginx 两条 location 链式跟随，dev/生产同一链路）**：
+   - `/gitee/` → `proxy_pass https://gitee.com/`，配 `proxy_redirect https://raw.giteeusercontent.com/ /gitee-raw/`——把 302 的 `Location` 改写为**同源**路径（`?signature=…` query 由浏览器原样带回下一跳）；
+   - `/gitee-raw/` → `proxy_pass https://raw.giteeusercontent.com/`（真实文件）。
+   - Gitee 为公共站：无需大写 SNI / IP 池，常规 `proxy_ssl_name` 即可；`proxy_hide_header Set-Cookie` 防凭据落地。
+   - vite dev 只需 `server.proxy` 加 `'/gitee'` 一条前缀（同时覆盖 `/gitee/` 与 `/gitee-raw/`），转发目标仍是本机 nginx（20635）。
+4. **前端加载**（web-vite `api/thirdPartyEmote.ts`，参考 ts-nga-local `ResourceStore.thirdPartyEmoteCategory`）：`fetch` `/gitee/…/url.json` → 各分类地址把 `https://gitee.com` 替换为 `/gitee` 后并行拉取；**会话级缓存**（全站只拉一次，失败清缓存允许重试）；gitee 侧自带 `Cache-Control: max-age=60`。
+5. **客户端接入**（web-vite）：补全触发符 `#`（`label=#组名+表情名`，无名表情退回序号），插入 `[img]./mon_xxx[/img]`；候选预览（info）走 `attachProxyUrl(img)`。gitee 加载失败仅少一组候选，不影响发帖主链路。
