@@ -17,6 +17,7 @@
  * - `avatarDisplay`（界面）：详情页作者头像显示方式
  *   - `square`（默认）：固定 72×72 方形裁切（object-fit: cover）。
  *   - `full`：显示完整图片（保留比例），限制最大宽高。
+ *   - `none`：不显示头像（作者列只留用户名等信息）。
  * - `imageMode`（行为）：图片加载方式
  *   - `direct`（默认）：直连图床（`img.nga.cn` / `img4.nga.cn`）。
  *   - `proxy`：走站内同源代理（`/static/attach/`、`/static/res/`）。
@@ -33,8 +34,8 @@ import { defineStore } from 'pinia'
 /** 清空提醒消息的方式 */
 export type NoticeClearMode = 'local' | 'remote'
 
-/** 头像显示方式 */
-export type AvatarDisplay = 'square' | 'full'
+/** 头像显示方式：方形裁切 / 完整图片 / 不显示 */
+export type AvatarDisplay = 'square' | 'full' | 'none'
 
 /**
  * 图片加载方式
@@ -50,7 +51,7 @@ export interface Settings {
   noticeClearMode: NoticeClearMode
   /** 主题详情页显示作者 IP 属地（ucp get 查询 + 内存缓存） */
   showIpLoc: boolean
-  /** 作者头像显示方式：方形裁切 / 完整图片 */
+  /** 作者头像显示方式：方形裁切 / 完整图片 / 不显示 */
   avatarDisplay: AvatarDisplay
   /** 主题详情页正文下方显示作者签名（虚线分隔） */
   showSignature: boolean
@@ -69,6 +70,11 @@ export const DEFAULT_SETTINGS: Settings = {
   imageMode: 'direct',
 }
 
+/** 头像显示方式的取值收敛（非法值回退默认 `square`） */
+export function normalizeAvatarDisplay(v: unknown): AvatarDisplay {
+  return v === 'full' || v === 'none' ? v : 'square'
+}
+
 /** 读取已保存的设置（非法值回退默认） */
 function load(): Settings {
   try {
@@ -78,7 +84,7 @@ function load(): Settings {
     return {
       noticeClearMode: parsed?.noticeClearMode === 'remote' ? 'remote' : 'local',
       showIpLoc: parsed?.showIpLoc === true,
-      avatarDisplay: parsed?.avatarDisplay === 'full' ? 'full' : 'square',
+      avatarDisplay: normalizeAvatarDisplay(parsed?.avatarDisplay),
       showSignature: parsed?.showSignature === true,
       imageMode: parsed?.imageMode === 'proxy' ? 'proxy' : 'direct',
     }
@@ -96,7 +102,7 @@ export const useSettingsStore = defineStore('settings', () => {
   /** 详情页是否显示作者 IP 属地 */
   const showIpLoc = computed(() => settings.value.showIpLoc === true)
 
-  /** 详情页作者头像：方形（默认）/ 完整 */
+  /** 详情页作者头像：方形（默认）/ 完整 / 不显示 */
   const avatarDisplay = computed(() => settings.value.avatarDisplay)
 
   /** 详情页是否显示作者签名 */

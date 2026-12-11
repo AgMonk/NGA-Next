@@ -17,7 +17,13 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { useSettingsStore, type AvatarDisplay, type ImageMode, type NoticeClearMode } from '@/stores/settings'
+import {
+  useSettingsStore,
+  normalizeAvatarDisplay,
+  type AvatarDisplay,
+  type ImageMode,
+  type NoticeClearMode,
+} from '@/stores/settings'
 import { useAccountsStore } from '@/stores/accounts'
 import { resolveUidByUsername } from '@/api/user'
 import {
@@ -61,11 +67,11 @@ const showIpLoc = computed<boolean>({
   },
 })
 
-/** 作者头像显示方式：方形裁切 / 完整图片 */
+/** 作者头像显示方式：方形裁切 / 完整图片 / 不显示 */
 const avatarDisplay = computed<AvatarDisplay>({
   get: () => settings.settings.avatarDisplay,
   set: (v) => {
-    settings.set('avatarDisplay', v === 'full' ? 'full' : 'square')
+    settings.set('avatarDisplay', normalizeAvatarDisplay(v))
   },
 })
 
@@ -367,11 +373,13 @@ watch(() => accounts.activeUid, () => {
             <el-radio-group v-model="avatarDisplay" size="small">
               <el-radio-button value="square">方形</el-radio-button>
               <el-radio-button value="full">完整</el-radio-button>
+              <el-radio-button value="none">不显示</el-radio-button>
             </el-radio-group>
           </div>
           <p class="setting-desc">
             <b>方形</b>：按 72×72 固定尺寸裁切显示（默认）。
             <b>完整</b>：显示完整头像图片（保留原始比例），限制最大宽 160px、最大高 200px。
+            <b>不显示</b>：楼层作者列不显示头像，只保留用户名、用户组、声望等信息（匿名占位头像同样不显示）。
           </p>
         </div>
 

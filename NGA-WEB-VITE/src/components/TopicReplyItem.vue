@@ -82,6 +82,8 @@ const settings = useSettingsStore()
 
 const user = computed<TopicUser | undefined>(() => props.detail.users[props.item.authorid])
 const isAnonymous = computed(() => props.item.authorid < 0)
+/** 设置「界面 → 头像显示」为「不显示」时，作者列整体不渲染头像（含匿名占位头像） */
+const showAvatar = computed(() => settings.avatarDisplay !== 'none')
 /** 用户下拉是否还有可选项：匿名楼只有「只看(匿名)」，已被筛掉时整块隐藏 */
 const showUserMenu = computed(() => !(props.onlyView && isAnonymous.value))
 const displayName = computed(() => {
@@ -588,23 +590,25 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
     <!-- 左：作者列 -->
     <div class="author-col">
       <template v-if="!isAnonymous && user">
-        <!-- 无头像的用户不补占位头像（只有匿名用户才用占位头像） -->
-        <BrokenImage
-          v-if="user.avatarUrl && imgBroken(user.avatarUrl)"
-          class="avatar avatar-square"
-          title="头像加载失败"
-        />
-        <img
-          v-else-if="user.avatarUrl"
-          :src="imgSrc(user.avatarUrl)"
-          class="avatar"
-          :class="[settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square', { 'avatar-static': !canGoUser }]"
-          :alt="user.username"
-          :title="user.avatarFaceBuffed ? '道具换脸头像（BUFF 131）' : undefined"
-          loading="lazy"
-          @click="goUser"
-          @error="imgErr(user.avatarUrl)"
-        />
+        <!-- 无头像的用户不补占位头像（只有匿名用户才用占位头像）；设置为「不显示」时整块跳过 -->
+        <template v-if="showAvatar">
+          <BrokenImage
+            v-if="user.avatarUrl && imgBroken(user.avatarUrl)"
+            class="avatar avatar-square"
+            title="头像加载失败"
+          />
+          <img
+            v-else-if="user.avatarUrl"
+            :src="imgSrc(user.avatarUrl)"
+            class="avatar"
+            :class="[settings.avatarDisplay === 'full' ? 'avatar-full' : 'avatar-square', { 'avatar-static': !canGoUser }]"
+            :alt="user.username"
+            :title="user.avatarFaceBuffed ? '道具换脸头像（BUFF 131）' : undefined"
+            loading="lazy"
+            @click="goUser"
+            @error="imgErr(user.avatarUrl)"
+          />
+        </template>
         <span
           class="author-name"
           :class="{ 'u-link': canGoUser, 'name-static': !canGoUser }"
@@ -639,8 +643,8 @@ if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
         </span>
       </template>
       <template v-else>
-        <!-- 匿名用户：spy 占位头像（不可点击，无用户主页可去） -->
-        <span v-if="isAnonymous" class="avatar avatar-square avatar-spy">
+        <!-- 匿名用户：spy 占位头像（不可点击，无用户主页可去）；设置为「不显示」时同样不渲染 -->
+        <span v-if="isAnonymous && showAvatar" class="avatar avatar-square avatar-spy">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <!-- 礼帽 -->
             <path d="M7.2 8.6 8.6 4.9A1.6 1.6 0 0 1 10.1 3.8h3.8a1.6 1.6 0 0 1 1.5 1.1l1.4 3.7" fill="currentColor" stroke="none" />
