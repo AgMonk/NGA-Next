@@ -22,7 +22,7 @@
  * （`utils/autoTask.ts`，对齐 nga-kot 的 AutoCheckIn/AutoMissionWorker）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { Bell, ChatDotRound, Checked, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
@@ -84,15 +84,15 @@ const messageNavActive = computed(() => route.path === '/messages')
  *
  * **只带范围、不带 key**：搜索页据此不自动发起搜索请求（D7）。
  */
-function openTopicSearch() {
+const topicSearchTo = computed<RouteLocationRaw>(() => {
   const query: TopicSearchRouteQuery = {}
   if (route.name === 'topic-list-set' && route.params.stid) {
     query.stid = String(route.params.stid)
   } else if (route.name === 'topic-list' && route.params.fid) {
     query.fid = String(route.params.fid)
   }
-  void router.push({ name: 'topic-search', query })
-}
+  return { name: 'topic-search', query }
+})
 
 /** 轮询：仅在已登录账号时启动 */
 function syncPolling() {
@@ -153,59 +153,54 @@ onBeforeUnmount(() => {
           </template>
         </el-dropdown>
         <!-- 主题/回复搜索入口：进入搜索页并预选当前范围，不在导航栏直接发请求 -->
-        <button
-          type="button"
+        <router-link
           class="nav-item nav-search"
           :class="{ 'is-search-active': searchNavActive }"
+          :to="topicSearchTo"
           title="主题/回复搜索"
-          @click="openTopicSearch"
         >
           <el-icon><Search /></el-icon>
-        </button>
+        </router-link>
         <!-- 收藏夹（主题收藏）入口：管理收藏夹与夹内主题 -->
-        <button
-          type="button"
+        <router-link
           class="nav-item nav-favor"
           :class="{ 'is-favor-active': favorNavActive }"
+          to="/favor-topics"
           title="收藏夹（主题收藏）"
           aria-label="收藏夹"
-          @click="router.push('/favor-topics')"
         >
           <el-icon><Star /></el-icon>
-        </button>
+        </router-link>
         <!-- 关注（动态 / 关注列表）入口：关注用户的新主题、回复、收藏，并管理关注列表 -->
-        <button
-          type="button"
+        <router-link
           class="nav-item nav-follow"
           :class="{ 'is-follow-active': followNavActive }"
+          to="/follows"
           title="关注（动态 / 关注列表）"
           aria-label="关注动态"
-          @click="router.push('/follows')"
         >
           <el-icon><Promotion /></el-icon>
-        </button>
+        </router-link>
         <!-- 私信中心：会话列表 + 阅读 + 回复 + 参与者管理 -->
-        <button
-          type="button"
+        <router-link
           class="nav-item nav-messages"
           :class="{ 'is-message-active': messageNavActive }"
+          to="/messages"
           title="私信"
           aria-label="私信"
-          @click="router.push('/messages')"
         >
           <el-icon><ChatDotRound /></el-icon>
-        </button>
+        </router-link>
         <!-- 道具商店（商店 / 我的道具）入口 -->
-        <button
-          type="button"
+        <router-link
           class="nav-item nav-item-shop"
           :class="{ 'is-item-active': itemNavActive }"
+          to="/items"
           title="道具商店（商店 / 我的道具）"
           aria-label="道具商店"
-          @click="router.push('/items')"
         >
           <el-icon><ShoppingBag /></el-icon>
-        </button>
+        </router-link>
         <!-- 签到 / 任务：签到状态、立即签到、可做的签到任务 -->
         <button
           type="button"
