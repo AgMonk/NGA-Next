@@ -15,7 +15,12 @@
  * - `prepare.cost_info` 原样展示为消耗提示（匿名/贴条/投票价格），官方页面由
  *   `post.php` 服务端渲染，SPA 重建表单后需自己展示；
  * - `prepare.warning` 逐条红字（贴条消耗等）；
- * - 匿名勾选时给出官方那句「匿名发布主题需要5000铜币 … 加重处罚」提示；
+ * - 新主题：匿名 checkbox + 官方那句「匿名发布主题需要5000铜币 … 加重处罚」提示；
+ * - 回复/引用：匿名改为**实名 / 一次 / 主题**三选项（2026-12-11）——
+ *   一次=仅本条匿名（100 铜币）；主题=本主题内一律匿名，选择按账号记在
+ *   localStorage `nga-web-vite:anon-topic:<uid>`（tid 数组），再次进入本主题自动带出，
+ *   每条匿名回复仍按 100 铜币计费；选项下方写清三者差别与消耗，并提示
+ *   「同主题内混用实名/匿名容易被对照识破」；
  * - 灰色分类（版主指定/强制分类）必须出现在标题前缀里，否则提交前拦下。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
@@ -94,7 +99,17 @@ const submitError = ref('')
 
 const subject = ref('')
 const content = ref('')
+/** 匿名发帖（仅新主题；官方 `post.js` 的 checkbox 语义，5000 铜币） */
 const anony = ref(false)
+/**
+ * 回复界面的匿名三选项（2026-12-11 用户需求）：
+ * - `none`  实名：不匿名；
+ * - `once`  一次：仅本条回复匿名（100 铜币），本主题其他回复仍实名；
+ * - `topic` 主题：本主题内一律匿名，选择按「账号」记在 localStorage，
+ *   再次进入同一主题时自动带出（每条匿名回复仍按 100 铜币计费）。
+ */
+type AnonyMode = 'none' | 'once' | 'topic'
+const anonyMode = ref<AnonyMode>('none')
 const hiddenOnly = ref(false)
 /**
  * 投票创建（12.8，官方 `post.js:2124-2225`、`common.js:436-442`）。
@@ -195,6 +210,60 @@ const submitLabel = computed(() =>
   props.submitText || (appendMode.value ? '追加' : isModify.value ? '保存修改' : '发表'),
 )
 const anonyCost = computed(() => (isNew.value ? '5000铜币' : '100铜币'))
+/** 提交时的匿名开关：新主题用 checkbox，回复/引用用三选项 */
+const anonyForSubmit = computed(() => (isNew.value ? anony.value : anonyMode.value !== 'none'))
+
+/* ── 主题内总是匿名：按账号记忆 ───────────────────────── */
+
+/** `nga-web-vite:anon-topic:<uid>` → 选择「主题」匿名的 tid 数组 */
+const LS_ANON_TOPIC = 'nga-web-vite:anon-topic'
+
+function readAnonTopics(uid: string): number[] {
+  try {
+    const raw = localStorage.getItem(`${LS_ANON_TOPIC}:${uid}`)
+    const arr: unknown = raw ? JSON.parse(raw) : []
+    return Array.isArray(arr) ? arr.map(Number).filter((n) => Number.isFinite(n) && n > 0) : []
+  } catch {
+    return []
+  }
+}
+
+function writeAnonTopics(uid: string, tids: number[]) {
+  try {
+    localStorage.setItem(`${LS_ANON_TOPIC}:${uid}`, JSON.stringify([...new Set(tids)]))
+  } catch {
+    /* 隐私模式等写入失败：不记忆即可，不影响本次选择 */
+  }
+}
+
+/** 换账号 / 换主题时按记忆重算，避免把上个主题的选择带过来 */
+function syncAnonMode() {
+  if (isNew.value || isModify.value || !props.tid) return
+  const uid = accounts.activeUid
+  const remembered = !!uid && readAnonTopics(uid).includes(props.tid)
+  anonyMode.value = remembered ? 'topic' : 'none'
+}
+
+/**
+ * 切换选项：只有「主题」「实名」会改写记忆——
+ * - 主题：记住本主题（下次进来直接带出）；
+ * - 实名：取消本主题的记住（用户明确不要匿名了）；
+ * - 一次：只作用于本条，「主题」的记忆保持不动（临时实名/匿名一次不该冲掉整帖设置）。
+ */
+function onAnonyModeChange(value: string | number | boolean | undefined) {
+  const mode: AnonyMode = value === 'once' || value === 'topic' ? value : 'none'
+  anonyMode.value = mode
+  if (mode === 'once') return
+  const uid = accounts.activeUid
+  if (!uid || !props.tid) return
+  const tids = readAnonTopics(uid).filter((t) => t !== props.tid)
+  if (mode === 'topic') tids.push(props.tid)
+  writeAnonTopics(uid, tids)
+}
+
+watch([() => props.tid, () => accounts.activeUid], syncAnonMode, { immediate: true })
+/** 提示文案里的账号名 */
+const anonyAccountLabel = computed(() => accounts.active?.label || accounts.activeUid || '当前账号')
 const currentSmiles = computed(() => SMILE_GROUPS[smileGroup.value]?.smiles ?? [])
 /** 表情格子边长：默认组 26px，其余组（官方命名组 / 第三方组）52px，与 `.pf-smile-grid--large` 同步 */
 const smileCellSize = computed(() => (smileGroup.value === '0' ? '26px' : '52px'))
@@ -506,7 +575,7 @@ if (grayKeys.value.length && isNew.value) {
       stid: info?.stid || undefined,
       subject: showSubject.value ? subject.value.trim() : undefined,
       content: content.value,
-      anony: isModify.value ? undefined : anony.value,
+      anony: isModify.value ? undefined : anonyForSubmit.value,
       hidden: showSubject.value ? hiddenOnly.value : undefined,
       modifyAppend: appendMode.value ? appendPos.value : undefined,
 attachments: attachmentsRaw.value,
@@ -851,11 +920,35 @@ attachments: attachmentsRaw.value,
 
       <!-- 开关：官方编辑表单没有匿名勾选（`post.js` 的 `mode!=__MODIFY` 分支） -->
       <div class="pf-opts">
-        <el-checkbox v-if="!isModify" v-model="anony">匿名发帖（{{ anonyCost }}）</el-checkbox>
+        <el-checkbox v-if="isNew" v-model="anony">匿名发帖（{{ anonyCost }}）</el-checkbox>
         <el-checkbox v-if="showSubject && prepare?.ifModerator" v-model="hiddenOnly">仅版主可见</el-checkbox>
-        <span v-if="anony" class="pf-anony-warn">
+        <span v-if="isNew && anony" class="pf-anony-warn">
           匿名发布主题需要5000铜币；匿名发布回复需要100铜币；匿名内容违规将加重处罚。
         </span>
+      </div>
+
+      <!-- 回复 / 引用的匿名三选项：实名 / 一次 / 主题 -->
+      <div v-if="isQuoteLike && !isModify" class="pf-anony">
+        <div class="pf-anony-row">
+          <span class="pf-anony-title">匿名</span>
+          <el-radio-group :model-value="anonyMode" size="small" @update:model-value="onAnonyModeChange">
+            <el-radio value="none">实名</el-radio>
+            <el-radio value="once">一次</el-radio>
+            <el-radio value="topic">主题</el-radio>
+          </el-radio-group>
+          <span v-if="anonyMode === 'topic'" class="pf-anony-saved">本主题内已记住</span>
+        </div>
+        <ul class="pf-anony-desc">
+          <li><b>实名</b>：以当前账号（{{ anonyAccountLabel }}）发言，不消耗铜币。</li>
+          <li><b>一次</b>：只有这一条回复匿名，消耗 100 铜币；本主题内的其他回复仍是实名。</li>
+          <li>
+            <b>主题</b>：本主题内每条回复都匿名，选择按账号记住（下次进本主题自动沿用），每条匿名回复消耗
+            100 铜币。
+          </li>
+        </ul>
+        <p v-if="anonyMode !== 'none'" class="pf-anony-tip">
+          同一主题里既有实名发言又有匿名发言，很容易被对照出来（语气、时段、被谁引用、在线状态都能对上），要匿就整帖统一。
+        </p>
       </div>
 
       <el-alert v-if="submitError" type="error" :title="submitError" show-icon :closable="false" class="pf-err" />
@@ -1045,6 +1138,50 @@ attachments: attachmentsRaw.value,
 .pf-anony-warn {
   color: #f56c6c;
   font-size: 12px;
+}
+/* 回复匿名三选项 */
+.pf-anony {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pf-anony-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+}
+.pf-anony-title {
+  color: var(--el-text-color-regular);
+}
+.pf-anony-saved {
+  color: var(--el-color-success);
+  font-size: 12px;
+}
+.pf-anony-desc {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.pf-anony-desc li + li {
+  margin-top: 2px;
+}
+.pf-anony-desc b {
+  color: var(--el-text-color-regular);
+  font-weight: 600;
+}
+.pf-anony-tip {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid #e6a23c;
+  border-radius: 2px;
+  background: #fdf6ec;
+  color: #b88230;
+  font-size: 12px;
+  line-height: 1.6;
 }
 .pf-actions {
   display: flex;
