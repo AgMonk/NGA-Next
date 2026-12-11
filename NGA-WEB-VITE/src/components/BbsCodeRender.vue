@@ -24,7 +24,7 @@
  * 全部渲染逻辑位于 setup 闭包内（useRouter 须在 setup 上下文调用）。
  */
 import { computed, defineComponent, Fragment, h, type PropType, type VNode } from 'vue'
-import { useRouter, type RouteLocationRaw } from 'vue-router'
+import { RouterLink, useRouter, type RouteLocationRaw } from 'vue-router'
 import { ElImage, ElMessage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
@@ -177,29 +177,21 @@ export default defineComponent({
       return children.map((c) => (c.type === 'text' ? c.content : '')).join('')
     }
 
-    /** 站内路由链接（普通左键站内跳转，带修饰键交还浏览器开新标签） */
+    /**
+     * 站内路由链接：直接渲染成 `router-link`（普通左键站内跳转，
+     * 带修饰键时由 RouterLink 交还浏览器开新标签，与原来的手写判断等价）。
+     * 路由解析失败（参数缺失等）由 RouterLink 自行处理，这里不再预先 resolve。
+     */
     function internalAnchor(loc: RouteLocationRaw, children: VNode[] | string): VNode {
-      let href = '#'
-      try {
-        href = router.resolve(loc).href
-      } catch {
-        // 路由解析失败（参数缺失等）：退化为不可跳转文本
-        return h('span', typeof children === 'string' ? [children] : children)
-      }
       return h(
-        'a',
+        RouterLink,
         {
-          href,
+          to: loc,
           class: 'bb-link',
-          onClick: (e: MouseEvent) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
-            e.preventDefault()
-            void router.push(loc)
-            // 站内跳转后关掉「回复速览」弹窗，否则新页面被弹窗盖住
-            pidPeek.close()
-          },
+          // 站内跳转后关掉「回复速览」弹窗，否则新页面被弹窗盖住
+          onClick: () => pidPeek.close(),
         },
-        typeof children === 'string' ? [h('span', children)] : children,
+        () => (typeof children === 'string' ? [h('span', children)] : children),
       )
     }
 
