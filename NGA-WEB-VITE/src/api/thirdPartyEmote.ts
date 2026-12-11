@@ -9,8 +9,10 @@
  *    本站展示走 `/static/attach/attachments/`（utils/imageUrl.ts 的 attachProxyUrl）。
  *
  * 跨域：gitee raw 文件一律 302 → raw.giteeusercontent.com（两跳均无 CORS 头，
- * 实测 2026-12-11），浏览器直连必被拦；统一走站内代理 `/gitee/`（nginx 两条
- * location 链式跟随 302 并改写 Location 为同源，见 nginx/nginx.conf.example）。
+ * 实测 2026-12-11），浏览器直连必被拦；`proxy_redirect` 改写成同源相对路径也会
+ * 被 nginx 补成绝对 URL（`$scheme://$host:$server_port`），dev 下照样跨域。
+ * 因此统一走站内代理 `/gitee/`，由 nginx **单跳直连** raw.giteeusercontent.com
+ * （同路径、不带签名、无 302），见 nginx/nginx.conf.example。
  */
 export interface ThirdPartyEmote {
   img: string

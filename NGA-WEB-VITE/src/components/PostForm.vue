@@ -43,10 +43,10 @@ import {
   type CompletionOption,
 } from '@/utils/postCompletion'
 import { fetchThirdPartyEmoteCategories, type ThirdPartyEmoteCategory } from '@/api/thirdPartyEmote'
-import { attachProxyUrl } from '@/utils/imageUrl'
 import { useAccountsStore } from '@/stores/accounts'
 import { SMILE_GROUPS } from '@/utils/smiles-data'
-import { toProxyUrl } from '@/utils/imageUrl'
+import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
+import BrokenImage from '@/components/BrokenImage.vue'
 import { TOOLBAR_COLORS, inverseText } from '@/utils/colorContrast'
 
 const props = withDefaults(
@@ -196,6 +196,8 @@ const submitLabel = computed(() =>
 )
 const anonyCost = computed(() => (isNew.value ? '5000铜币' : '100铜币'))
 const currentSmiles = computed(() => SMILE_GROUPS[smileGroup.value]?.smiles ?? [])
+/** 表情格子边长：默认组 26px，其余组（官方命名组 / 第三方组）52px，与 `.pf-smile-grid--large` 同步 */
+const smileCellSize = computed(() => (smileGroup.value === '0' ? '26px' : '52px'))
 const smileTabs = computed(() => Object.entries(SMILE_GROUPS).map(([id, g]) => ({ id, name: g.name })))
 
 /* ── prepare ───────────────────────────────────────────── */
@@ -656,34 +658,52 @@ attachments: attachmentsRaw.value,
           >
             <el-tab-pane v-for="t in thirdPartyTabs" :key="t.name" :label="t.label" :name="t.name" />
           </el-tabs>
-          <!-- 官方表情：默认组 26px 小表情，其余组官方本就是大图，放大一倍便于辨认 -->
+<!-- 官方表情：默认组 26px 小表情，其余组官方本就是大图，放大一倍便于辨认 -->
+          <!-- 取图方式按「设置 - 行为 - 图片加载」：displaySrc 直连/代理二选一，
+               首选失败自动换另一种，两种都失败退回裂图占位（utils/imageSource.ts） -->
           <div
             v-if="smileGroup !== '__third'"
             class="pf-smile-grid"
             :class="{ 'pf-smile-grid--large': smileGroup !== '0' }"
           >
-            <img
-              v-for="s in currentSmiles"
-              :key="s.code"
-              :src="toProxyUrl(s.url)"
-              :alt="s.code"
-              :title="s.note || s.code"
-              loading="lazy"
-              class="pf-smile"
-              @click="addSmile(s.code)"
-            />
+            <template v-for="s in currentSmiles" :key="s.code">
+              <BrokenImage
+                v-if="imageExhausted(s.url)"
+                class="pf-smile-broken"
+                :style="{ width: smileCellSize, height: smileCellSize }"
+                :title="`${s.note || s.code}加载失败`"
+              />
+              <img
+                v-else
+                :src="displaySrc(s.url)"
+                :alt="s.code"
+                :title="s.note || s.code"
+                loading="lazy"
+                class="pf-smile"
+                @click="addSmile(s.code)"
+                @error="reportImageError(s.url)"
+              />
+            </template>
           </div>
           <div v-else class="pf-smile-grid pf-smile-grid--large">
-            <img
-              v-for="(e, i) in currentThirdParty?.data ?? []"
-              :key="`${e.img}-${i}`"
-              :src="attachProxyUrl(e.img)"
-              :alt="e.name || e.img"
-              :title="e.name || e.img"
-              loading="lazy"
-              class="pf-smile"
-              @click="addSmile(`[img]${e.img}[/img]`)"
-            />
+            <template v-for="(e, i) in currentThirdParty?.data ?? []" :key="`${e.img}-${i}`">
+              <BrokenImage
+                v-if="imageExhausted(e.img)"
+                class="pf-smile-broken"
+                :style="{ width: smileCellSize, height: smileCellSize }"
+                :title="`${e.name || e.img}加载失败`"
+              />
+              <img
+                v-else
+                :src="displaySrc(e.img)"
+                :alt="e.name || e.img"
+                :title="e.name || e.img"
+                loading="lazy"
+                class="pf-smile"
+                @click="addSmile(`[img]${e.img}[/img]`)"
+                @error="reportImageError(e.img)"
+              />
+            </template>
           </div>
         </el-popover>
         <span class="spacer" />

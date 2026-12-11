@@ -16,7 +16,7 @@ import type { EditorView } from '@codemirror/view'
 import { EditorSelection } from '@codemirror/state'
 import { SMILE_GROUPS } from './smiles-data'
 import { TOOLBAR_COLORS, inverseText } from './colorContrast'
-import { attachProxyUrl } from './imageUrl'
+import { displaySrc } from './imageSource'
 import type { ThirdPartyEmoteCategory } from '@/api/thirdPartyEmote'
 
 /** 一条补全规则：`expr` 匹配光标前文本，命中后 `options` 汇入候选 */
@@ -53,11 +53,17 @@ function colorSwatch(hex: string): () => HTMLElement {
   }
 }
 
-/** 候选预览：表情图（直链，小图不代理） */
+/**
+ * 候选预览：表情图。
+ *
+ * 传**原始地址**（官方 `img4.nga.cn` 绝对地址 / 第三方 `./mon_xxx` 相对路径），
+ * 取图方式（直连 / 站内代理）在这里按「设置 - 行为 - 图片加载」现算——
+ * 补全候选是加载数据时一次性构建的闭包，渲染时才解析地址，切换设置无需重建候选。
+ */
 function smileThumb(url: string): () => HTMLElement {
   return () => {
     const e = document.createElement('img')
-    e.src = url
+    e.src = displaySrc(url) ?? url
     e.style.maxHeight = '60px'
     return e
   }
@@ -132,7 +138,7 @@ export function officialSmileCompletion(): CompletionOption {
  * 第三方表情补全（`#` 触发，ts-nga-local 同款交互）：
  * label 为 `#组名+表情名`（无名表情退回序号）；插入 `[img]./mon_xxx[/img]`——
  * NGA 附件相对路径是官方渲染端原生支持的形态，无需换算绝对地址；
- * info 预览图走站内附件代理（`/static/attach/attachments/`，无防盗链/CORS 问题）。
+ * info 预览图传原始相对路径，由 `smileThumb` 按「图片加载」设置现算取图方式。
  */
 export function thirdPartyEmoteCompletion(categories: ThirdPartyEmoteCategory[]): CompletionOption {
   const options: Completion[] = []
@@ -143,7 +149,7 @@ export function thirdPartyEmoteCompletion(categories: ThirdPartyEmoteCategory[])
           label: `#${group.name}${emote.name || index + 1}`,
           detail: `${cat.name} · ${group.name}`,
           apply: bbsCodeApply(`[img]${emote.img}[/img]`, ''),
-          info: smileThumb(attachProxyUrl(emote.img)),
+          info: smileThumb(emote.img),
         })
       })
     }
