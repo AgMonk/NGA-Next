@@ -172,7 +172,10 @@ const router = createRouter({
 })
 
 router.afterEach((to) => {
-  document.title = `${to.meta.title ?? ''} · NGA-Next Web`
+  // topic-read 的标题由 TopicReadView.load() 按加载到的主题设置：详情页内翻页、
+  // 锚点跳转等 query 变化也会触发 afterEach，若在此重置会闪回「主题详情」兜底文案；
+  // 页内 pid 定位走「同页短路」分支不再 load()，标题会永远停住（用户实测问题）。
+  if (to.name !== 'topic-read') document.title = `${to.meta.title ?? ''} · NGA-Next Web`
 })
 
 /**

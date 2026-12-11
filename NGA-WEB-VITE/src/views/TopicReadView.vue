@@ -7,8 +7,12 @@
  * `anonym`（只看匿名：该楼 pid，走官方 `read.php?tid=&pid=&opt=512`）；
  * query `pid` 触发官方 `to=1` 定位（换算页码后站内跳转，nga-web.conf 302→JSON 已就绪）。
  * 锚点：`#P<pid>` 定位楼层、`#F<lou>` 定位楼层号。
+ *
+ * 键盘快捷键（焦点在任何输入框/弹层打开时不生效）：
+ * `w`/`s` 上下滚动 1/3 屏，`Shift+w`/`Shift+s` 顶部/底部；
+ * `a`/`d` 上一页/下一页，`Shift+a`/`Shift+d` 第一页/末页；`Shift+R` 刷新。
  */
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchReplyLocation, fetchTopic, type ReplyItem, type TopicDetail } from '@/api/topicRead'
@@ -731,10 +735,100 @@ function showLevels() {
   levelsVisible.value = true
 }
 
+/* ── 键盘快捷键（w/s 滚动、a/d 翻页、Shift 组合、Shift+R 刷新）──────── */
+
+/**
+ * 目标是否可编辑元素：快捷键不能在任何输入框中生效。
+ * 覆盖 `input`/`textarea`/`select` 与 contentEditable——分页 jumper、楼层跳转
+ * prompt、快捷回复/评论等弹窗里的输入框都在此列。
+ */
+function isEditableTarget(t: EventTarget | null): boolean {
+  const el = t instanceof HTMLElement ? t : null
+  if (!el) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
+/**
+ * 有弹层打开时快捷键不生效：Element Plus 的 dialog/drawer/messagebox 默认锁滚动，
+ * 锁定期间会给 body 挂 `el-popup-parent--hidden` 标记，用它当「弹层开关」判断，
+ * 避免弹窗开着时按键滚动被遮罩盖住的背景页。
+ */
+function hasOpenOverlay(): boolean {
+  return document.body.classList.contains('el-popup-parent--hidden')
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.defaultPrevented) return
+  // Ctrl/Meta/Alt 组合是浏览器/系统快捷键位，不拦截
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (isEditableTarget(e.target) || hasOpenOverlay()) return
+  if (!detail.value) return
+
+  const shift = e.shiftKey
+  const code = e.code
+
+  // 翻页组：a/d ←/→ 翻一页，Shift+a/d 第一页/末页。
+  // 边界（第一页按 a、末页按 d）静默不动；加载中不重复触发。
+  if (code === 'KeyA' || code === 'KeyD') {
+    if (loading.value) return
+    e.preventDefault()
+    if (code === 'KeyA') {
+      if (detail.value.page > 1) changePage(shift ? 1 : detail.value.page - 1)
+    } else if (detail.value.page < detail.value.totalPages) {
+      changePage(shift ? 'e' : detail.value.page + 1)
+    }
+    return
+  }
+  // 刷新：Shift+R，等同工具条「刷新」按钮
+  if (code === 'KeyR') {
+    if (!shift || loading.value) return
+    e.preventDefault()
+    void load()
+    return
+  }
+  // 滚动组：w/s ↑/↓ 1/3 屏，Shift+w/s 顶部/底部，smooth 平滑滚动
+  // （连续按键时浏览器会从当前位置中断上一次动画继续滚，不叠跳）。
+  // 滚动容器与锚点定位一致（.app-main）；按下的 keydown 会先触发 scrollToAnchor
+  // 的「用户接管」监听，锚点校正循环自动放手，不会抢滚动条。
+  if (code !== 'KeyW' && code !== 'KeyS') return
+  e.preventDefault()
+  const box = scrollBox()
+  const third = Math.round((box?.clientHeight ?? window.innerHeight) / 3)
+  if (code === 'KeyW') {
+    if (shift) {
+      if (box) box.scrollTo({ top: 0, behavior: 'smooth' })
+      else window.scrollTo({ top: 0, behavior: 'smooth' })
+    } else if (box) box.scrollBy({ top: -third, behavior: 'smooth' })
+    else window.scrollBy({ top: -third, behavior: 'smooth' })
+  } else {
+    if (shift) {
+      if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })
+      else window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+    } else if (box) box.scrollBy({ top: third, behavior: 'smooth' })
+    else window.scrollBy({ top: third, behavior: 'smooth' })
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+
+/** 快捷键说明弹窗：行数据与 `onKeydown` 的实际行为一一对应（改行为须同步这里） */
+const shortcutsVisible = ref(false)
+const shortcutRows = [
+  { keys: ['W', 'S'], desc: '向上 / 向下滚动 1/3 屏' },
+  { keys: ['Shift+W', 'Shift+S'], desc: '滚动到顶部 / 底部' },
+  { keys: ['A', 'D'], desc: '上一页 / 下一页（边界静默不动）' },
+  { keys: ['Shift+A', 'Shift+D'], desc: '跳转到第一页 / 末页' },
+  { keys: ['Shift+R'], desc: '刷新（等同工具条「刷新」按钮）' },
+]
+
 watch(route, () => void syncLoad(), { immediate: true })
 
-// 离开页面时停掉锚点校正循环（否则会继续对已卸载的节点做 rAF）
-onUnmounted(() => cancelAnchorWatch())
+// 离开页面时停掉锚点校正循环（否则会继续对已卸载的节点做 rAF），并移除快捷键监听
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  cancelAnchorWatch()
+})
 </script>
 
 <template>
@@ -771,6 +865,7 @@ onUnmounted(() => cancelAnchorWatch())
           取消只看（匿名）
         </el-button>
         <el-button size="small" @click="jumpToFloor">楼层跳转</el-button>
+        <el-button size="small" @click="shortcutsVisible = true">快捷键</el-button>
         <el-button size="small" @click="showLevels">声望</el-button>
         <el-dropdown trigger="click" @command="(c: string) => (c === 'bbscode' ? shareBbscode() : shareOfficial())">
           <el-button size="small">分享</el-button>
@@ -867,6 +962,23 @@ onUnmounted(() => cancelAnchorWatch())
           <el-table-column prop="name" label="等级名称" min-width="150" />
           <el-table-column prop="range" label="声望区间" min-width="160" />
         </el-table>
+      </el-dialog>
+
+      <!-- 快捷键说明：行数据与 onKeydown 行为一一对应，见 script 快捷键段 -->
+      <el-dialog v-model="shortcutsVisible" append-to-body title="快捷键说明" width="480px">
+        <el-table :data="shortcutRows" size="small" border>
+          <el-table-column label="按键" width="190">
+            <template #default="{ row }">
+              <span class="kbd-row">
+                <kbd v-for="k in row.keys" :key="k" class="kbd">{{ k }}</kbd>
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="desc" label="功能" min-width="220" />
+        </el-table>
+        <div class="shortcuts-hint muted">
+          焦点在输入框（回复、楼层跳转、分页跳页等）或弹窗打开时不生效。
+        </div>
       </el-dialog>
     </template>
 
@@ -1030,6 +1142,29 @@ onUnmounted(() => cancelAnchorWatch())
 }
 .levels-hint {
   margin-bottom: 8px;
+  line-height: 1.6;
+}
+/* 快捷键弹窗：键帽样式（teleport 到 body，slot 内容仍带 scoped 属性可命中） */
+.kbd-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.kbd {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--el-border-color);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  font-family: Consolas, Menlo, monospace;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--nga-txt1, inherit);
+  white-space: nowrap;
+}
+.shortcuts-hint {
+  margin-top: 8px;
   line-height: 1.6;
 }
 </style>
