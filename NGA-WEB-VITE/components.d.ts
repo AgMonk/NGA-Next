@@ -15,6 +15,7 @@ declare module 'vue' {
     AlbumBlock: typeof import('./src/components/AlbumBlock.vue')['default']
     AvatarEditDialog: typeof import('./src/components/AvatarEditDialog.vue')['default']
     BbsCodeRender: typeof import('./src/components/BbsCodeRender.vue')['default']
+    BbsCodeToolDialogs: typeof import('./src/components/BbsCodeToolDialogs.vue')['default']
     BiliEmbed: typeof import('./src/components/BiliEmbed.vue')['default']
     BrokenImage: typeof import('./src/components/BrokenImage.vue')['default']
     CommentDialog: typeof import('./src/components/CommentDialog.vue')['default']

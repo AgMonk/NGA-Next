@@ -35,9 +35,11 @@ import {
   type UploadedAttachment,
 } from '@/api/post'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
+import BbsCodeToolDialogs from '@/components/BbsCodeToolDialogs.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { SMILE_GROUPS } from '@/utils/smiles-data'
 import { toProxyUrl } from '@/utils/imageUrl'
+import { TOOLBAR_COLORS, inverseText } from '@/utils/colorContrast'
 
 const props = withDefaults(
   defineProps<{
@@ -249,14 +251,12 @@ function insertText(text: string) {
   })
 }
 
-const COLORS = [
-  { value: 'red', label: '红' },
-  { value: 'blue', label: '蓝' },
-  { value: 'green', label: '绿' },
-  { value: 'orange', label: '橙' },
-  { value: 'purple', label: '紫' },
-  { value: 'gray', label: '灰' },
-]
+/**
+ * 颜色项：`hex` 是 `[color=…]` 取值对应的 CSS 颜色（渲染端直接把它当作 CSS 颜色，
+ * 见 `BbsCodeRender` 的 `case 'color'`），用于下拉项的色块底色；色块文字取其反色，
+ * 见 `utils/colorContrast.ts`。
+ */
+const COLORS = TOOLBAR_COLORS
 const SIZES = ['50%', '80%', '110%', '130%', '150%', '200%']
 
 function onColor(cmd: string) {
@@ -264,6 +264,40 @@ function onColor(cmd: string) {
 }
 function onSize(cmd: string) {
   surround(`[size=${cmd}]`, '[/size]')
+}
+
+/* ── 插入类弹窗（折叠 / 列表 / 表格 / 骰子，见 BbsCodeToolDialogs）─── */
+
+type ToolKind = 'collapse' | 'list' | 'table' | 'dice'
+
+const toolDialogs = ref<InstanceType<typeof BbsCodeToolDialogs>>()
+/** 打开弹窗时的光标区间：弹窗里的输入框会夺走焦点，插入时按这里记录的区间替换 */
+let pendingSel: { start: number; end: number } | null = null
+
+/** 打开插入弹窗，并把当前选区带进去（折叠作正文、列表按行拆条目） */
+function openTool(kind: ToolKind) {
+  const el = taRef.value
+  const start = el?.selectionStart ?? content.value.length
+  const end = el?.selectionEnd ?? start
+  pendingSel = { start, end }
+  toolDialogs.value?.open(kind, content.value.slice(start, end))
+}
+
+/** 弹窗确认：按记录的区间替换文本（`cursor` 为插入后光标的相对偏移，缺省落在末尾） */
+function insertFromDialog(text: string, cursor?: number) {
+  const el = taRef.value
+  const sel = pendingSel
+  pendingSel = null
+  if (!el || !sel) {
+    content.value += text
+    return
+  }
+  content.value = content.value.slice(0, sel.start) + text + content.value.slice(sel.end)
+  const pos = sel.start + (cursor ?? text.length)
+  void nextTick(() => {
+    el.focus()
+    el.setSelectionRange(pos, pos)
+  })
 }
 
 async function addLink() {
@@ -563,12 +597,18 @@ attachments: attachmentsRaw.value,
         <el-button size="small" text title="加粗" @click="surround('[b]', '[/b]')">B</el-button>
         <el-button size="small" text title="斜体" @click="surround('[i]', '[/i]')"><em>I</em></el-button>
         <el-button size="small" text title="下划线" @click="surround('[u]', '[/u]')"><u>U</u></el-button>
-        <el-button size="small" text title="删除线" @click="surround('[del]', '[/del]')"><s>S</s></el-button>
-        <el-dropdown trigger="click" @command="onColor">
+<el-button size="small" text title="删除线" @click="surround('[del]', '[/del]')"><s>S</s></el-button>
+        <el-button size="small" text title="标题" @click="surround('[h]', '[/h]')"><b>H</b></el-button>
+        <el-dropdown trigger="click" popper-class="pf-color-popper" @command="onColor">
           <el-button size="small" text title="文字颜色">颜色</el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item v-for="c in COLORS" :key="c.value" :command="c.value">{{ c.label }}</el-dropdown-item>
+              <el-dropdown-item
+                v-for="c in COLORS"
+                :key="c.value"
+                :command="c.value"
+                :style="{ background: c.hex, color: inverseText(c.hex) }"
+              >{{ c.label }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -582,16 +622,12 @@ attachments: attachmentsRaw.value,
         </el-dropdown>
         <el-button size="small" text title="引用" @click="surround('[quote]', '[/quote]')">引用</el-button>
         <el-button size="small" text title="代码" @click="surround('[code]', '[/code]')">代码</el-button>
-        <el-button size="small" text title="折叠" @click="surround('[collapse]', '[/collapse]')">折叠</el-button>
-        <el-button size="small" text title="列表" @click="insertText('[list]\n[*] 项目一\n[*] 项目二\n[/list]')">
-          列表
-        </el-button>
-        <el-button size="small" text title="表格" @click="insertText('[table]\n[tr][td]单元格[/td][/tr]\n[/table]')">
-          表格
-        </el-button>
+<el-button size="small" text title="折叠" @click="openTool('collapse')">折叠</el-button>
+        <el-button size="small" text title="列表" @click="openTool('list')">列表</el-button>
+        <el-button size="small" text title="表格" @click="openTool('table')">表格</el-button>
         <el-button size="small" text title="链接" @click="addLink">链接</el-button>
         <el-button size="small" text title="图片" @click="addImage">图片</el-button>
-        <el-button size="small" text title="骰子" @click="insertText('[dice]1d100[/dice]')">骰子</el-button>
+        <el-button size="small" text title="骰子" @click="openTool('dice')">骰子</el-button>
         <el-popover v-model:visible="smileVisible" trigger="click" :width="compact ? 300 : 420" placement="bottom-start">
           <template #reference>
             <el-button size="small" text title="表情">表情</el-button>
@@ -767,11 +803,14 @@ attachments: attachmentsRaw.value,
 
       <div class="pf-actions">
         <el-button size="small" @click="emit('cancel')">取消</el-button>
-        <el-button size="small" type="primary" :loading="submitting" :disabled="preparing" @click="submit">
+<el-button size="small" type="primary" :loading="submitting" :disabled="preparing" @click="submit">
           {{ submitLabel }}
         </el-button>
       </div>
     </template>
+
+    <!-- 工具栏插入类弹窗（折叠 / 列表 / 表格 / 骰子） -->
+    <BbsCodeToolDialogs ref="toolDialogs" @insert="insertFromDialog" />
   </div>
 </template>
 
