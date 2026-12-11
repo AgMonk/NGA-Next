@@ -12,12 +12,19 @@ NGA Web 第三方客户端（Vite + Vue3 + Element Plus），依据 `NGA-WEB-API
 ## 部署形态（方案 A）
 
 - 前端构建产物由 Nginx 托管（SPA history fallback）
-- API 走同源反代前缀 `/nga/`，Nginx 完成：
+- API 走同源反代前缀 `/api/`，Nginx 完成：
   - `X-Nga-Account` header（JSON：uid/uname/cid）→ 上游 Cookie 组装
   - 注入 `UA=NGA_WP_JW`、`Referer`、`Host`
   - 剥离上游 `Set-Cookie`（凭据不落浏览器）
 - 多账号 Cookie 三元组存浏览器 localStorage，请求经 `X-Nga-Account` header 传递
-- 详见 `nginx/nginx.conf.example`（含 njs 脚本与无 njs 降级说明）
+- 直连 NGA（不使用远程中转端点），由本机 nginx 用大写 SNI 绕过域名级拦截
+- 详见 `nginx/README.md` 与 `nginx/nginx.conf.example`：
+  - 上游池 `nginx/upstreams.bypass.conf`（阻塞环境，13 主站 IP + 11 图床 IP）/
+    `nginx/upstreams.direct.conf`（非阻塞环境，纯域名解析）
+  - 多账号 `X-Nga-Account` → Cookie 由 nginx `map` 正则组装（不依赖 njs）
+  - dev 与生产同一链路：`vite.config.ts` 只把 `/api`、`/upload`、`/static/*`
+    转发给本机 nginx（`VITE_NGA_NGINX` 可改地址），dev 前先起 nginx
+  - 读写接口共用 `/api`（Cookie 一律由 nginx 注入），不再有 `/nga-write` 前缀
 
 ## 多账号：按标签页隔离
 

@@ -1,107 +1,285 @@
-# NGA-WEB-VITE Nginx 部署配置
+# =============================================================================
+# NGA-WEB-VITE 生产反代配置（直连 NGA，不使用任何第三方中转 / 代理软件）
 #
-# 形态与 pixiv-nginx/conf/nga-web.conf 对齐：
-# - /api-1/            → 远程转发端点 47.120.45.174:9081（上游 bbs.nga.cn，Cookie/UA/Referer 注入）
-# - /static/res/       → img4.nga.cn（版面 icon/静态资源，Referer=img4）
-# - /static/attach/    → img.nga.cn（头像/附件，Referer=img）
-# - /upload            → img8.nga.cn（附件上传，P1）
-# - SPA 静态托管 + history fallback
+# 目录约定（与本文件同级，位于 nginx 的 conf 目录）：
+#   nginx.conf.example          ← 本文件，作为 nginx 主配置使用
+#   upstreams.bypass.conf      上游池：阻塞环境（默认，IP 池 + 大写 SNI）
+#   upstreams.direct.conf      上游池：非阻塞环境 / 海外（域名池 + 常规 SNI）
 #
-# 前端请求路径约定（src/api/http.ts BASE）：
-#   API = /api-1/...        静态资源 = /static/res/...        附件 = /static/attach/...
-# 多账号：前端 X-Nga-Account header（JSON uid/uname/cid）→ 此处组装上游 Cookie
+# dev 与生产同一条链路：vite dev server 只把 /api、/upload、/static/res/、
+# /static/attach/ 原样转发到本 nginx（默认 127.0.0.1:11451），其余（SPA、HMR）仍由 vite 提供。
+#
+# 绕过原理（与 pixiv-nginx/conf/nga-web.conf 同源，已实测 2026-12-11）：
+#   本网络在 TLS ClientHello 阶段按 SNI 域名拦截，命中 *.nga.cn 直接 RST，
+#   但该匹配区分大小写。因此 nginx 连上游时刻意使用大写 SNI：
+#       proxy_ssl_name BBS.NGA.CN;    NGA 站点 / 接口（bbs / g / app / file / www / ngabbs）
+#       proxy_ssl_name IMG.NGA.CN;    附件 / 头像（img）
+#       proxy_ssl_name IMG4.NGA.CN;   表情 / 勋章 / 版面静态（img4）
+#       proxy_ssl_name IMG8.NGA.CN;   附件上传（img8 的 attach.php）
+#   握手通过后用 Host: bbs.nga.cn 等真实域名让 NGA 返回正确内容。
+#   上游一律走 443（80 会被网关按 Host 拦到提示页），TLS 全部由本机 nginx 发起。
+#
+# 网络兼容：
+#   upstreams.bypass.conf 以「节点 IP 为主 + 域名 backup」组织，阻塞环境直接命中 IP，
+#   非阻塞环境或 IP 失效时由 backup 的域名（启动时解析）接管，无需改配置。
+#   纯 DNS 场景（海外 / IP 池维护期）改 include 一行切到 upstreams.direct.conf。
+#
+# 前端路径约定（src/api/http.ts）：
+#   /api/…        站点接口（bbs.nga.cn；读写共用，如 thread.php / post.php）
+#   /upload       附件 / 头像上传（img8.nga.cn/attach.php）
+#   /static/attach/…  附件、头像（img.nga.cn）   /static/res/…  表情、徽章、版面静态（img4.nga.cn）
+#   多账号：前端 X-Nga-Account（JSON uid/uname/cid）→ 本配置用 map 正则捕获
+#   拼成上游 Cookie（不依赖 njs 等第三方模块）
+#
+# 访问入口：http://127.0.0.1:11451 （与 vite dev proxy 默认目标一致，不需要 hosts）
+# =============================================================================
 
-# http 块：load_module modules/ngx_http_js_module.so;（njs 组装 Cookie）
-# js_path /etc/nginx/njs/;
-# js_import nga from nga_account.js;
-# （nga_account.js 内容见文件末尾）
+worker_processes  1;
 
-server {
-    listen       11451;
-    access_log   logs/access-nga-web.log;
-    error_log    logs/error-nga-web.log;
+error_log  logs/error-nga-web.log warn;
+pid        logs/nginx.pid;
 
-    root /var/www/nga-web-vite/dist;
-    index index.html;
-
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-
-    gzip on;
-    gzip_types text/css application/javascript application/json image/svg+xml;
-
-    # API 二级转发（X-Nga-Account → Cookie 由 njs 完成）
-    location ~ /api-(.*)/(.+) {
-        proxy_pass http://47.120.45.174:9081/api-$1/$2?$args;
-
-        proxy_set_header host bbs.nga.cn;
-        proxy_set_header Referer https://bbs.nga.cn/;
-        proxy_set_header User-Agent NGA_WP_JW;
-        proxy_set_header Cookie $nga_cookie;
-        proxy_hide_header Set-Cookie;   # 凭据不落浏览器
-
-        proxy_intercept_errors on;
-        error_page 302 =200 /handle_302;
-    }
-
-    location /handle_302 {
-        internal;
-        default_type application/json;
-        return 200 '{"redirect": true, "location": "$upstream_http_location"}';
-    }
-
-    # 静态资源（版面 icon：/static/res/ngabbs/nga_classic/f/...）
-    location ^~ /static/res/ {
-        proxy_pass https://img4.nga.cn/;
-        proxy_set_header Referer https://img4.nga.cn;
-        proxy_set_header User-Agent NGA_WP_JW;
-        proxy_cache_valid 200 1d;
-        expires 1d;
-    }
-
-    # 头像/附件
-    location ^~ /static/attach/ {
-        proxy_pass https://img.nga.cn/;
-        proxy_set_header Host $proxy_host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header Referer https://img.nga.cn;
-        proxy_set_header User-Agent NGA_WP_JW;
-    }
-
-    # 上传（头像 / 附件）：attach.php 需要 Referer + Cookie（头像与「设置头像」都校验会话）
-    # 默认与 /api-1 走同一中转端点（它把 /upload 原样转给 attach.php，实测可用）；
-    # 若部署机可直连 NGA，把 proxy_pass 换成 https://img8.nga.cn/attach.php。
-    location ^~ /upload {
-        proxy_pass http://47.120.45.174:9081;
-        proxy_set_header origin https://bbs.nga.cn;
-        proxy_set_header Referer https://bbs.nga.cn;
-        proxy_set_header User-Agent NGA_WP_JW;
-        proxy_set_header Cookie $nga_cookie;
-        client_max_body_size 16m;   # 官方上限：单文件 15MB、头像 5 张
-    }
+events {
+    worker_connections  1024;
+    multi_accept        on;
 }
 
-# ---------------- njs: /etc/nginx/njs/nga_account.js ----------------
-#
-# function cookie(r) {
-#     var raw = r.headersIn['X-Nga-Account'];
-#     if (!raw) return '';
-#     try {
-#         var a = JSON.parse(raw);
-#         var parts = ['ngaPassportUid=' + a.uid];
-#         if (a.uname) parts.push('ngaPassportUrlencodedUname=' + a.uname);
-#         parts.push('ngaPassportCid=' + a.cid);
-#         return parts.join('; ');
-#     } catch (e) {
-#         return '';
-#     }
-# }
-#
-# export default { cookie };
-#
-# server 块需加：js_set $nga_cookie nga.cookie;
-#
-# ---------------- 降级说明（无 njs） ----------------
-# 单账号可写死 Cookie 于 proxy_set_header；多账号需 njs 或轻量中间层。
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+
+    log_format  main  '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
+                      '"$http_referer" "$http_user_agent"';
+    access_log  logs/access-nga-web.log main;
+
+    sendfile           on;
+    keepalive_timeout  65;
+    server_tokens      off;
+
+    # 官方上限：单附件 15MB、头像 5 张；仍留余量
+    client_max_body_size 16m;
+
+    gzip              on;
+    gzip_comp_level   5;
+    gzip_min_length   512;
+    gzip_types        text/plain text/css application/json application/javascript
+                      image/svg+xml application/xml;
+
+    # ---------------------------------- X-Nga-Account → 上游 Cookie（无 njs）
+    # 前端每个请求带：X-Nga-Account: {"uid":"993945","uname":"xxx","cid":"…"}
+    # map 用正则捕获三个字段，拼成 NGA 需要的三元组 Cookie：
+    #   ngaPassportUid=<uid>; [ngaPassportUrlencodedUname=<uname>; ]ngaPassportCid=<cid>
+    # uid 与 cid 必须同时存在，否则视为未登录（与前端约定一致，非法 JSON 自然落到空值）。
+    map $http_x_nga_account $nga_uid {
+        default                             "";
+        "~*\"uid\"\s*:\s*\"?([0-9]+)"       $1;
+    }
+    map $http_x_nga_account $nga_uname {
+        default                             "";
+        "~*\"uname\"\s*:\s*\"([^\"]*)\""    $1;
+    }
+    map $http_x_nga_account $nga_cid {
+        default                             "";
+        "~*\"cid\"\s*:\s*\"([^\"]*)\""      $1;
+    }
+    map $nga_uname $nga_cookie_uname {
+        default   "ngaPassportUrlencodedUname=$nga_uname; ";
+        ""        "";
+    }
+    map $nga_cid $nga_cookie_cid {
+        default   "ngaPassportCid=$nga_cid";
+        ""        "";
+    }
+    # 只有 uid 与 cid 同时存在才组装 Cookie
+    map "$nga_uid:$nga_cid" $nga_cookie_ok {
+        default         "0";
+        "~^[0-9]+:.+$"  "1";
+    }
+    map $nga_cookie_ok $nga_cookie {
+        "1"       "ngaPassportUid=$nga_uid; $nga_cookie_uname$nga_cookie_cid";
+        default   "";
+    }
+
+    
+
+    # ------------------------------------------------------- 上游池（二选一）
+    # 阻塞环境（默认）：节点 IP 为主 + 域名 backup，非阻塞环境自动兜底
+    include upstreams.bypass.conf;
+    # 非阻塞环境 / 海外：纯域名解析，无固定 IP 依赖
+    #include upstreams.direct.conf;
+
+    server {
+        listen       11451;
+        server_name  _;
+
+        # 前端构建产物（Windows 示例：D:/work/source/mixed/NGA-Next/NGA-WEB-VITE/dist）
+        root   /var/www/nga-web-vite/dist;
+        index  index.html;
+
+        # 前端请求头 X-Nga-Account（JSON）→ 上游 Cookie（map 在 http 块组装 $nga_cookie）
+
+        # ------------------------------------------- 站点接口 /api（读 + 写）
+        # 前端 BASE = '/api'，此处剥掉前缀直连 bbs.nga.cn；
+        # 读写共用一条 location：Cookie 一律按 X-Nga-Account 注入（$nga_cookie 为空则不发），
+        # 写请求（post.php 等）不需要单独前缀。
+        location ~ ^/api/(.*)$ {
+            proxy_pass https://nga_web/$1$is_args$args;
+
+            proxy_http_version 1.1;
+            proxy_set_header Connection        "";
+            proxy_set_header Host              bbs.nga.cn;
+            proxy_set_header Referer           https://bbs.nga.cn/;
+            proxy_set_header User-Agent        NGA_WP_JW;
+            proxy_set_header Cookie            $nga_cookie;
+            proxy_set_header X-Real-IP         $remote_addr;
+            proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+            proxy_set_header Accept-Encoding   "";
+
+            # 关键：大写 SNI 通过域名级拦截；上游是 CDN 节点，不校验证书
+            proxy_ssl_server_name  on;
+            proxy_ssl_name         BBS.NGA.CN;
+            proxy_ssl_verify       off;
+            proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+            # 凭据不落浏览器；上游绝对跳转改回本站
+            proxy_hide_header  Set-Cookie;
+            proxy_redirect     https://bbs.nga.cn/ /;
+            proxy_redirect     http://bbs.nga.cn/  /;
+
+            # 登录态失效时上游 302 到 bbs.nga.cn；转成前端可解析的错误体，
+            # 避免浏览器跟随到本站 SPA 页面再被当成「非 JSON 响应」。
+            proxy_intercept_errors  on;
+            error_page 301 302 303 307 308 = @nga_handle_302;
+            error_page 500 502 504          = @nga_upstream_down;
+
+            proxy_connect_timeout  5s;
+            proxy_read_timeout     90s;
+            proxy_send_timeout     90s;
+        }
+
+        # --------------------------------- 附件 / 头像上传（img8.nga.cn）
+        # attach.php 需要 Referer/Cookie；multipart 原样转发（不覆写 Content-Type）
+        location = /upload {
+            # 上传单独一池（Host 固定 img8.nga.cn）：与 bbs 同边沿但服务不同，
+            # 不能共用 nga_web，否则 failover 的 backup 域名会对不上 Host。
+            proxy_pass https://nga_upload/attach.php;
+
+            proxy_http_version 1.1;
+            proxy_set_header Connection        "";
+            proxy_set_header Host              img8.nga.cn;
+            proxy_set_header Referer           https://bbs.nga.cn/;
+            proxy_set_header Origin            https://bbs.nga.cn;
+            proxy_set_header User-Agent        NGA_WP_JW;
+            proxy_set_header Cookie            $nga_cookie;
+            proxy_set_header Accept-Encoding   "";
+
+            proxy_ssl_server_name  on;
+            proxy_ssl_name         IMG8.NGA.CN;
+            proxy_ssl_verify       off;
+            proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+            proxy_hide_header  Set-Cookie;
+
+            proxy_request_buffering  off;
+            client_max_body_size     16m;
+            proxy_connect_timeout    5s;
+            proxy_read_timeout       120s;
+            proxy_send_timeout       120s;
+        }
+
+        # ------------------------------- 附件 / 头像（img.nga.cn）
+        # /static/attach/attachments/mon_xxx → img.nga.cn/attachments/mon_xxx
+        location ^~ /static/attach/ {
+            proxy_pass https://nga_static/;
+
+            proxy_http_version 1.1;
+            proxy_set_header Connection        "";
+            proxy_set_header Host              img.nga.cn;
+            proxy_set_header Referer           https://img.nga.cn;
+            proxy_set_header User-Agent        NGA_WP_JW;
+            proxy_set_header Accept-Encoding   "";
+
+            proxy_ssl_server_name  on;
+            proxy_ssl_name         IMG.NGA.CN;
+            proxy_ssl_verify       off;
+            proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+            proxy_hide_header  Set-Cookie;
+            proxy_connect_timeout  5s;
+            proxy_read_timeout     60s;
+
+            # 可选本地缓存（需先在 http 块声明 proxy_cache_path，见 README）
+            # proxy_cache            nga_static;
+            # proxy_cache_valid      200 30d;
+            # proxy_cache_lock       on;
+            # add_header X-Cache-Status $upstream_cache_status;
+        }
+
+        # --------------------- 表情 / 勋章 / 版面静态（img4.nga.cn）
+        # /static/res/ngabbs/post/smile/xx.png → img4.nga.cn/ngabbs/post/smile/xx.png
+        location ^~ /static/res/ {
+            proxy_pass https://nga_static/;
+
+            proxy_http_version 1.1;
+            proxy_set_header Connection        "";
+            proxy_set_header Host              img4.nga.cn;
+            proxy_set_header Referer           https://img4.nga.cn;
+            proxy_set_header User-Agent        NGA_WP_JW;
+            proxy_set_header Accept-Encoding   "";
+
+            proxy_ssl_server_name  on;
+            proxy_ssl_name         IMG4.NGA.CN;
+            proxy_ssl_verify       off;
+            proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+            proxy_hide_header  Set-Cookie;
+            proxy_connect_timeout  5s;
+            proxy_read_timeout     60s;
+
+            # 可选本地缓存（同上）
+            # proxy_cache            nga_static;
+            # proxy_cache_valid      200 30d;
+            # proxy_cache_lock       on;
+            # add_header X-Cache-Status $upstream_cache_status;
+        }
+
+        # 上游 3xx 处理（供上面 error_page 使用）：一律把上游 Location 原样回给前端
+        # - to=1（`read.php?pid=…&to=1`）：Location 是楼层定位结果
+        #   `/read.php?tid=…&page=N#pid…Anchor`，前端换算页码后跳转；
+        # - 其它接口的 302（登录态失效、要求重登、业务跳转）：同样保留 `location`，
+        #   前端自行判断，避免丢失上游给的跳转目标（与旧中转 `handle_302` 形态一致）。
+        # 形态：{"redirect":true,"location":"<上游 Location>"}
+        location @nga_handle_302 {
+            default_type application/json;
+            return 200 '{"redirect":true,"location":"$upstream_http_location"}';
+        }
+
+        # 上游全部不可用（IP 池 + backup 均失败）
+        location @nga_upstream_down {
+            default_type application/json;
+            return 502 '{"error":{"__MESSAGE":"NGA 上游暂不可用（IP 池与备份域名均未连通）"}}';
+        }
+
+        # 构建产物静态资源长缓存；入口页不缓存
+        location ^~ /assets/ {
+            expires 30d;
+            add_header Cache-Control "public, immutable";
+            try_files $uri =404;
+        }
+
+        location = /index.html {
+            add_header Cache-Control "no-cache";
+        }
+
+        # 前端单页兜底
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+
+        # 本机连通性自检
+        location = /__nga_health {
+            default_type text/plain;
+            return 200 "nga-web-vite proxy ok\n";
+        }
+    }
+}

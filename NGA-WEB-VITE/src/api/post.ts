@@ -13,7 +13,7 @@
  *   非空 = 失败（`[1]` 为官方错误文案）。**不能复用 `parseEnvelope`**——成功响应里
  *   `error.0` 也可能有值（例如「发贴完毕…你因使用贴条功能消耗了-1000铜币」）。
  */
-import { NgaApiError, WRITE_BASE, accountHeader, parseEnvelope, rawRequest } from '@/api/http'
+import { NgaApiError, accountHeader, parseEnvelope, rawRequest } from '@/api/http'
 import { parseJsLiteral } from '@/api/jsLiteral'
 
 /** 发帖动作（对应官方 `post.php?action=`） */
@@ -331,7 +331,6 @@ action: p.action,
       comment: p.comment ? 1 : undefined,
     },
     undefined,
-    WRITE_BASE,
   )
   const p0 = payload as Record<string, unknown> | null
   const msg = readMessage(payload)
@@ -442,8 +441,9 @@ export async function sendPost(p: SendPostParams): Promise<SendPostResult> {
     ...voteBodyOf(p.vote, p.action),
     __inchst: 'UTF-8',
   }
-  // 写请求走 `/nga-write`（中转端点对 post.php 的 POST 不注入 Cookie，见 api/http.ts）
-  const payload = await rawRequest('post.php', {}, 'POST', body, undefined, WRITE_BASE)
+  // 写请求同样走 `/api`：nginx 对所有请求注入 Cookie（见 nginx/nginx.conf.example），
+  // 因此不需要再单独保留一个“必须带 Cookie”的前缀。
+  const payload = await rawRequest('post.php', {}, 'POST', body)
   const p0 = payload as Record<string, unknown> | null
 
   // 形态一（回复/引用/编辑实测）：`data.__MESSAGE[0]` 空串 = 成功，[1] 文案、[5] tid、[6] 跳转地址

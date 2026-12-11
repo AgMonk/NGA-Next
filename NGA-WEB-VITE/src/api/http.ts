@@ -14,23 +14,12 @@
 import { useAccountsStore, type NgaAccount } from '@/stores/accounts'
 
 /**
- * 部署路径形态（与部署用 nginx nga-web.conf 对齐）：
- * - API：`/api-1/...` → nginx 二级转发至远程转发端点（上游 bbs.nga.cn）
+* 部署路径形态（与部署用 nginx nga-web.conf 对齐）：
+ * - API：`/api/...` → nginx 直连上游 bbs.nga.cn
  * - 静态资源：`/static/res/...` → img4.nga.cn（Referer=img4，UA 注入）
  * - 头像/附件：`/static/attach/...` → img.nga.cn
  */
-const BASE = '/api-1'
-
-/**
- * 写操作专用前缀（`post.php` 等提交）。
- *
- * 为什么单独一条：部署用中转端点（`/api-1`）对 **GET 读接口**按 `X-Nga-Account`
- * 组装 Cookie，但 `post.php` 的 **POST 写请求**在该端点上不带登录态
- * （`[实测]` 2026-12-11：POST `post.php?action=new&fid=…` → `2048:你没有登录`；
- * 同一请求带 `Cookie` 头 → 正常返回业务结果）。因此写请求改走 `/nga-write/`，
- * 由 `vite.config.ts` 与 nginx 的中间件**直接附带 Cookie** 转发。
- */
-export const WRITE_BASE = '/nga-write'
+const BASE = '/api'
 
 export class NgaApiError extends Error {
   /** NGA 错误码（error.code 或信封 code） */
@@ -106,14 +95,13 @@ export async function rawRequest(
   method: 'GET' | 'POST' = 'GET',
   body?: Record<string, string | number | undefined>,
   account?: NgaAccount,
-  base: string = BASE,
 ): Promise<unknown> {
   const query = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && String(v) !== '') query.set(k, String(v))
   }
   const qs = query.toString()
-  const url = qs ? `${base}/${path}?${qs}` : `${base}/${path}`
+  const url = qs ? `${BASE}/${path}?${qs}` : `${BASE}/${path}`
 
   const headers: Record<string, string> = { ...accountHeader(account) }
   if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded'
