@@ -189,8 +189,9 @@ http {
 
         # ------------------------------- 附件 / 头像（img.nga.cn）
         # /static/attach/attachments/mon_xxx → img.nga.cn/attachments/mon_xxx
+        # 池子是 img4 池的子集：边沿里有一批节点只服务 img4，对 img.nga.cn 一律 404
         location ^~ /static/attach/ {
-            proxy_pass https://nga_static/;
+            proxy_pass https://nga_attach/;
 
             proxy_http_version 1.1;
             proxy_set_header Connection        "";
@@ -208,6 +209,11 @@ http {
             proxy_connect_timeout  5s;
             proxy_read_timeout     60s;
 
+            # 边沿缓存不一致时同一文件在某些节点会是 404：换节点重试（真缺失最多试 3 个）
+            proxy_next_upstream         error timeout http_404;
+            proxy_next_upstream_tries   3;
+            proxy_next_upstream_timeout 20s;
+
             # 可选本地缓存（需先在 http 块声明 proxy_cache_path，见 README）
             # proxy_cache            nga_static;
             # proxy_cache_valid      200 30d;
@@ -218,7 +224,7 @@ http {
         # --------------------- 表情 / 勋章 / 版面静态（img4.nga.cn）
         # /static/res/ngabbs/post/smile/xx.png → img4.nga.cn/ngabbs/post/smile/xx.png
         location ^~ /static/res/ {
-            proxy_pass https://nga_static/;
+            proxy_pass https://nga_res/;
 
             proxy_http_version 1.1;
             proxy_set_header Connection        "";

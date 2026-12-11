@@ -46,8 +46,8 @@ nginx（`X-Nga-Account` → Cookie 用 `map` 正则完成，**不再需要 njs �
 | 站点 / 接口（读） | `bbs.nga.cn` | `BBS.NGA.CN` | `nga_web` |
 | 站点 / 接口（写 `post.php` 等） | `bbs.nga.cn` | `BBS.NGA.CN` | `nga_web` |
 | 附件 / 头像上传（`attach.php`） | `img8.nga.cn` | `IMG8.NGA.CN` | `nga_upload` |
-| 附件 / 头像（下载） | `img.nga.cn` | `IMG.NGA.CN` | `nga_static` |
-| 表情 / 勋章 / 版面静态 | `img4.nga.cn` | `IMG4.NGA.CN` | `nga_static` |
+| 附件 / 头像（下载） | `img.nga.cn` | `IMG.NGA.CN` | `nga_attach` |
+| 表情 / 勋章 / 版面静态 | `img4.nga.cn` | `IMG4.NGA.CN` | `nga_res` |
 
 TLS 全部由本机 nginx 发起（上游只走 443；80 会被网关按 Host 拦到提示页），
 `proxy_ssl_verify off` 只影响"本机 → CDN 节点"这一跳（节点与域名证书不一一对应）。
@@ -85,7 +85,10 @@ TLS 全部由本机 nginx 发起（上游只走 443；80 会被网关按 Host �
 
 「边沿等效」的实测含义：这 7 个域名当前都解析到同一对 IP（`122.228.26.54`、`49.79.232.197`），
 且 13 个池 IP 对同一 Host + path 返回的响应体一致（长度差几字节来自随机广告位，正文 hash 相同）。
-也就是说**任一边沿 IP 都能以正确 Host 服务 bbs / img / img4 / img8**；但不能因为
+也就是说**任一边沿 IP 都能以正确 Host 服务 bbs / img8**；`img4` 也是 13 个 web 节点之外
+那 11 个图床 IP 全通。但 `img` 不行：`171.108.209.45 / .80`、`171.108.214.15 / .24`
+四个节点只服务 `img4`，对 `img.nga.cn` 的任意路径（含存在的老附件）都返回 NGA 的 404 页，
+因此**图床必须按域名拆成两个池**（详见下节）。同时，不能因为
 「app/file 与 bbs 同边沿」就拿它们的 DNS 当 bbs 的 failover 源——这些服务一旦迁出同一 CDN，
 bbs 请求就会落到不服务 bbs 的节点。所以池按「Host 用途」拆开：
 
@@ -93,7 +96,24 @@ bbs 请求就会落到不服务 bbs 的节点。所以池按「Host 用途」拆
 |---|---|---|
 | `nga_web` | `bbs.nga.cn`（`/api`，读写共用） | `bbs.nga.cn`、`ngabbs.com` |
 | `nga_upload` | `img8.nga.cn`（`/upload` → `attach.php`） | `img8.nga.cn` |
-| `nga_static` | `img.nga.cn`、`img4.nga.cn`（`/static/attach/`、`/static/res/`） | `img.nga.cn`、`img4.nga.cn` |
+| `nga_attach` | `img.nga.cn`（`/static/attach/`，7 个节点） | `img.nga.cn` |
+| `nga_res` | `img4.nga.cn`（`/static/res/`，11 个节点） | `img4.nga.cn` |
+
+#### 图床两池为什么不能合并（2026-12-11 实测）
+
+同一批 `171.108.x` 边沿上，两个图床域的服务范围并不一致。以真实附件路径
+（`/attachments/mon_202608/17/…jpg`、`mon_202612/11/…jpeg`）与表情
+（`/ngabbs/post/smile/pt42.png`）逐节点请求：
+
+| 节点 | `img.nga.cn`（IMG.NGA.CN） | `img4.nga.cn`（IMG4.NGA.CN） |
+|---|---|---|
+| `171.108.209.18`、`.133`、`171.108.213.42`、`.92`、`171.108.214.56`、`.190`、`.225` | 200 | 200 |
+| `171.108.209.45`、`.80`、`171.108.214.15`、`.24` | **404**（NGA 404 页 1698B） | 200 |
+
+所以：`nga_attach` 只收 7 个（`edge-ip-img.inc`），`nga_res` 收全 11 个（`edge-ip-res.inc`，
+是前者的超集），backup 各用本域域名。另外 `/static/attach/` 上加了
+`proxy_next_upstream … http_404` + `tries 3`：真缺失的图仍很快返回 404（实测 0.2s），
+偶发节点差异靠换节点抹平。
 
 `nga_web` 与 `nga_upload` 共用 `edge-ip-web.inc` 里的 13 个边沿 IP（同一批节点），
 只是 backup 域名不同；换 IP 时改一处。
@@ -111,10 +131,12 @@ bbs 请求就会落到不服务 bbs 的节点。所以池按「Host 用途」拆
 ## IP 池
 
 `upstreams.bypass.conf` 现含 **站点/上传共用 13 个**（`edge-ip-web.inc`，参考配置为 2 个）
-+ **图床 11 个**节点（参考配置为 3 个），覆盖 `122.228.26.0/24`、`49.79.232.0/24`、
++ **`img` 附件 7 个**（`edge-ip-img.inc`）+ **`img4` 静态 11 个**（`edge-ip-res.inc`，
+含 `img` 那 7 个），覆盖 `122.228.26.0/24`、`49.79.232.0/24`、
 `124.225.186.221`、`171.108.209/213/214.0/24`。
 全部经 2026-12-11 实测：TLS 大写 SNI 握手成功，且 Host 正确时返回 NGA 内容；
-站点/上传那 13 个还逐条验证了对 `bbs.nga.cn` 与 `img8.nga.cn` 两个 Host 均可用。
+站点/上传那 13 个逐条验证了对 `bbs.nga.cn` 与 `img8.nga.cn` 两个 Host 均可用，
+图床则**按域分别**验证（`img` 有 4 个节点不服务，见上节）。
 
 每台节点：`max_fails=2 fail_timeout=20s`，配合 `proxy_next_upstream` 默认（error/timeout）
 自动摘除；恢复后自动回池。`keepalive 32` 复用连接，降低 TLS 握手开销。
@@ -136,11 +158,14 @@ bbs 请求就会落到不服务 bbs 的节点。所以池按「Host 用途」拆
                ss.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: NGA_WP_JW\r\nConnection: close\r\n\r\n".encode())
                return ss.recv(200).split(b"\r\n")[0].decode()
    print(get("122.228.26.54","BBS.NGA.CN","bbs.nga.cn","/index.php"))          # 期望 200
-   print(get("171.108.209.133","IMG4.NGA.CN","img4.nga.cn","/ngabbs/post/smile/pt42.png"))  # 期望 200/403/567
+   print(get("171.108.209.133","IMG.NGA.CN","img.nga.cn","/attachments/mon_202608/17/<真实文件名>"))  # 期望 200
+   print(get("171.108.209.133","IMG4.NGA.CN","img4.nga.cn","/ngabbs/post/smile/pt42.png"))           # 期望 200/403/567
    PY
    ```
-   判据：主站 `/index.php` 返回 `200`；图床返回 `403` / `567`（有 NGA 响应体）为有效，
+   判据：主站 `/index.php` 返回 `200`；`img4` 返回 `403` / `567`（有 NGA 响应体）为有效，
    返回 `418` 空响应或连接重置 / 超时的是无对应域名的边沿，不要写进池子。
+   **`img` 必须拿真实附件路径探**：只服务 `img4` 的节点对 `img.nga.cn` 会回 200 的轮询握手、
+   却在附件路径上稳定 404，只用表情路径探会把它们误收进附件池（本机就是这样踩的）。
 3. 同网段内可批量探测：对 `/24` 逐 IP 跑上面的握手，保留主站 `200`、图床 `403/567` 的地址。
 4. 改完执行 `nginx -t && nginx -s reload`。
 
