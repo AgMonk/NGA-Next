@@ -23,7 +23,8 @@ NGA Web 第三方客户端（Vite + Vue3 + Element Plus），依据 `NGA-WEB-API
     `nginx/upstreams.direct.conf`（非阻塞环境，纯域名解析）
   - 多账号 `X-Nga-Account` → Cookie 由 nginx `map` 正则组装（不依赖 njs）
   - dev 与生产同一链路：`vite.config.ts` 只把 `/api`、`/upload`、`/static/*`
-    转发给本机 nginx（`VITE_NGA_NGINX` 可改地址），dev 前先起 nginx
+    转发给本机 nginx（默认 `http://127.0.0.1:20635`，即示例配置的 `listen`；
+    `VITE_NGA_NGINX` 可改地址），dev 前先起 nginx
   - 读写接口共用 `/api`（Cookie 一律由 nginx 注入），不再有 `/nga-write` 前缀
 
 ## 多账号：按标签页隔离

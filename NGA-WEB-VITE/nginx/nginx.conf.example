@@ -7,7 +7,7 @@
 #   upstreams.direct.conf      上游池：非阻塞环境 / 海外（域名池 + 常规 SNI）
 #
 # dev 与生产同一条链路：vite dev server 只把 /api、/upload、/static/res/、
-# /static/attach/ 原样转发到本 nginx（默认 127.0.0.1:11451），其余（SPA、HMR）仍由 vite 提供。
+# /static/attach/ 原样转发到本 nginx（默认 127.0.0.1:20635），其余（SPA、HMR）仍由 vite 提供。
 #
 # 绕过原理（与 pixiv-nginx/conf/nga-web.conf 同源，已实测 2026-12-11）：
 #   本网络在 TLS ClientHello 阶段按 SNI 域名拦截，命中 *.nga.cn 直接 RST，
@@ -31,7 +31,8 @@
 #   多账号：前端 X-Nga-Account（JSON uid/uname/cid）→ 本配置用 map 正则捕获
 #   拼成上游 Cookie（不依赖 njs 等第三方模块）
 #
-# 访问入口：http://127.0.0.1:11451 （与 vite dev proxy 默认目标一致，不需要 hosts）
+# 访问入口：http://127.0.0.1:20635 （与 vite dev proxy 默认目标一致，不需要 hosts）
+# 构建产物：拷到 nginx 前缀目录下的 nga_next_vite（下方 root 为相对前缀的写法）
 # =============================================================================
 
 worker_processes  1;
@@ -109,11 +110,13 @@ http {
     #include upstreams.direct.conf;
 
     server {
-        listen       11451;
+        listen       20635;
         server_name  _;
 
-        # 前端构建产物（Windows 示例：D:/work/source/mixed/NGA-Next/NGA-WEB-VITE/dist）
-        root   /var/www/nga-web-vite/dist;
+        # 前端构建产物：`npm run build` 的 dist 全量拷到 <nginx 前缀>/nga_next_vite
+        # （相对路径按 nginx 前缀解析，如 D:/software/pixiv-nginx/nga_next_vite；
+        #   也可写绝对路径，如 root D:/software/pixiv-nginx/nga_next_vite;）
+        root   nga_next_vite;
         index  index.html;
 
         # 前端请求头 X-Nga-Account（JSON）→ 上游 Cookie（map 在 http 块组装 $nga_cookie）

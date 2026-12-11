@@ -217,42 +217,43 @@ GET /api/read.php?pid=878796110            （无 to）
 
 | dev 路径 | 转发目标 |
 |---|---|
-| `/api` | `http://127.0.0.1:11451`（nginx → `bbs.nga.cn`，读 + 写） |
+| `/api` | `http://127.0.0.1:20635`（nginx → `bbs.nga.cn`，读 + 写） |
 | `/upload` | 同上（→ `img8.nga.cn/attach.php`） |
 | `/static/res/` | 同上（→ `img4.nga.cn`） |
 | `/static/attach/` | 同上（→ `img.nga.cn`） |
 
-- 启动顺序：先起 nginx，再 `npm run dev`；
-- nginx 不在 11451 时用 `VITE_NGA_NGINX=http://127.0.0.1:<port> npm run dev` 覆盖；
+- 启动顺序：先起 nginx（默认入口 `http://127.0.0.1:20635`），再 `npm run dev`；
+- nginx 端口改了时用 `VITE_NGA_NGINX=http://127.0.0.1:<port> npm run dev` 覆盖；
 - 未起 nginx 时上述五类请求直接 500/ECONNREFUSED——这是预期行为，dev 不再有独立的中转/组装实现；
 - dev 下 nginx 的 `root`（dist）不会被用到，SPA 与 HMR 仍由 vite 提供。
 
 ## 部署与自检
 
 ```bash
-# 1) 放置：conf/nginx.conf、conf/upstreams.*.conf、conf/mime.types
-# 2) 改 root 为实际构建产物目录；必要时改 listen（见下）
-#    Windows 例：root D:/work/source/mixed/NGA-Next/NGA-WEB-VITE/dist;
+# 1) 放置：conf/nginx.conf（或 include 本配置）、conf/upstreams.*.conf、conf/mime.types
+# 2) 构建产物放到 nginx 前缀下的 nga_next_vite（示例已按此约定写好 root）：
+#      npm run build  &&  copy dist\* <nginx前缀>\nga_next_vite\  /  cp -r dist/* …
+#    本机示例：D:/software/pixiv-nginx/nga_next_vite，入口 http://127.0.0.1:20635
+#    root 也可写绝对路径；改 listen 时同步 VITE_NGA_NGINX（dev proxy 默认 20635）
 # 3) 校验并启动
 nginx -t
 nginx -s reload        # 或首次直接启动 nginx
 ```
 
-自检（本机已实测通过）：
+自检（本机已实测通过，端口 20635）：
 
 ```bash
-curl -s http://127.0.0.1:11451/__nga_health                  # -> nga-web-vite proxy ok
+curl -s http://127.0.0.1:20635/__nga_health                  # -> nga-web-vite proxy ok
 curl -s -o /dev/null -w '%{http_code}\n' \
-  'http://127.0.0.1:11451/api/thread.php?fid=7&__output=8' # -> 200（JSON）
+  'http://127.0.0.1:20635/api/thread.php?fid=7&__output=8' # -> 200（JSON）
 curl -s -o /dev/null -w '%{http_code}\n' \
-  'http://127.0.0.1:11451/static/res/ngabbs/post/smile/pt42.png'  # -> 200 image/png
+  'http://127.0.0.1:20635/static/res/ngabbs/post/smile/pt42.png'  # -> 200 image/png
 curl -s -o /dev/null -w '%{http_code}\n' \
-  'http://127.0.0.1:11451/static/res/proxy/cache_attach/bbs_index_data.js' # -> 200 js
+  'http://127.0.0.1:20635/static/res/proxy/cache_attach/bbs_index_data.js' # -> 200 js
 ```
 
-端口与 vite dev 对齐：`vite.config.ts` 的四条前缀默认转发到 `http://127.0.0.1:11451`。
-本机若已有别的 nginx 实例占用 11451（如 `pixiv-nginx`），改这里的 `listen` 并用
-`VITE_NGA_NGINX` 同步给 dev。
+端口与 vite dev 对齐：`vite.config.ts` 的四条前缀默认转发到 `http://127.0.0.1:20635`，
+与示例配置的 `listen 20635` 一致；换端口需同时改 `listen` 与 `VITE_NGA_NGINX`。
 
 ## 已知行为
 

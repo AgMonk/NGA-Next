@@ -16,9 +16,10 @@ import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
  * - `/static/res/` → `img4.nga.cn`，`/static/attach/` → `img.nga.cn`
  * - 上游 302 → 前端可解析的错误体、`Set-Cookie` 剥离
  *
- * 因此 dev 前需先起 nginx（默认 `http://127.0.0.1:11451`，可用 `VITE_NGA_NGINX` 覆盖）。
+ * 因此 dev 前需先起 nginx（默认 `http://127.0.0.1:20635`，即 nginx.conf.example 的
+ * listen，可用 `VITE_NGA_NGINX` 覆盖）。
  */
-const nginx = process.env.VITE_NGA_NGINX ?? 'http://127.0.0.1:11451'
+const nginx = process.env.VITE_NGA_NGINX ?? 'http://127.0.0.1:20635'
 
 function toNginx(): ProxyOptions {
   return { target: nginx, changeOrigin: true }
