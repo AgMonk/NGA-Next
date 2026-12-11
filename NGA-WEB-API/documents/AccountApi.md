@@ -353,3 +353,23 @@ curl -sS -X POST \
 5. `blockConfigSet` 的 `data` 三行文本格式来自 JS 构造与 Kotlin 反序列化双向推导，第一行固定 `1` 的含义未确认。
 6. ~~所有写操作（签到、签名、屏蔽配置、背景设置）均未执行实测~~。`[实测]` 签到 `checkInPost`（9.8 节已签到错误形态；**2026-12-10 成功形态已测**，见 §2）；**签名 `setSign`**（9.11.2/9.12 节，写通道闭环；含 URL/复杂 BBCode 的修改疑似进入审核/延迟生效期，见 9.12 节空窗现象）；**屏蔽配置 `blockConfigSet`**（9.12 节闭环 PASS，`data[1]` 递增版本号、无缓存延迟）；**背景设置 `setUcpBg`**（9.12 节闭环 PASS，无当前 bgid 查询接口）。
 7. `ucp.js` 中的账号链接（注销、更换邮箱、`login` 模块等，`ucp.js:719-918`）在官方 JS 中是页面跳转或独立登录模块，未作为本文件 JSON 接口展开。
+
+---
+
+## 签名图片（`set_sign get_edit` + `uget` / `uupload`，2.11，`[权威]` 官方 JS，2026-12-11）
+
+来源：`imgEdit.js:1470-1600`（`commonui.saveFile`）、`common.js:6313-6340`（签名弹窗以 `opt=1` 调用）。
+
+1. **取上下文**：`GET nuke.php?__lib=set_sign&__act=get_edit&uid=<UID>&opt=1&__output=3`
+   → `data[1]` = `checksum`；`data[2]` = `upload_base`（形如 `https://img8.nga.cn/attach.php?checksum=…&opt=`）。
+   与头像 `set_avatar get&edit=1` 同构（9.10 节已实测可达）。
+2. **列已有图片**：`GET <upload_base>&func=uget&uid=<UID>&__output=1`
+   → `data.thumbs`（**制表符分隔**的文件串）+ `data.base`（基址）。
+   展示地址 `base + 文件串`；插入签名的短名 `userfile2Short` = `.u/` + 路径末段并去掉 `.t.jpg`（`common.js:4093`）。
+3. **上传**：`POST <upload_base>&func=uupload&uid=<UID>&__output=1`，multipart 字段
+   `upload_file_base64_1=<data:image/…;base64,…>`、`opt=1`、`checksum`。单文件上限 **15360K**（`imgEdit.js:1543`）。
+4. **删除**：`GET <upload_base>&func=uupload&opt=16&uid=<UID>&del=<文件名>`（文件名去 `.t.jpg` 与 `[img]` 包裹，`imgEdit.js:1494-1500`）。
+
+**`[实测]` 2026-12-11**：bot 账号 63137267 调 `get_edit&opt=1&__output=3` 返回 `{"error":{"0":"权限不够"}}` —— 签名图片上传为**受限功能**（高于普通签名文本编辑），普通账号不可用；客户端需按「能力不可用」降级（图片区显示错误，不影响签名正文读写）。
+
+**客户端落地**：`NGA-WEB-VITE/src/api/signImage.ts`（get_edit / uget / uupload / 删除）、`components/SignatureEditDialog.vue` 图片区；上传经 `/upload` 反代（与头像同一中间件）。

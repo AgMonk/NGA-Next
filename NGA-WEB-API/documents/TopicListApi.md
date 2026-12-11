@@ -50,6 +50,10 @@
 | 10 | 我的主题 | GET | `/thread.php` | `[权威]`，Kotlin 无对应方法 | `commonSpec.js:1613` |
 | 11 | 合集精华区 | GET | `/thread.php` | `[权威]`，Kotlin 枚举未覆盖 `content=36` | `common.js:166-168` |
 
+> **`[实测]` 2026-12-11（web-vite 客户端闭环）**：`thread.php?__output=8&__inchst=UTF8&stid=35925536&content=36&page=1&order_by=lastpostdesc` 200 且返回精华行（页面「返回全部」态、行内不再标记「精」）。合集精华与版面精华是**两套入口**：版面 `recommend=1`、合集 `content=36`（`common.js:166 digest(fid,stid)` 的 stid 分支），客户端不要互相替代。
+>
+> ⚠️ 账号门槛：bot 账号 63137267（学徒、威望不足）请求该接口返回 `2048:注册用户/威望大于0方可使用搜索` —— 合集精华在服务端按**搜索**鉴权。
+
 ---
 
 ## 1. `forumList` — 查询版面主题列表

@@ -119,6 +119,9 @@
 - 任务用户侧接口与 `check_in` 缺少官方 JS 确认（`check_in` Kotlin 形态已实测可达，见 9.7/9.8）。
 - Kotlin `@Join` 分隔符仍未从依赖库确认；`ItemUseArg` 对人道具 `arg`=uid 已实测（9.9/9.12）。
 - `[实测]` 新增差异：`stack` 为全库同类合并且原 id 不可复原（9.11.1/9.12）；`set_count` 普通账号报"权限不够"（9.12）；`set_sign` 读原文正确形态为 GET + `uid` + `opt` 槽位 + `__output=3`（9.11.2 修正，POST `raw=3` 疑似走缓存）。
+- `[实测]` 2026-12-11：`set_sign get_edit`（签名图片）对普通账号返回 `权限不够` —— 该功能比签名文本更受限，客户端按不可用降级。
+- `[实测]` 2026-12-11（客户端部署差异）：部署用中转端点（`47.120.45.174:9081/api-1`）对 **GET 读接口**按 `X-Nga-Account` 组装 Cookie，但对 `post.php` 的 **POST 写请求不注入登录态**（`2048:你没有登录`）；同一请求带 `Cookie` 头才返回真实业务结果。故 web-vite 新增 `/nga-write` 转发（`vite.config.ts` 中间件 + `api/http.ts` 的 `WRITE_BASE`），写请求与读请求分离。
+- `[差异]` `[iframe]` B 站：官方 `checkIframeTable`（`commonSpec.js:1000`）只白名单 `wow.178.com` / `challonge.com` / `music.163.com`，**不含 bilibili**；web-vite 按用户要求扩展为 B 站链接（`www.bilibili.com/video/BV|av`、`player.bilibili.com/player.html?bvid=|aid=`、`b23.tv`）改走 `BiliEmbed` 播放器，并支持 `[iframe=W,H]` 尺寸（官方钳制：宽>1000→100%，高>2000→500px）。
 
 ## 4. 汇总统计
 
