@@ -870,8 +870,9 @@ export async function fetchTopic(
  * 该视图返回**主题内全部匿名楼**（按 `__R__ROWS_PAGE` 分页）；`__ROWS` 是**当前筛选视图**
  * 的总数（`tid=37938704` 全帖 226224 / 只看匿名 163 / 只看作者 669，并非恒为全帖总数），
  * `__R__ROWS` 是本页可见行数；筛选视图的 `lou` 保留全帖绝对楼层号，不重新编号。
- * HTML 降级页无 `__ROWS`（JSON 固定字节截断且重试无效），可由 `__PAGE[1]`/`[3]`
- * 的总页数与每页行数配合末页行数还原，见 `anonymousReveal.ts` 的 `collectView`。
+ * HTML 降级页无 `__ROWS`（JSON 固定字节截断且重试无效）：多页视图用 `__PAGE[1]`/`[3]`
+ * 的总页数与每页行数配合末页行数还原；单页主题（无 `__PAGE`）用 `setDefault[11]+1`
+ * （全帖楼层数）。见 `anonymousReveal.ts` 的 `collectView`。
  */
 async function requestTopic(
   tid: number,
@@ -1102,6 +1103,13 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
   const author = ctx.users[authoridHtml]
   const maxLou = items.length ? items[items.length - 1].lou : 0
   const minRows = (totalPages - 1) * rowsPage + 1
+  // `__ROWS` 在 HTML 页无直接字段。实测（2026-12-11，TopicReadApi.md §17）：
+  // - 多页视图：等于筛选后总数，由总页数 + 末页行数还原（见 anonymousReveal.ts collectView）；
+  // - 单页视图（无 __PAGE）：等于**全帖楼层数** = setDefault[11] + 1（setDefault[11] 是全帖回复数），
+  //   不能用本页筛后可见行数——47523310 只看作者 3 条、只看匿名 1 条，JSON `__ROWS` 均为 4。
+  const allReplies = Number(setDefault[11])
+  const allRows = Number.isFinite(allReplies) && allReplies > 0 ? allReplies + 1 : 0
+  const rows = totalPages > 1 ? Math.max(maxLou + 1, minRows) : allRows || Math.max(maxLou + 1, minRows)
   // DOM innerText 已由浏览器解码 HTML 实体，仅残留 \uXXXX 需还原
   const subjectText = decodeUnicodeEscapes(doc.getElementById('currentTopicName')?.innerText?.trim() || '')
   return {
@@ -1115,9 +1123,9 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
     authorid: authoridHtml,
     authorName: author?.username,
     postdate: items[0]?.postTimestamp,
-    replies: Math.max(0, Math.max(maxLou, minRows) - 1),
+    replies: Math.max(0, allRows > 0 ? allRows - 1 : Math.max(maxLou, minRows) - 1),
     page: curPage,
-    rows: Math.max(maxLou + 1, minRows),
+    rows,
     rowsPage,
     totalPages,
     forumName: doc.getElementById('currentForumName')?.innerText?.trim() || undefined,
