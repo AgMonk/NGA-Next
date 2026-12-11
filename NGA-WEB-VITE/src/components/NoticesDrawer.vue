@@ -92,6 +92,7 @@ async function onOpen() {
 /** 跳转到触发者用户中心（uid 缺失时为系统消息，无跳转） */
 function gotoUser(item: NoticeItem) {
   if (!item.fromUid) return
+  store.markRead(item)
   visible.value = false
   router.push({ name: 'user-center', params: { uid: String(item.fromUid) } })
 }
@@ -110,6 +111,8 @@ function gotoFloor(item: NoticeItem, pid: number | undefined) {
     ElMessage.info('该提醒缺少主题信息，无法定位楼层')
     return
   }
+  // 确认能跳转才置已读：跳不过去时保持未读，用户还能再点一次
+  store.markRead(item)
   visible.value = false
   void router.push({ name: 'topic-read', params: { tid: String(item.tid) }, query: { pid: String(pid) } })
 }
@@ -117,6 +120,7 @@ function gotoFloor(item: NoticeItem, pid: number | undefined) {
 /** 打开站内主题页 */
 function gotoTopic(item: NoticeItem) {
   if (!item.tid) return
+  store.markRead(item)
   visible.value = false
   void router.push({ name: 'topic-read', params: { tid: String(item.tid) } })
 }
@@ -130,6 +134,7 @@ function gotoTopic(item: NoticeItem) {
  */
 function gotoMessage(item: NoticeItem) {
   if (item.bit !== NoticeBit.MSG) return
+  store.markRead(item)
   visible.value = false
   if (item.tid) void router.push({ name: 'messages', query: { mid: String(item.tid) } })
   else void router.push({ name: 'messages' })
@@ -212,8 +217,10 @@ function actorName(item: NoticeItem): string {
 /**
  * 点击条目 → 标记该条为已读。
  *
- * 链接（查看回复/主题等）会 `stopPropagation`，避免跳转时顺带把条目标已读；
- * 用户点条目的正文才视为「已读这条」。
+ * 条目内的链接同样是「看过这条提醒」：各跳转处理器（`gotoUser`/`gotoFloor`/
+ * `gotoTopic`/`gotoMessage`）在**确认能跳转后**自行调 `store.markRead(item)`，
+ * 故链接仍用 `.stop` 阻断冒泡也不会漏置已读（用户要求，2026-12-11；
+ * 此前「跳转不置已读」的行为已废弃）。
  */
 function onItemClick(item: NoticeItem) {
   store.markRead(item)
