@@ -5,8 +5,9 @@
  * 数据：userinfo（ucp get uid）。显示基本信息/头像/BUFF/声望/签名；签名是 BBCode，
  * 用 `BbsCodeRender` 渲染（url/collapse/img/quote），不直接输出原文。`
  * 「关注 / 取关」已接（FollowApi），道具、私信（新会话弹窗）、编辑签名/头像已接；
- * 「拉黑」接**屏蔽用户**（`ucp set_block_word` 第三行，非私信黑名单）；「主题 / 回复」
- * 分别跳 `/user/:uid/topics` 与 `/user/:uid/replies` 两个发言视角。
+ * 「拉黑」接**屏蔽用户**（`ucp set_block_word` 第三行，非私信黑名单）；「发言」入口
+ * （主题 / 回复）放在基本信息「UID」之后，本人视角隐藏私信与拉黑；分享可复制
+ * BBCode（`[uid=]`）与官方 ucp 地址。
  *
  * ⚠️ **路由参数 uid ≠ 生效账号**：`route.params.uid` 是「正在查看的用户」，
  * 而请求用的 Cookie 来自**生效账号**（本标签页绑定的账号，见
@@ -172,16 +173,18 @@ async function toggleBlock() {
   }
 }
 
-/** 「主题」= 该用户发布的主题（`thread.php?authorid=`，见 `api/topicList.ts` fetchAuthorTopics） */
-function gotoTopics() {
-  if (!(Number(uid.value) > 0)) return
-  void router.push({ name: 'user-topics', params: { uid: uid.value } })
-}
-
-/** 「回复」= 该用户回复过的主题（`thread.php?authorid=&searchpost=1`） */
-function gotoReplies() {
-  if (!(Number(uid.value) > 0)) return
-  void router.push({ name: 'user-replies', params: { uid: uid.value } })
+/** 分享用户主页：BBCode 用户链接 / 官方 ucp 地址 */
+async function onShare(kind: 'bbscode' | 'url') {
+  const d = info.value
+  if (!d || !(Number(d.uid) > 0)) return
+  const official = `https://bbs.nga.cn/nuke.php?func=ucp&uid=${d.uid}`
+  const text = kind === 'bbscode' ? `[uid=${d.uid}]${d.username}[/uid]` : official
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(kind === 'bbscode' ? '已复制 BBCode 链接' : '已复制官方链接')
+  } catch {
+    ElMessage.error('复制失败（浏览器剪贴板权限）')
+  }
 }
 
 /** 「画像分析」= 以该用户为目标的用户画像分析页（uid 经 query 带入并预填） */
@@ -285,7 +288,6 @@ const descriptions = computed<Array<{ label: string; value: string; to?: string 
   const d = info.value
   if (!d) return []
   return [
-    { label: 'UID', value: String(d.uid) },
     { label: '用户组', value: `${d.groupName} (${d.groupId})` },
     { label: '威望', value: d.rvrc ? String(d.rvrc / 10) : '' },
     { label: '注册时间', value: d.regdate ? fmtUnixTime(d.regdate) : '' },
@@ -335,7 +337,8 @@ watch(
         </div>
       </div>
 
-      <!-- 操作按钮组：关注/取关、道具、私信、拉黑（= 屏蔽其发言）、主题/回复（其发言列表） -->
+      <!-- 操作按钮组：道具、关注/取关、私信、拉黑（= 屏蔽其发言）、分享、画像分析；
+           发言（主题/回复）移入下方「基本信息」，本人视角隐藏私信与拉黑 -->
       <div class="actions">
         <el-button size="small" :disabled="!canUseItem" @click="itemUseVisible = true">道具</el-button>
         <el-button
@@ -348,22 +351,30 @@ watch(
         >
           {{ info.followed ? '已关注' : '关注' }}
         </el-button>
-        <el-button size="small" :disabled="isSelf || !accounts.active" @click="messageVisible = true">
+        <el-button v-if="!isSelf" size="small" :disabled="!accounts.active" @click="messageVisible = true">
           私信
         </el-button>
         <el-button
+          v-if="!isSelf"
           size="small"
           type="danger"
           plain
-          :disabled="isSelf || !canUseItem"
+          :disabled="!canUseItem"
           :loading="blockBusy"
           :title="blocked ? '已屏蔽其发言，点击取消' : '屏蔽该用户的发言（写入屏蔽名单）'"
           @click="toggleBlock"
         >
           {{ blocked ? '取消拉黑' : '拉黑' }}
         </el-button>
-        <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoTopics">主题</el-button>
-        <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoReplies">回复</el-button>
+        <el-dropdown trigger="click" @command="onShare">
+          <el-button size="small" :disabled="!(Number(uid) > 0)">分享</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="bbscode">复制 BBCode 链接</el-dropdown-item>
+              <el-dropdown-item command="url">复制官方链接</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button size="small" :disabled="!(Number(uid) > 0)" @click="gotoProfileAnalysis">
           画像分析
         </el-button>
@@ -371,6 +382,18 @@ watch(
 
       <h3>基本信息</h3>
       <el-descriptions :column="3" border size="small">
+        <el-descriptions-item label="UID">{{ info.uid }}</el-descriptions-item>
+        <el-descriptions-item label="发言">
+          <router-link
+            class="forum-link"
+            :to="{ name: 'user-topics', params: { uid: String(uid) } }"
+          >主题</router-link>
+          <span class="speech-sep">/</span>
+          <router-link
+            class="forum-link"
+            :to="{ name: 'user-replies', params: { uid: String(uid) } }"
+          >回复</router-link>
+        </el-descriptions-item>
         <el-descriptions-item v-for="d in descriptions" :key="d.label" :label="d.label">
           <router-link v-if="d.to" :to="d.to" class="forum-link">{{ d.value }}</router-link>
           <template v-else>{{ d.value }}</template>
@@ -584,6 +607,11 @@ h3 {
 }
 .forum-link:hover {
   text-decoration: underline;
+}
+/* 基本信息「发言」：主题 / 回复 */
+.speech-sep {
+  margin: 0 6px;
+  color: var(--nga-txt2);
 }
 .avatars {
   display: flex;

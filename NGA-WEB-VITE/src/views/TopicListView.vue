@@ -445,6 +445,28 @@ function collectionName(row: {
   return forumNames.stidName(stid) ?? '合集'
 }
 
+/**
+ * 标题行右侧「所属版面/合集」的跳转目标（对齐官方 `common.js:7513-7514`）：
+ * - `parent[1]` 为合集 stid → 合集页；否则 `parent[0]` 为版面 fid → 版面页；
+ * - 无 parent 时回退行内 stid / 主题自身 fid。
+ * 取不到有效 id 时返回 null（渲染为纯文本）。
+ */
+function collectionLink(row: {
+  fid?: number
+  parent?: { '0'?: number; '1'?: number; '2'?: string } | (number | string)[]
+  topic_misc?: string | number
+  topic_misc_var?: Record<string, number>
+}): RouteLocationRaw | null {
+  const p = row.parent
+  const parentStid = Array.isArray(p) ? Number(p[1]) : Number(p?.['1'])
+  if (parentStid > 0) return { name: 'topic-list-set', params: { stid: String(parentStid) } }
+  const stid = rowStid(row)
+  if (stid) return { name: 'topic-list-set', params: { stid: String(stid) } }
+  const parentFid = Array.isArray(p) ? Number(p[0]) : Number(p?.['0'])
+  const fid = parentFid > 0 ? parentFid : Number(row.fid)
+  return fid > 0 ? { name: 'topic-list', params: { fid: String(fid) } } : null
+}
+
 /** 行内出现的未缓存 stid（无 parent 兜底行）：异步按需查询，去重限流 */
 function fetchMissingStidNames() {
   const stids = new Set<number>()
@@ -932,9 +954,12 @@ onMounted(() => {
                 :class="b.kind"
               >{{ b.label }}</span>
             </span>
-            <span v-if="collectionName(row)" class="collection-name">
-              {{ collectionName(row) }}
-            </span>
+            <router-link
+              v-if="collectionName(row)"
+              class="collection-name"
+              :to="collectionLink(row) ?? route.fullPath"
+              :title="`进入${collectionName(row)}`"
+            >{{ collectionName(row) }}</router-link>
           </div>
           <!-- 作者回复视角：`__P` 是命中的那条回复，渲染 BBCode 并给「跳转到该回复」 -->
           <div v-if="isAuthorReplies && replyContent(row)" class="reply-block">
@@ -1254,6 +1279,9 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.collection-name:hover {
+  text-decoration: underline;
 }
 .tag {
   margin-left: 6px;
