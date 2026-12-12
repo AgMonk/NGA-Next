@@ -7,11 +7,11 @@
     powershell -ExecutionPolicy Bypass -File .\deploy-stop.ps1
 
 .EXAMPLE
-    .\deploy-stop.ps1 -InstallDir D:\NGA-Next\deploy\runtime
+    .\deploy-stop.ps1 -InstallDir .
 #>
 [CmdletBinding()]
 param(
-    [string]$InstallDir = (Join-Path $PSScriptRoot 'runtime')
+    [string]$InstallDir = $PSScriptRoot
 )
 
 $ErrorActionPreference = 'Stop'

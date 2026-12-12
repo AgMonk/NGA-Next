@@ -1,0 +1,9 @@
+# 自动部署运行产物（脚本默认安装到本目录）
+/nginx/
+/www/
+/www.new/
+/tmp/
+/*.bak-*/
+/*.failed
+/.test-runtime/
+/docker/.env

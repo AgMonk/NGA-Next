@@ -2,7 +2,8 @@
 # =============================================================================
 # NGA-WEB-VITE 生产镜像
 #
-# 构建上下文必须是仓库根目录（docker-compose 已配置为 ../..）：
+# 构建上下文必须是模块根目录 NGA-WEB-VITE：
+#   cd NGA-WEB-VITE
 #   docker build -f deploy/docker/Dockerfile -t nga-next-web .
 #
 # 构建参数：
@@ -16,10 +17,10 @@ FROM node:${NODE_VERSION}-alpine AS build
 WORKDIR /app
 
 # 先单独复制依赖清单，最大化利用 Docker 层缓存
-COPY NGA-WEB-VITE/package.json NGA-WEB-VITE/package-lock.json ./
+COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-COPY NGA-WEB-VITE/ ./
+COPY . ./
 RUN npm run build
 
 
@@ -27,13 +28,13 @@ FROM nginx:${NGINX_VERSION}
 
 ARG UPSTREAM_MODE=bypass
 
-COPY deploy/nginx/nginx.docker.conf.template /etc/nginx/nginx.conf.template
-COPY deploy/nginx/server.conf.template          /etc/nginx/server.conf.template
-COPY deploy/nginx/upstreams.bypass.conf         /etc/nginx/upstreams.bypass.conf
-COPY deploy/nginx/upstreams.direct.conf         /etc/nginx/upstreams.direct.conf
-COPY deploy/nginx/edge-ip-web.inc               /etc/nginx/edge-ip-web.inc
-COPY deploy/nginx/edge-ip-img.inc               /etc/nginx/edge-ip-img.inc
-COPY deploy/nginx/edge-ip-res.inc               /etc/nginx/edge-ip-res.inc
+COPY deploy/config/nginx.docker.conf.template /etc/nginx/nginx.conf.template
+COPY deploy/config/server.conf.template       /etc/nginx/server.conf.template
+COPY deploy/config/upstreams.bypass.conf      /etc/nginx/upstreams.bypass.conf
+COPY deploy/config/upstreams.direct.conf      /etc/nginx/upstreams.direct.conf
+COPY deploy/config/edge-ip-web.inc            /etc/nginx/edge-ip-web.inc
+COPY deploy/config/edge-ip-img.inc            /etc/nginx/edge-ip-img.inc
+COPY deploy/config/edge-ip-res.inc            /etc/nginx/edge-ip-res.inc
 
 RUN set -eux; \
     test -f "/etc/nginx/upstreams.${UPSTREAM_MODE}.conf"; \

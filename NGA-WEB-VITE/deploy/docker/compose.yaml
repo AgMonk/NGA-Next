@@ -3,7 +3,7 @@ name: nga-next-web
 services:
   web:
     build:
-      context: ../..
+      context: ..
       dockerfile: deploy/docker/Dockerfile
       args:
         UPSTREAM_MODE: ${NGA_UPSTREAM_MODE:-bypass}

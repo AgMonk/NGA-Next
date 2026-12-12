@@ -4,26 +4,26 @@
     NGA-WEB-VITE Windows 自动部署：下载 nginx + 下载 GitHub Release 前端包 + 渲染配置 + 启动。
 
 .DESCRIPTION
-    默认安装到 deploy/runtime，完全自包含，不会动系统里的其他 nginx：
-      deploy/runtime/nginx/    nginx 程序与配置
-      deploy/runtime/www/      前端静态文件（Release 包内容）
-      deploy/runtime/tmp/      下载与解压临时目录
+    脚本位于 NGA-WEB-VITE/deploy。默认把 nginx / www / tmp 直接安装在脚本所在目录：
+      deploy/nginx/    nginx 程序与配置
+      deploy/www/      前端静态文件
+      deploy/tmp/      下载与解压临时目录
 
-    默认从 GitHub Releases 选择最新的 web-* 版本（资产 NGA-Next-Web-*.zip）。
-    如果 API 被限流或需要固定版本，可用 -ReleaseVersion 或 -ReleaseAssetUrl。
+    默认通过 https://gh-proxy.com/ 访问 GitHub；代理失败会自动回退 GitHub 直连。
+    不带参数运行时，会依次询问安装目录、端口、上游模式和 Release 版本。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\deploy-auto.ps1
 
 .EXAMPLE
-    .\deploy-auto.ps1 -Port 8080 -UpstreamMode direct
+    .\deploy-auto.ps1 -Port 8080 -UpstreamMode direct -NonInteractive
 
 .EXAMPLE
     .\deploy-auto.ps1 -ReleaseVersion 0.1.0 -Force
 #>
 [CmdletBinding()]
 param(
-    [string]$InstallDir = (Join-Path $PSScriptRoot 'runtime'),
+    [string]$InstallDir = $PSScriptRoot,
     [ValidateRange(1, 65535)]
     [int]$Port = 20635,
     [string]$NginxVersion = '1.28.0',
@@ -33,8 +33,11 @@ param(
     [string]$ReleaseVersion = '',
     [string]$ReleaseAssetUrl = '',
     [string]$GitHubRepo = 'AgMonk/NGA-Next',
+    [string]$GitHubProxy = 'https://gh-proxy.com/',
+    [switch]$NoGitHubProxy,
     [switch]$Force,
-    [switch]$NoStart
+    [switch]$NoStart,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -79,6 +82,44 @@ function Get-Download {
         }
     }
     throw "下载失败（已重试 3 次）：$Uri`n$($lastError.Exception.Message)"
+}
+
+function Get-GitHubProxyUrl {
+    param([Parameter(Mandatory)][string]$Uri)
+    if ($NoGitHubProxy -or [string]::IsNullOrWhiteSpace($GitHubProxy)) {
+        return $Uri
+    }
+    $prefix = $GitHubProxy.Trim()
+    if (-not $prefix.EndsWith('/')) { $prefix += '/' }
+    if ($Uri.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        return $Uri
+    }
+    return $prefix + $Uri
+}
+
+function Invoke-GitHubApi {
+    param([Parameter(Mandatory)][string]$Path)
+    $headers = @{
+        'User-Agent' = 'NGA-Next-Deploy'
+        'Accept'     = 'application/vnd.github+json'
+    }
+    $direct = "https://api.github.com$Path"
+    $proxied = Get-GitHubProxyUrl $direct
+    $urls = @()
+    if ($proxied -ne $direct) { $urls += $proxied }
+    $urls += $direct
+
+    $lastError = $null
+    foreach ($uri in ($urls | Select-Object -Unique)) {
+        try {
+            return Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 60
+        }
+        catch {
+            $lastError = $_
+            Write-Warning "GitHub API 请求失败（$uri）：$($_.Exception.Message)"
+        }
+    }
+    throw "GitHub API 请求失败：$($lastError.Exception.Message)"
 }
 
 function Render-Template {
@@ -142,16 +183,11 @@ function Resolve-Release {
         }
     }
 
-    $headers = @{
-        'User-Agent' = 'NGA-Next-Deploy'
-        'Accept'     = 'application/vnd.github+json'
-    }
-
     if ($ReleaseVersion) {
         $tag = $ReleaseVersion.Trim()
         if (-not $tag.StartsWith('web-')) { $tag = "web-$tag" }
         Write-Host "    查询 Release：$tag"
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepo/releases/tags/$tag" -Headers $headers -TimeoutSec 60
+        $release = Invoke-GitHubApi "/repos/$GitHubRepo/releases/tags/$tag"
         $asset = $release.assets | Where-Object { $_.name -like 'NGA-Next-Web-*.zip' } | Select-Object -First 1
         if (-not $asset) { throw "Release $tag 中没有 NGA-Next-Web-*.zip 资产。" }
         return [pscustomobject]@{
@@ -164,7 +200,7 @@ function Resolve-Release {
     }
 
     Write-Host "    查询最新 web-* Release：$GitHubRepo"
-    $releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepo/releases?per_page=30" -Headers $headers -TimeoutSec 60)
+    $releases = @(Invoke-GitHubApi "/repos/$GitHubRepo/releases?per_page=30")
     foreach ($release in $releases) {
         if ($release.tag_name -notlike 'web-*') { continue }
         if ($release.draft) { continue }
@@ -182,22 +218,71 @@ function Resolve-Release {
     throw "没有找到含 NGA-Next-Web-*.zip 的 web-* Release。请先运行 web-vite-release 工作流，或改用 -ReleaseAssetUrl。"
 }
 
-# ---------------------------------------------------------------------------
-Write-Host "NGA-WEB-VITE 自动部署" -ForegroundColor Green
-Write-Host "  安装目录 : $InstallDir"
-Write-Host "  监听端口 : $Port"
-Write-Host "  上游模式 : $UpstreamMode"
-Write-Host "  nginx    : $NginxVersion"
-
-$repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'NGA-WEB-VITE\package.json'))) {
-    throw "deploy 目录必须位于 NGA-Next 仓库根目录下。当前推断的仓库根：$repoRoot"
+function Read-Default {
+    param(
+        [Parameter(Mandatory)][string]$Prompt,
+        [Parameter(Mandatory)][string]$Default
+    )
+    $value = Read-Host "$Prompt（默认：$Default，直接回车使用默认）"
+    if ([string]::IsNullOrWhiteSpace($value)) { return $Default }
+    return $value.Trim()
 }
 
-$templateDir = Join-Path $PSScriptRoot 'nginx'
+function Read-Port {
+    param([Parameter(Mandatory)][int]$Default)
+    while ($true) {
+        $value = Read-Host "监听端口（默认：$Default，直接回车使用默认）"
+        if ([string]::IsNullOrWhiteSpace($value)) { return $Default }
+        $portValue = 0
+        if ([int]::TryParse($value.Trim(), [ref]$portValue) -and $portValue -ge 1 -and $portValue -le 65535) {
+            return $portValue
+        }
+        Write-Warning "端口必须是 1-65535 的整数。"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 交互式参数：双击 bat / 不带参数运行时可手动确认安装位置与端口。
+# 自动化调用请加 -NonInteractive，或显式传入参数。
+# ---------------------------------------------------------------------------
+$canPrompt = (-not $NonInteractive) -and [Environment]::UserInteractive
+if ($canPrompt) {
+    Write-Host "NGA-WEB-VITE 自动部署（直接回车使用默认值）" -ForegroundColor Green
+    if (-not $PSBoundParameters.ContainsKey('InstallDir')) {
+        $InstallDir = Read-Default '安装目录' $InstallDir
+    }
+    if (-not $PSBoundParameters.ContainsKey('Port')) {
+        $Port = Read-Port $Port
+    }
+    if (-not $PSBoundParameters.ContainsKey('UpstreamMode')) {
+        while ($true) {
+            $value = Read-Host "上游模式 bypass/direct（默认：bypass，直接回车使用默认）"
+            if ([string]::IsNullOrWhiteSpace($value)) { $UpstreamMode = 'bypass'; break }
+            $value = $value.Trim().ToLowerInvariant()
+            if ($value -in @('bypass', 'direct')) { $UpstreamMode = $value; break }
+            Write-Warning "只能输入 bypass 或 direct。"
+        }
+    }
+    if (-not $PSBoundParameters.ContainsKey('ReleaseVersion')) {
+        $value = Read-Host 'Release 版本（留空=最新 web-*，直接回车使用默认）'
+        if (-not [string]::IsNullOrWhiteSpace($value)) { $ReleaseVersion = $value.Trim() }
+    }
+}
+
+if (-not [IO.Path]::IsPathRooted($InstallDir)) {
+    $InstallDir = Join-Path (Get-Location).Path $InstallDir
+}
+$InstallDir = [IO.Path]::GetFullPath($InstallDir)
+
+$moduleRoot = Split-Path -Parent $PSScriptRoot
+if (-not (Test-Path -LiteralPath (Join-Path $moduleRoot 'package.json'))) {
+    throw "deploy 必须位于 NGA-WEB-VITE/deploy 下。当前推断的模块根：$moduleRoot"
+}
+
+$configDir = Join-Path $PSScriptRoot 'config'
 foreach ($required in @('nginx.windows.conf.template', 'server.conf.template', 'upstreams.bypass.conf', 'upstreams.direct.conf')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $templateDir $required))) {
-        throw "缺少部署模板：deploy\nginx\$required"
+    if (-not (Test-Path -LiteralPath (Join-Path $configDir $required))) {
+        throw "缺少部署配置：deploy\config\$required"
     }
 }
 
@@ -207,6 +292,13 @@ $tmpDir = Join-Path $InstallDir 'tmp'
 foreach ($dir in @($InstallDir, $tmpDir)) {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 }
+
+Write-Host "`nNGA-WEB-VITE 自动部署" -ForegroundColor Green
+Write-Host "  安装目录 : $InstallDir"
+Write-Host "  监听端口 : $Port"
+Write-Host "  上游模式 : $UpstreamMode"
+Write-Host "  nginx    : $NginxVersion"
+Write-Host "  GitHub   : $(if ($NoGitHubProxy) { '直连' } else { $GitHubProxy })"
 
 # ---------------------------------------------------------------------------
 Write-Step '1/4 准备 nginx'
@@ -247,16 +339,49 @@ $release = Resolve-Release
 Write-Host "    版本：$($release.Tag)"
 Write-Host "    资产：$($release.Name)"
 $releaseZip = Join-Path $tmpDir $release.Name
-try {
-    Get-Download -Uri $release.Url -OutFile $releaseZip
+
+$downloaded = $false
+$lastDownloadError = $null
+$downloadUrls = @()
+$proxiedRelease = Get-GitHubProxyUrl $release.Url
+if ($proxiedRelease -ne $release.Url) { $downloadUrls += $proxiedRelease }
+$downloadUrls += $release.Url
+foreach ($uri in ($downloadUrls | Select-Object -Unique)) {
+    try {
+        Get-Download -Uri $uri -OutFile $releaseZip
+        $downloaded = $true
+        break
+    }
+    catch {
+        $lastDownloadError = $_
+        Write-Warning "Release 下载失败，尝试下一个地址：$uri"
+    }
 }
-catch {
-    if (-not $release.ApiUrl) { throw }
-    Write-Warning "Release 资产直连下载失败，改走 GitHub API 资产地址。"
-    Get-Download -Uri $release.ApiUrl -OutFile $releaseZip -Headers @{
+
+if (-not $downloaded -and $release.ApiUrl) {
+    $apiHeaders = @{
         'User-Agent' = 'NGA-Next-Deploy'
         'Accept'     = 'application/octet-stream'
     }
+    $apiUrls = @()
+    $proxiedApi = Get-GitHubProxyUrl $release.ApiUrl
+    if ($proxiedApi -ne $release.ApiUrl) { $apiUrls += $proxiedApi }
+    $apiUrls += $release.ApiUrl
+    foreach ($uri in ($apiUrls | Select-Object -Unique)) {
+        try {
+            Get-Download -Uri $uri -OutFile $releaseZip -Headers $apiHeaders
+            $downloaded = $true
+            break
+        }
+        catch {
+            $lastDownloadError = $_
+            Write-Warning "Release API 资产下载失败，尝试下一个地址：$uri"
+        }
+    }
+}
+
+if (-not $downloaded) {
+    throw "Release 下载失败：$($lastDownloadError.Exception.Message)"
 }
 
 $stageDir = Join-Path $InstallDir 'www.new'
@@ -287,20 +412,20 @@ $confDir = Join-Path $nginxDir 'conf'
 New-Item -ItemType Directory -Path $confDir -Force | Out-Null
 
 $webRoot = '"' + ($wwwDir -replace '\\', '/') + '"'
-Render-Template -Template (Join-Path $templateDir 'server.conf.template') `
+Render-Template -Template (Join-Path $configDir 'server.conf.template') `
     -Output (Join-Path $confDir 'server.conf.inc') `
     -Tokens @{
         '__LISTEN_PORT__' = [string]$Port
         '__WEB_ROOT__'    = $webRoot
     }
-Render-Template -Template (Join-Path $templateDir 'nginx.windows.conf.template') `
+Render-Template -Template (Join-Path $configDir 'nginx.windows.conf.template') `
     -Output (Join-Path $confDir 'nginx.conf') `
     -Tokens @{
         '__UPSTREAM_INCLUDE__' = "upstreams.$UpstreamMode.conf"
     }
 
 foreach ($name in @('upstreams.bypass.conf', 'upstreams.direct.conf', 'edge-ip-web.inc', 'edge-ip-img.inc', 'edge-ip-res.inc')) {
-    Copy-Item -LiteralPath (Join-Path $templateDir $name) -Destination (Join-Path $confDir $name) -Force
+    Copy-Item -LiteralPath (Join-Path $configDir $name) -Destination (Join-Path $confDir $name) -Force
 }
 
 if (Test-Path -LiteralPath $wwwDir) {
