@@ -15,6 +15,7 @@
  */
 import { NgaApiError, accountHeader, parseEnvelope, rawRequest } from '@/api/http'
 import { parseJsLiteral } from '@/api/jsLiteral'
+import { encodeNotGbk } from '@/utils/gbkSafe'
 
 /** 发帖动作（对应官方 `post.php?action=`） */
 export type PostAction = 'new' | 'reply' | 'quote' | 'modify'
@@ -426,7 +427,9 @@ export async function sendPost(p: SendPostParams): Promise<SendPostResult> {
     pid: p.pid,
     stid: p.stid,
     post_subject: p.action === 'new' || p.action === 'modify' ? p.subject : undefined,
-    post_content: p.content,
+    // 非 GBK 字符转 `&#码点;` 实体：服务端 GBK 转码失败会误报 2048「内容过短或过长」
+    //（见 utils/gbkSafe.ts 头注释；对齐 Kotlin PostParamBuilder 的 encodeNotGbk）
+    post_content: encodeNotGbk(p.content),
     // hidden：0 = 不改变、1 = 仅版主可见、2 = 不隐藏（官方 genForm 的 _nochange 语义）。
     // 只有新主题/编辑表单有这个开关，其余动作固定 0，避免误改可见性。
     hidden: p.action === 'new' || p.action === 'modify' ? (p.hidden ? 1 : 2) : 0,
