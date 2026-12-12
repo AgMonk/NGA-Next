@@ -11,7 +11,9 @@
  *   由页面用 `read.php?pid=` **非 to=1** 请求取回）显示在正文框上方。
  *
  * 与官方一致的细节：
- * - 正文少于 3 字提示「内容过短」；评论（贴条）超过 420 字提示「内容过长」；
+ * - 新主题/编辑：正文少于 3 字提示「内容过短」；回复/引用不再拦最短字数，
+ *   不足 6 字时自动在末尾补 `[b][/b]`，满足服务端 6 byte 下限；
+ *   评论（贴条）超过 420 字提示「内容过长」；
  * - `prepare.cost_info` 原样展示为消耗提示（匿名/贴条/投票价格），官方页面由
  *   `post.php` 服务端渲染，SPA 重建表单后需自己展示；
  * - `prepare.warning` 逐条红字（贴条消耗等）；
@@ -541,11 +543,16 @@ async function submit() {
     submitError.value = '标题过短'
     return
   }
-  // 官方：content.length < 3 → 「内容过短」（先 trim 再判，避免三连空格过审）
-  if (content.value.trim().length < 3) {
+  // 新主题/编辑：官方 content.length < 3 → 「内容过短」（先 trim 再判，避免三连空格过审）
+  // 回复/引用：不再拦最短字数；服务端下限 6 byte，不足 6 字时末尾补空 BBCode
+  if (!isQuoteLike.value && content.value.trim().length < 3) {
     submitError.value = '内容过短'
     return
   }
+  const body =
+    isQuoteLike.value && content.value.trim().length < 6
+      ? `${content.value}[b][/b]`
+      : content.value
 if (grayKeys.value.length && isNew.value) {
     const titled = grayKeys.value.some((k) => subject.value.includes(`[${k.name}]`))
     if (!titled) {
@@ -575,7 +582,7 @@ if (grayKeys.value.length && isNew.value) {
       pid: props.pid || info?.pid || undefined,
       stid: info?.stid || undefined,
       subject: showSubject.value ? subject.value.trim() : undefined,
-      content: content.value,
+      content: body,
       anony: isModify.value ? undefined : anonyForSubmit.value,
       hidden: showSubject.value ? hiddenOnly.value : undefined,
       modifyAppend: appendMode.value ? appendPos.value : undefined,

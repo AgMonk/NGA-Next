@@ -103,7 +103,7 @@ curl -sS -X POST \
 | `nojump` | int | 是 | body | `1` | — | JS 固定；Kotlin 未传 | `[权威]` `post.js:3666`；`[次要]` `PostParamBuilder.kt` 未含 | 静态推导 |
 | `lite` | string | 是 | body | `htmljs` | — | JS 固定；Kotlin 未传 | `[权威]` `post.js:3668` | 静态推导 |
 | `post_subject` | string | 条件必填 | body | 新主题至少 1 字符 | 字符 | JS 前端校验 | `[权威]` `common.js:421`、`post.js:3347-3348,3636`；`[次要]` `PostParamBuilder.kt:41-43` | 静态推导 |
-| `post_content` | string | 是 | body | 服务端按 **GBK 字节**校验 `6~65530 byte`（文案 `2048:内容过短或过长(6~65530 byte)`）；前端本地至少 3 字符、贴条上限 420 字符 | 字符 | JS 前端校验；Kotlin 会补 `[b][/b]` 并对非 GBK 字符转 `&#码点;` 实体（`encodeNotGbk`）；web-vite 同（`utils/gbkSafe.ts`）。**含 GBK 外字符（emoji 等）服务端 GBK 转码失败会误报 2048**，见下方实测补充（2026-12-12） | `[权威]` `post.js:3340-3344,3637`；`[次要]` `PostParamBuilder.kt:45-51`；`[实测]` 2026-12-12 | GBK 外字符触发 2048 已实测 |
+| `post_content` | string | 是 | body | 服务端按 **GBK 字节**校验 `6~65530 byte`（文案 `2048:内容过短或过长(6~65530 byte)`）；web-vite 新主题/编辑至少 3 字符，回复/引用不拦最短长度、少于 6 字自动补 `[b][/b]`，贴条上限 420 字符 | 字符 | JS 前端校验；Kotlin 会补 `[b][/b]` 并对非 GBK 字符转 `&#码点;` 实体（`encodeNotGbk`）；web-vite 也对非 GBK 字符转实体（`utils/gbkSafe.ts`）。**含 GBK 外字符（emoji 等）服务端 GBK 转码失败会误报 2048**，见下方实测补充（2026-12-12） | `[权威]` `post.js:3340-3344,3637`；`[次要]` `PostParamBuilder.kt:45-51`；`[实测]` 2026-12-12 | GBK 外字符触发 2048 已实测 |
 | `attachments` / `attachments_check` | string | 否 | body | `tab` 分隔的附件串 | — | 来自上传响应 | `[权威]` `common.js:426-427`、`post.js:3641-3642`；`[次要]` `PostParamBuilder.kt:70-73` | 静态推导 |
 | `mention` | string | 否 | body | `tab` 分隔用户名 | — | JS/Kotlin 从 `[@xxx]` 提取 | `[权威]` `post.js:3638`；`[次要]` `PostParamBuilder.kt:59-67` | 静态推导 |
 | `hidden` | int | 否 | body | 仅版主可见 | — | 隐藏帖子 | `[权威]` `common.js:424`、`post.js:3639` | 静态推导 |
