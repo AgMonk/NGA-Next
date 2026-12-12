@@ -25,6 +25,9 @@
  * 即：未在本标签页手动切换过的标签页跟随「默认账号」，默认账号变更时
  * （含其他标签页改的）自动跟随。
  *
+ * **首个账号自动设为默认**（2026-12-12）：本机第一次导入 Cookie 时（账号列表为空），
+ * `upsert` 会把它同时设为默认账号，新开标签页一进来就是它；之后导入的账号不抢默认设置。
+ *
  * ⚠️ **账号与路由解耦**：生效账号只由「本标签页显式切换 / 默认账号」决定，
  * **不参与路由解析**——访问 `/user/:uid`（他人主页）等路由跳转
  * **不得**改变生效账号。`src/router/index.ts` 的守卫会在跳转后校验并回滚
@@ -98,6 +101,44 @@ export function parseCookieText(text: string): Pick<NgaAccount, 'uid' | 'uname' 
   const cid = map.get('ngaPassportCid') ?? ''
   if (!uid || !cid) throw new Error('缺少 ngaPassportUid 或 ngaPassportCid，无法导入')
   return { uid, uname, cid }
+}
+
+/**
+ * Cookie 里的用户名（`ngaPassportUrlencodedUname`）百分号编码还原。
+ *
+ * NGA 是 GBK 站点，中文名的 Bar 编码形如 `%D7%F3%C7%A3…`（GBK 字节），
+ * **`decodeURIComponent` 会直接抛 URIError**（不是合法 UTF-8）。此前 `upsert`
+ * 用 `decodeURIComponent` 生成显示名，导致中文名账号导入失败（2026-12-12 实测修复）。
+ *
+ * 处理顺序：ASCII 直出 → 先按 UTF-8 严格解码（英文/UTF-8 编码站点）→ 失败再按
+ * gb18030 解（NGA 实际形态）→ 仍失败保留原串。
+ */
+export function decodeCookieUname(raw: string): string {
+  if (!raw) return ''
+  if (!/%[0-9a-fA-F]{2}/.test(raw)) return raw
+  const bytes: number[] = []
+  for (let i = 0; i < raw.length; ) {
+    const ch = raw[i]
+    if (ch === '%' && /^[0-9a-fA-F]{2}$/.test(raw.slice(i + 1, i + 3))) {
+      bytes.push(Number.parseInt(raw.slice(i + 1, i + 3), 16))
+      i += 3
+      continue
+    }
+    const cp = String.fromCodePoint(raw.codePointAt(i) ?? 0)
+    bytes.push(...new TextEncoder().encode(cp))
+    i += cp.length
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes))
+  } catch {
+    try {
+      // `stream: true` 不冲刷尾部：末尾残缺字节（截断的 GBK 双字节）直接丢弃，
+      // 不会变成 U+FFFD 乱码尾巴
+      return new TextDecoder('gb18030').decode(new Uint8Array(bytes), { stream: true })
+    } catch {
+      return raw
+    }
+  }
 }
 
 /* ── 存储读写（隐私模式 / 存储被禁用时静默降级）────────────────────── */
@@ -312,8 +353,11 @@ export const useAccountsStore = defineStore('accounts', () => {
   }
 
   function upsert(acc: Pick<NgaAccount, 'uid' | 'uname' | 'cid'>) {
-    const label = decodeURIComponent(acc.uname || acc.uid)
+    // 显示名：uname 是 GBK 百分号编码，按字节还原（见 decodeCookieUname），无 uname 时用 uid
+    const label = decodeCookieUname(acc.uname) || acc.uid
     const existing = accounts.value.find((a) => a.uid === acc.uid)
+    /** 是否为本机导入的**第一个**账号（列表为空） */
+    const isFirst = accounts.value.length === 0
     if (existing) {
       existing.uname = acc.uname
       existing.cid = acc.cid
@@ -322,6 +366,9 @@ export const useAccountsStore = defineStore('accounts', () => {
       accounts.value.push({ ...acc, label })
     }
     persistAccounts()
+    // 第一个导入的账号直接设为默认账号：新开标签页/其他标签页一打开就是它，
+    // 不必再手动点星标（用户要求 2026-12-12）。之后导入的账号不抢默认设置。
+    if (isFirst) setDefault(acc.uid)
     // 导入/更新即在本标签页切换为该账号，页面数据随之刷新（用户手势）
     switchTo(acc.uid, 'user')
   }

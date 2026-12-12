@@ -11,6 +11,8 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AccountImportDialog: typeof import('./src/components/AccountImportDialog.vue')['default']
+    AccountLoginGuide: typeof import('./src/components/AccountLoginGuide.vue')['default']
     AccountSwitcher: typeof import('./src/components/AccountSwitcher.vue')['default']
     AlbumBlock: typeof import('./src/components/AlbumBlock.vue')['default']
     AnonymousRevealDialog: typeof import('./src/components/AnonymousRevealDialog.vue')['default']

@@ -14,17 +14,16 @@ import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CaretBottom, Delete, Star, StarFilled, User } from '@element-plus/icons-vue'
-import { nukeRequest } from '@/api/http'
-import { useAccountsStore, parseCookieText } from '@/stores/accounts'
+import { useAccountsStore } from '@/stores/accounts'
 import { useFavorForumsStore } from '@/stores/favorForums'
 import { useNoticesStore } from '@/stores/notices'
+import AccountImportDialog from '@/components/AccountImportDialog.vue'
 
 const router = useRouter()
 const store = useAccountsStore()
 const favorStore = useFavorForumsStore()
 const notices = useNoticesStore()
 const importVisible = ref(false)
-const cookieText = ref('')
 /** el-dropdown 实例：用于点击触发器时主动收起面板 */
 const dropdownRef = ref<{ handleClose?: () => void }>()
 
@@ -41,33 +40,7 @@ function onTriggerClick() {
 }
 
 function openImport() {
-  cookieText.value = ''
   importVisible.value = true
-}
-
-function doImport() {
-  try {
-    const acc = parseCookieText(cookieText.value)
-    store.upsert(acc)
-    importVisible.value = false
-    ElMessage.success(`账号已导入（UID ${acc.uid}）`)
-    // 用户名非必要字段：无 uname 时调 userinfo 自查并回填显示名
-    if (!acc.uname) {
-      nukeRequest<{ 0?: { username?: string } }>('ucp', 'get', { uid: acc.uid, __output: 8 })
-        .then((data) => {
-          const username = data?.['0']?.username
-          if (username) {
-            store.updateLabel(acc.uid, username)
-            ElMessage.success(`账号名：${username}`)
-          }
-        })
-        .catch(() => {
-          // 自查失败保持 uid 显示
-        })
-    }
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '解析失败')
-  }
 }
 
 async function doRemove(uid: string) {
@@ -181,25 +154,8 @@ watch(
       </template>
     </el-dropdown>
 
-    <el-dialog v-model="importVisible" title="导入账号（Cookie）" width="480px">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="粘贴包含 ngaPassportUid / ngaPassportCid 的 Cookie 字符串"
-        style="margin-bottom: 12px"
-      />
-      <el-input
-        v-model="cookieText"
-        type="textarea"
-        :rows="5"
-        placeholder="ngaPassportUid=...; ngaPassportCid=..."
-      />
-      <template #footer>
-        <el-button @click="importVisible = false">取消</el-button>
-        <el-button type="primary" @click="doImport">导入</el-button>
-      </template>
-    </el-dialog>
+    <!-- 导入弹窗抽到 AccountImportDialog：未登录页面（收藏版面等）的引导也复用同一个 -->
+    <AccountImportDialog v-model="importVisible" />
   </div>
 </template>
 
