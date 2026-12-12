@@ -12,6 +12,7 @@
  */
 import type { DistributionRow } from '@/utils/profileStats'
 import { fmtDuration, fmtMs, fmtTime } from '@/utils/profileStats'
+import { gbkSubmitBytes } from '@/utils/gbkSafe'
 
 /** 某版面的主题明细（版面名在视图层解析好） */
 export interface ForumTopicEntry {
@@ -149,40 +150,109 @@ function bbTable(rows: DistributionRow[]): string {
   return `[table]\n${head}\n${body}\n[/table]`
 }
 
-/** 生成可直接贴进 NGA 的 BBCode（用户/版面/主题均为官方站内标签，点击可跳转） */
-export function buildBbcode(d: ProfileReportData): string {
+/** NGA 服务端 `post_content` 上限（GBK 字节口径，见 `PostApi.md` 实测补充 2026-12-12） */
+const BBCODE_MAX_BYTES = 65530
+/** 明细精简第一阶段的版面数下限：逐个移除发帖数最少的版面，减到该数为止 */
+const DETAIL_MIN_GROUPS = 3
+
+/** 生成「主题明细（按版面）」段落；版面被截断时组尾标注省略条数 */
+function detailLines(groups: ForumTopicSummary[], note?: string): string[] {
   const lines: string[] = []
-  lines.push('[quote][b]用户画像分析[/b]')
-  lines.push(`用户：${bbUser(d.uid, displayName(d))}`)
-  for (const l of metaLines(d)) lines.push(l)
-  lines.push('[/quote]')
-  lines.push('')
-
-  lines.push('[b][size=130%]主题的版面分布[/size][/b]')
-  lines.push(bbTable(d.topicRows))
-  lines.push('')
-  lines.push('[b][size=130%]回复的版面分布[/size][/b]')
-  lines.push(bbTable(d.replyRows))
-  lines.push('')
-  lines.push('[b][size=130%]主题 + 回复的版面分布[/size][/b]')
-  lines.push(bbTable(d.allRows))
-  lines.push('')
-
   lines.push('[b][size=130%]主题明细（按版面）[/size][/b]')
-  if (!d.topicGroups.length) {
-    lines.push('[i]（无主题记录）[/i]')
-  } else {
-    for (const g of d.topicGroups) {
-      lines.push(`[b]${bbForum(g.fid, g.stid, g.name)}（${g.count} 条）[/b]`)
-      lines.push('[list]')
-      for (const t of g.topics) {
-        lines.push(`[*] ${fmtTime(t.time)} · ${bbTopic(t.tid, t.subject)}`)
-      }
-      lines.push('[/list]')
-      lines.push('')
+  if (note) lines.push(note)
+  if (!groups.length) {
+    if (!note) lines.push('[i]（无主题记录）[/i]')
+    return lines
+  }
+  for (const g of groups) {
+    lines.push(`[b]${bbForum(g.fid, g.stid, g.name)}（${g.count} 条）[/b]`)
+    lines.push('[list]')
+    for (const t of g.topics) lines.push(`[*] ${fmtTime(t.time)} · ${bbTopic(t.tid, t.subject)}`)
+    if (g.count > g.topics.length) lines.push(`[*] …（其余 ${g.count - g.topics.length} 条已省略）`)
+    lines.push('[/list]')
+    lines.push('')
+  }
+  return lines
+}
+
+/**
+ * 生成可直接贴进 NGA 的 BBCode（用户/版面/主题均为官方站内标签，点击可跳转）。
+ *
+ * 服务端按 GBK 字节校验 `6~65530 byte`；超出时自动精简「主题明细」段
+ * （头部与三张分布表保持完整），策略：
+ * 1. 按主题数降序**逐个移除**发帖数最少的版面，直到不超限或只剩
+ *    `DETAIL_MIN_GROUPS` 个版面；
+ * 2. 到 `DETAIL_MIN_GROUPS` 个版面仍超限 → 逐步限制每版面的主题条数
+ *    （二分找最大的可行条数，等价于逐步递减检查）；
+ * 3. 每版面 1 条仍超限 → 继续移除版面，直至完全省略明细段。
+ * 精简后的输出一律带 `[i]` 注记说明，不会静默丢数据。
+ */
+export function buildBbcode(d: ProfileReportData): string {
+  // 头部 + 三张分布表（各精简阶段保持不变）
+  const head: string[] = []
+  head.push('[quote][b]用户画像分析[/b]')
+  head.push(`用户：${bbUser(d.uid, displayName(d))}`)
+  for (const l of metaLines(d)) head.push(l)
+  head.push('[/quote]')
+  head.push('')
+
+  // 从「主题的版面分布」起的全部详情内容：整体用 [quote] 包裹，外层套折叠「详情」
+  head.push('[collapse=详情][quote]')
+  head.push('[b][size=130%]主题的版面分布[/size][/b]')
+  head.push(bbTable(d.topicRows))
+  head.push('')
+  head.push('[b][size=130%]回复的版面分布[/size][/b]')
+  head.push(bbTable(d.replyRows))
+  head.push('')
+  head.push('[b][size=130%]主题 + 回复的版面分布[/size][/b]')
+  head.push(bbTable(d.allRows))
+  head.push('')
+
+  const joinWith = (groups: ForumTopicSummary[], note?: string): string =>
+    [...head, ...detailLines(groups, note), '[/quote][/collapse]'].join('\n')
+  const within = (groups: ForumTopicSummary[], note?: string): boolean =>
+    gbkSubmitBytes(joinWith(groups, note)) <= BBCODE_MAX_BYTES
+
+  // 不超限：完整输出
+  if (within(d.topicGroups)) return joinWith(d.topicGroups)
+
+  // —— 第一阶段：按主题数降序，逐个移除发帖数最少的版面 ——
+  const sorted = [...d.topicGroups].sort((a, b) => b.count - a.count)
+  for (let keep = sorted.length - 1; keep >= DETAIL_MIN_GROUPS; keep--) {
+    const groups = sorted.slice(0, keep)
+    const note = `[i]（内容超出 65530 字节上限，已按发帖数精简明细：保留发帖最多的 ${keep} 个版面）[/i]`
+    if (within(groups, note)) return joinWith(groups, note)
+  }
+
+  // —— 第二阶段：固定保留发帖最多的 3 个版面，逐步限制每版面的主题条数 ——
+  // bytes 随 limit 单调递减，二分找最大可行条数（与逐步递减检查等价，避免 O(n) 次全量重算）
+  const top = sorted.slice(0, Math.min(DETAIL_MIN_GROUPS, sorted.length))
+  const maxPer = top.reduce((m, g) => Math.max(m, g.topics.length), 1)
+  let best: ForumTopicSummary[] | null = null
+  let bestNote = ''
+  let lo = 1
+  let hi = maxPer - 1
+  while (lo <= hi) {
+    const limit = (lo + hi) >> 1
+    const groups = top.map((g) => ({ ...g, topics: g.topics.slice(0, limit) }))
+    const note = `[i]（内容超出 65530 字节上限，已精简明细：保留发帖最多的 ${top.length} 个版面、每版面最多 ${limit} 条）[/i]`
+    if (within(groups, note)) {
+      best = groups
+      bestNote = note
+      lo = limit + 1
+    } else {
+      hi = limit - 1
     }
   }
-  return lines.join('\n')
+  if (best) return joinWith(best, bestNote)
+
+  // —— 兜底：每版面 1 条仍超限 → 继续移除版面，直至完全省略明细 ——
+  for (let keep = top.length - 1; keep >= 1; keep--) {
+    const groups = sorted.slice(0, keep).map((g) => ({ ...g, topics: g.topics.slice(0, 1) }))
+    const note = `[i]（内容超出 65530 字节上限，已精简明细：仅保留发帖最多的 ${keep} 个版面、各 1 条）[/i]`
+    if (within(groups, note)) return joinWith(groups, note)
+  }
+  return joinWith([], '[i]（内容超出 65530 字节上限，主题明细已省略；完整明细请用单文件 HTML 导出）[/i]')
 }
 
 /* ==================== 单文件 HTML ==================== */
