@@ -105,6 +105,15 @@ const imageMode = computed<ImageMode>({
   },
 })
 
+/** 主题列表页版头主题折叠框：默认折叠（true）/ 默认展开（false） */
+const forumHeaderCollapsed = computed<boolean>({
+  get: () => settings.settings.forumHeaderCollapsed !== false,
+  set: (v) => {
+    settings.set('forumHeaderCollapsed', v === true)
+    ElMessage.success(v ? '版头主题默认折叠' : '版头主题默认展开')
+  },
+})
+
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
@@ -394,6 +403,17 @@ watch(() => accounts.activeUid, () => {
           <p class="setting-desc">
             四套均为 NGA 官方「界面色调」：绿色（官方「青」，默认）、经典黄（官方「默认」）、淡紫、暗黑。
             选择后立即生效并保存在本机，与右上角「界面主题」菜单同步。
+          </p>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">版头折叠</span>
+            <el-switch v-model="forumHeaderCollapsed" />
+          </div>
+          <p class="setting-desc">
+            主题列表页在翻页器下方显示「版头主题」折叠框，标题为版头主题标题，展开后渲染主楼主文（BBCode）。
+            开启时默认折叠（默认），关闭时默认展开；手动展开/折叠只在当前页面生效。
           </p>
         </div>
 

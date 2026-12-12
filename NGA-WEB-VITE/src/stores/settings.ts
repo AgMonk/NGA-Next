@@ -22,6 +22,8 @@
  *   - `direct`（默认）：直连图床（`img.nga.cn` / `img4.nga.cn`）。
  *   - `proxy`：走站内同源代理（`/static/attach/`、`/static/res/`）。
  *   两种都只是首选方式，加载失败会自动换另一种重试，见 `utils/imageSource.ts`。
+ * - `forumHeaderCollapsed`（界面）：主题列表页「版头主题」折叠框的初始状态
+ *   （默认 `true` 折叠；展开后内容为主楼 BBCode）。
  *
  * **不在本 store 的「设置」**：自动签到 / 自动完成任务是**按账号**的开关，存在
  * `stores/accounts.ts` 的账号条目里（`autoCheckIn` / `autoMission`），不使用这里的
@@ -57,6 +59,8 @@ export interface Settings {
   showSignature: boolean
   /** 图片加载方式：直连图床 / 站内代理 */
   imageMode: ImageMode
+  /** 主题列表页版头主题折叠框默认折叠（true）/ 默认展开（false） */
+  forumHeaderCollapsed: boolean
 }
 
 const LS_KEY = 'nga-web-vite:settings'
@@ -68,6 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   avatarDisplay: 'square',
   showSignature: false,
   imageMode: 'direct',
+  forumHeaderCollapsed: true,
 }
 
 /** 头像显示方式的取值收敛（非法值回退默认 `square`） */
@@ -87,6 +92,7 @@ function load(): Settings {
       avatarDisplay: normalizeAvatarDisplay(parsed?.avatarDisplay),
       showSignature: parsed?.showSignature === true,
       imageMode: parsed?.imageMode === 'proxy' ? 'proxy' : 'direct',
+      forumHeaderCollapsed: parsed?.forumHeaderCollapsed !== false,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -110,6 +116,9 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 图片加载方式（直连 / 站内） */
   const imageMode = computed<ImageMode>(() => (settings.value.imageMode === 'proxy' ? 'proxy' : 'direct'))
+
+  /** 主题列表页版头主题折叠框是否默认折叠 */
+  const forumHeaderCollapsed = computed(() => settings.value.forumHeaderCollapsed !== false)
 
   function persist() {
     try {
@@ -146,6 +155,7 @@ export const useSettingsStore = defineStore('settings', () => {
     avatarDisplay,
     showSignature,
     imageMode,
+    forumHeaderCollapsed,
     set,
     reset,
   }

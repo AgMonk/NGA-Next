@@ -13,6 +13,8 @@ import {
 } from '@/api/topicList'
 import { NgaApiError, NgaRateLimitError } from '@/api/http'
 import { useAccountsStore } from '@/stores/accounts'
+import { useSettingsStore } from '@/stores/settings'
+import { fetchTopic } from '@/api/topicRead'
 import { fetchUcpUsername, resolveUidByUsername } from '@/api/user'
 import { fmtRelative, fmtUnixTime, isStaleDate } from '@/utils/format'
 import { decodeHtmlEntities } from '@/utils/html'
@@ -36,6 +38,7 @@ type Row = TopicRow & { __P?: AuthorReplyExcerpt }
 const route = useRoute()
 const router = useRouter()
 const accounts = useAccountsStore()
+const settings = useSettingsStore()
 const forumNames = useForumNamesStore()
 
 /**
@@ -181,7 +184,56 @@ async function toggleFavor() {
 const loading = ref(false)
 const errorText = ref('')
 
+/**
+ * 版头主题（`__F.topped_topic` 是版头主题的 tid，列表接口本身不带标题/正文）。
+ * 标题与主楼 BBCode 需再取一次 `read.php?tid=`；失败不阻塞列表，只是不显示折叠框。
+ */
+interface ForumHeaderTopic {
+  tid: number
+  subject: string
+  content: string
+}
+const forumHeader = ref<ForumHeaderTopic | null>(null)
+/** 版头当前是否展开（初始值由设置「版头折叠」决定） */
+const forumHeaderExpanded = ref(false)
+/** 请求序号：翻页/切版面时丢弃迟到的旧版头响应 */
+let forumHeaderSeq = 0
+
+function resetForumHeader() {
+  forumHeaderSeq++
+  forumHeader.value = null
+  forumHeaderExpanded.value = false
+}
+
+function toggleForumHeader() {
+  if (forumHeader.value) forumHeaderExpanded.value = !forumHeaderExpanded.value
+}
+
+async function loadForumHeader(tidValue: unknown) {
+  const tid = Number(tidValue) || 0
+  resetForumHeader()
+  if (!tid) return
+  const seq = forumHeaderSeq
+  try {
+    // 版头主题通常只有主楼；这里取第 1 页即可，不跟随分页
+    const detail = await fetchTopic(tid, 1)
+    if (seq !== forumHeaderSeq) return
+    const main = detail.items.find((i) => i.lou === 0) ?? detail.items[0]
+    forumHeader.value = {
+      tid,
+      subject: detail.subject || `主题 ${tid}`,
+      content: main?.content ?? '',
+    }
+    // 「版头折叠」只决定初始状态；用户手动展开/折叠后不再被设置强制覆盖
+    forumHeaderExpanded.value = !settings.settings.forumHeaderCollapsed
+  } catch {
+    // 版头是附加信息：取不到（无权限/主题已删/限流）时静默隐藏
+    if (seq === forumHeaderSeq) forumHeader.value = null
+  }
+}
+
 async function load() {
+  resetForumHeader()
   if (isAuthorMode.value) {
     await loadAuthor()
     return
@@ -209,6 +261,7 @@ const data: ForumListData = recommend.value
       fid?: number | string
       set_topic_subject?: string
       set_topic_tid?: number
+      topped_topic?: number | string
       sub_forums?: unknown
     } | undefined
     const fName = decodeHtmlEntities(f?.name)
@@ -228,6 +281,8 @@ const data: ForumListData = recommend.value
     document.title = `${forumName.value} · NGA-Next Web`
     // 子版面列表（含合集条目；bit 判定可配置/合并状态）
     subForums.value = parseSubForums(f?.sub_forums)
+    // 版头主题：列表响应只给 tid，标题与主楼正文再单独取（失败静默）
+    void loadForumHeader(f?.topped_topic)
     // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
     const setTid = f?.set_topic_tid
     if (setSubject && setTid) forumNames.setStidName(setTid, setSubject)
@@ -916,6 +971,31 @@ onMounted(() => {
       />
     </div>
 
+    <!-- 版头主题：标题即版头主题标题，展开后渲染主楼 BBCode；初始状态由「设置 → 界面 → 版头折叠」决定 -->
+    <div v-if="forumHeader && !errorText" class="forum-header" :class="{ open: forumHeaderExpanded }">
+      <div
+        class="forum-header-head"
+        role="button"
+        tabindex="0"
+        :aria-expanded="forumHeaderExpanded"
+        @click="toggleForumHeader"
+        @keydown.enter.prevent="toggleForumHeader"
+        @keydown.space.prevent="toggleForumHeader"
+      >
+        <span class="forum-header-arrow" aria-hidden="true">›</span>
+        <router-link
+          class="forum-header-subject nga-link"
+          :to="{ name: 'topic-read', params: { tid: String(forumHeader.tid) } }"
+          :title="forumHeader.subject"
+          @click.stop
+        >{{ forumHeader.subject }}</router-link>
+      </div>
+      <div v-show="forumHeaderExpanded" class="forum-header-body">
+        <BbsCodeRender v-if="forumHeader.content" :bbcode="forumHeader.content" />
+        <span v-else class="muted">版头暂无内容</span>
+      </div>
+    </div>
+
     <!-- 查询失败：一次报错就直接原样展示服务端文案（如「2048:没有符合条件的结果」），
          不自动重试、不追加操作提示；失败也不渲染成空列表 -->
     <el-alert
@@ -1269,6 +1349,56 @@ onMounted(() => {
 .top-pager {
   justify-content: flex-end;
   margin-bottom: 6px;
+}
+/* 版头主题折叠框：位于上方翻页器之下、列表之上 */
+.forum-header {
+  margin-bottom: 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.forum-header-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.forum-header-head:hover {
+  background: var(--el-fill-color-light);
+}
+.forum-header-head:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
+}
+.forum-header-arrow {
+  flex-shrink: 0;
+  color: var(--nga-txt2);
+  font-size: 18px;
+  line-height: 1;
+  transition: transform 0.2s ease;
+}
+.forum-header.open .forum-header-arrow {
+  transform: rotate(90deg);
+}
+.forum-header-subject {
+  color: var(--nga-color-link);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.forum-header-subject:hover {
+  text-decoration: underline;
+}
+.forum-header-body {
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  max-height: 54em;
+  overflow: auto;
 }
 .collection-name {
   margin-left: auto;
