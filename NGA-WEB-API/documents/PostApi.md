@@ -103,7 +103,7 @@ curl -sS -X POST \
 | `nojump` | int | 是 | body | `1` | — | JS 固定；Kotlin 未传 | `[权威]` `post.js:3666`；`[次要]` `PostParamBuilder.kt` 未含 | 静态推导 |
 | `lite` | string | 是 | body | `htmljs` | — | JS 固定；Kotlin 未传 | `[权威]` `post.js:3668` | 静态推导 |
 | `post_subject` | string | 条件必填 | body | 新主题至少 1 字符 | 字符 | JS 前端校验 | `[权威]` `common.js:421`、`post.js:3347-3348,3636`；`[次要]` `PostParamBuilder.kt:41-43` | 静态推导 |
-| `post_content` | string | 是 | body | 至少 3 字符；贴条上限 420 | 字符 | JS 前端校验；Kotlin 会补 `[b][/b]` 并对非 GBK 字符编码 | `[权威]` `post.js:3340-3344,3637`；`[次要]` `PostParamBuilder.kt:45-51` | 静态推导 |
+| `post_content` | string | 是 | body | 服务端按 **GBK 字节**校验 `6~65530 byte`（文案 `2048:内容过短或过长(6~65530 byte)`）；前端本地至少 3 字符、贴条上限 420 字符 | 字符 | JS 前端校验；Kotlin 会补 `[b][/b]` 并对非 GBK 字符转 `&#码点;` 实体（`encodeNotGbk`）；web-vite 同（`utils/gbkSafe.ts`）。**含 GBK 外字符（emoji 等）服务端 GBK 转码失败会误报 2048**，见下方实测补充（2026-12-12） | `[权威]` `post.js:3340-3344,3637`；`[次要]` `PostParamBuilder.kt:45-51`；`[实测]` 2026-12-12 | GBK 外字符触发 2048 已实测 |
 | `attachments` / `attachments_check` | string | 否 | body | `tab` 分隔的附件串 | — | 来自上传响应 | `[权威]` `common.js:426-427`、`post.js:3641-3642`；`[次要]` `PostParamBuilder.kt:70-73` | 静态推导 |
 | `mention` | string | 否 | body | `tab` 分隔用户名 | — | JS/Kotlin 从 `[@xxx]` 提取 | `[权威]` `post.js:3638`；`[次要]` `PostParamBuilder.kt:59-67` | 静态推导 |
 | `hidden` | int | 否 | body | 仅版主可见 | — | 隐藏帖子 | `[权威]` `common.js:424`、`post.js:3639` | 静态推导 |
@@ -533,3 +533,23 @@ curl -sS -X POST \
 **已知服务端限制**：投注帖需更高权限（`你没有权限发布投注`，见 `00-conventions.md` §9.14）；bot 账号 63137267 在 `fid=-993945` 发主题返回 `16:帐号权限不足`（2026-12-11 复核，非客户端问题）。
 
 **客户端落地**：`NGA-WEB-VITE/src/api/post.ts` 的 `VoteCreateParams` + `voteBodyOf()`；UI 在 `components/PostForm.vue`（仅新主题显示，编辑主楼不改既有投票）。
+
+---
+
+## 实测补充（2026-12-12，`post_content` 含非 GBK 字符触发 2048 误报：内容过短或过长）
+
+**现象**：导出的画像分析 BBCode（2316 字符 / UTF-8 2956 字节 / GBK 2639 字节，远在 6~65530 内）发回复，报 `2048:内容过短或过长(6~65530 byte)`。内容中唯一的 GBK 外字符是引用主题标题里的 😨（U+1F628；NGA 客户端可发 emoji，标题里出现）。
+
+**机制**：
+1. 服务端按 GBK 存储；`__inchst=UTF-8` 提交的 UTF-8 内容需服务端转成 GBK。
+2. UTF-8 页面（web-vite `URLSearchParams`/fetch）全 UTF-8 直发，emoji 原样到达；**服务端 GBK 转码失败后按转码结果判长** → 报 6~65530 文案，与真实长度无关。`2048` 的语义面在「参数/长度/未登录」之外再 +1：**GBK 转码失败**。
+3. 官方 GBK 页面无此问题：HTML 表单提交规范会把页面编码表示不了的字符自动转成 `&#码点;` 数字字符引用，服务端收到纯 GBK 字节。
+
+**客户端修复（已落地）**：提交前逐 code point 判定能否无损编码为 GBK，不能则替换为 `&#<十进制码点>;` 实体（服务端渲染时还原）：
+- Kotlin：`StrUtils.encodeNotGbk`（`PostParamBuilder.kt:51`，仅应用于 `post_content`）。
+- web-vite：`utils/gbkSafe.ts` 的 `encodeNotGbk`（应用在 `sendPost` 的 `post_content`）。区间表由 .NET GB2312(936) 编码器**往返验证**生成（24070 可编码码点 → 142 区间，规避 best-fit 误判；U+9FA6 后基本区不含、PUA E000-E864 含、增补平面全不含），生成脚本 `NGA-WEB-API/.tmp/gen-gbk-ranges.ps1`（临时脚本，用完即删，生成方式见 `gbkSafe.ts` 头注释）。
+- 验证：对含 😨 的 2316 字符内容，转义后 `😨 → &#128552;`，其余原样，GBK 编码往返完全无损（2646 字节）。
+
+**未覆盖 / 待验证**：
+- `post_subject`（标题）被粘贴 emoji 同样可能触发（服务端处理链路相同），Kotlin 未转义；web-vite 暂不处理（保持与已验证参考一致），实测复现后再加。
+- 私信 `mgmt send_new_pm` 的 content、投票 `newvote` 选项等其它写入口是否同机制，未实测。

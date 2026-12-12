@@ -1437,3 +1437,11 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 4. **现行方案：单跳直连 raw 主机（零 302、零跨域）**：public 仓库的 raw 文件**不带 signature 也返回 200**（`[实测]` `raw.giteeusercontent.com/<owner>/<repo>/raw/<branch>/<path>`，对 `emotes/url.json` 与各分类 JSON 均 200 `text/plain`），且路径与 gitee.com raw **同形**，故 nginx 只需一条 location：`location ^~ /gitee/ { proxy_pass https://raw.giteeusercontent.com/; }`（`proxy_set_header Host raw.giteeusercontent.com` + `proxy_ssl_name`，`proxy_hide_header Set-Cookie` 防凭据落地；公共站无需大写 SNI / IP 池）。`/gitee-raw/` 两条 location 与 `proxy_redirect` 一并删除；vite dev 仍只需 `server.proxy` 一条 `'/gitee'` 前缀转发到本机 nginx（20635）。**代价**：依赖 gitee 对 public 仓库不校验 signature——若哪天改为强制签名，需退回 `gitee.com` 直连并让浏览器跟随（届时只能靠 `add_header Access-Control-Allow-Origin` 放开两跳）。
 4. **前端加载**（web-vite `api/thirdPartyEmote.ts`，参考 ts-nga-local `ResourceStore.thirdPartyEmoteCategory`）：`fetch` `/gitee/…/url.json` → 各分类地址把 `https://gitee.com` 替换为 `/gitee` 后并行拉取；**会话级缓存**（全站只拉一次，失败清缓存允许重试）；gitee 侧自带 `Cache-Control: max-age=60`。
 5. **客户端接入**（web-vite）：补全触发符 `#`（`label=#组名+表情名`，无名表情退回序号），插入 `[img]./mon_xxx[/img]`。**取图一律走「设置 - 行为 - 图片加载」**：表情弹窗（官方组 + 第三方组）与补全候选的 info 预览都传原始地址、经 `utils/imageSource.ts` 的 `displaySrc` 现算（首选失败自动换另一种，两种都失败退回 `BrokenImage` 占位）——不要在图里写死 `toProxyUrl` / `attachProxyUrl`（`[实测]` 2026-12-11 修掉的表情选择器图片不跟随设置的问题）。gitee 加载失败仅少一组候选，不影响发帖主链路。
+
+### 9.48 `post.php` 内容含非 GBK 字符（emoji）触发 2048 误报与提交前转义（`[实测]` 2026-12-12，web-vite）
+
+**现象**：含 GBK 外字符（引用主题标题里的 😨，U+1F628）的 `post_content` 提交后报 `2048:内容过短或过长(6~65530 byte)`——内容 2956 字节远在限内。**服务端按 GBK 存储**，`__inchst=UTF-8` 的 UTF-8 输入转 GBK 失败后按转码结果判长，文案与真实长度无关；`2048` 的语义面再 +1：**GBK 转码失败**。官方 GBK 页面靠 HTML 表单提交规范（页面编码表示不了的字符自动转 `&#码点;`）天然规避。
+
+**客户端契约**：UTF-8 客户端提交 `post_content` 前必须逐 code point 把非 GBK 字符转 `&#<十进制码点>;` 实体（服务端渲染还原）。Kotlin `StrUtils.encodeNotGbk`（仅 `post_content`）为已验证参考；web-vite 落地 `utils/gbkSafe.ts`（.NET 936 编码器往返验证生成 142 区间表、二分判定；实体例：😨 → `&#128552;`，转义后 GBK 编码往返完全无损）。详录见 `PostApi.md` 实测补充（2026-12-12）。
+
+**待验证**：`post_subject` / 私信 content / `newvote` 选项等其它写入口是否同机制（Kotlin 未转义 subject，web-vite 暂与参考对齐不处理）。
