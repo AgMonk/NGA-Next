@@ -109,6 +109,12 @@ async function load() {
   }
 }
 
+/** Ctrl+Enter 提交（编辑框内触发）：与「确定」按钮同一可用性条件（submit 内只防重复提交） */
+function onSubmitShortcut() {
+  if (preparing.value || prepareError.value || submitting.value) return
+  void submit()
+}
+
 async function submit() {
   if (submitting.value) return
   submitError.value = ''
@@ -164,6 +170,7 @@ async function submit() {
         placeholder="说点什么…"
         :disabled="Boolean(prepareError)"
         :auto-completion="autoCompletionOptions"
+        @ctrl-enter="onSubmitShortcut"
       />
       <div class="cd-count muted">{{ text.length }} / 300</div>
       <el-checkbox v-model="anony">匿名(100铜币)</el-checkbox>
@@ -176,9 +183,10 @@ async function submit() {
         type="primary"
         :loading="submitting"
         :disabled="preparing || Boolean(prepareError)"
+        title="编辑框内 Ctrl+Enter 提交"
         @click="submit"
       >
-        确定
+        确定 (Ctrl+Enter)
       </el-button>
     </template>
   </el-dialog>

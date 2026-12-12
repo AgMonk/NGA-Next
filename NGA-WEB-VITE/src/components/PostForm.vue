@@ -817,6 +817,7 @@ attachments: attachmentsRaw.value,
         :placeholder="
           appendMode ? '要追加到原帖的内容（支持 BBCode，至少 3 个字）' : '正文（支持 BBCode，至少 3 个字）'
         "
+        @ctrl-enter="submit"
       />
       <div class="pf-count muted">{{ textLength }} 字</div>
 
@@ -956,8 +957,15 @@ attachments: attachmentsRaw.value,
 
       <div class="pf-actions">
         <el-button size="small" @click="emit('cancel')">取消</el-button>
-<el-button size="small" type="primary" :loading="submitting" :disabled="preparing" @click="submit">
-          {{ submitLabel }}
+        <el-button
+          size="small"
+          type="primary"
+          :loading="submitting"
+          :disabled="preparing"
+          title="编辑框内 Ctrl+Enter 提交"
+          @click="submit"
+        >
+          {{ submitLabel }} (Ctrl+Enter)
         </el-button>
       </div>
     </template>

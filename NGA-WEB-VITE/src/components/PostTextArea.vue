@@ -11,7 +11,7 @@
  */
 import { nextTick, ref, watch } from 'vue'
 import { Codemirror } from 'vue-codemirror'
-import { EditorView, placeholder as cmPlaceholder } from '@codemirror/view'
+import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import {
   autocompletion,
@@ -41,7 +41,7 @@ const props = withDefaults(
     autoCompletion: () => [],
   },
 )
-const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>()
+const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'ctrlEnter'): void }>()
 
 const content = ref(props.modelValue)
 // 编辑器 → 外部（打字）
@@ -79,11 +79,24 @@ function autoCompletionMatcher(context: CompletionContext): CompletionResult | n
   return options.length ? { from, options } : null
 }
 
-/** 扩展：软换行、占位提示、自动补全（只读态由 vue-codemirror 的 disabled prop 处理） */
+/**
+ * 扩展：软换行、占位提示、自动补全（只读态由 vue-codemirror 的 disabled prop 处理）、
+ * Ctrl+Enter（Mod-Enter：Windows/Linux 为 Ctrl，macOS 为 Cmd）→ emit('ctrlEnter')，
+ * 由父组件接提交动作（只在编辑框内生效）。
+ */
 const extensions = [
   EditorView.lineWrapping,
   cmPlaceholder(props.placeholder),
   autocompletion({ override: [autoCompletionMatcher] }),
+  keymap.of([
+    {
+      key: 'Mod-Enter',
+      run: () => {
+        emit('ctrlEnter')
+        return true
+      },
+    },
+  ]),
 ]
 
 const viewRef = ref<EditorView>()
