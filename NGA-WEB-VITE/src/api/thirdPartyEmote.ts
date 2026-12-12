@@ -81,6 +81,27 @@ export function thirdPartyEmoteImgPath(p: { path: string; name: string }): strin
 }
 
 /**
+ * 表情包优先使用服务端缩略图，避免第三方加载器直接拉原图。
+ *
+ * 顺序与用户约定一致：`.thumb.jpg` → `.thumb_s.jpg` → `.thumb_ss.jpg`
+ * → `.medium.jpg` → 原图。`thumb` 是上传响应里的 bitmask（官方
+ * `post.js` `getDispThumb`）；没有对应位就继续往下顺延。
+ */
+export function thirdPartyEmotePreferredImgPath(p: {
+  path: string
+  name: string
+  thumb?: string | number
+}): string {
+  const base = thirdPartyEmoteImgPath(p)
+  const t = Number.parseInt(String(p.thumb ?? ''), 10) || 0
+  if (t & 32 || t === 1) return `${base}.thumb.jpg`
+  if (t & 16 || t === 2) return `${base}.thumb_s.jpg`
+  if (t & 8 || t === 3) return `${base}.thumb_ss.jpg`
+  if (t & 64) return `${base}.medium.jpg`
+  return base
+}
+
+/**
  * 生成第三方表情分类 JSON（已上传图片 + 一个分组）。
  *
  * 结构必须与 gitee `nga-common-asset/emotes/*.json` 一致：

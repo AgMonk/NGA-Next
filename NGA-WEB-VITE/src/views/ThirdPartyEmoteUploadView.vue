@@ -23,7 +23,7 @@ import {
   type SendPostResult,
   type UploadedAttachment,
 } from '@/api/post'
-import { buildThirdPartyEmoteCategory, thirdPartyEmoteImgPath } from '@/api/thirdPartyEmote'
+import { buildThirdPartyEmoteCategory, thirdPartyEmotePreferredImgPath } from '@/api/thirdPartyEmote'
 import { fetchReplyLocation } from '@/api/topicRead'
 import { gbkSubmitBytes } from '@/utils/gbkSafe'
 import { useAccountsStore } from '@/stores/accounts'
@@ -91,7 +91,7 @@ const categoryJson = computed(() => {
       author: author.value,
       groupName: groupName.value,
       items: readyItems.value.map((i) => ({
-        img: i.attachment ? thirdPartyEmoteImgPath(i.attachment) : '',
+        img: i.attachment ? thirdPartyEmotePreferredImgPath(i.attachment) : '',
         name: i.name,
       })),
     }),
