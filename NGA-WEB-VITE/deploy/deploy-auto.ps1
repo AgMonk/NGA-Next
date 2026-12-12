@@ -9,7 +9,7 @@
       deploy/www/      前端静态文件
       deploy/tmp/      下载与解压临时目录
 
-    默认通过 https://gh-proxy.org/ 访问 GitHub；代理失败会自动回退 GitHub 直连。
+    默认通过 https://v4.gh-proxy.org/ 访问 GitHub；代理失败会自动回退 GitHub 直连。
     不带参数运行时，会依次询问安装目录、端口、上游模式和 Release 版本。
 
 .EXAMPLE
@@ -33,7 +33,7 @@ param(
     [string]$ReleaseVersion = '',
     [string]$ReleaseAssetUrl = '',
     [string]$GitHubRepo = 'AgMonk/NGA-Next',
-    [string]$GitHubProxy = 'https://gh-proxy.org/',
+    [string]$GitHubProxy = 'https://v4.gh-proxy.org/',
     [switch]$NoGitHubProxy,
     [switch]$Force,
     [switch]$NoStart,

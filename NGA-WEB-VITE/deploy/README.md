@@ -60,19 +60,21 @@ deploy/
 ## 共通前提
 
 - Windows 10/11 或 Windows Server 2019+；PowerShell 5.1 即可。
-- 能访问 `gh-proxy.org`、`github.com`、`api.github.com`、`nginx.org`，以及 NGA 上游。
+- 能访问 `v4.gh-proxy.org`、`github.com`、`api.github.com`、`nginx.org`，以及 NGA 上游。
 - 端口 `20635` 未被占用。
 - 对公网开放时，前面必须加 HTTPS 反向代理。
 
-默认 GitHub 访问走 `https://gh-proxy.org/`：
+默认 GitHub 访问走 `https://v4.gh-proxy.org/`：
 
 ```
-https://gh-proxy.org/https://github.com/AgMonk/NGA-Next.git
-https://gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/...
-https://gh-proxy.org/https://api.github.com/repos/AgMonk/NGA-Next/releases
+https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git
+https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/...
+https://v4.gh-proxy.org/https://api.github.com/repos/AgMonk/NGA-Next/releases
 ```
 
 脚本下载 Release 和查询 API 都默认带这个前缀；代理失败会自动回退 GitHub 直连。需要强制直连时加 `-NoGitHubProxy`，或把 `-GitHubProxy` 设为空。
+
+首页还列出 `gh-proxy.org`、`v6.gh-proxy.org`、`cdn.gh-proxy.org` 等节点，可用 `-GitHubProxy https://v6.gh-proxy.org/` 切换。
 
 ---
 
@@ -82,14 +84,14 @@ https://gh-proxy.org/https://api.github.com/repos/AgMonk/NGA-Next/releases
 
 ```powershell
 $RepoRoot = Join-Path $HOME 'NGA-Next'
-git clone https://gh-proxy.org/https://github.com/AgMonk/NGA-Next.git $RepoRoot
+git clone https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git $RepoRoot
 ```
 
 已有仓库更新：
 
 ```powershell
 $RepoRoot = Join-Path $HOME 'NGA-Next'
-git -C $RepoRoot remote set-url origin https://gh-proxy.org/https://github.com/AgMonk/NGA-Next.git
+git -C $RepoRoot remote set-url origin https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git
 git -C $RepoRoot pull --ff-only
 ```
 
@@ -216,7 +218,7 @@ $RepoRoot = Join-Path $HOME 'NGA-Next'
 $ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
 $Www = Join-Path (Join-Path $HOME 'nginx') 'www'
 
-git -C $RepoRoot pull --ff-only https://gh-proxy.org/https://github.com/AgMonk/NGA-Next.git main
+git -C $RepoRoot pull --ff-only https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git main
 Set-Location $ModuleRoot
 npm ci
 npm run build
@@ -278,7 +280,7 @@ deploy\tmp\      下载与解压临时目录
 | `-ReleaseAssetUrl` | 空 | 直接指定 Release zip 地址，绕过 GitHub API |
 | `-NginxVersion` | `1.28.0` | 与 `-NginxUrl` 配合使用 |
 | `-NginxUrl` | 空 | 自定义 nginx zip 地址；压缩包内目录必须是 `nginx-<NginxVersion>` |
-| `-GitHubProxy` | `https://gh-proxy.org/` | GitHub 代理前缀 |
+| `-GitHubProxy` | `https://v4.gh-proxy.org/` | GitHub 代理前缀 |
 | `-NoGitHubProxy` | 关 | 强制 GitHub 直连 |
 | `-Force` | 关 | 强制重新下载 nginx，并备份旧目录 |
 | `-NoStart` | 关 | 只安装和渲染配置，不启动 |
@@ -297,7 +299,7 @@ deploy\tmp\      下载与解压临时目录
 .\deploy-auto.ps1 -NoGitHubProxy
 
 # 直接用 Release 资产地址
-.\deploy-auto.ps1 -ReleaseAssetUrl 'https://gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/web-0.1.0/NGA-Next-Web-0.1.0-202612102356.zip'
+.\deploy-auto.ps1 -ReleaseAssetUrl 'https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/web-0.1.0/NGA-Next-Web-0.1.0-202612102356.zip'
 ```
 
 ### 3. 自动模式如何选版本
@@ -385,7 +387,7 @@ docker compose -f compose.yaml logs -f --tail 100
 ```powershell
 $RepoRoot = Join-Path $HOME 'NGA-Next'
 $ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-git -C $RepoRoot pull --ff-only https://gh-proxy.org/https://github.com/AgMonk/NGA-Next.git main
+git -C $RepoRoot pull --ff-only https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git main
 Set-Location (Join-Path $ModuleRoot 'deploy\docker')
 docker compose -f compose.yaml up -d --build
 ```
