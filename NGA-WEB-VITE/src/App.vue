@@ -126,10 +126,16 @@ onBeforeUnmount(() => {
 <template>
   <el-container class="app-shell">
     <el-header class="app-header">
-      <div class="brand">
+      <!-- 品牌=仓库入口：点击在新标签页打开 GitHub 仓库（原「Web 客户端」副标题已移除） -->
+      <a
+        class="brand"
+        href="https://github.com/AgMonk/NGA-Next"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="GitHub 仓库：AgMonk/NGA-Next"
+      >
         <span class="logo-text">NGA-Next</span>
-        <span class="logo-sub">Web 客户端</span>
-      </div>
+      </a>
       <nav class="main-nav">
         <!-- 版面导航：三个路由入口收进一个图标按钮，hover 展开菜单（风格对齐 AccountSwitcher） -->
         <el-dropdown trigger="hover" :hide-timeout="300">
@@ -274,16 +280,18 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.brand:hover .logo-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .logo-text {
   font-size: 20px;
   font-weight: 700;
   color: var(--nga-color-primary);
   letter-spacing: 0.04em;
-}
-.logo-sub {
-  font-size: 12px;
-  color: var(--nga-txt2);
 }
 .main-nav {
   display: flex;
