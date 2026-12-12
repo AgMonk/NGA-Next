@@ -24,6 +24,9 @@
  *   两种都只是首选方式，加载失败会自动换另一种重试，见 `utils/imageSource.ts`。
  * - `forumHeaderCollapsed`（界面）：主题列表页「版头主题」折叠框的初始状态
  *   （默认 `true` 折叠；展开后内容为主楼 BBCode）。
+ * - `disabledEmoteGroups`（表情包管理）：按分组禁用表情，key 形如
+ *   `official:<组id>`（官方表情）或 `third:<分类>/<分组>`（第三方表情包）。
+ *   被禁用的分组不出现在发帖表单的表情弹窗与 `@` / `#` 自动补全里。
  *
  * **不在本 store 的「设置」**：自动签到 / 自动完成任务是**按账号**的开关，存在
  * `stores/accounts.ts` 的账号条目里（`autoCheckIn` / `autoMission`），不使用这里的
@@ -61,6 +64,8 @@ export interface Settings {
   imageMode: ImageMode
   /** 主题列表页版头主题折叠框默认折叠（true）/ 默认展开（false） */
   forumHeaderCollapsed: boolean
+  /** 禁用的表情分组：`official:<组id>` / `third:<分类>/<分组>` */
+  disabledEmoteGroups: string[]
 }
 
 const LS_KEY = 'nga-web-vite:settings'
@@ -73,6 +78,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showSignature: false,
   imageMode: 'direct',
   forumHeaderCollapsed: true,
+  disabledEmoteGroups: [],
 }
 
 /** 头像显示方式的取值收敛（非法值回退默认 `square`） */
@@ -93,6 +99,9 @@ function load(): Settings {
       showSignature: parsed?.showSignature === true,
       imageMode: parsed?.imageMode === 'proxy' ? 'proxy' : 'direct',
       forumHeaderCollapsed: parsed?.forumHeaderCollapsed !== false,
+      disabledEmoteGroups: Array.isArray(parsed?.disabledEmoteGroups)
+        ? parsed.disabledEmoteGroups.filter((k): k is string => typeof k === 'string' && !!k)
+        : [],
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -119,6 +128,9 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 主题列表页版头主题折叠框是否默认折叠 */
   const forumHeaderCollapsed = computed(() => settings.value.forumHeaderCollapsed !== false)
+
+  /** 已禁用的表情分组 key 集合 */
+  const disabledEmoteGroups = computed(() => new Set(settings.value.disabledEmoteGroups))
 
   function persist() {
     try {
@@ -156,6 +168,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showSignature,
     imageMode,
     forumHeaderCollapsed,
+    disabledEmoteGroups,
     set,
     reset,
   }

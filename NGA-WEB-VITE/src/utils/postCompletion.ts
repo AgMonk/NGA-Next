@@ -119,9 +119,10 @@ export const BB_CODE_COMPLETION: CompletionOption = {
  * 候选 label 为 `@表情描述`（note 缺省退回 code），选中插入 `[s:组:位]`，
  * 右侧 info 面板展示表情图。数据来自静态 `SMILE_GROUPS`（自动生成表）。
  */
-export function officialSmileCompletion(): CompletionOption {
+export function officialSmileCompletion(disabledGroupIds?: ReadonlySet<string>): CompletionOption {
   const options: Completion[] = []
   for (const [gid, group] of Object.entries(SMILE_GROUPS)) {
+    if (disabledGroupIds?.has(gid)) continue
     for (const s of group.smiles) {
       options.push({
         label: `@${s.note || s.code}`,

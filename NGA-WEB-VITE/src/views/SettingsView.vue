@@ -37,6 +37,9 @@ import {
   type BlockConfig,
   type PmBlockedUser,
 } from '@/api/privacy'
+import { fetchThirdPartyEmoteCategories, type ThirdPartyEmoteCategory } from '@/api/thirdPartyEmote'
+import { SMILE_GROUPS } from '@/utils/smiles-data'
+import { displaySrc, displaySrcList } from '@/utils/imageSource'
 
 const settings = useSettingsStore()
 const accounts = useAccountsStore()
@@ -113,6 +116,94 @@ const forumHeaderCollapsed = computed<boolean>({
     ElMessage.success(v ? '版头主题默认折叠' : '版头主题默认展开')
   },
 })
+
+/* ── 表情包管理（表情设置标签）────────────────────────────
+ * 官方表情来自静态 SMILE_GROUPS，第三方表情来自 gitee nga-common-asset。
+ * 禁用状态只写本地设置，key：`official:<组id>` / `third:<分类>/<分组>`，
+ * 发帖表单的弹窗与 `@` / `#` 自动补全会同步过滤。
+ */
+interface ManageEmoteItem {
+  img: string
+  name?: string
+}
+
+interface ManageEmoteGroup {
+  key: string
+  kind: 'official' | 'third'
+  category: string
+  name: string
+  author: string
+  items: ManageEmoteItem[]
+}
+
+const emoteCats = ref<ThirdPartyEmoteCategory[]>()
+const emoteLoading = ref(false)
+const emoteError = ref('')
+/** 已展开预览的分组 key（默认不渲染图片，避免一次挂上千张缩略图） */
+const expandedEmoteGroups = ref<Set<string>>(new Set())
+
+function loadEmotes(force = false) {
+  if (emoteLoading.value || (emoteCats.value && !force)) return
+  emoteLoading.value = true
+  emoteError.value = ''
+  fetchThirdPartyEmoteCategories()
+    .then((cats) => {
+      emoteCats.value = cats
+    })
+    .catch((e) => {
+      emoteError.value = errText(e)
+    })
+    .finally(() => {
+      emoteLoading.value = false
+    })
+}
+
+const emoteGroups = computed<ManageEmoteGroup[]>(() => {
+  const official: ManageEmoteGroup[] = Object.entries(SMILE_GROUPS).map(([id, g]) => ({
+    key: `official:${id}`,
+    kind: 'official',
+    category: '官方表情',
+    name: g.name,
+    author: '',
+    items: g.smiles.map((s) => ({ img: s.url, name: s.note || s.code })),
+  }))
+  const third: ManageEmoteGroup[] = (emoteCats.value ?? []).flatMap((cat) =>
+    cat.groups.map((g) => ({
+      key: `third:${cat.name}/${g.name}`,
+      kind: 'third',
+      category: cat.name,
+      name: g.name,
+      author: g.author,
+      items: g.data.map((e) => ({ img: e.img, name: e.name })),
+    })),
+  )
+  return [...official, ...third]
+})
+
+const enabledEmoteGroupCount = computed(
+  () => emoteGroups.value.filter((g) => !settings.settings.disabledEmoteGroups.includes(g.key)).length,
+)
+
+function isEmoteGroupEnabled(key: string): boolean {
+  return !settings.settings.disabledEmoteGroups.includes(key)
+}
+
+function setEmoteGroupEnabled(key: string, enabled: boolean) {
+  const current = settings.settings.disabledEmoteGroups
+  const next = enabled ? current.filter((k) => k !== key) : [...new Set([...current, key])]
+  settings.set('disabledEmoteGroups', next)
+}
+
+function toggleEmotePreview(key: string) {
+  const next = new Set(expandedEmoteGroups.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedEmoteGroups.value = next
+}
+
+function previewList(group: ManageEmoteGroup): string[] {
+  return displaySrcList(group.items.map((it) => it.img))
+}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -322,6 +413,7 @@ async function removePmBlocked(u: PmBlockedUser) {
 
 watch(activeTab, (tab) => {
   if (tab === 'privacy') loadPrivacy()
+  if (tab === 'emote') loadEmotes()
 })
 watch(() => accounts.activeUid, () => {
   if (activeTab.value === 'privacy') loadPrivacy()
@@ -443,6 +535,90 @@ watch(() => accounts.activeUid, () => {
             签名来自 <code>read.php</code> 用户上下文的 <code>signature</code> 字段，按 BBCode 渲染。
             <b>「只看」视角下不显示签名</b>（只看作者 / 只看(匿名) 都不显示）。
           </p>
+        </div>
+      </el-tab-pane>
+
+      <!-- 表情包管理：预览并按分组启用/禁用（官方 + 第三方） -->
+      <el-tab-pane label="表情包管理" name="emote">
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">表情包分组</span>
+            <div class="setting-actions">
+              <span class="emote-count">
+                已启用 {{ enabledEmoteGroupCount }} / {{ emoteGroups.length }} 组
+              </span>
+              <el-button size="small" :loading="emoteLoading" @click="loadEmotes(true)">刷新</el-button>
+            </div>
+          </div>
+          <p class="setting-desc">
+            这里可以预览所有表情包，并按<strong>分组</strong>禁用不需要的表情。
+            被禁用的分组不会出现在发帖表单的「官方表情」「第三方表情」弹窗里，也不会出现在
+            <code>@</code> / <code>#</code> 自动补全候选中；已插入正文的历史表情不受影响。
+          </p>
+          <el-alert
+            v-if="emoteError"
+            type="error"
+            :closable="false"
+            show-icon
+            class="emote-error"
+          >
+            <template #title>
+              第三方表情包加载失败：{{ emoteError }}
+              <el-button size="small" link type="primary" @click="loadEmotes(true)">重试</el-button>
+            </template>
+          </el-alert>
+          <el-alert
+            v-else-if="emoteLoading"
+            type="info"
+            :closable="false"
+            show-icon
+            title="正在加载第三方表情包…"
+            class="emote-error"
+          />
+        </div>
+
+        <div v-for="g in emoteGroups" :key="g.key" class="emote-group">
+          <div class="emote-group-head">
+            <div class="emote-group-title">
+              <span class="emote-group-name" :title="g.name">{{ g.name }}</span>
+              <el-tag size="small" effect="plain" class="emote-group-cat">{{ g.category }}</el-tag>
+              <span class="emote-group-meta">
+                {{ g.items.length }} 张<span v-if="g.author"> · {{ g.author }}</span>
+              </span>
+            </div>
+            <div class="emote-group-actions">
+              <el-button size="small" link @click="toggleEmotePreview(g.key)">
+                {{ expandedEmoteGroups.has(g.key) ? '收起' : '预览' }}
+              </el-button>
+              <span class="emote-switch-label">
+                {{ isEmoteGroupEnabled(g.key) ? '启用' : '已禁用' }}
+              </span>
+              <el-switch
+                size="small"
+                :model-value="isEmoteGroupEnabled(g.key)"
+                @change="(v) => setEmoteGroupEnabled(g.key, v === true)"
+              />
+            </div>
+          </div>
+          <div v-if="expandedEmoteGroups.has(g.key)" class="emote-preview">
+            <el-image
+              v-for="(it, i) in g.items"
+              :key="`${it.img}-${i}`"
+              :src="displaySrc(it.img)"
+              :preview-src-list="previewList(g)"
+              :initial-index="i"
+              preview-teleported
+              hide-on-click-modal
+              fit="contain"
+              loading="lazy"
+              class="emote-thumb"
+              :title="it.name || ''"
+            >
+              <template #error>
+                <div class="emote-thumb-broken" :title="`${it.name || it.img}加载失败`">!</div>
+              </template>
+            </el-image>
+          </div>
         </div>
       </el-tab-pane>
 
@@ -687,5 +863,90 @@ watch(() => accounts.activeUid, () => {
 }
 .privacy-empty {
   padding: 4px 0;
+}
+/* 表情包管理 */
+.emote-count {
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.emote-error {
+  margin-top: 10px;
+}
+.emote-group {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--nga-bg1);
+  border: 1px solid var(--nga-border1);
+  border-radius: 4px;
+}
+.emote-group-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.emote-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.emote-group-name {
+  max-width: 260px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--nga-txt0);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.emote-group-cat {
+  flex-shrink: 0;
+}
+.emote-group-meta {
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.emote-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.emote-switch-label {
+  font-size: 12px;
+  color: var(--nga-txt2);
+}
+.emote-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 320px;
+  margin-top: 10px;
+  padding-top: 10px;
+  overflow: auto;
+  border-top: 1px dashed var(--nga-border2);
+}
+.emote-thumb {
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  cursor: zoom-in;
+  background: var(--nga-bg0);
+  border: 1px solid var(--nga-border1);
+  border-radius: 4px;
+}
+.emote-thumb :deep(img) {
+  object-fit: contain;
+}
+.emote-thumb-broken {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 18px;
+  color: var(--nga-txt2);
 }
 </style>

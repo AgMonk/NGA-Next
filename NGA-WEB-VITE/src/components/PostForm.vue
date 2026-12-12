@@ -53,6 +53,7 @@ import {
 } from '@/utils/postCompletion'
 import { fetchThirdPartyEmoteCategories, type ThirdPartyEmoteCategory } from '@/api/thirdPartyEmote'
 import { useAccountsStore } from '@/stores/accounts'
+import { useSettingsStore } from '@/stores/settings'
 import { SMILE_GROUPS } from '@/utils/smiles-data'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
@@ -94,6 +95,7 @@ const emit = defineEmits<{
 }>()
 
 const accounts = useAccountsStore()
+const settings = useSettingsStore()
 
 const prepare = ref<PrepareInfo>()
 const preparing = ref(false)
@@ -141,42 +143,105 @@ const taRef = ref<InstanceType<typeof PostTextArea>>()
 /**
  * 自动补全规则：官方表情（@，带图预览）+ 第三方表情（#，异步加载成功后并入，
  * 失败仅少一组候选不影响发帖）；BBCode 与颜色（[）内置在 PostTextArea。
- * 第三方数据同时供表情弹窗的「第三方」tab 使用。
+ * 第三方数据同时供「第三方表情」弹窗使用；设置页禁用的分组在此一并过滤。
  */
-const thirdPartyCats = ref<ThirdPartyEmoteCategory[]>()
+const thirdPartyCatsRaw = ref<ThirdPartyEmoteCategory[]>()
+const thirdPartyLoading = ref(false)
+const thirdPartyError = ref('')
 const thirdPartyOptions = ref<CompletionOption[]>([])
-void fetchThirdPartyEmoteCategories()
-  .then((cats) => {
-    thirdPartyCats.value = cats
-    thirdPartyOptions.value = [thirdPartyEmoteCompletion(cats)]
-  })
-  .catch((e) => console.warn('[PostForm] 第三方表情加载失败', e))
-const autoCompletionOptions = computed(() => [officialSmileCompletion(), ...thirdPartyOptions.value])
 
-/* ── 表情弹窗：第三方分组（二级 tabs；tab name 用「分类/组名」防跨分类重名）── */
-
-/** 第三方组扁平列表：官方数据无此平铺结构，展开成 tab 序列 */
-const thirdPartyTabs = computed(() =>
-  (thirdPartyCats.value ?? []).flatMap((cat) =>
-    cat.groups.map((g) => ({ name: `${cat.name}/${g.name}`, label: g.name, data: g.data })),
-  ),
+/** 已禁用的官方表情组 id（设置项 `official:<组id>`） */
+const disabledOfficialGroupIds = computed(
+  () =>
+    new Set(
+      settings.settings.disabledEmoteGroups
+        .filter((k) => k.startsWith('official:'))
+        .map((k) => k.slice('official:'.length)),
+    ),
 )
-const thirdPartyGroup = ref('')
-/** 加载完成后默认选中第一个第三方组（弹窗切到「第三方」tab 即有内容） */
+
+/** 第三方分组 key，与设置页「表情包管理」保持一致 */
+function thirdGroupKey(catName: string, groupName: string): string {
+  return `third:${catName}/${groupName}`
+}
+
+/** 过滤掉被禁用的第三方分组（空分类直接丢弃） */
+const thirdPartyCats = computed(() =>
+  (thirdPartyCatsRaw.value ?? [])
+    .map((cat) => ({
+      ...cat,
+      groups: cat.groups.filter(
+        (g) => !settings.settings.disabledEmoteGroups.includes(thirdGroupKey(cat.name, g.name)),
+      ),
+    }))
+    .filter((cat) => cat.groups.length > 0),
+)
+
+function loadThirdParty() {
+  if (thirdPartyLoading.value || thirdPartyCatsRaw.value) return
+  thirdPartyLoading.value = true
+  thirdPartyError.value = ''
+  fetchThirdPartyEmoteCategories()
+    .then((cats) => {
+      thirdPartyCatsRaw.value = cats
+    })
+    .catch((e) => {
+      thirdPartyError.value = errText(e)
+      console.warn('[PostForm] 第三方表情加载失败', e)
+    })
+    .finally(() => {
+      thirdPartyLoading.value = false
+    })
+}
+void loadThirdParty()
+
 watch(
-  thirdPartyTabs,
-  (tabs) => {
-    if (tabs.length && !thirdPartyGroup.value) thirdPartyGroup.value = tabs[0].name
+  thirdPartyCats,
+  (cats) => {
+    thirdPartyOptions.value = thirdPartyCatsRaw.value ? [thirdPartyEmoteCompletion(cats)] : []
   },
   { immediate: true },
 )
-const currentThirdParty = computed(() =>
-  thirdPartyTabs.value.find((t) => t.name === thirdPartyGroup.value),
+const autoCompletionOptions = computed(() => [
+  officialSmileCompletion(disabledOfficialGroupIds.value),
+  ...thirdPartyOptions.value,
+])
+
+/* ── 表情弹窗：官方 / 第三方各自独立按钮 + 弹窗 ── */
+
+/** 第三方组扁平列表：name 用「分类/组名」防跨分类重名 */
+const thirdPartyTabs = computed(() =>
+  thirdPartyCats.value.flatMap((cat) =>
+    cat.groups.map((g) => ({
+      name: `${cat.name}/${g.name}`,
+      label: g.name,
+      category: cat.name,
+      data: g.data,
+    })),
+  ),
 )
+const thirdPartyGroup = ref('')
+/** 默认选中第一个第三方组；分组被禁用后自动退回第一个可用组 */
+watch(
+  thirdPartyTabs,
+  (tabs) => {
+    if (!tabs.length) {
+      thirdPartyGroup.value = ''
+      return
+    }
+    if (!tabs.some((t) => t.name === thirdPartyGroup.value)) thirdPartyGroup.value = tabs[0].name
+  },
+  { immediate: true },
+)
+const currentThirdParty = computed(() => thirdPartyTabs.value.find((t) => t.name === thirdPartyGroup.value))
 
 const keys = ref<TopicKeyInfo[]>([])
 const keyName = ref('')
-const smileVisible = ref(false)
+const officialSmileVisible = ref(false)
+const thirdSmileVisible = ref(false)
+/** 弹窗内勾选后，选表情不关闭弹窗（默认关闭） */
+const officialKeepOpen = ref(false)
+const thirdKeepOpen = ref(false)
 const smileGroup = ref(Object.keys(SMILE_GROUPS)[0] ?? '0')
 
 const isNew = computed(() => props.action === 'new')
@@ -269,9 +334,30 @@ watch([() => props.tid, () => accounts.activeUid], syncAnonMode, { immediate: tr
 /** 提示文案里的账号名 */
 const anonyAccountLabel = computed(() => accounts.active?.label || accounts.activeUid || '当前账号')
 const currentSmiles = computed(() => SMILE_GROUPS[smileGroup.value]?.smiles ?? [])
-/** 表情格子边长：默认组 26px，其余组（官方命名组 / 第三方组）52px，与 `.pf-smile-grid--large` 同步 */
-const smileCellSize = computed(() => (smileGroup.value === '0' ? '26px' : '52px'))
-const smileTabs = computed(() => Object.entries(SMILE_GROUPS).map(([id, g]) => ({ id, name: g.name })))
+/** 官方表情分组：过滤掉设置页禁用的组 */
+const smileTabs = computed(() =>
+  Object.entries(SMILE_GROUPS)
+    .filter(([id]) => !disabledOfficialGroupIds.value.has(id))
+    .map(([id, g]) => ({ id, name: g.name })),
+)
+/** 分组被禁用或尚未加载时，自动落到第一个可用官方组 */
+watch(
+  smileTabs,
+  (tabs) => {
+    if (!tabs.length) return
+    if (!tabs.some((t) => t.id === smileGroup.value)) smileGroup.value = tabs[0].id
+  },
+  { immediate: true },
+)
+
+function openOfficialSmiles() {
+  officialSmileVisible.value = true
+}
+
+function openThirdSmiles() {
+  thirdSmileVisible.value = true
+  loadThirdParty()
+}
 
 /* ── prepare ───────────────────────────────────────────── */
 
@@ -417,9 +503,13 @@ async function addImage() {
   }
 }
 
-function addSmile(code: string) {
+function addSmile(code: string, kind: 'official' | 'third') {
   insertText(code)
-  smileVisible.value = false
+  if (kind === 'official') {
+    if (!officialKeepOpen.value) officialSmileVisible.value = false
+  } else if (!thirdKeepOpen.value) {
+    thirdSmileVisible.value = false
+  }
 }
 
 /* ── 附件（12.4 / 编辑界面）────────────────────────────────
@@ -826,71 +916,109 @@ attachments: attachmentsRaw.value,
         <el-button size="small" text title="链接" @click="addLink">链接</el-button>
         <el-button size="small" text title="图片" @click="addImage">图片</el-button>
         <el-button size="small" text title="骰子" @click="openTool('dice')">骰子</el-button>
-        <el-popover v-model:visible="smileVisible" trigger="click" :width="compact ? 320 : 460" placement="bottom-start">
-          <template #reference>
-            <el-button size="small" text title="表情">表情</el-button>
-          </template>
-          <!-- 官方组 + 第三方入口（name 用 __third 避开官方数字/命名组 id） -->
-          <el-tabs v-model="smileGroup" class="pf-smile-tabs">
+        <el-button size="small" text title="官方表情" @click="openOfficialSmiles">官方表情</el-button>
+        <el-button size="small" text title="第三方表情" @click="openThirdSmiles">第三方表情</el-button>
+        <!-- 官方表情：独立按钮 + 弹窗；默认选中一个即关闭，可勾选「选择后不关闭」 -->
+        <el-dialog
+          v-model="officialSmileVisible"
+          title="官方表情"
+          :width="compact ? 360 : 560"
+          append-to-body
+          class="pf-smile-dialog"
+        >
+          <el-tabs v-if="smileTabs.length" v-model="smileGroup" class="pf-smile-tabs">
             <el-tab-pane v-for="t in smileTabs" :key="t.id" :label="t.name" :name="t.id" />
-            <el-tab-pane label="第三方" name="__third" />
           </el-tabs>
-          <!-- 第三方组：二级 tabs（数据来自 gitee nga-common-asset，见 api/thirdPartyEmote.ts） -->
-          <el-tabs
-            v-if="smileGroup === '__third'"
-            v-model="thirdPartyGroup"
-            class="pf-smile-tabs pf-smile-tabs--sub"
-          >
-            <el-tab-pane v-for="t in thirdPartyTabs" :key="t.name" :label="t.label" :name="t.name" />
-          </el-tabs>
-<!-- 官方表情：默认组 26px 小表情，其余组官方本就是大图，放大一倍便于辨认 -->
-          <!-- 取图方式按「设置 - 行为 - 图片加载」：displaySrc 直连/代理二选一，
-               首选失败自动换另一种，两种都失败退回裂图占位（utils/imageSource.ts） -->
-          <div
-            v-if="smileGroup !== '__third'"
-            class="pf-smile-grid"
-            :class="{ 'pf-smile-grid--large': smileGroup !== '0' }"
-          >
-            <template v-for="s in currentSmiles" :key="s.code">
+          <!-- 取图方式按「设置 - 行为 - 图片加载」：displaySrc 直连/代理二选一 -->
+          <div v-if="currentSmiles.length" class="pf-smile-grid">
+            <div
+              v-for="s in currentSmiles"
+              :key="s.code"
+              class="pf-smile-tile"
+              :title="s.note || s.code"
+              @click="addSmile(s.code, 'official')"
+            >
               <BrokenImage
                 v-if="imageExhausted(s.url)"
                 class="pf-smile-broken"
-                :style="{ width: smileCellSize, height: smileCellSize }"
                 :title="`${s.note || s.code}加载失败`"
               />
               <img
                 v-else
                 :src="displaySrc(s.url)"
                 :alt="s.code"
-                :title="s.note || s.code"
                 loading="lazy"
-                class="pf-smile"
-                @click="addSmile(s.code)"
+                class="pf-smile-img"
                 @error="reportImageError(s.url)"
               />
-            </template>
+            </div>
           </div>
-          <div v-else class="pf-smile-grid pf-smile-grid--large">
-            <template v-for="(e, i) in currentThirdParty?.data ?? []" :key="`${e.img}-${i}`">
-              <BrokenImage
-                v-if="imageExhausted(e.img)"
-                class="pf-smile-broken"
-                :style="{ width: smileCellSize, height: smileCellSize }"
-                :title="`${e.name || e.img}加载失败`"
-              />
-              <img
-                v-else
-                :src="displaySrc(e.img)"
-                :alt="e.name || e.img"
+          <el-empty v-else description="没有可用的官方表情分组" :image-size="48" />
+          <template #footer>
+            <el-checkbox v-model="officialKeepOpen">选择后不关闭</el-checkbox>
+          </template>
+        </el-dialog>
+        <!-- 第三方表情：独立按钮 + 弹窗（数据来自 gitee nga-common-asset） -->
+        <el-dialog
+          v-model="thirdSmileVisible"
+          title="第三方表情"
+          :width="compact ? 360 : 560"
+          append-to-body
+          class="pf-smile-dialog"
+        >
+          <el-alert
+            v-if="thirdPartyError"
+            type="error"
+            :closable="false"
+            show-icon
+            class="pf-emote-error"
+          >
+            <template #title>
+              第三方表情加载失败：{{ thirdPartyError }}
+              <el-button size="small" link type="primary" @click="loadThirdParty">重试</el-button>
+            </template>
+          </el-alert>
+          <div v-loading="thirdPartyLoading">
+            <el-tabs
+              v-if="thirdPartyTabs.length"
+              v-model="thirdPartyGroup"
+              class="pf-smile-tabs"
+            >
+              <el-tab-pane v-for="t in thirdPartyTabs" :key="t.name" :label="t.label" :name="t.name" />
+            </el-tabs>
+            <div v-if="currentThirdParty?.data?.length" class="pf-smile-grid">
+              <div
+                v-for="(e, i) in currentThirdParty.data"
+                :key="`${e.img}-${i}`"
+                class="pf-smile-tile"
                 :title="e.name || e.img"
-                loading="lazy"
-                class="pf-smile"
-                @click="addSmile(`[img]${e.img}[/img]`)"
-                @error="reportImageError(e.img)"
-              />
-            </template>
+                @click="addSmile(`[img]${e.img}[/img]`, 'third')"
+              >
+                <BrokenImage
+                  v-if="imageExhausted(e.img)"
+                  class="pf-smile-broken"
+                  :title="`${e.name || e.img}加载失败`"
+                />
+                <img
+                  v-else
+                  :src="displaySrc(e.img)"
+                  :alt="e.name || e.img"
+                  loading="lazy"
+                  class="pf-smile-img"
+                  @error="reportImageError(e.img)"
+                />
+              </div>
+            </div>
+            <el-empty
+              v-else-if="!thirdPartyLoading && !thirdPartyError"
+              :description="thirdPartyTabs.length ? '该分组没有表情' : '没有可用的第三方表情分组'"
+              :image-size="48"
+            />
           </div>
-        </el-popover>
+          <template #footer>
+            <el-checkbox v-model="thirdKeepOpen">选择后不关闭</el-checkbox>
+          </template>
+        </el-dialog>
         <span class="spacer" />
         <el-button size="small" text @click="showPreview = !showPreview">
           {{ showPreview ? '继续编辑' : '预览' }}
@@ -1486,36 +1614,51 @@ attachments: attachmentsRaw.value,
 .pf-smile-tabs {
   margin-top: -8px;
 }
-.pf-smile-tabs--sub {
-  margin-top: -2px;
-  border-bottom: 1px solid var(--el-border-color-lighter, #e4e7ed);
-}
 .pf-smile-tabs :deep(.el-tabs__item) {
   height: 28px;
   line-height: 28px;
   font-size: 12px;
   padding: 0 8px;
 }
+/* 表情统一正方块：48×48 方块内 contain，官方小表情与第三方大图视觉一致 */
 .pf-smile-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  max-height: 200px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 48px);
+  gap: 6px;
+  max-height: 300px;
   overflow: auto;
+  padding: 4px 2px;
 }
-/* 非默认组（官方命名组 / 第三方组）图片放大一倍：26 → 52，便于辨认大表情 */
-.pf-smile-grid--large .pf-smile {
-  width: 52px;
-  height: 52px;
-}
-.pf-smile {
-  width: 26px;
-  height: 26px;
+.pf-smile-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
   cursor: pointer;
+  background: var(--nga-bg1);
+  border: 1px solid var(--el-border-color-lighter, #e4e7ed);
+  border-radius: 4px;
+}
+.pf-smile-tile:hover {
+  background: #ecf5ff;
+  border-color: var(--el-color-primary, #409eff);
+}
+.pf-smile-img {
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
 }
-.pf-smile:hover {
-  background: #ecf5ff;
+.pf-smile-broken {
+  width: 100%;
+  height: 100%;
+}
+.pf-emote-error {
+  margin-bottom: 10px;
+}
+:global(.pf-smile-dialog .el-dialog__body) {
+  padding-top: 8px;
 }
 .pf-err {
   margin: 0;
