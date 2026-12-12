@@ -31,6 +31,7 @@ $configDir = Join-Path $deployDir 'config'
 $templatePath = Join-Path $installerDir 'install.ps1.template'
 $installBat = Join-Path $installerDir 'install.bat'
 $generatedPs1 = Join-Path $installerDir 'install.ps1'
+$normalizedBat = Join-Path ([IO.Path]::GetTempPath()) ("nga-install-{0}.bat" -f [Guid]::NewGuid().ToString('N'))
 
 $configFiles = @{
     'nginx.windows.conf.template' = '__CFG_NGINX_WINDOWS_CONF_TEMPLATE__'
@@ -72,6 +73,13 @@ if ($text -match '__CFG_[A-Z0-9_]+__') {
 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
 [IO.File]::WriteAllText($generatedPs1, $text, $utf8Bom)
 
+# git 在 Linux runner 上可能把 install.bat 检出为 LF；cmd.exe 对 LF 批处理
+# 兼容性很差，因此打包前单独生成一个 CRLF 副本，压缩包里仍叫 install.bat。
+$batText = Get-Content -LiteralPath $installBat -Raw -Encoding UTF8
+$batText = $batText -replace "`r?`n", "`r`n"
+$batUtf8 = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText($normalizedBat, $batText, $batUtf8)
+
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 $zipPath = Join-Path $OutputDir 'NGA-Next-Installer.zip'
 if (Test-Path -LiteralPath $zipPath) {
@@ -87,7 +95,7 @@ $archive = [System.IO.Compression.ZipFile]::Open(
 )
 try {
     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-        $archive, $installBat, 'install.bat'
+        $archive, $normalizedBat, 'install.bat'
     )
     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
         $archive, $generatedPs1, 'install.ps1'
@@ -95,6 +103,9 @@ try {
 }
 finally {
     $archive.Dispose()
+    if (Test-Path -LiteralPath $normalizedBat) {
+        Remove-Item -LiteralPath $normalizedBat -Force -ErrorAction SilentlyContinue
+    }
 }
 
 $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
