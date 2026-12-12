@@ -28,3 +28,4 @@ venv/
 # 构建缓存
 .gradle/
 /.dumate/
+/.idea/
