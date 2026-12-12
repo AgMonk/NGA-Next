@@ -78,202 +78,94 @@ https://v4.gh-proxy.org/https://api.github.com/repos/AgMonk/NGA-Next/releases
 
 ---
 
-## 方式一：全手动部署（Windows）
+## 方式一：全手动部署（Windows，图形界面）
 
-### 1. 拉取仓库代码
+适合不想运行部署脚本的人。示例目录统一用 `C:\NGA`，可以换成自己的目录；除“源码编译”外，全部用浏览器和资源管理器完成。
 
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-git clone https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git $RepoRoot
-```
+### 1. 下载仓库代码
 
-已有仓库更新：
+1. 浏览器打开：
+   `https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/archive/refs/heads/main.zip`
+2. 下载后解压到 `C:\NGA`，把得到的 `NGA-Next-main` 重命名为 `NGA-Next`。
+3. 也可以直连 GitHub 下载，或用 GitHub Desktop 克隆 `https://github.com/AgMonk/NGA-Next.git`。
 
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-git -C $RepoRoot remote set-url origin https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git
-git -C $RepoRoot pull --ff-only
-```
-
-GitHub 直连正常时，把地址换成 `https://github.com/AgMonk/NGA-Next.git` 即可。只拉取公开仓库，不要把带 Token 的私有地址交给第三方代理。
-
-即使使用下面的 Release 方式，也需要仓库里的 `deploy/config` 配置模板，所以仍要拉取代码。
+即使只部署 Release，也需要仓库里的 `NGA-Next\NGA-WEB-VITE\deploy\config` 配置模板。
 
 ### 2. 获取前端文件（二选一）
 
-#### 2A. 源码编译
+#### 2A. 下载 Release（推荐，不需要 Node）
 
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-Set-Location $ModuleRoot
+1. 浏览器打开：
+   `https://gh-proxy.com/https://github.com/AgMonk/NGA-Next/releases`
+2. 选择最新的 `web-*` 版本，下载 `NGA-Next-Web-*.zip`。
+3. 解压到 `C:\NGA\release`。
+4. 如果 `C:\NGA\release\index.html` 存在，前端目录就是 `C:\NGA\release`；如果只有 `C:\NGA\release\dist\index.html`，前端目录是 `C:\NGA\release\dist`。
+
+#### 2B. 源码编译（只有改了源码才需要）
+
+这一步必须用命令行，无法用图形界面完成。安装 Node.js 22 后，在资源管理器打开 `C:\NGA\NGA-Next\NGA-WEB-VITE`，在地址栏输入 `cmd` 回车，然后执行：
+
+```bat
 npm ci
 npm run build
-$WebSource = Join-Path $ModuleRoot 'dist'
 ```
 
-产物是 `$ModuleRoot\dist`，入口 `dist\index.html`。Node 版本用 22。
-
-#### 2B. 下载 Release（不编译）
-
-适合只部署现成前端。查询最新 `web-*` Release，下载资产并解压：
-
-```powershell
-$Proxy = 'https://v4.gh-proxy.org/'
-$Api = $Proxy + 'https://api.github.com/repos/AgMonk/NGA-Next/releases?per_page=30'
-$Headers = @{ 'User-Agent' = 'NGA-Next-Deploy' }
-
-$Releases = Invoke-RestMethod -Uri $Api -Headers $Headers
-$Release = $Releases | Where-Object { $_.tag_name -like 'web-*' -and -not $_.draft } | Select-Object -First 1
-if (-not $Release) { throw '没有找到 web-* Release' }
-
-$Asset = $Release.assets | Where-Object { $_.name -like 'NGA-Next-Web-*.zip' } | Select-Object -First 1
-if (-not $Asset) { throw "Release $($Release.tag_name) 中没有 NGA-Next-Web-*.zip" }
-
-$ReleaseZip = Join-Path $HOME $Asset.name
-Invoke-WebRequest -Uri ($Proxy + $Asset.browser_download_url) -OutFile $ReleaseZip -UseBasicParsing
-
-$ReleaseRoot = Join-Path $HOME 'nga-release'
-Remove-Item $ReleaseRoot -Recurse -Force -ErrorAction SilentlyContinue
-Expand-Archive -LiteralPath $ReleaseZip -DestinationPath $ReleaseRoot -Force
-
-$WebSource = if (Test-Path (Join-Path $ReleaseRoot 'index.html')) { $ReleaseRoot } else { Join-Path $ReleaseRoot 'dist' }
-if (-not (Test-Path (Join-Path $WebSource 'index.html'))) { throw 'Release 包中没有 index.html' }
-```
-
-Release 包的 `index.html` 在压缩包根层，脚本同时兼容 `dist\index.html`。代理不可用时，把 `$Proxy` 改为空字符串走直连。
+产物在 `dist`，前端目录就是 `C:\NGA\NGA-Next\NGA-WEB-VITE\dist`。
 
 ### 3. 下载并解压 nginx
 
-从 [nginx.org/download](https://nginx.org/download/) 下载 Windows 稳定版，例如：
-
-```
-https://nginx.org/download/nginx-1.28.0.zip
-```
-
-解压到占位目录 `$HOME\nginx`，确认存在：
-
-```
-$HOME\nginx\
-├─ nginx.exe
-├─ conf\
-│  ├─ nginx.conf
-│  ├─ mime.types          # 官方包自带，不要删
-│  └─ ...
-├─ logs\
-└─ temp\
-```
+1. 浏览器打开 `https://nginx.org/download/nginx-1.28.0.zip` 下载。
+2. 解压到 `C:\NGA`，把目录 `nginx-1.28.0` 重命名为 `nginx`。
+3. 确认存在 `C:\NGA\nginx\nginx.exe`。
 
 ### 4. 放置前端文件
 
-`$WebSource` 由 2A 或 2B 设置。若中途换过 PowerShell 窗口，先按所选方式重新设置：
+1. 在 `C:\NGA\nginx` 下新建 `www` 文件夹。
+2. 打开第 2 步得到的前端目录，全选（`Ctrl+A`）、复制（`Ctrl+C`）。
+3. 粘贴到 `C:\NGA\nginx\www`。
+4. 确认 `C:\NGA\nginx\www\index.html` 存在。
 
-```powershell
-# 2A 源码编译
-# $WebSource = Join-Path $HOME 'NGA-Next\NGA-WEB-VITE\dist'
+### 5. 配置 nginx
 
-# 2B Release
-# $WebSource = Join-Path $HOME 'nga-release'
-# 如果 Release 包内还有一层 dist，则改为：Join-Path $HOME 'nga-release\dist'
+1. 打开 `C:\NGA\NGA-Next\NGA-WEB-VITE\deploy\config`。
+2. 把 `nginx.windows.conf.template` 复制到 `C:\NGA\nginx\conf`，重命名为 `nginx.conf`，覆盖原文件。
+3. 把 `server.conf.template` 复制到 `conf`，重命名为 `server.conf.inc`。
+4. 把 `upstreams.bypass.conf`、`upstreams.direct.conf` 和三个 `edge-ip-*.inc` 复制到 `conf`。
+5. 用记事本打开 `conf\nginx.conf`，把 `__UPSTREAM_INCLUDE__` 替换为 `upstreams.bypass.conf`；海外或直连环境可改为 `upstreams.direct.conf`，保存。
+6. 用记事本打开 `conf\server.conf.inc`，替换：
+   - `__LISTEN_PORT__` → `20635`
+   - `__WEB_ROOT__` → `"C:/NGA/nginx/www"`（保留双引号，使用正斜杠）
+7. 两个文件都保存为 UTF-8（无 BOM）。如果 nginx 启动时报首行有不可见字符，用 VS Code 重新保存为“UTF-8 无 BOM”。
+
+`20635` 被占用时，把 `server.conf.inc` 里的 `listen` 端口改成其他值，后面的自检地址也同步替换。
+
+最终 `conf` 目录至少包含：
+
+```
+nginx.conf
+server.conf.inc
+upstreams.bypass.conf
+edge-ip-web.inc
+edge-ip-img.inc
+edge-ip-res.inc
+mime.types
 ```
 
-```powershell
-$NginxHome = Join-Path $HOME 'nginx'
-$Www = Join-Path $NginxHome 'www'
+### 6. 启动与自检
 
-New-Item -ItemType Directory -Force $Www | Out-Null
-Remove-Item (Join-Path $Www '*') -Recurse -Force -ErrorAction SilentlyContinue
-Copy-Item -Path (Join-Path $WebSource '*') -Destination $Www -Recurse -Force
-```
+1. 在资源管理器进入 `C:\NGA\nginx`，双击 `nginx.exe`，保持弹出的窗口打开。
+2. 浏览器打开 `http://127.0.0.1:20635/__nga_health`，应显示 `nga-web-vite proxy ok`。
+3. 浏览器打开 `http://127.0.0.1:20635/api/thread.php?fid=7&__output=8`，应返回 JSON，而不是 502 或登录页。
+4. 停止：关闭 nginx 窗口；或在任务管理器结束 `nginx.exe`。修改配置后，重新双击 `nginx.exe`。
 
-最终 `$Www\index.html` 必须存在。
+如果启动失败，查看 `C:\NGA\nginx\logs\error-nga-web.log`。
 
-### 5. 生成 nginx 配置
+### 7. 更新前端
 
-配置模板在 `$ModuleRoot\deploy\config`。下面脚本会写出**无 BOM 的 UTF-8**；nginx 不认 BOM。
-
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-$Deploy = Join-Path $ModuleRoot 'deploy'
-$Config = Join-Path $Deploy 'config'
-$NginxHome = Join-Path $HOME 'nginx'
-$Conf = Join-Path $NginxHome 'conf'
-$Www = Join-Path $NginxHome 'www'
-$Port = 20635
-
-$utf8 = New-Object System.Text.UTF8Encoding($false)
-$webRoot = '"' + ($Www -replace '\\', '/') + '"'
-
-$server = Get-Content (Join-Path $Config 'server.conf.template') -Raw -Encoding UTF8
-$server = $server.Replace('__LISTEN_PORT__', "$Port").Replace('__WEB_ROOT__', $webRoot)
-[IO.File]::WriteAllText((Join-Path $Conf 'server.conf.inc'), $server, $utf8)
-
-$main = Get-Content (Join-Path $Config 'nginx.windows.conf.template') -Raw -Encoding UTF8
-$main = $main.Replace('__UPSTREAM_INCLUDE__', 'upstreams.bypass.conf')
-[IO.File]::WriteAllText((Join-Path $Conf 'nginx.conf'), $main, $utf8)
-
-Copy-Item -Path (Join-Path $Config 'upstreams.*.conf'), (Join-Path $Config 'edge-ip-*.inc') `
-    -Destination $Conf -Force
-```
-
-三个占位符：
-
-| 占位符 | Windows 手动值 | Docker 值 |
-| --- | --- | --- |
-| `__LISTEN_PORT__` | `20635` | `80` |
-| `__WEB_ROOT__` | `"<nginx目录>/www"`（绝对路径，正斜杠） | `/usr/share/nginx/html` |
-| `__UPSTREAM_INCLUDE__` | `upstreams.bypass.conf` 或 `upstreams.direct.conf` | `/etc/nginx/upstreams.bypass.conf` |
-
-### 6. 校验并启动
-
-```powershell
-$NginxHome = Join-Path $HOME 'nginx'
-Set-Location $NginxHome
-.\nginx.exe -t
-Start-Process .\nginx.exe
-```
-
-`nginx -t` 输出 `syntax is ok` / `test is successful` 才算通过。`nginx.exe` 是控制台程序，PowerShell 直接 `.\nginx.exe` 会占住当前窗口；用 `Start-Process`，或在 cmd 里用 `start nginx`。
-
-自检：
-
-```powershell
-Invoke-WebRequest http://127.0.0.1:20635/__nga_health -UseBasicParsing
-# 期望：nga-web-vite proxy ok
-
-Invoke-WebRequest 'http://127.0.0.1:20635/api/thread.php?fid=7&__output=8' -UseBasicParsing
-# 期望：JSON，而不是 502 / 登录页
-```
-
-常用命令：
-
-```powershell
-$NginxHome = Join-Path $HOME 'nginx'
-Set-Location $NginxHome
-.\nginx.exe -s reload   # 改配置后平滑重载
-.\nginx.exe -s quit     # 停止
-```
-
-### 7. 手动模式更新前端
-
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-$Www = Join-Path (Join-Path $HOME 'nginx') 'www'
-
-git -C $RepoRoot pull --ff-only https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git main
-Set-Location $ModuleRoot
-npm ci
-npm run build
-
-Remove-Item (Join-Path $Www '*') -Recurse -Force
-Copy-Item -Path (Join-Path $ModuleRoot 'dist\*') -Destination $Www -Recurse -Force
-```
-
-静态文件替换不需要重启 nginx；`index.html` 被缓存时强制刷新一次。
-
-只更新 Release 时，重复 2B，再执行第 4 步的复制命令即可，不需要 `npm ci` / `npm run build`。
+1. 按 2A 下载并解压新的 Release；源码模式则按 2B 重新 `npm ci`、`npm run build`。
+2. 清空 `C:\NGA\nginx\www` 里的旧文件（保留 `www` 文件夹）。
+3. 把新前端目录里的文件全部复制进 `www`。
+4. 浏览器 `Ctrl+F5` 强制刷新；替换静态文件不需要重启 nginx。
 
 ---
 
