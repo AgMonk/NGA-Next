@@ -4,11 +4,11 @@
 
 | 方式 | 适用场景 | 需要 Node | 需要 Docker | 前端来源 |
 | --- | --- | --- | --- | --- |
-| 全手动 | 想完全控制目录、端口、nginx 配置 | 是 | 否 | 本地源码编译 |
+| 全手动 | 想完全控制目录、端口、nginx 配置 | 可选（源码编译时） | 否 | Release 包或本地源码编译 |
 | 自动批处理 | Windows 上快速起一套可运行的实例 | 否 | 否 | GitHub Release 包 |
 | Docker | Linux / NAS / 云主机，环境隔离 | 否（镜像内构建） | 是 | 构建时从源码编译 |
 
-> 文中 `$HOME\NGA-Next`、`$HOME\nginx` 只是占位路径，请替换成实际目录。默认端口 `20635`。
+> 文中 `C:\NGA\NGA-Next`、`C:\NGA\nginx` 是示例路径，请替换成实际目录。默认端口 `20635`。
 
 ---
 
@@ -20,10 +20,8 @@ NGA-WEB-VITE/
 └─ deploy/
    ├─ README.md                     本指南
    ├─ .gitignore                    忽略自动部署产生的运行目录
-   ├─ deploy-auto.ps1               Windows 自动部署
-   ├─ deploy-auto.bat               双击入口
-   ├─ deploy-stop.ps1               停止 nginx
-   ├─ deploy-stop.bat               双击入口
+   ├─ deploy-auto.bat               自动部署双击入口
+   ├─ deploy-stop.bat               停止 nginx 双击入口
    ├─ config/
    │  ├─ nginx.windows.conf.template
    │  ├─ nginx.docker.conf.template
@@ -59,7 +57,7 @@ deploy/
 
 ## 共通前提
 
-- Windows 10/11 或 Windows Server 2019+；PowerShell 5.1 即可。
+- Windows 10/11 或 Windows Server 2019+。
 - 能访问 `v4.gh-proxy.org`、`github.com`、`api.github.com`、`nginx.org`，以及 NGA 上游。
 - 端口 `20635` 未被占用。
 - 对公网开放时，前面必须加 HTTPS 反向代理。
@@ -229,26 +227,9 @@ deploy\tmp\      下载与解压临时目录
 
 - Docker Desktop（Windows）或 Docker Engine + Compose v2（Linux）。
 - `NGA-WEB-VITE/.dockerignore` 必须存在。构建上下文是模块根 `NGA-WEB-VITE`，不是仓库根，也不是 `deploy/docker`。
+- 打开 `NGA-WEB-VITE\deploy\docker`，把 `.env.example` 复制一份，重命名为 `.env`。
 
-### 2. 启动
-
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-Set-Location (Join-Path $ModuleRoot 'deploy\docker')
-Copy-Item .env.example .env
-.\docker-up.bat
-```
-
-等价的 compose 命令：
-
-```powershell
-docker compose -f compose.yaml up -d --build
-```
-
-默认映射 `20635:80`，访问 `http://127.0.0.1:20635/`。
-
-`.env`：
+`.env` 默认内容：
 
 ```dotenv
 NGA_WEB_PORT=20635
@@ -256,53 +237,46 @@ NGA_UPSTREAM_MODE=bypass
 NGA_IMAGE_TAG=latest
 ```
 
+### 2. 启动
+
+双击 `docker-up.bat`。首次会构建镜像并启动容器。
+
+默认映射 `20635:80`，访问 `http://127.0.0.1:20635/`。
+
+如果窗口一闪而过，先打开 Docker Desktop，确认 Docker Engine 已启动，再双击一次。
+
 ### 3. 查看状态与日志
 
-```powershell
-docker compose -f compose.yaml ps
-docker compose -f compose.yaml logs -f --tail 100
-```
+在 Docker Desktop 的 **Containers** 里查看 `nga-next-web`：
 
-健康检查用容器内 `wget` 请求 `/__nga_health`，`healthy` 才代表 nginx 正常。
+- 状态为 `running` / `healthy` 表示容器正常。
+- 打开容器的 **Logs** 查看 nginx 日志。
+- 健康检查请求容器内的 `/__nga_health`，返回 `proxy ok` 才算通过。
 
 ### 4. 更新
 
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-git -C $RepoRoot pull --ff-only https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next.git main
-Set-Location (Join-Path $ModuleRoot 'deploy\docker')
-docker compose -f compose.yaml up -d --build
-```
+1. 用 GitHub Desktop 拉取最新代码，或重新下载仓库 ZIP 覆盖 `NGA-Next` 目录。
+2. 打开 `deploy\docker`，双击 `docker-up.bat` 重新构建并启动。
 
 ### 5. 切换上游模式
 
-`UPSTREAM_MODE` 是**构建参数**，配置在镜像构建时写入，必须重新构建：
-
-```powershell
-# .env 改成 NGA_UPSTREAM_MODE=direct
-docker compose -f compose.yaml up -d --build
-```
+1. 用记事本打开 `deploy\docker\.env`。
+2. 把 `NGA_UPSTREAM_MODE=bypass` 改成 `NGA_UPSTREAM_MODE=direct`，或反向修改。
+3. 双击 `docker-up.bat` 重新构建。这个值是构建参数，必须重建镜像。
 
 ### 6. 不用 compose 的手动方式
 
-在模块根目录执行：
+在 `NGA-WEB-VITE` 模块根目录打开命令提示符，执行：
 
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-Set-Location $ModuleRoot
+```bat
+cd /d C:\NGA\NGA-Next\NGA-WEB-VITE
 docker build -f deploy/docker/Dockerfile --build-arg UPSTREAM_MODE=bypass -t nga-next-web:local .
 docker run -d --name nga-next-web -p 20635:80 --restart unless-stopped nga-next-web:local
 ```
 
 ### 7. 停止
 
-```powershell
-.\docker-down.bat
-# 或
-docker compose -f compose.yaml down
-```
+双击 `docker-down.bat`；或在 Docker Desktop 中停止 `nga-next-web` 容器。
 
 ---
 
@@ -310,17 +284,17 @@ docker compose -f compose.yaml down
 
 ### 修改端口
 
-- **手动**：重新渲染 `server.conf.inc`，把 `__LISTEN_PORT__` 换成新端口，`nginx -t` 后 `nginx -s reload`。
-- **自动**：`.\deploy-auto.ps1 -Port 8080`。脚本会重新下载 Release 并重启。
-- **Docker**：改 `.env` 的 `NGA_WEB_PORT`，`docker compose up -d`（只改端口不需要 `--build`）。
+- **手动**：用记事本打开 `server.conf.inc`，修改 `listen` 端口，重启 nginx。
+- **自动**：双击 `deploy-auto.bat`，在端口提示处输入新值。
+- **Docker**：用记事本修改 `.env` 的 `NGA_WEB_PORT`，双击 `docker-up.bat`。
 
 ### 切换上游池
 
 `bypass` 适合中国大陆等对 NGA 直连不稳定的网络：优先用 `edge-ip-*.inc` 里的边沿 IP，域名作为 backup。`direct` 适合海外或直连正常的网络：只走 DNS，不做 IP 池。
 
-- **手动**：把 `conf\nginx.conf` 里的 `include upstreams.bypass.conf;` 改成 `include upstreams.direct.conf;`，`nginx -t` 后 `reload`。
-- **自动**：`.\deploy-auto.ps1 -UpstreamMode direct`。
-- **Docker**：`.env` 改 `NGA_UPSTREAM_MODE=direct`，`docker compose up -d --build`。
+- **手动**：把 `conf\nginx.conf` 里的 `include upstreams.bypass.conf;` 改成 `include upstreams.direct.conf;`，重启 nginx。
+- **自动**：双击 `deploy-auto.bat`，上游模式提示处输入 `direct`。
+- **Docker**：修改 `.env` 的 `NGA_UPSTREAM_MODE=direct`，双击 `docker-up.bat`。
 
 ### 日志位置
 
@@ -328,23 +302,16 @@ docker compose -f compose.yaml down
 | --- | --- | --- |
 | 手动 | `<nginx目录>\logs\error-nga-web.log` | `<nginx目录>\logs\access-nga-web.log` |
 | 自动 | `<安装目录>\nginx\logs\error-nga-web.log` | 同目录 `access-nga-web.log` |
-| Docker | `docker compose logs`（容器内 `/var/log/nginx/error.log`） | 同左 |
+| Docker | Docker Desktop 容器 Logs（容器内 `/var/log/nginx/error.log`） | 同左 |
 
 ### 自检清单
 
-```powershell
-# 1. nginx 本身
-Invoke-WebRequest http://127.0.0.1:20635/__nga_health -UseBasicParsing
+在浏览器依次打开：
 
-# 2. 站点接口（返回 JSON 即通）
-Invoke-WebRequest 'http://127.0.0.1:20635/api/thread.php?fid=7&__output=8' -UseBasicParsing
-
-# 3. 静态表情图（img4 上游）
-Invoke-WebRequest 'http://127.0.0.1:20635/static/res/ngabbs/post/smile/pt42.png' -UseBasicParsing
-
-# 4. 版面静态数据
-Invoke-WebRequest 'http://127.0.0.1:20635/static/res/proxy/cache_attach/bbs_index_data.js' -UseBasicParsing
-```
+1. `http://127.0.0.1:20635/__nga_health`，应显示 `nga-web-vite proxy ok`。
+2. `http://127.0.0.1:20635/api/thread.php?fid=7&__output=8`，应返回 JSON。
+3. `http://127.0.0.1:20635/static/res/ngabbs/post/smile/pt42.png`，应显示表情图片。
+4. `http://127.0.0.1:20635/static/res/proxy/cache_attach/bbs_index_data.js`，应返回 JS 数据。
 
 `/__nga_health` 只证明 nginx 活着，不证明 NGA 上游可达；上游问题看第 2、3 项。
 
@@ -353,7 +320,7 @@ Invoke-WebRequest 'http://127.0.0.1:20635/static/res/proxy/cache_attach/bbs_inde
 1. 修改 `NGA-WEB-VITE/package.json` 的 `version`。
 2. 在 GitHub Actions 手动运行 `NGA Web Vite Release`，或等每天北京时间 22:00 的定时任务。
 3. 工作流会创建 tag `web-<version>` 和资产 `NGA-Next-Web-<version>-<yyyyMMddHHmm>.zip`。
-4. Windows 自动模式重新运行 `deploy-auto.bat`；Docker 重新 `up -d --build`。
+4. Windows 自动模式重新双击 `deploy-auto.bat`；Docker 重新双击 `docker-up.bat`。
 
 ### 放到 HTTPS 后面
 
@@ -388,33 +355,23 @@ proxy_set_header     X-Forwarded-Proto $scheme;
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| `nginx: [emerg] unknown directive "..."` 或配置首行报错 | 配置文件带了 UTF-8 BOM。用无 BOM UTF-8 重写，或直接用 `deploy-auto.ps1` 渲染。 |
-| `bind() to 0.0.0.0:20635 failed` | 端口被占用。`netstat -ano \| findstr :20635` 找到 PID，停止占用进程或换 `-Port`。 |
+| `nginx: [emerg] unknown directive "..."` 或配置首行报错 | 配置文件带了 UTF-8 BOM。用 VS Code 另存为 UTF-8 无 BOM；或重新双击 `deploy-auto.bat` 让脚本生成配置。 |
+| `bind() to 0.0.0.0:20635 failed` | 端口被占用。用任务管理器或资源监视器找到占用 20635 的程序并退出；或重新双击自动部署，在提示里换端口。 |
 | `nginx: [emerg] host not found in upstream` | DNS 不可用，`upstreams.bypass.conf` 里的 backup 域名无法解析。换网络，或改用只含 IP 的上游配置。 |
 | `/api` 返回 502 / `NGA upstream unavailable` | IP 池和 backup 域名都不通。切 `direct` 试试；仍不行说明当前网络到 NGA 被阻断。 |
 | 页面能开但登录态异常、接口 403 | 浏览器里没有有效账号 Cookie，或 Cookie 已过期。重新登录；检查请求是否带 `X-Nga-Account`。 |
 | 上传返回 413 | 文件超过 `client_max_body_size 16m`。这是按官方附件上限留的余量，不建议随意放大。 |
 | 自动模式装完还是旧界面 | Release 包比源码旧。用方式一源码编译，或先发布新 Release。 |
-| `api.github.com` 返回 403 rate limit | 未登录的 GitHub API 限额用完。用 `-ReleaseAssetUrl` 直接给 zip 地址。 |
-| GitHub 下载 SSL 失败 / 超时 | 默认代理失败时脚本会回退直连；两边都不通时，用 `-ReleaseAssetUrl` 指向可访问的镜像。 |
-| `docker compose` 命令不存在 | 安装 Docker Desktop / Compose v2；`docker compose version` 应能输出版本。 |
+| `api.github.com` 返回 403 rate limit | 未登录的 GitHub API 限额用完。换 `v4` / `v6` / `cdn` 节点，或按方式一手动下载 Release ZIP 替换 `www`。 |
+| GitHub 下载 SSL 失败 / 超时 | 默认代理失败时脚本会回退直连；两边都不通时，换代理节点或按方式一手动下载。 |
+| `docker compose` 命令不存在 | 安装 Docker Desktop / Compose v2；在 Docker Desktop 中确认 Compose 可用。 |
 | Docker 构建很慢、上下文几百 MB | 确认 `NGA-WEB-VITE/.dockerignore` 存在；构建上下文必须是 `NGA-WEB-VITE`，不能是仓库根或 `deploy/docker`。 |
-| Docker 容器 unhealthy | `docker compose logs` 看 nginx 错误；`docker compose exec web nginx -t` 可复查。`deploy/config` 必须存在。 |
+| Docker 容器 unhealthy | 在 Docker Desktop 查看容器 Logs；确认 `deploy/config` 存在，并在容器内复查 nginx 配置。 |
 
 ---
 
 ## 配置来源与同步
 
 - 主配置、server 块、上游池的原始版本在 `NGA-WEB-VITE/nginx/`，`deploy/config/` 是部署用副本。
-- 上游 IP 清单更新后，同步一次：
-
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-$Src = Join-Path $ModuleRoot 'nginx'
-$Dst = Join-Path $ModuleRoot 'deploy\config'
-Copy-Item -Path (Join-Path $Src 'upstreams.*.conf'), (Join-Path $Src 'edge-ip-*.inc') `
-    -Destination $Dst -Force
-```
-
+- 上游 IP 清单更新后，在资源管理器打开 `NGA-WEB-VITE\nginx`，复制 `upstreams.*.conf` 和 `edge-ip-*.inc` 到 `deploy\config`，覆盖同名文件。
 - 如果改过 `deploy/config/server.conf.template` 的路由或 Cookie 逻辑，Windows 和 Docker 两套主配置都只负责 include，不需要重复改。
