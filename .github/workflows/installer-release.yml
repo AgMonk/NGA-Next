@@ -71,6 +71,7 @@ jobs:
         run: |
           curl -fsSL -o "$RUNNER_TEMP/NGA-Next-Installer.zip" \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/NGA-Next-Installer.zip"
-          ACTUAL=$(sha256sum "$RUNNER_TEMP/NGA-Next-Installer.zip" | awk '{print $1}')
+          ACTUAL=$(sha256sum "$RUNNER_TEMP/NGA-Next-Installer.zip" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')
+          EXPECTED=$(printf '%s' "$EXPECTED" | tr '[:upper:]' '[:lower:]')
           echo "asset sha256=$ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
