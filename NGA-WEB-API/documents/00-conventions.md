@@ -1459,5 +1459,6 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 5. **`[stripbr]` 要连后面的换行一起吞**：官方把 `<br>` 记作 `\x00` 占位符，`replace(/\[stripbr\][\x00\s]*/g,'')` 同时吃掉紧跟的换行；本站占位符是 `\x07`/未预处理的 `<br/>`，只删标签会把绝对定位子块整体挤下去（实测遮罩图 y=0 → 27px）。
 6. **块内换行不可见**：parseFix 区域里的 `<br>` 在官方是 `\x00`（浏览器当空字符），渲染时不应产生 `<br>`。
 7. **验证**：官方页 `https://bbs.nga.cn/read.php?tid=38789197` 与本站 `/topic/38789197` 逐块比对，`.fixblk` 内每个 `[style]` 子块的宽高/坐标已一致（差异仅来自内容列宽 1190 vs 1172）。
+8. **窄窗口横向滚动（本站补充）**：官方外框 `overflow:hidden`，内框 `min-width:Wem`（版头 90em≈1170px）；当内容列窄于该值时官方直接裁掉右侧内容且不出现滚动条。本站改为外层 `overflow-x:auto;overflow-y:hidden`、定高框 `width:max-content;min-width:100%`：内容列足够宽时与官方一致（无滚动条），不足时在版头下方出现横向滚动条，右侧被裁的卡片/按钮可滚动查看。
 
 **本站落点**：`NGA-WEB-VITE/src/components/BbsCodeRender.vue`（`fixsize`/`style` 分支、`dropBlankNodes`）、`src/utils/bbscode/parser.ts` 与 `NGA-BBSCODE-TO-JSON/typescript/src/parser.ts`（`SCOPE_TO_END_TAGS`、`stripbr` 正则）。

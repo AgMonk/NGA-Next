@@ -967,30 +967,44 @@ export default defineComponent({
               class: 'bb-fixblk',
               style: {
                 clear: 'both',
-                overflow: 'hidden',
+                // 官方外框是 overflow:hidden，内框 min-width 90em（1170px）；
+                // 窄窗口下内框比外框宽，这里让外框横向滚动，滚动条落在版头下方
+                overflowX: 'auto',
+                overflowY: 'hidden',
                 width: 'auto',
-                height: `${boxH * FIX_EM}px`,
-                background: bg ?? 'var(--el-fill-color-light)',
               },
             },
             [
               h(
                 'div',
                 {
-                  class: 'bb-fixblk-inner',
+                  class: 'bb-fixblk-box',
                   style: {
-                    margin: 'auto',
                     overflow: 'hidden',
-                    position: 'relative',
-                    zIndex: '0',
                     height: `${boxH * FIX_EM}px`,
-                    ...(boxMaxW > 0
-                      ? { maxWidth: `${boxMaxW * FIX_EM}px`, minWidth: `${boxW * FIX_EM}px` }
-                      : { width: `${boxW * FIX_EM}px` }),
-                    ...(bg2 ? { background: bg2 } : {}),
+                    background: bg ?? 'var(--el-fill-color-light)',
                   },
                 },
-                body,
+                [
+                  h(
+                    'div',
+                    {
+                      class: 'bb-fixblk-inner',
+                      style: {
+                        margin: 'auto',
+                        overflow: 'hidden',
+                        position: 'relative',
+                        zIndex: '0',
+                        height: `${boxH * FIX_EM}px`,
+                        ...(boxMaxW > 0
+                          ? { maxWidth: `${boxMaxW * FIX_EM}px`, minWidth: `${boxW * FIX_EM}px` }
+                          : { width: `${boxW * FIX_EM}px` }),
+                        ...(bg2 ? { background: bg2 } : {}),
+                      },
+                    },
+                    body,
+                  ),
+                ],
               ),
             ],
           )
@@ -1072,17 +1086,40 @@ export default defineComponent({
   line-height: 1.7;
   word-break: break-word;
 }
-/* 版头定高外框（[fixsize]）：内部子块一律绝对定位，靠外框裁掉溢出 */
+/* 版头定高外框（[fixsize]）：内部子块一律绝对定位，靠外框裁掉溢出；
+   窄窗口下内框（min-width 90em）会比外框宽，外框因此可横向滚动 */
 .bbs-render .bb-fixblk {
   max-width: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.55) transparent;
+}
+/* 定高框按内框固有宽度撑开（窄窗口下比外层宽），外层才有可滚动的内容 */
+.bbs-render .bb-fixblk-box {
+  width: max-content;
+  min-width: 100%;
+}
+.bbs-render .bb-fixblk::-webkit-scrollbar {
+  height: 8px;
+}
+.bbs-render .bb-fixblk::-webkit-scrollbar-track {
+  background: transparent;
+}
+.bbs-render .bb-fixblk::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.55);
+}
+.bbs-render .bb-fixblk::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.8);
 }
 /* 版头里的图片按块级排版：el-image 是 inline-block，行框的下沿空隙会让每个
    [style] 子块凭空高出 8px（官方没有这个空隙） */
 .bbs-render .bb-fixblk .el-image,
+.bbs-render .bb-fixblk-box .el-image,
 .bbs-render .bb-style .el-image {
   display: block;
 }
 .bbs-render .bb-fixblk img,
+.bbs-render .bb-fixblk-box img,
 .bbs-render .bb-style img {
   max-width: 100%;
   vertical-align: top;
