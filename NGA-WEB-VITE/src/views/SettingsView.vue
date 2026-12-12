@@ -25,6 +25,8 @@ import {
   type NoticeClearMode,
 } from '@/stores/settings'
 import { useAccountsStore } from '@/stores/accounts'
+import { useThemeStore } from '@/stores/theme'
+import { OFFICIAL_PALETTES } from '@/styles/themes'
 import { resolveUidByUsername } from '@/api/user'
 import {
   fetchBlockConfig,
@@ -38,7 +40,13 @@ import {
 
 const settings = useSettingsStore()
 const accounts = useAccountsStore()
+const themeStore = useThemeStore()
 const router = useRouter()
+
+/** 界面主题：与右上角主题菜单共用 store，选择即生效并写入 localStorage */
+function onThemeChange(v: string | number | boolean | undefined) {
+  if (typeof v === 'string') themeStore.setTheme(v)
+}
 
 /** 当前标签 */
 const activeTab = ref('behavior')
@@ -369,6 +377,28 @@ watch(() => accounts.activeUid, () => {
       <el-tab-pane label="界面" name="appearance">
         <div class="setting-item">
           <div class="setting-head">
+            <span class="setting-label">界面主题</span>
+            <el-radio-group :model-value="themeStore.current" size="small" @change="onThemeChange">
+              <el-radio-button v-for="t in themeStore.themes" :key="t.key" :value="t.key">
+                <span
+                  class="theme-dot"
+                  :style="{
+                    background: OFFICIAL_PALETTES[t.key].bg0,
+                    borderColor: OFFICIAL_PALETTES[t.key].border0,
+                  }"
+                />
+                {{ t.label }}
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+          <p class="setting-desc">
+            四套均为 NGA 官方「界面色调」：绿色（官方「青」，默认）、经典黄（官方「默认」）、淡紫、暗黑。
+            选择后立即生效并保存在本机，与右上角「界面主题」菜单同步。
+          </p>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-head">
             <span class="setting-label">头像显示</span>
             <el-radio-group v-model="avatarDisplay" size="small">
               <el-radio-button value="square">方形</el-radio-button>
@@ -571,6 +601,16 @@ watch(() => accounts.activeUid, () => {
   font-size: 14px;
   color: var(--nga-txt0);
   font-weight: 600;
+}
+/* 主题选项前的色板小方块（底色/描边取对应官方色板） */
+.theme-dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 5px;
+  border: 1px solid;
+  border-radius: 3px;
+  vertical-align: -1px;
 }
 .setting-desc {
   margin: 10px 0 0;
