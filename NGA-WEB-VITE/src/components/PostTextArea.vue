@@ -12,7 +12,7 @@
 import { nextTick, ref, watch } from 'vue'
 import { Codemirror } from 'vue-codemirror'
 import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view'
-import { EditorSelection, EditorState } from '@codemirror/state'
+import { EditorSelection, EditorState, Prec } from '@codemirror/state'
 import {
   autocompletion,
   type Completion,
@@ -88,15 +88,19 @@ const extensions = [
   EditorView.lineWrapping,
   cmPlaceholder(props.placeholder),
   autocompletion({ override: [autoCompletionMatcher] }),
-  keymap.of([
-    {
-      key: 'Mod-Enter',
-      run: () => {
-        emit('ctrlEnter')
-        return true
+  // 必须高于 basicSetup 的默认 keymap：@codemirror/commands 默认把
+  // `Mod-Enter` 绑到 insertBlankLine，普通 keymap 会被它先消费。
+  Prec.highest(
+    keymap.of([
+      {
+        key: 'Mod-Enter',
+        run: () => {
+          emit('ctrlEnter')
+          return true
+        },
       },
-    },
-  ]),
+    ]),
+  ),
 ]
 
 const viewRef = ref<EditorView>()
