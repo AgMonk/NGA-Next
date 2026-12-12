@@ -71,6 +71,21 @@ android-jpc: 实现首页帖子列表
 | NGA-WEB-VITE | web-vite |
 | NGA-ANDROID-JPC | android-jpc |
 
+## Web 端构建与部署（强制）
+
+`NGA-WEB-VITE` **每完成一轮 push 后**，必须紧接着构建并部署，不能只推源码：
+
+1. `cd NGA-WEB-VITE && npm run build`（`vue-tsc` + `vite build`，产物在 `dist/`）；
+2. 将 `dist/` **全量覆盖**到本机 pixiv-nginx 的静态目录（`<pixiv-nginx>\nga_next_vite`）；
+3. 核对部署后的 `index.html` 与主 chunk 已引用新构建，再告知用户刷新 `http://127.0.0.1:20635` 验证。
+
+本机 pixiv-nginx 的位置缓存在 **`NGA-WEB-VITE/.tmp/pixiv-nginx-dir.txt`**（一行绝对路径，如 `D:\Working\pixiv-nginx`）。该目录已被 `.gitignore` 排除，且属于需长期保留的缓存，不按普通临时文件清理。
+
+- 部署前先读该缓存；文件缺失时，从运行中的 nginx 进程定位安装目录（`Get-CimInstance Win32_Process -Filter "name='nginx.exe'"` 的 `CommandLine`），确认 `conf/` 与 `nga_next_vite/` 存在后写回缓存，再执行部署。
+- 只覆盖复制，不删除该目录中的其他内容：
+  `Copy-Item -Path NGA-WEB-VITE\dist\* -Destination <pixiv-nginx>\nga_next_vite -Recurse -Force`
+- 端口/静态目录以 nginx 配置中的 `listen` / `root` 为准；当前为 `20635` 与 `nga_next_vite`。`dist/` 不入仓，不要提交。
+
 ## 临时文件规则
 
 实测脚本、响应快照、临时工具等中间产物**一律放在当前项目目录下的 `.tmp/` 中**（如 `NGA-WEB-API/.tmp/`）。
