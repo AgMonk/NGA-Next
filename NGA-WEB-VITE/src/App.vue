@@ -27,7 +27,6 @@ import { Bell, ChatDotRound, Checked, DataAnalysis, Menu, Promotion, Search, Set
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import PidPeekDialog from '@/components/PidPeekDialog.vue'
-import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import VideoPlayerDialog from '@/components/VideoPlayerDialog.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { useNoticesStore } from '@/stores/notices'
@@ -224,7 +223,10 @@ onBeforeUnmount(() => {
         >
           <el-icon><Checked /></el-icon>
         </button>
-        <!-- 本地持有提醒消息即显示入口（角标为未读数） -->
+        <!-- 提醒消息与设置已移到右侧主题选择按钮原位置 -->
+      </nav>
+      <div class="spacer" />
+      <div class="header-right-actions">
         <button
           v-if="notices.items.length > 0"
           type="button"
@@ -235,13 +237,10 @@ onBeforeUnmount(() => {
           <el-icon><Bell /></el-icon>
           <span v-if="notices.unreadCount > 0" class="badge">{{ notices.unreadCount > 99 ? '99+' : notices.unreadCount }}</span>
         </button>
-        <!-- 设置入口（行为等设置项） -->
         <router-link to="/settings" class="nav-item nav-gear" title="设置">
           <el-icon><Setting /></el-icon>
         </router-link>
-      </nav>
-      <div class="spacer" />
-      <ThemeSwitcher />
+      </div>
       <AccountSwitcher />
     </el-header>
     <el-main class="app-main">
@@ -290,6 +289,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 16px;
+}
+/* 右侧工具入口：提醒消息 + 设置（占用原主题选择按钮的位置） */
+.header-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 .nav-item {
   color: var(--nga-txt1);
