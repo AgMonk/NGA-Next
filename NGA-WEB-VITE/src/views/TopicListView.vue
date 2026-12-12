@@ -26,7 +26,7 @@ import PrivilegeDialog from '@/components/PrivilegeDialog.vue'
 import TopicSearchDialog from '@/components/TopicSearchDialog.vue'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import { toSearchQuery, type SearchScopeOption, type TopicSearchParams } from '@/api/search'
-import { typeBadges, isEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
+import { typeBadges, isEntryRow, isSetEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 import { authorDisplayName, isAnonymousAuthor } from '@/utils/anonymous'
 import { useForumNamesStore } from '@/stores/forumNames'
 import { useFavorForumsStore } from '@/stores/favorForums'
@@ -458,14 +458,25 @@ function dedupByTid(rows: TopicRow[]): TopicRow[] {
   })
 }
 
-/** 行内 stid：服务端解好的 topic_misc_var["2"] 优先，回退 unpack(topic_misc) 字段2（与 Kotlin TopicMiscVar 对齐） */
+/**
+ * 行内 stid：服务端解好的 topic_misc_var["2"] 优先，回退 unpack(topic_misc) 字段2
+ * （与 Kotlin TopicMiscVar 对齐）。
+ *
+ * 合集入口行（type 位 15）服务端常只给 type、不给 stid；这种行自身的 tid 就是合集 id
+ * （实测 2026-12-12 `/forum/-547859`：tid=39637406 → `/set/39637406`）。
+ */
 function rowStid(row: {
+  tid?: number
+  type?: number | string
   topic_misc_var?: Record<string, number>
   topic_misc?: string | number
 }): number | undefined {
   const viaVar = row.topic_misc_var?.['2']
   if (viaVar) return viaVar
-  return unpackTopicMisc(row.topic_misc).stid
+  const packed = unpackTopicMisc(row.topic_misc).stid
+  if (packed) return packed
+  if (isSetEntryRow(row.type) && Number(row.tid) > 0) return Number(row.tid)
+  return undefined
 }
 
 /**
@@ -475,6 +486,8 @@ function rowStid(row: {
  * 3. stid → 按需缓存查询（thread.php?stid=X → __F.set_topic_subject），未命中"合集"占位
  */
 function collectionName(row: {
+  tid?: number
+  type?: number | string
   jdata?: unknown
   topic_misc?: string | number
   topic_misc_var?: Record<string, number>
@@ -507,6 +520,8 @@ function collectionName(row: {
  * 取不到有效 id 时返回 null（渲染为纯文本）。
  */
 function collectionLink(row: {
+  tid?: number
+  type?: number | string
   fid?: number
   parent?: { '0'?: number; '1'?: number; '2'?: string } | (number | string)[]
   topic_misc?: string | number

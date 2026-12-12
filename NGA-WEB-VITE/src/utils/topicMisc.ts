@@ -133,3 +133,17 @@ export function isEntryRow(type?: number | string | null): boolean {
   if (!Number.isFinite(t) || t <= 0) return false
   return !!(t & (1 << 15)) || !!(t & (1 << 21))
 }
+
+/**
+ * 是否为合集入口行（type 位 15）。
+ *
+ * 合集入口是「合集」在父版面里的占位主题：服务端常只返回 type 位 15，
+ * 不带 `topic_misc_var['2']` / `topic_misc` 的 stid；此时 **行自身的 tid 就是合集 id**
+ * （实测 2026-12-12 `/forum/-547859`：tid=39637406 → `/set/39637406`，
+ * 与合集页 `__F.set_topic_tid` 一致）。
+ */
+export function isSetEntryRow(type?: number | string | null): boolean {
+  const t = Number(type)
+  if (!Number.isFinite(t) || t <= 0) return false
+  return !!(t & (1 << 15))
+}
