@@ -390,7 +390,15 @@ onBeforeUnmount(() => {
         <div v-if="!items.length" class="empty">还没有选择图片</div>
         <ul v-else class="file-list">
           <li v-for="item in items" :key="item.id" class="file-row" :class="item.status">
-            <img class="thumb" :src="item.preview" :alt="item.file.name" />
+            <el-image
+              class="thumb"
+              :src="item.preview"
+              :preview-src-list="[item.preview]"
+              :alt="item.file.name"
+              fit="cover"
+              preview-teleported
+              hide-on-click-modal
+            />
             <div class="file-main">
               <div class="file-origin">
                 {{ item.file.name }}
@@ -555,12 +563,15 @@ onBeforeUnmount(() => {
   border-color: var(--el-color-danger-light-5);
 }
 .thumb {
+  display: block;
   width: 64px;
   height: 64px;
   object-fit: cover;
   border-radius: 3px;
   flex-shrink: 0;
   background: var(--el-fill-color);
+  overflow: hidden;
+  cursor: zoom-in;
 }
 .file-main {
   flex: 1;
