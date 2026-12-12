@@ -28,6 +28,7 @@ import EditHistoryDialog from '@/components/EditHistoryDialog.vue'
 import ReportDialog from '@/components/ReportDialog.vue'
 import { notImplemented } from '@/utils/placeholder'
 import { fmtUnixTimeSec } from '@/utils/format'
+import { decodeHtmlEntities } from '@/utils/html'
 import { useSettingsStore } from '@/stores/settings'
 import { useAccountsStore } from '@/stores/accounts'
 import { lookupIpLoc } from '@/utils/ipLoc'
@@ -321,7 +322,7 @@ const attachVisible = ref(false)
  * 兼容 `<br>` / `<br/>` / `<br />` / 大小写混写；用户手打的 `[br]` 不属于此类，保持原样。
  */
 function sourceForDisplay(raw: string): string {
-  return raw.replace(/<br\s*\/?>/gi, '\n')
+  return decodeHtmlEntities(raw).replace(/<br\s*\/?>/gi, '\n')
 }
 
 function showSource() {

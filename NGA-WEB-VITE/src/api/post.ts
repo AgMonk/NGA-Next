@@ -16,6 +16,7 @@
 import { NgaApiError, accountHeader, parseEnvelope, rawRequest } from '@/api/http'
 import { parseJsLiteral } from '@/api/jsLiteral'
 import { encodeNotGbk } from '@/utils/gbkSafe'
+import { decodeHtmlEntities } from '@/utils/html'
 
 /** 发帖动作（对应官方 `post.php?action=`） */
 export type PostAction = 'new' | 'reply' | 'quote' | 'modify'
@@ -350,13 +351,14 @@ action: p.action,
     tid: Number(data.tid ?? p.tid ?? 0),
     pid: Number(data.pid ?? p.pid ?? 0),
     stid: Number(data.stid ?? p.stid ?? 0),
-    subject: typeof data.subject === 'string' ? data.subject : '',
-    content: typeof data.content === 'string' ? data.content : '',
+    subject: typeof data.subject === 'string' ? decodeHtmlEntities(data.subject) : '',
+    content: typeof data.content === 'string' ? decodeHtmlEntities(data.content) : '',
     auth: typeof data.auth === 'string' ? data.auth : '',
     attachUrl: typeof data.attach_url === 'string' ? data.attach_url : undefined,
     existingAttachments: parseExistingAttachments(data.attachs),
     modifyAppend: Number(data.modify_append ?? 0) || 0,
-    contentOrg: typeof data.content_org === 'string' ? data.content_org : undefined,
+    contentOrg:
+      typeof data.content_org === 'string' ? decodeHtmlEntities(data.content_org) : undefined,
     ifModerator: Number(data.if_moderator ?? 0),
     costInfo: typeof data.cost_info === 'string' ? data.cost_info : undefined,
     warnings: normalizeWarnings(data.warning),
