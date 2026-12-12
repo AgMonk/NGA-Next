@@ -7,7 +7,9 @@
  * - IDE 式自动补全：`[` → BBCode 标签与颜色（内置），`@` → 官方表情（带图预览，
  *   父组件经 `autoCompletion` 传入）；第三方表情等新规则将来以同一形态追加；
  * - 对父组件暴露 `bracket` / `insertAt` / `replaceRange` / `getSelection` / `focus`，
- *   签名对应原 textarea 的 selectionStart/End 拼接写法，工具栏函数按位平移。
+ *   签名对应原 textarea 的 selectionStart/End 拼接写法，工具栏函数按位平移；
+ * - 粘贴图片（剪贴板 `image/*`）→ `emit('paste-image', files)`，由父组件上传为附件，
+ *   正文不插入任何文本（普通文字粘贴仍走默认行为）。
  */
 import { nextTick, ref, watch } from 'vue'
 import { Codemirror } from 'vue-codemirror'
@@ -41,7 +43,15 @@ const props = withDefaults(
     autoCompletion: () => [],
   },
 )
-const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'ctrlEnter'): void }>()
+const emit = defineEmits<{
+  (e: 'update:modelValue', v: string): void
+  (e: 'ctrlEnter'): void
+  /**
+   * 粘贴图片（剪贴板里的 `image/*` 文件）：交给父组件按附件上传，
+   * 正文不插入任何内容。父组件不监听时图片粘贴被吞掉（默认也不会产生文本）。
+   */
+  (e: 'paste-image', files: File[]): void
+}>()
 
 const content = ref(props.modelValue)
 // 编辑器 → 外部（打字）
@@ -80,14 +90,47 @@ function autoCompletionMatcher(context: CompletionContext): CompletionResult | n
 }
 
 /**
+ * 从剪贴板取图片文件。
+ *
+ * 浏览器对「复制图片 / 截图 / 网页图片另存为剪贴板」的投递形态不一：
+ * 多数走 `items[kind=file]`（可从 `getAsFile()` 拿到 Blob），个别只填 `files`，
+ * 所以两条路都收；只要不是 `image/*` 一律不处理，文本框的普通文字粘贴保持不变。
+ */
+function clipboardImageFiles(dt: DataTransfer | null): File[] {
+  if (!dt) return []
+  const out: File[] = []
+  for (const item of Array.from(dt.items ?? [])) {
+    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue
+    const f = item.getAsFile()
+    if (f) out.push(f)
+  }
+  if (!out.length) {
+    for (const f of Array.from(dt.files ?? [])) {
+      if (f.type.startsWith('image/')) out.push(f)
+    }
+  }
+  return out
+}
+
+/**
  * 扩展：软换行、占位提示、自动补全（只读态由 vue-codemirror 的 disabled prop 处理）、
  * Ctrl+Enter（Mod-Enter：Windows/Linux 为 Ctrl，macOS 为 Cmd）→ emit('ctrlEnter')，
  * 由父组件接提交动作（只在编辑框内生效）。
+ * 粘贴图片 → emit('paste-image') 交父组件上传为附件（阻止默认，避免把文件名当文本塞进正文）。
  */
 const extensions = [
   EditorView.lineWrapping,
   cmPlaceholder(props.placeholder),
   autocompletion({ override: [autoCompletionMatcher] }),
+  EditorView.domEventHandlers({
+    paste(event) {
+      const files = clipboardImageFiles(event.clipboardData)
+      if (!files.length) return false
+      event.preventDefault()
+      emit('paste-image', files)
+      return true
+    },
+  }),
   // 必须高于 basicSetup 的默认 keymap：@codemirror/commands 默认把
   // `Mod-Enter` 绑到 insertBlankLine，普通 keymap 会被它先消费。
   Prec.highest(

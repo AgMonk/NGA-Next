@@ -25,6 +25,8 @@
  *   提示：两侧视图楼层号无交集且并集覆盖全帖 90% 以上即判定同一人，混用
  *   实名/匿名会凑出互补，「一次」风险最高、「主题」更难命中；
  * - 灰色分类（版主指定/强制分类）必须出现在标题前缀里，否则提交前拦下。
+ * - 正文框粘贴图片（截图 / 复制的图片文件）→ 直接按附件上传（2026-12-13），
+ *   与「选择附件」共用 `attach_url` + `auth` 链路，正文不插入任何文本。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -556,10 +558,9 @@ function pickAttach() {
   attachInput.value?.click()
 }
 
-async function onAttachFiles(e: Event) {
-  const input = e.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
+/** 上传一批文件为附件（「选择附件」与「粘贴图片」共用同一条链路） */
+async function uploadFiles(files: File[]) {
+  if (!files.length) return
   const info = prepare.value
   if (!info?.attachUrl || !info.auth) {
     ElMessage.warning('当前状态不能上传附件')
@@ -582,6 +583,44 @@ async function onAttachFiles(e: Event) {
   } finally {
     uploading.value = false
   }
+}
+
+async function onAttachFiles(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  await uploadFiles(files)
+}
+
+/* ── 粘贴图片 → 上传为附件（2026-12-13）──────────────────
+ * 在正文框里 Ctrl+V 一张图片（截图 / 复制的图片文件）时，不往正文塞任何文本，
+ * 直接按附件上传：与「选择附件」同一条 `attach_url` + `auth` 链路，
+ * 上传成功后进入附件列表（发布时随帖带上，需要插图再从附件里点「插入正文」）。
+ */
+const IMAGE_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/bmp': 'bmp',
+  'image/avif': 'avif',
+}
+
+/** 剪贴板文件常没有可用后缀（Chrome 固定给 `image.png`），按 MIME 补一个再上传 */
+function normalizePastedImage(f: File, i: number): File {
+  if (/\.[a-z0-9]{2,5}$/i.test(f.name)) return f
+  const ext = IMAGE_EXT[f.type.toLowerCase()] ?? 'png'
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  return new File([f], `paste-${stamp}-${i + 1}.${ext}`, { type: f.type })
+}
+
+async function onPasteImage(files: File[]) {
+  if (!files.length) return
+  if (!attachAllowed.value) {
+    ElMessage.warning(preparing.value ? '表单准备中，请稍候再粘贴图片' : '当前状态不能上传附件')
+    return
+  }
+  await uploadFiles(files.map(normalizePastedImage))
 }
 
 /** 本地移除（未发布的附件无需调服务端删除，临时文件会过期清理） */
@@ -1095,6 +1134,7 @@ attachments: attachmentsRaw.value,
           appendMode ? '要追加到原帖的内容（支持 BBCode，至少 3 个字）' : '正文（支持 BBCode，至少 3 个字）'
         "
         @ctrl-enter="submit"
+        @paste-image="onPasteImage"
       />
       <div class="pf-count muted">{{ textLength }} 字</div>
 
