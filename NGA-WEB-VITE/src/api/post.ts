@@ -745,3 +745,29 @@ export async function deleteAttachment(p: {
   const first = Array.isArray(data) ? data[0] : (data as Record<string, unknown> | null)?.['0']
   return String(first ?? '操作成功')
 }
+
+/**
+ * 最近附件（12.6，`get_recent_attach`）——本主题内当前账号最近上传的图片。
+ *
+ * 官方 `post.js:2221-2269` 在「回复 / 编辑」表单里懒加载这一行（最多 3 张 + 「更多…」），
+ * 点击缩略图按尺寸插入正文。
+ *
+ * `[实测]` 2026-12-12（tid=48092128，只读）：
+ * - 请求 `POST nuke.php?__lib=attachment&__act=get_recent_attach&__output=3`，`tid` 放 body；
+ * - 响应是 HTML 包裹的 `window.script_muti_get_var_store={"data":{"0":{...}},"time":…}`
+ *   （`http` 层已解包），`data["0"]` 再套一层以数字字符串为键的对象；
+ * - 无附件时 `data["0"]` 为 `{}`（不是数组）；
+ * - 单项字段与 `attachs` 同形：`{attachurl,size,type,subid,url_utf8_org_name,path,name,ext,thumb,hash}`。
+ */
+export async function fetchRecentAttach(tid: number): Promise<ExistingAttachment[]> {
+  const payload = await rawRequest(
+    'nuke.php',
+    { __lib: 'attachment', __act: 'get_recent_attach', __output: 3, __inchst: 'UTF8' },
+    'POST',
+    { tid },
+  )
+  const data = parseEnvelope<unknown>(payload)
+  // 两层「数字键对象」：data → {"0": {"0": 附件, "1": 附件}}
+  const map = (data as Record<string, unknown> | null)?.['0'] ?? data
+  return parseExistingAttachments(map)
+}

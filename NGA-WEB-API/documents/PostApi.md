@@ -282,6 +282,26 @@ curl -sS -X POST \
   --data-urlencode 'tid=<TID>'
 ```
 **响应结构示意（静态推导，未实测）**：JS 将每项交给 `ubbcode.attach.check(i, attachurl)`，并取 `type == 'img'` 的项展示（`post.js:2245-2257`）；具体字段集合待确认。Kotlin 无对应模型。
+
+**`[实测]` 2026-12-12（只读，`tid=48092128`，走本机 `/api` 反代）**：
+
+- 响应是 HTML 包裹的旧式变量，`http` 层已解包：
+  `<html><head><meta http-equiv='Content-Type' content='text/html; charset=GBK'></head><body><script>window.script_muti_get_var_store={"data":{"0":{...}},"time":…}</script></body></html>`
+- **两层「数字键对象」**：外层信封 `data` 的 `"0"` 才是附件表，附件表再以 `"0"/"1"…` 为键
+  （不是数组）。`parseEnvelope` 只剥外层 `data`，调用方还要再取一次 `["0"]`。
+- 无附件时该表为 `{}`（`{"data":{"0":{}}}`），**不会**变成空数组或 `null`。
+- 单项字段与 `prepare.data.attachs` 同形，实测样例：
+
+```json
+{"attachurl":"mon_202612/12/-laxlQ70-jcohZ14T3cSyu-yu.jpg","size":402,"type":"img","subid":0,
+ "url_utf8_org_name":"148349094_p0.jpg","dscp":"","path":"mon_202612/12",
+ "name":"-laxlQ70-jcohZ14T3cSyu-yu.jpg","ext":"jpg","thumb":120,"hash":""}
+```
+
+- `thumb=120` = `8|16|32|64`，即 `.thumb_ss.jpg` / `.thumb_s.jpg` / `.thumb.jpg` / `.medium.jpg`
+  四种后缀都可用（`[实测]` 取 `.thumb_s.jpg` 返回 130x130 图片，浏览器可正常加载）。
+- 结论：可直接复用 `api/post.ts` 的 `parseExistingAttachments`（同形 + 已过滤删除墓碑行）。
+
 **错误**：按公共 `error` / 空 `data` 规则处理。
 
 ---

@@ -30,6 +30,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   deleteAttachment,
+  fetchRecentAttach,
   fetchTopicKeys,
   preparePost,
   sendPost,
@@ -306,6 +307,8 @@ async function loadPrepare() {
     appendPos.value = info.modifyAppend === 2 ? 2 : 1
     attachList.value = []
     if (isNew.value && info.fid) void loadKeys(info.fid)
+    // 最近附件（12.6）：回复 / 引用 / 编辑才有「主题内附件」，新主题跳过
+    if (!isNew.value) void loadRecentAttach(info.tid || props.tid || 0)
     if (props.autoFocus) void nextTick(() => taRef.value?.focus())
   } catch (e) {
     prepareError.value = errText(e)
@@ -561,8 +564,46 @@ async function insertAttachment(target: InsertAttachTarget, suffix = '') {
   }
 }
 
-/** 删除已挂在本帖上的附件（服务端立即删除，官方同款不可撤销） */
-async function removeExistingAttach(i: number) {
+/* ── 最近附件（12.6）──────────────────────────────────────
+ * 官方 `post.js:2221-2269`：回复 / 编辑表单里多一行「使用本主题内的附件」，
+ * 懒加载 `get_recent_attach`，最多先显示 3 张缩略图 + 「更多…」，
+ * 点击缩略图选尺寸后把 `[img]` 插入正文（`postfunc.attachSelector`）。
+ * 新主题没有「主题内附件」可言，不显示。
+ */
+const recentAttach = ref<ExistingAttachment[]>([])
+const recentLoading = ref(false)
+/** 当前已展开的条数（默认 3，点「更多…」全展开） */
+const recentShown = ref(3)
+/** 已加载的 `tid:uid` 键，避免 prepare 重跑时重复请求 */
+let recentKey = ''
+
+/** 缩略图地址：优先 130x97，其次 60x45，无缩略图位则用原图（官方只认 bit 8 = 60x45） */
+function recentThumbPath(a: ExistingAttachment): string {
+  const base = `./${a.url.replace(/^\.?\//, '')}`
+  const t = Number.parseInt(String(a.thumb ?? ''), 10) || 0
+  if (t & 16 || t === 2) return `${base}.thumb_s.jpg`
+  if (t & 8 || t === 3) return `${base}.thumb_ss.jpg`
+  return base
+}
+
+async function loadRecentAttach(tid: number) {
+  if (!tid) return
+  const key = `${tid}:${accounts.activeUid ?? ''}`
+  if (recentKey === key) return
+  recentKey = key
+  recentLoading.value = true
+  try {
+    recentAttach.value = await fetchRecentAttach(tid)
+    recentShown.value = 3
+  } catch {
+    // 辅助信息：失败静默（官方同样只 `console.log('no recent attach')`）
+    recentAttach.value = []
+  } finally {
+    recentLoading.value = false
+  }
+}
+
+/** 删除已挂在本帖上的附件（服务端立即删除，官方同款不可撤销） */async function removeExistingAttach(i: number) {
   const a = existingAttachList.value[i]
   if (!a) return
   try {
@@ -1003,6 +1044,58 @@ attachments: attachmentsRaw.value,
         </div>
       </div>
 
+      <!-- 最近附件（12.6）：本主题内当前账号最近上传的图片，点缩略图选尺寸插入正文
+           （官方 post.js:2221-2269 的「使用本主题内的附件」行） -->
+      <div v-if="!isNew" class="pf-recent">
+        <div class="pf-recent-head">
+          <span class="pf-recent-label">最近附件</span>
+          <span class="muted">
+            {{ recentLoading ? '加载中…' : recentAttach.length ? '本主题内你上传过的图片，点击按尺寸插入正文' : '本主题内暂无你上传的图片' }}
+          </span>
+        </div>
+        <div v-if="recentAttach.length" class="pf-recent-list">
+          <el-dropdown
+            v-for="(a, i) in recentAttach.slice(0, recentShown)"
+            :key="`${a.url}-${i}`"
+            trigger="click"
+            max-height="320"
+            @command="(s: string) => insertAttachment(existingAttachTarget(a), s)"
+          >
+            <button type="button" class="pf-recent-thumb" :title="a.orgName || a.name">
+              <img
+                v-if="!imageExhausted(recentThumbPath(a))"
+                :src="displaySrc(recentThumbPath(a))"
+                :alt="a.orgName || a.name"
+                loading="lazy"
+                @error="reportImageError(recentThumbPath(a))"
+              />
+              <span v-else class="pf-recent-broken">裂图</span>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="opt in attachSizeOptions(a.thumb)"
+                  :key="opt.suffix"
+                  :command="opt.suffix"
+                >
+                  {{ opt.label }}
+                </el-dropdown-item>
+                <el-dropdown-item command="full">完整大小</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-button
+            v-if="recentAttach.length > recentShown"
+            size="small"
+            text
+            type="primary"
+            @click="recentShown = recentAttach.length"
+          >
+            更多…（还有 {{ recentAttach.length - recentShown }} 张）
+          </el-button>
+        </div>
+      </div>
+
 <!-- 投票创建（12.8）：官方发新主题时的「投票」行（`post.js:2124-2225`） -->
       <div v-if="isNew" class="pf-vote">
         <div class="pf-vote-head">
@@ -1178,6 +1271,58 @@ attachments: attachmentsRaw.value,
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+/* 最近附件（12.6）：附件区下方一行缩略图 */
+.pf-recent {
+  border: 1px dashed #dcdfe6;
+  border-radius: 4px;
+  padding: 8px 10px;
+}
+.pf-recent-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pf-recent-label {
+  font-weight: 600;
+}
+.pf-recent-list {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.pf-recent-thumb {
+  display: block;
+  width: 72px;
+  height: 56px;
+  padding: 0;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  background: var(--nga-bg2, #f5f7fa);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.pf-recent-thumb:hover {
+  border-color: var(--nga-color-primary, #409eff);
+}
+.pf-recent-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.pf-recent-broken {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 12px;
+  color: var(--nga-txt2, #909399);
 }
 .pf-head {
   display: flex;
