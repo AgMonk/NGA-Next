@@ -1,0 +1,189 @@
+# =============================================================================
+# NGA-WEB-VITE server 块模板
+#
+# 由 deploy-auto.ps1 / deploy/docker/Dockerfile 替换以下占位符后 include：
+#   __LISTEN_PORT__   监听端口（Windows 默认 20635；Docker 内为 80）
+#   __WEB_ROOT__      前端构建产物目录（Windows 为绝对路径；Docker 为 /usr/share/nginx/html）
+#
+# 路由约定（与 src/api/http.ts 对齐）：
+#   /api/…            站点接口（bbs.nga.cn，读写共用）
+#   /upload           附件 / 头像上传（img8.nga.cn/attach.php）
+#   /static/attach/…  附件、头像（img.nga.cn）
+#   /static/res/…     表情、勋章、版面静态（img4.nga.cn）
+#   /gitee/…          第三方表情数据（raw.giteeusercontent.com）
+# =============================================================================
+
+server {
+    listen       __LISTEN_PORT__;
+    server_name  _;
+
+    root   __WEB_ROOT__;
+    index  index.html;
+
+    # ------------------------------------------- 站点接口 /api（读 + 写）
+    # 前端 BASE = '/api'，此处剥掉前缀直连 bbs.nga.cn；
+    # Cookie 由 http 块按 X-Nga-Account 组装成 $nga_cookie。
+    location ~ ^/api/(.*)$ {
+        proxy_pass https://nga_web/$1$is_args$args;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              bbs.nga.cn;
+        proxy_set_header Referer           https://bbs.nga.cn/;
+        proxy_set_header User-Agent        NGA_WP_JW;
+        proxy_set_header Cookie            $nga_cookie;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header Accept-Encoding   "";
+
+        # 大写 SNI 通过域名级拦截；上游是 CDN 节点，不校验证书
+        proxy_ssl_server_name  on;
+        proxy_ssl_name         BBS.NGA.CN;
+        proxy_ssl_verify       off;
+        proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+        # 凭据不落浏览器；上游绝对跳转改回本站
+        proxy_hide_header  Set-Cookie;
+        proxy_redirect     https://bbs.nga.cn/ /;
+        proxy_redirect     http://bbs.nga.cn/  /;
+
+        # 上游 3xx 统一转成前端可解析的 JSON，避免浏览器被带到 bbs.nga.cn
+        proxy_intercept_errors  on;
+        error_page 301 302 303 307 308 = @nga_handle_302;
+        error_page 500 502 504          = @nga_upstream_down;
+
+        proxy_connect_timeout  5s;
+        proxy_read_timeout     90s;
+        proxy_send_timeout     90s;
+    }
+
+    # --------------------------------- 附件 / 头像上传（img8.nga.cn）
+    # attach.php 需要 Referer/Cookie；multipart 原样转发（不覆写 Content-Type）
+    location = /upload {
+        proxy_pass https://nga_upload/attach.php;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              img8.nga.cn;
+        proxy_set_header Referer           https://bbs.nga.cn/;
+        proxy_set_header Origin            https://bbs.nga.cn;
+        proxy_set_header User-Agent        NGA_WP_JW;
+        proxy_set_header Cookie            $nga_cookie;
+        proxy_set_header Accept-Encoding   "";
+
+        proxy_ssl_server_name  on;
+        proxy_ssl_name         IMG8.NGA.CN;
+        proxy_ssl_verify       off;
+        proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+        proxy_hide_header  Set-Cookie;
+
+        proxy_request_buffering  off;
+        client_max_body_size     16m;
+        proxy_connect_timeout    5s;
+        proxy_read_timeout       120s;
+        proxy_send_timeout       120s;
+    }
+
+    # ------------------------------- 附件 / 头像（img.nga.cn）
+    location ^~ /static/attach/ {
+        proxy_pass https://nga_attach/;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              img.nga.cn;
+        proxy_set_header Referer           https://img.nga.cn;
+        proxy_set_header User-Agent        NGA_WP_JW;
+        proxy_set_header Accept-Encoding   "";
+
+        proxy_ssl_server_name  on;
+        proxy_ssl_name         IMG.NGA.CN;
+        proxy_ssl_verify       off;
+        proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+        proxy_hide_header  Set-Cookie;
+        proxy_connect_timeout  5s;
+        proxy_read_timeout     60s;
+
+        # 边沿缓存不一致时同一文件在某些节点会是 404：换节点重试
+        proxy_next_upstream         error timeout http_404;
+        proxy_next_upstream_tries   3;
+        proxy_next_upstream_timeout 20s;
+    }
+
+    # --------------------- 表情 / 勋章 / 版面静态（img4.nga.cn）
+    location ^~ /static/res/ {
+        proxy_pass https://nga_res/;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              img4.nga.cn;
+        proxy_set_header Referer           https://img4.nga.cn;
+        proxy_set_header User-Agent        NGA_WP_JW;
+        proxy_set_header Accept-Encoding   "";
+
+        proxy_ssl_server_name  on;
+        proxy_ssl_name         IMG4.NGA.CN;
+        proxy_ssl_verify       off;
+        proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+        proxy_hide_header  Set-Cookie;
+        proxy_connect_timeout  5s;
+        proxy_read_timeout     60s;
+    }
+
+    # --------------------- 第三方表情数据（gitee：AgMonk/nga-common-asset）
+    # 单跳直连 raw.giteeusercontent.com，避免 gitee.com 的 302 中转。
+    location ^~ /gitee/ {
+        proxy_pass https://raw.giteeusercontent.com/;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              raw.giteeusercontent.com;
+        proxy_set_header User-Agent        "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+        proxy_set_header Accept-Encoding   "";
+
+        proxy_ssl_server_name  on;
+        proxy_ssl_name         raw.giteeusercontent.com;
+        proxy_ssl_verify       off;
+        proxy_ssl_protocols    TLSv1.2 TLSv1.3;
+
+        proxy_hide_header  Set-Cookie;
+        proxy_connect_timeout  5s;
+        proxy_read_timeout     30s;
+    }
+
+    # 上游 3xx 处理：一律把上游 Location 原样回给前端
+    location @nga_handle_302 {
+        default_type application/json;
+        return 200 '{"redirect":true,"location":"$upstream_http_location"}';
+    }
+
+    # 上游全部不可用（IP 池 + backup 均失败）
+    location @nga_upstream_down {
+        default_type application/json;
+        return 502 '{"error":{"__MESSAGE":"NGA upstream unavailable (IP pool and backup domains both failed)"}}';
+    }
+
+    # 构建产物静态资源长缓存；入口页不缓存
+    location ^~ /assets/ {
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+
+    # 前端单页兜底
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # 本机连通性自检
+    location = /__nga_health {
+        default_type text/plain;
+        return 200 "nga-web-vite proxy ok\n";
+    }
+}

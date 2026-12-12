@@ -29,3 +29,11 @@ venv/
 .gradle/
 /.dumate/
 /.idea/
+
+# 部署运行产物
+deploy/runtime/
+deploy/runtime.bak-*/
+deploy/.test-runtime/
+deploy/**/www.bak-*/
+deploy/**/nginx.bak-*/
+deploy/docker/.env

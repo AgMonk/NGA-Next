@@ -1,0 +1,85 @@
+# =============================================================================
+# NGA-WEB-VITE 主配置模板（Windows / 手动或自动部署）
+#
+# deploy-auto.ps1 会把本文件渲染为 <nginx 前缀>/conf/nginx.conf：
+#   __UPSTREAM_INCLUDE__ → upstreams.bypass.conf（默认）或 upstreams.direct.conf
+#
+# 目录约定（全部位于 nginx 前缀的 conf 目录）：
+#   nginx.conf                  本文件渲染结果
+#   server.conf.inc             server 块（由 server.conf.template 渲染）
+#   upstreams.bypass.conf       阻塞环境上游池（默认）
+#   upstreams.direct.conf       非阻塞环境 / 海外上游池
+#   edge-ip-web.inc             站点 / 上传边沿 IP
+#   edge-ip-img.inc             附件图床边沿 IP
+#   edge-ip-res.inc             静态图床边沿 IP
+#   mime.types                  官方 nginx 包自带
+# =============================================================================
+
+worker_processes  1;
+
+error_log  logs/error-nga-web.log warn;
+pid        logs/nginx.pid;
+
+events {
+    worker_connections  1024;
+    multi_accept        on;
+}
+
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+
+    log_format  main  '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
+                      '"$http_referer" "$http_user_agent"';
+    access_log  logs/access-nga-web.log main;
+
+    sendfile           on;
+    keepalive_timeout  65;
+    server_tokens      off;
+
+    # 官方上限：单附件 15MB、头像 5 张；仍留余量
+    client_max_body_size 16m;
+
+    gzip              on;
+    gzip_comp_level   5;
+    gzip_min_length   512;
+    gzip_types        text/plain text/css application/json application/javascript
+                      image/svg+xml application/xml;
+
+    # ---------------------------------- X-Nga-Account → 上游 Cookie
+    # 前端每个请求带：X-Nga-Account: {"uid":"993945","uname":"xxx","cid":"…"}
+    map $http_x_nga_account $nga_uid {
+        default                             "";
+        "~*\"uid\"\s*:\s*\"?([0-9]+)"       $1;
+    }
+    map $http_x_nga_account $nga_uname {
+        default                             "";
+        "~*\"uname\"\s*:\s*\"([^\"]*)\""    $1;
+    }
+    map $http_x_nga_account $nga_cid {
+        default                             "";
+        "~*\"cid\"\s*:\s*\"([^\"]*)\""      $1;
+    }
+    map $nga_uname $nga_cookie_uname {
+        default   "ngaPassportUrlencodedUname=$nga_uname; ";
+        ""        "";
+    }
+    map $nga_cid $nga_cookie_cid {
+        default   "ngaPassportCid=$nga_cid";
+        ""        "";
+    }
+    map "$nga_uid:$nga_cid" $nga_cookie_ok {
+        default         "0";
+        "~^[0-9]+:.+$"  "1";
+    }
+    map $nga_cookie_ok $nga_cookie {
+        "1"       "ngaPassportUid=$nga_uid; $nga_cookie_uname$nga_cookie_cid";
+        default   "";
+    }
+
+    # 上游池：默认阻塞环境（IP 为主 + 域名 backup）
+    include __UPSTREAM_INCLUDE__;
+
+    # SPA + API 反代
+    include server.conf.inc;
+}

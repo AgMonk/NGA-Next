@@ -1,0 +1,72 @@
+# =============================================================================
+# NGA-WEB-VITE 主配置模板（Docker / nginx:alpine）
+#
+# deploy/docker/Dockerfile 会把本文件渲染为 /etc/nginx/nginx.conf：
+#   __UPSTREAM_INCLUDE__ → /etc/nginx/upstreams.<mode>.conf
+# 并把 server.conf.template 渲染为 /etc/nginx/server.conf.inc。
+# =============================================================================
+
+user  nginx;
+worker_processes  auto;
+
+error_log  /var/log/nginx/error.log warn;
+pid        /var/run/nginx.pid;
+
+events {
+    worker_connections  1024;
+    multi_accept        on;
+}
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+
+    log_format  main  '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
+                      '"$http_referer" "$http_user_agent"';
+    access_log  /var/log/nginx/access.log main;
+
+    sendfile           on;
+    keepalive_timeout  65;
+    server_tokens      off;
+
+    client_max_body_size 16m;
+
+    gzip              on;
+    gzip_comp_level   5;
+    gzip_min_length   512;
+    gzip_types        text/plain text/css application/json application/javascript
+                      image/svg+xml application/xml;
+
+    # X-Nga-Account → 上游 Cookie（与 Windows 配置一致）
+    map $http_x_nga_account $nga_uid {
+        default                             "";
+        "~*\"uid\"\s*:\s*\"?([0-9]+)"       $1;
+    }
+    map $http_x_nga_account $nga_uname {
+        default                             "";
+        "~*\"uname\"\s*:\s*\"([^\"]*)\""    $1;
+    }
+    map $http_x_nga_account $nga_cid {
+        default                             "";
+        "~*\"cid\"\s*:\s*\"([^\"]*)\""      $1;
+    }
+    map $nga_uname $nga_cookie_uname {
+        default   "ngaPassportUrlencodedUname=$nga_uname; ";
+        ""        "";
+    }
+    map $nga_cid $nga_cookie_cid {
+        default   "ngaPassportCid=$nga_cid";
+        ""        "";
+    }
+    map "$nga_uid:$nga_cid" $nga_cookie_ok {
+        default         "0";
+        "~^[0-9]+:.+$"  "1";
+    }
+    map $nga_cookie_ok $nga_cookie {
+        "1"       "ngaPassportUid=$nga_uid; $nga_cookie_uname$nga_cookie_cid";
+        default   "";
+    }
+
+    include __UPSTREAM_INCLUDE__;
+    include /etc/nginx/server.conf.inc;
+}

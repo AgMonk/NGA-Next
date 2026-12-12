@@ -1,0 +1,24 @@
+name: nga-next-web
+
+services:
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        UPSTREAM_MODE: ${NGA_UPSTREAM_MODE:-bypass}
+    image: nga-next-web:${NGA_IMAGE_TAG:-latest}
+    ports:
+      - "${NGA_WEB_PORT:-20635}:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/__nga_health | grep -q 'proxy ok'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
