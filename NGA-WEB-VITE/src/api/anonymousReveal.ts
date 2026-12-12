@@ -148,6 +148,8 @@ interface CollectOptions {
   signal?: AbortSignal
   /** 节流/退避等待状态回传 UI */
   onWait?: (text: string) => void
+  /** 查询日志回传 UI：请求前（正在查什么）与请求后（获得多少结果）各一行 */
+  onLog?: (text: string) => void
 }
 
 const MAX_PAGES = 1000
@@ -179,6 +181,7 @@ async function collectView(label: string, opts: CollectOptions): Promise<RevealV
 
   try {
     for (let page = 1; page <= MAX_PAGES; page++) {
+      opts.onLog?.(`正在查询：${label} · 第 ${page} 页`)
       const detail = await fetchTopicPaced({
         tid: opts.tid,
         page,
@@ -200,6 +203,7 @@ async function collectView(label: string, opts: CollectOptions): Promise<RevealV
       }
       pageCounts.set(page, detail.items.length)
       pages = page
+      opts.onLog?.(`${label} 第 ${page} 页 → ${detail.items.length} 层（累计 ${louSet.size} 层 / 共 ${totalPages} 页）`)
       if (page >= totalPages) break
     }
   } catch (e) {
@@ -278,13 +282,15 @@ export async function revealAnonymous(p: {
   signal?: AbortSignal
   /** 节流/退避等待状态回传 UI */
   onWait?: (text: string) => void
+  /** 查询日志回传 UI（时间戳由调用方补充） */
+  onLog?: (text: string) => void
 }): Promise<RevealResult> {
   if (!Number.isFinite(p.tid) || p.tid <= 0) throw new Error('无效的主题 ID')
   if (!Number.isFinite(p.uid) || p.uid <= 0) throw new Error('请选择有效的实名用户 UID')
   if (!Number.isFinite(p.anonymPid) || p.anonymPid <= 0) throw new Error('缺少匿名楼层 pid')
 
-  const author = await collectView('只看作者', { tid: p.tid, authorid: p.uid, signal: p.signal, onWait: p.onWait })
-  const anonymous = await collectView('只看匿名', { tid: p.tid, anonymPid: p.anonymPid, signal: p.signal, onWait: p.onWait })
+  const author = await collectView('只看作者', { tid: p.tid, authorid: p.uid, signal: p.signal, onWait: p.onWait, onLog: p.onLog })
+  const anonymous = await collectView('只看匿名', { tid: p.tid, anonymPid: p.anonymPid, signal: p.signal, onWait: p.onWait, onLog: p.onLog })
   checkAborted(p.signal)
   return judgeReveal(author, anonymous)
 }
@@ -309,6 +315,8 @@ export async function revealAnonymousAll(p: {
   signal?: AbortSignal
   /** 节流/退避等待状态回传 UI */
   onWait?: (text: string) => void
+  /** 查询日志回传 UI（时间戳由调用方补充） */
+  onLog?: (text: string) => void
 }): Promise<{
   anonymous: RevealViewData
   matched: RevealCandidate[]
@@ -320,7 +328,7 @@ export async function revealAnonymousAll(p: {
   if (!Number.isFinite(p.tid) || p.tid <= 0) throw new Error('无效的主题 ID')
   if (!Number.isFinite(p.anonymPid) || p.anonymPid <= 0) throw new Error('缺少匿名楼层 pid')
 
-  const anonymous = await collectView('只看匿名', { tid: p.tid, anonymPid: p.anonymPid, signal: p.signal, onWait: p.onWait })
+  const anonymous = await collectView('只看匿名', { tid: p.tid, anonymPid: p.anonymPid, signal: p.signal, onWait: p.onWait, onLog: p.onLog })
   const pool: Record<number, string> = { ...anonymous.users, ...(p.extraUsers ?? {}) }
   const all = Object.entries(pool)
     .map(([uidRaw, name]) => ({ uid: Number(uidRaw), name }))
@@ -337,7 +345,7 @@ export async function revealAnonymousAll(p: {
     const c = targets[i]
     scanned = i + 1
     p.onProgress?.(i, targets.length, c.name)
-    const author = await collectView('只看作者', { tid: p.tid, authorid: c.uid, signal: p.signal, onWait: p.onWait })
+    const author = await collectView('只看作者', { tid: p.tid, authorid: c.uid, signal: p.signal, onWait: p.onWait, onLog: p.onLog })
     checkAborted(p.signal)
     const result = judgeReveal(author, anonymous)
     if (result.matched) {

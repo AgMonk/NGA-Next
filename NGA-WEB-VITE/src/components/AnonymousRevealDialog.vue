@@ -10,9 +10,10 @@
  * 请求期间锁定弹窗（X / 遮罩 / ESC / 关闭按钮均禁用），只能通过「中止识破」结束并关闭。
  * 判定实现与契约见 `src/api/anonymousReveal.ts` / `TopicReadApi.md` §17。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { TopicUser } from '@/api/topicRead'
+import { fmtClock } from '@/utils/profileStats'
 import {
   revealAnonymous,
   revealAnonymousAll,
@@ -47,6 +48,29 @@ const matches = ref<RevealCandidate[]>()
 const scanInfo = ref('')
 const errorText = ref('')
 const abortedHint = ref('')
+
+/* ── 查询日志框 ────────────────────────────────────────── */
+
+/** 查询日志保留条数上限（超出丢最旧的） */
+const MAX_LOGS = 300
+interface LogLine {
+  /** 事件时间（毫秒） */
+  ts: number
+  text: string
+}
+const logs = ref<LogLine[]>([])
+const logBox = ref<HTMLElement>()
+function pushLog(text: string) {
+  logs.value.push({ ts: Date.now(), text })
+  if (logs.value.length > MAX_LOGS) logs.value.splice(0, logs.value.length - MAX_LOGS)
+}
+/** 新日志到达时滚到底部 */
+watch(
+  () => logs.value.length,
+  () => {
+    void nextTick(() => logBox.value?.scrollTo({ top: logBox.value.scrollHeight }))
+  },
+)
 
 const candidates = computed(() =>
   props.users
@@ -89,6 +113,7 @@ function reset() {
   errorText.value = ''
   busyText.value = ''
   abortedHint.value = ''
+  logs.value = []
   abortController.value = undefined
 }
 
@@ -149,7 +174,8 @@ async function run() {
       uid,
       anonymPid: props.anonymPid,
       signal: controller.signal,
-      onWait: (text) => { busyText.value = text },
+      onLog: pushLog,
+      onWait: (text) => { busyText.value = text; pushLog(text) },
     })
   } catch (e) {
     if (e instanceof RevealAbortedError) abortedHint.value = '识破已中止，可关闭或重新执行'
@@ -176,9 +202,11 @@ async function runAll() {
       extraUsers: extraUsers.value,
       maxUsers: 30,
       signal: controller.signal,
-      onWait: (text) => { busyText.value = text },
+      onLog: pushLog,
+      onWait: (text) => { busyText.value = text; pushLog(text) },
       onProgress: (done, total, name) => {
         busyText.value = total > 0 ? `比对用户 ${done}/${total}${name ? `：${name}` : ''}` : ''
+        if (name) pushLog(`比对用户 ${done}/${total}：${name}`)
       },
     })
     matches.value = out.matched
@@ -237,6 +265,13 @@ async function runAll() {
       <el-button type="primary" :loading="busy" :disabled="!selectedUid || busy" @click="run">比对所选用户</el-button>
       <el-button :loading="busy" :disabled="busy" @click="runAll">扫描全主题用户</el-button>
       <span v-if="busyText" class="rv-progress">{{ busyText }}</span>
+    </div>
+
+    <!-- 查询日志：限高滚动，逐行显示时间戳 + 正在查询什么 / 获得多少结果 -->
+    <div v-if="logs.length" ref="logBox" class="rv-log">
+      <div v-for="(l, i) in logs" :key="i" class="rv-log-line">
+        <span class="rv-log-ts">{{ fmtClock(l.ts) }}</span>{{ l.text }}
+      </div>
     </div>
 
     <el-alert v-if="abortedHint" class="rv-result" type="warning" show-icon :closable="false" :title="abortedHint" />
@@ -333,6 +368,25 @@ async function runAll() {
 .rv-progress {
   font-size: 12px;
   color: var(--nga-txt2, #8a93a6);
+}
+.rv-log {
+  margin-top: 10px;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--nga-border, #e5e7eb);
+  border-radius: 6px;
+  background: var(--nga-bg2, #fafbfc);
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.rv-log-line {
+  word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+.rv-log-ts {
+  color: var(--nga-txt2, #8a93a6);
+  margin-right: 8px;
 }
 .rv-result {
   margin-top: 12px;
