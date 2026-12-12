@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     NGA-WEB-VITE Windows 自动部署：下载 nginx + 下载 GitHub Release 前端包 + 渲染配置 + 启动。
