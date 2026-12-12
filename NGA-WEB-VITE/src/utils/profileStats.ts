@@ -166,6 +166,14 @@ export function fmtMs(ms?: number | null): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
+/** 毫秒时间戳 → `HH:mm:ss`（本地时区；查询日志时间戳用，比 fmtMs 紧凑） */
+export function fmtClock(ms?: number | null): string {
+  if (!ms || !Number.isFinite(ms)) return '—'
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
 /** 毫秒 → 「x 秒 / x 分 y 秒 / x 小时 y 分」 */
 export function fmtDuration(ms?: number | null): string {
   if (!ms || !Number.isFinite(ms) || ms < 0) return '—'

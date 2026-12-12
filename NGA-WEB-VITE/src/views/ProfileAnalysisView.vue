@@ -16,7 +16,7 @@
  * - 版面名：`stores/forumNames.ts`（fid→name）；`fid < 0` 时先按合集 `stid = -fid` 解析，
  *   解析不到则按「个人版/合集」兜底展示。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ProfileDistribution from '@/components/ProfileDistribution.vue'
@@ -29,6 +29,7 @@ import {
   dayEndSec,
   dayStartSec,
   distributionOf,
+  fmtClock,
   fmtDuration,
   fmtMs,
   fmtTime,
@@ -241,6 +242,17 @@ const progressPct = computed(() => {
   const p = store.progress
   return p === null ? null : Math.round(p * 100)
 })
+
+/* ── 查询日志框 ────────────────────────────────────────── */
+
+const logBox = ref<HTMLElement>()
+/** 新日志到达时滚到底部（只关心行数变化；内容行不变时无需重滚） */
+watch(
+  () => store.logs.length,
+  () => {
+    void nextTick(() => logBox.value?.scrollTo({ top: logBox.value.scrollHeight }))
+  },
+)
 
 /* ── 报告（导出用） ────────────────────────────────────── */
 
@@ -462,6 +474,13 @@ onBeforeUnmount(() => {
       <el-alert v-if="job.error" type="error" :title="job.error" :closable="false" show-icon class="pa-alert" />
       <el-alert v-if="job.note" type="warning" :title="job.note" :closable="false" show-icon class="pa-alert" />
 
+      <!-- 查询日志：限高滚动，逐行显示时间戳 + 正在查询什么 / 获得多少结果 -->
+      <div v-if="store.logs.length" ref="logBox" class="pa-log">
+        <div v-for="(l, i) in store.logs" :key="i" class="pa-log-line">
+          <span class="pa-log-ts">{{ fmtClock(l.ts) }}</span>{{ l.text }}
+        </div>
+      </div>
+
       <dl class="pa-times">
         <div>
           <dt>查询操作</dt>
@@ -668,6 +687,25 @@ onBeforeUnmount(() => {
 }
 .pa-alert {
   margin-top: 8px;
+}
+.pa-log {
+  margin-top: 10px;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--nga-border, #e5e7eb);
+  border-radius: 6px;
+  background: var(--nga-bg2, #fafbfc);
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.pa-log-line {
+  word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+.pa-log-ts {
+  color: var(--nga-txt2, #8a94a6);
+  margin-right: 8px;
 }
 .pa-times {
   margin: 10px 0 0;

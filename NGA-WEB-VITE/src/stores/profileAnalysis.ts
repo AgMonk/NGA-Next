@@ -15,7 +15,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { fetchAuthorTopics, type AuthorTopicRow } from '@/api/topicList'
-import { timeSpanOf, type ActivityRecord } from '@/utils/profileStats'
+import { fmtTime, timeSpanOf, type ActivityRecord } from '@/utils/profileStats'
 
 /** 相邻两次请求的最小间隔（检索接口限流较紧，宁慢勿撞） */
 export const REQUEST_INTERVAL_MS = 2000
@@ -26,9 +26,18 @@ const MAX_RETRY = 6
 /** 单阶段的翻页上限（安全阀，超出标「未完整」） */
 const MAX_PAGE_TOPICS = 200
 const MAX_PAGE_REPLIES = 400
+/** 查询日志保留条数上限（超出丢最旧的，避免长任务撑爆内存） */
+const MAX_LOGS = 300
 
 export type JobStatus = 'idle' | 'running' | 'paused' | 'done' | 'error'
 export type JobPhase = 'topics' | 'replies' | 'done'
+
+/** 查询日志行（时间戳 + 过程描述），供页面日志框展示 */
+export interface ProfileLogLine {
+  /** 事件时间（毫秒） */
+  ts: number
+  text: string
+}
 
 export interface ProfileJob {
   /** 目标用户 uid */
@@ -93,6 +102,13 @@ function isBusyError(e: unknown): boolean {
 export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
   const job = ref<ProfileJob>(emptyJob())
 
+  /** 查询日志（限高保留最近 MAX_LOGS 条），供页面限高日志框展示 */
+  const logs = ref<ProfileLogLine[]>([])
+  function log(text: string) {
+    logs.value.push({ ts: Date.now(), text })
+    if (logs.value.length > MAX_LOGS) logs.value.splice(0, logs.value.length - MAX_LOGS)
+  }
+
   /** 任务代号：`pause`/`reset` 时自增，用于作废在途循环 */
   let gen = 0
   /** 同一页限流重试次数 */
@@ -132,6 +148,7 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
     gen++
     retries = 0
     seenKeys = new Set<string>()
+    logs.value = []
     job.value = {
       ...emptyJob(),
       uid: p.uid,
@@ -141,6 +158,7 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
       status: 'running',
       startedAt: Date.now(),
     }
+    log(`开始查询：${p.uname || `uid ${p.uid}`} · ${fmtTime(p.rangeStart)} ~ ${fmtTime(p.rangeEnd)}`)
     kick()
   }
 
@@ -153,6 +171,7 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
     if (job.value.status === 'running') {
       job.value.status = 'paused'
       if (note) job.value.note = note
+      log(`已暂停${note ? `（${note}）` : ''}`)
       gen++
     }
   }
@@ -165,6 +184,7 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
       job.value.note = undefined
       job.value.cooldownUntil = null
       retries = 0
+      log('继续查询')
       kick()
     }
   }
@@ -173,6 +193,7 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
   function reset() {
     gen++
     seenKeys = new Set<string>()
+    logs.value = []
     job.value = emptyJob()
   }
 
@@ -180,6 +201,7 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
     job.value.status = 'error'
     job.value.error = message
     job.value.cooldownUntil = null
+    log(`查询失败：${message}`)
   }
 
   function sleep(ms: number) {
@@ -206,6 +228,7 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
     const j = job.value
     const phase = j.phase
     if (phase === 'done') return false
+    log(`正在查询${phase === 'topics' ? '主题' : '回复'} · 第 ${j.page} 页`)
     try {
       const res = await fetchAuthorTopics(
         phase === 'topics'
@@ -218,7 +241,12 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
 
       if (phase === 'topics') {
         if (res.total !== null) j.topicsTotal = res.total
+        const addedBefore = j.records.length
         collectTopics(res.rows)
+        log(
+          `主题第 ${j.page} 页 → 返回 ${res.rows.length} 条，新增 ${j.records.length - addedBefore} 条` +
+            (res.total !== null ? `（接口共 ${res.total} 条）` : ''),
+        )
         const times = res.rows.map((r) => Number(r.postdate)).filter((n) => Number.isFinite(n) && n > 0)
         const oldest = times.length ? Math.min(...times) : 0
         const exhausted =
@@ -243,7 +271,9 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
       }
 
       // —— 回复阶段：每行是「被回复的主题」，`__P` 是该用户的回复 ——
+      const addedBefore = j.records.length
       collectReplies(res.rows)
+      log(`回复第 ${j.page} 页 → 返回 ${res.rows.length} 条，新增 ${j.records.length - addedBefore} 条`)
       const times = res.rows
         .map((r) => Number(r.__P?.postdate))
         .filter((n) => Number.isFinite(n) && n > 0)
@@ -270,6 +300,7 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
         }
         const backoff = COOLDOWN_STEPS[Math.min(retries - 1, COOLDOWN_STEPS.length - 1)]
         job.value.cooldownUntil = Date.now() + backoff
+        log(`命中限流（2048/503），${backoff / 1000}s 后重试第 ${j.page} 页（第 ${retries}/${MAX_RETRY} 次）`)
         return true
       }
       fail(e instanceof Error ? e.message : String(e))
@@ -325,10 +356,12 @@ export const useProfileAnalysisStore = defineStore('profileAnalysis', () => {
     j.status = 'done'
     j.finishedAt = Date.now()
     j.cooldownUntil = null
+    log(`查询完成：主题 ${j.records.filter((r) => r.kind === 'topic').length} 条 / 回复 ${j.records.filter((r) => r.kind === 'reply').length} 条`)
   }
 
   return {
     job,
+    logs,
     topics,
     replies,
     span,
