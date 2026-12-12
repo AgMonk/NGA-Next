@@ -931,27 +931,44 @@ attachments: attachmentsRaw.value,
           </el-tabs>
           <!-- 取图方式按「设置 - 行为 - 图片加载」：displaySrc 直连/代理二选一 -->
           <div v-if="currentSmiles.length" class="pf-smile-grid">
-            <div
+            <el-tooltip
               v-for="s in currentSmiles"
               :key="s.code"
-              class="pf-smile-tile"
-              :title="s.note || s.code"
-              @click="addSmile(s.code, 'official')"
+              placement="top"
+              :show-after="250"
+              :show-arrow="false"
+              :disabled="imageExhausted(s.url)"
+              popper-class="pf-smile-tip"
             >
-              <BrokenImage
-                v-if="imageExhausted(s.url)"
-                class="pf-smile-broken"
-                :title="`${s.note || s.code}加载失败`"
-              />
-              <img
-                v-else
-                :src="displaySrc(s.url)"
-                :alt="s.code"
-                loading="lazy"
-                class="pf-smile-img"
-                @error="reportImageError(s.url)"
-              />
-            </div>
+              <template #content>
+                <!-- 用表情自身地址（仍带 .thumb/.medium 等后缀）按原始尺寸展示，不换成去后缀原图 -->
+                <img
+                  :src="displaySrc(s.url)"
+                  :alt="s.note || s.code"
+                  class="pf-smile-tip-img"
+                  @error="reportImageError(s.url)"
+                />
+              </template>
+              <div
+                class="pf-smile-tile"
+                :title="s.note || s.code"
+                @click="addSmile(s.code, 'official')"
+              >
+                <BrokenImage
+                  v-if="imageExhausted(s.url)"
+                  class="pf-smile-broken"
+                  :title="`${s.note || s.code}加载失败`"
+                />
+                <img
+                  v-else
+                  :src="displaySrc(s.url)"
+                  :alt="s.code"
+                  loading="lazy"
+                  class="pf-smile-img"
+                  @error="reportImageError(s.url)"
+                />
+              </div>
+            </el-tooltip>
           </div>
           <el-empty v-else description="没有可用的官方表情分组" :image-size="48" />
           <template #footer>
@@ -987,27 +1004,44 @@ attachments: attachmentsRaw.value,
               <el-tab-pane v-for="t in thirdPartyTabs" :key="t.name" :label="t.label" :name="t.name" />
             </el-tabs>
             <div v-if="currentThirdParty?.data?.length" class="pf-smile-grid">
-              <div
+              <el-tooltip
                 v-for="(e, i) in currentThirdParty.data"
                 :key="`${e.img}-${i}`"
-                class="pf-smile-tile"
-                :title="e.name || e.img"
-                @click="addSmile(`[img]${e.img}[/img]`, 'third')"
+                placement="top"
+                :show-after="250"
+                :show-arrow="false"
+                :disabled="imageExhausted(e.img)"
+                popper-class="pf-smile-tip"
               >
-                <BrokenImage
-                  v-if="imageExhausted(e.img)"
-                  class="pf-smile-broken"
-                  :title="`${e.name || e.img}加载失败`"
-                />
-                <img
-                  v-else
-                  :src="displaySrc(e.img)"
-                  :alt="e.name || e.img"
-                  loading="lazy"
-                  class="pf-smile-img"
-                  @error="reportImageError(e.img)"
-                />
-              </div>
+                <template #content>
+                  <!-- 同表情地址原尺寸展示（.thumb / .medium 后缀保留），不换成去后缀原图 -->
+                  <img
+                    :src="displaySrc(e.img)"
+                    :alt="e.name || e.img"
+                    class="pf-smile-tip-img"
+                    @error="reportImageError(e.img)"
+                  />
+                </template>
+                <div
+                  class="pf-smile-tile"
+                  :title="e.name || e.img"
+                  @click="addSmile(`[img]${e.img}[/img]`, 'third')"
+                >
+                  <BrokenImage
+                    v-if="imageExhausted(e.img)"
+                    class="pf-smile-broken"
+                    :title="`${e.name || e.img}加载失败`"
+                  />
+                  <img
+                    v-else
+                    :src="displaySrc(e.img)"
+                    :alt="e.name || e.img"
+                    loading="lazy"
+                    class="pf-smile-img"
+                    @error="reportImageError(e.img)"
+                  />
+                </div>
+              </el-tooltip>
             </div>
             <el-empty
               v-else-if="!thirdPartyLoading && !thirdPartyError"
@@ -1656,6 +1690,18 @@ attachments: attachmentsRaw.value,
 }
 .pf-emote-error {
   margin-bottom: 10px;
+}
+/* 悬浮预览：按表情自身图片的原始尺寸展示（不缩放、不换原图） */
+:global(.pf-smile-tip.el-popper) {
+  max-width: none;
+  padding: 4px;
+  background: var(--nga-bg0, #fff);
+  border: 1px solid var(--nga-border2, #dcdfe6);
+}
+:global(.pf-smile-tip .pf-smile-tip-img) {
+  display: block;
+  max-width: none;
+  max-height: none;
 }
 :global(.pf-smile-dialog .el-dialog__body) {
   padding-top: 8px;
