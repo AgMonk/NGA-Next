@@ -121,8 +121,22 @@ export default defineComponent({
       return { url: (value || textOf(node.children)).trim() }
     }
 
+    /**
+     * 正文图片：`display` 是页面上实际加载的地址（可带官方缩略图后缀），
+     * `preview` 是点击放大时使用的原图地址（去掉 `.medium/.thumb*` 后缀）。
+     */
+    interface ImageEntry {
+      display: string
+      preview: string
+    }
+
+    /** 官方缩略图后缀（`post.js` `getDispThumb`）→ 原图地址 */
+    function originalImageUrl(url: string): string {
+      return url.replace(/\.(?:medium|thumb|thumb_s|thumb_ss)\.jpg$/i, '')
+    }
+
     /** 收集本楼层内的全部图片（渲染顺序）→ el-image 预览可左右翻页 */
-    function collectImages(nodes: BbscodeNode[], out: string[] = []): string[] {
+    function collectImages(nodes: BbscodeNode[], out: ImageEntry[] = []): ImageEntry[] {
       for (const n of nodes) {
         if (n.type !== 'tag') continue
         // `[img]` 与混用的 `[flash]`/`[media]`：后缀是图片（或 `[img]` 且后缀未知）都进预览列表
@@ -132,7 +146,9 @@ export default defineComponent({
           const isImage = n.name === 'img' ? kind !== 'video' && kind !== 'audio' : kind === 'image'
           if (!isImage) continue
           const src = displaySrc(raw)
-          if (src) out.push(src)
+          if (src) {
+            out.push({ display: src, preview: displaySrc(originalImageUrl(raw)) ?? src })
+          }
           continue
         }
         // code/urlreplace 内部是原文，不参与图片预览
@@ -142,7 +158,8 @@ export default defineComponent({
       return out
     }
 
-    const imageSrcs = computed(() => collectImages(parsedNodes.value))
+    const imageEntries = computed(() => collectImages(parsedNodes.value))
+    const previewSrcs = computed(() => imageEntries.value.map((i) => i.preview))
 
     /** pid → to=1 定位 → 站内跳转到目标页锚点 */
     async function jumpToPid(pid: number) {
@@ -415,7 +432,7 @@ export default defineComponent({
       if (imageExhausted(url)) {
         return h(BrokenImage, { style, title: `${node.params.dscp ?? '图片'}加载失败` })
       }
-      const index = imageSrcs.value.indexOf(src)
+      const index = imageEntries.value.findIndex((i) => i.display === src)
       return h(ElImage, {
         // key 跟随最终地址：切换「直连/站内」或失败回退时强制重建组件实例，
         // 否则 el-image 内部的 imageSrc 状态会停留在旧地址（实测：prop 已更新、
@@ -427,7 +444,7 @@ export default defineComponent({
         fit: 'scale-down',
         lazy: true,
         style,
-        previewSrcList: imageSrcs.value.length ? imageSrcs.value : [src],
+        previewSrcList: previewSrcs.value.length ? previewSrcs.value : [src],
         initialIndex: index > 0 ? index : 0,
         previewTeleported: true,
         hideOnClickModal: true,
