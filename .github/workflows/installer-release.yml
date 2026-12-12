@@ -1,0 +1,76 @@
+name: NGA Installer Asset
+
+# 安装器脚本或 nginx 配置变化时，重新生成 NGA-Next-Installer.zip，
+# 并覆盖上传到最新一个 web-* Release。安装包只包含两个脚本，
+# nginx 和前端仍由安装器运行时下载。
+
+on:
+  push:
+    paths:
+      - 'NGA-WEB-VITE/deploy/installer/**'
+      - 'NGA-WEB-VITE/deploy/config/**'
+      - '.github/workflows/installer-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nga-installer-asset
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: 构建并上传安装包
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 构建安装包
+        id: build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'release'
+          & "$env:GITHUB_WORKSPACE/NGA-WEB-VITE/deploy/installer/build-installer.ps1" -OutputDir $outDir
+          $zip = Join-Path $outDir 'NGA-Next-Installer.zip'
+          if (-not (Test-Path -LiteralPath $zip)) { throw "安装包未生成：$zip" }
+          "path=$zip" >> $env:GITHUB_OUTPUT
+          "sha256=$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+
+      - name: 查找最新 web-* Release
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(gh release list --limit 50 --json tagName,isDraft \
+            --jq '.[] | select(.isDraft == false and (.tagName | startswith("web-"))) | .tagName' \
+            | head -n 1)
+          if [ -z "$TAG" ]; then
+            echo "没有找到 web-* Release" >&2
+            exit 1
+          fi
+          echo "target=$TAG" >> "$GITHUB_OUTPUT"
+          echo "将上传到：$TAG"
+
+      - name: 上传安装包资产
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.target.outputs.target }}
+          ZIP: ${{ steps.build.outputs.path }}
+        run: |
+          gh release upload "$TAG" "$ZIP" --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx 'NGA-Next-Installer.zip'
+
+      - name: 校验资产下载
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.target.outputs.target }}
+          EXPECTED: ${{ steps.build.outputs.sha256 }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/NGA-Next-Installer.zip" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/NGA-Next-Installer.zip"
+          ACTUAL=$(sha256sum "$RUNNER_TEMP/NGA-Next-Installer.zip" | awk '{print $1}')
+          echo "asset sha256=$ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"
