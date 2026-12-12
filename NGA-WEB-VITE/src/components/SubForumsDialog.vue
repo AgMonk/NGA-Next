@@ -4,9 +4,9 @@
  *
  * - 列表来自 thread.php 响应 __F.sub_forums（含版面与合集条目）
  * - 可配置判据：bit & SELECTABLE(2)（版主未开放选择的子版面不可配置）
- * - 开关当前状态由 bit 推断（4/128/512=合并显示中，256/1024=已屏蔽）：
+ * - 开关当前状态由 bit 推断（4=合并显示中，256=已屏蔽）：
  *   NGA 无已屏蔽列表的有效读取契约（Kotlin blockSubForumList 实测 500）
- * - 切换即调用 add/del（mirrorId 为目标），成功后刷新主题列表生效
+ * - 切换即调用 add/del（mirrorId 为目标；勾选=取消屏蔽 del，取消勾选=屏蔽 add），成功后刷新主题列表生效
  */
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -40,9 +40,11 @@ async function onSwitch(entry: SubForumEntry, merged: boolean) {
   if (!entry.mirrorId) return
   switching.value = entry.mirrorId
   try {
+    // 服务端语义是「屏蔽列表」：add = 屏蔽（不显示），del = 取消屏蔽（合并显示）。
+    // 与官方勾选框一致（`common.js:5853`：checked → ignore=false → del）。
     const msg = merged
-      ? await blockSubForumAdd(props.fid, entry.mirrorId)
-      : await blockSubForumDel(props.fid, entry.mirrorId)
+      ? await blockSubForumDel(props.fid, entry.mirrorId)
+      : await blockSubForumAdd(props.fid, entry.mirrorId)
     entry.merged = merged
     // 服务端返回提示（如"操作成功 请刷新页面"）
     ElMessage.success(msg)

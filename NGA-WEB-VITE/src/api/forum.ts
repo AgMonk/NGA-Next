@@ -90,7 +90,8 @@ export interface SubForumEntry {
 }
 
 const BIT_SELECTABLE = 2
-const BIT_MERGED = 4 | 128 | 512
+/** 显示中（合并生效）：官方勾选框只看 bit 4（`common.js:5847`）；取消勾选后服务端置 256（已屏蔽，-4/+256） */
+const BIT_MERGED = 4
 
 /** 条目字段取值：数组形态按下标、对象键形态按 "0".."4"（__output=8 为对象键） */
 function entryField(v: Record<string, unknown> | unknown[], idx: number): unknown {
@@ -116,13 +117,14 @@ export function parseSubForums(raw: unknown): SubForumEntry[] {
       bit,
       isSet: key.startsWith('t'),
       merged: (bit & BIT_MERGED) !== 0,
-      selectable: (bit & BIT_SELECTABLE) !== 0,
+      // 官方可配置判据（`common.js:5836`）：bit&2，或 256+512 / 256+1024 同时置位
+      selectable: (bit & BIT_SELECTABLE) !== 0 || (bit & 768) === 768 || (bit & 1280) === 1280,
     })
   }
   return out
 }
 
-/** 添加子版面屏蔽（取消合并显示） */
+/** 添加子版面屏蔽（取消合并显示，勾选框取消勾选时调用） */
 export async function blockSubForumAdd(fid: string | number, mirrorId: number): Promise<string> {
   const payload = await rawRequest(
     'nuke.php',
@@ -131,10 +133,11 @@ export async function blockSubForumAdd(fid: string | number, mirrorId: number): 
     { fid, type: 1, info: 'add_to_block_tids' },
   )
   const data = parseEnvelope<{ 0?: string }>(payload)
-  return String((data as { 0?: string })?.['0'] ?? '操作成功')
+  // `__output=11` 实测返回 {"data":["操作成功 请刷新页面"]}（数组形态）
+  return String((data as unknown as unknown[])?.[0] ?? (data as { 0?: string })?.['0'] ?? '操作成功')
 }
 
-/** 移除子版面屏蔽（恢复合并显示） */
+/** 移除子版面屏蔽（恢复合并显示，勾选框勾选时调用） */
 export async function blockSubForumDel(fid: string | number, mirrorId: number): Promise<string> {
   const payload = await rawRequest(
     'nuke.php',
@@ -143,7 +146,7 @@ export async function blockSubForumDel(fid: string | number, mirrorId: number): 
     { fid, type: 1, info: 'add_to_block_tids' },
   )
   const data = parseEnvelope<{ 0?: string }>(payload)
-  return String((data as { 0?: string })?.['0'] ?? '操作成功')
+  return String((data as unknown as unknown[])?.[0] ?? (data as { 0?: string })?.['0'] ?? '操作成功')
 }
 
 export { rawRequest }
