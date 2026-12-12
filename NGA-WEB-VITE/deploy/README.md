@@ -173,27 +173,11 @@ mime.types
 
 脚本会自动完成：下载 nginx → 查询并下载最新 `web-*` Release → 渲染配置 → 备份旧前端 → 启动 → 健康检查。
 
-### 1. 一键运行
+### 1. 双击运行
 
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-Set-Location (Join-Path $ModuleRoot 'deploy')
-.\deploy-auto.bat
-```
-
-或者直接调用 PowerShell：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\deploy-auto.ps1
-```
-
-不带参数运行时会依次询问：
-
-- 安装目录，默认就是脚本所在目录 `NGA-WEB-VITE\deploy`
-- 监听端口，默认 `20635`
-- 上游模式：`bypass` 或 `direct`
-- Release 版本，留空表示最新 `web-*`
+1. 打开 `NGA-WEB-VITE\deploy` 文件夹。
+2. 双击 `deploy-auto.bat`。
+3. 按窗口提示输入安装目录、端口、上游模式和 Release 版本；直接回车使用默认值。
 
 安装完成后：
 
@@ -205,40 +189,16 @@ deploy\tmp\      下载与解压临时目录
 
 访问 `http://127.0.0.1:20635/`。
 
-> 默认安装目录就是 `deploy` 本身，脚本会管理 `deploy\nginx` 和 `deploy\www`。如果把 `-InstallDir` 指到已有生产 nginx 前缀，脚本会替换该前缀下的 `conf\nginx.conf` 和 `www`；要接管现有实例，先备份，或按方式一手动改配置。
+> 默认安装目录就是 `deploy` 本身，脚本会管理 `deploy\nginx` 和 `deploy\www`。如果把安装目录指到已有生产 nginx 前缀，脚本会替换该前缀下的 `conf\nginx.conf` 和 `www`；要接管现有实例，先备份，或按方式一手动改配置。
 
-### 2. 常用参数
+### 2. 交互项
 
-| 参数 | 默认值 | 说明 |
+| 提示 | 直接回车 | 说明 |
 | --- | --- | --- |
-| `-InstallDir` | 脚本所在目录 | 安装目录，下面创建 `nginx` / `www` / `tmp` |
-| `-Port` | `20635` | 监听端口 |
-| `-UpstreamMode` | `bypass` | `bypass` 或 `direct` |
-| `-ReleaseVersion` | 空 | 固定版本，例如 `0.1.0`，自动补成 `web-0.1.0` |
-| `-ReleaseAssetUrl` | 空 | 直接指定 Release zip 地址，绕过 GitHub API |
-| `-NginxVersion` | `1.28.0` | 与 `-NginxUrl` 配合使用 |
-| `-NginxUrl` | 空 | 自定义 nginx zip 地址；压缩包内目录必须是 `nginx-<NginxVersion>` |
-| `-GitHubProxy` | `https://v4.gh-proxy.org/` | GitHub 代理前缀 |
-| `-NoGitHubProxy` | 关 | 强制 GitHub 直连 |
-| `-Force` | 关 | 强制重新下载 nginx，并备份旧目录 |
-| `-NoStart` | 关 | 只安装和渲染配置，不启动 |
-| `-NonInteractive` | 关 | 不弹出交互提问，全部使用参数或默认值 |
-
-示例：
-
-```powershell
-# 换端口 + 纯 DNS 上游，不交互
-.\deploy-auto.ps1 -Port 8080 -UpstreamMode direct -NonInteractive
-
-# 固定前端版本，并强制重装 nginx
-.\deploy-auto.ps1 -ReleaseVersion 0.1.0 -Force
-
-# 代理不可用时强制直连
-.\deploy-auto.ps1 -NoGitHubProxy
-
-# 直接用 Release 资产地址
-.\deploy-auto.ps1 -ReleaseAssetUrl 'https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/web-0.1.0/NGA-Next-Web-0.1.0-202612102356.zip'
-```
+| 安装目录 | 脚本所在目录 | 下面创建 `nginx` / `www` / `tmp` |
+| 监听端口 | `20635` | 被占用时换一个 |
+| 上游模式 | `bypass` | `bypass` 为阻塞环境；`direct` 为直连/海外环境 |
+| Release 版本 | 最新 `web-*` | 可输入 `0.1.0`，自动补成 `web-0.1.0` |
 
 ### 3. 自动模式如何选版本
 
@@ -249,30 +209,15 @@ deploy\tmp\      下载与解压临时目录
 
 ### 4. 更新与停止
 
-更新：重新运行 `deploy-auto.bat`。脚本会停止 nginx、备份旧 `www`、切换新包、再启动。
-
-停止：
-
-```powershell
-.\deploy-stop.bat
-# 或
-.\deploy-stop.ps1 -InstallDir .
-```
+- 更新：重新双击 `deploy-auto.bat`。脚本会停止 nginx、备份旧 `www`、切换新包、再启动。
+- 停止：双击 `deploy-stop.bat`。
 
 ### 5. 自动模式回滚
 
-脚本每次替换前端都会留下 `www.bak-<时间戳>`：
-
-```powershell
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
-Set-Location (Join-Path $ModuleRoot 'deploy')
-.\deploy-stop.bat
-Rename-Item .\www .\www.failed
-Rename-Item .\www.bak-20261212223000 .\www
-Set-Location .\nginx
-Start-Process .\nginx.exe
-```
+1. 双击 `deploy-stop.bat` 停止 nginx。
+2. 在 `deploy` 目录下，把当前 `www` 重命名为 `www.failed`。
+3. 找到最近的 `www.bak-<时间戳>` 文件夹，重命名为 `www`。
+4. 进入 `nginx` 文件夹，双击 `nginx.exe`。
 
 ---
 
