@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import {
   fetchAuthorTopics,
@@ -704,7 +704,77 @@ watch(targetId, () => {
   void load()
   if (accounts.active) void favorStore.fetch()
 })
-onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
+/* ── 键盘快捷键（W/S 上下滚动、Shift+W/S 顶部/底部、Shift+R 刷新）──────── */
+
+/** 输入框/可编辑区域内不拦截按键（搜索、发帖弹窗、分页跳页等） */
+function isEditableTarget(t: EventTarget | null): boolean {
+  const el = t instanceof HTMLElement ? t : null
+  if (!el) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
+/** Element Plus 弹层打开时 body 会挂该标记；此时快捷键不生效 */
+function hasOpenOverlay(): boolean {
+  return document.body.classList.contains('el-popup-parent--hidden')
+}
+
+/** 页面滚动容器：App.vue 的 el-main.app-main（与 TopicReadView 一致） */
+function scrollBox(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.app-main')
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.defaultPrevented) return
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (isEditableTarget(e.target) || hasOpenOverlay()) return
+  if (!isAuthorMode.value && !targetId.value) return
+
+  const shift = e.shiftKey
+  const code = e.code
+
+  // Shift+R：等同工具条「刷新」；裸 R 不占用（列表页无回复语义）
+  if (code === 'KeyR') {
+    if (!shift) return
+    if (loading.value) return
+    e.preventDefault()
+    void load()
+    return
+  }
+
+  // 滚动组：W/S 1/3 屏，Shift+W/S 顶部/底部；连续按键从当前位置继续平滑滚动
+  if (code !== 'KeyW' && code !== 'KeyS') return
+  e.preventDefault()
+  const box = scrollBox()
+  const third = Math.round((box?.clientHeight ?? window.innerHeight) / 3)
+  if (code === 'KeyW') {
+    if (shift) {
+      if (box) box.scrollTo({ top: 0, behavior: 'smooth' })
+      else window.scrollTo({ top: 0, behavior: 'smooth' })
+    } else if (box) box.scrollBy({ top: -third, behavior: 'smooth' })
+    else window.scrollBy({ top: -third, behavior: 'smooth' })
+  } else if (shift) {
+    if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })
+    else window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+  } else if (box) box.scrollBy({ top: third, behavior: 'smooth' })
+  else window.scrollBy({ top: third, behavior: 'smooth' })
+}
+
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+
+/** 快捷键说明：与 `onKeydown` 行为一一对应，改行为须同步这里 */
+const shortcutsVisible = ref(false)
+const shortcutRows = [
+  { keys: ['W', 'S'], desc: '向上 / 向下滚动 1/3 屏' },
+  { keys: ['Shift+W', 'Shift+S'], desc: '滚动到顶部 / 底部' },
+  { keys: ['Shift+R'], desc: '刷新列表（等同工具条「刷新」按钮）' },
+]
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  void load()
+  if (accounts.active) void favorStore.fetch()
+})
 </script>
 
 <template>
@@ -776,6 +846,7 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
         发帖
       </el-button>
       <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
+      <el-button size="small" @click="shortcutsVisible = true">快捷键</el-button>
       <el-button v-if="!isAuthorMode" size="small" @click="searchDialogVisible = true">搜索</el-button>
       <el-button
         v-if="!isAuthorMode && subForums.length"
@@ -944,6 +1015,23 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
       :options="searchScopeOptions"
       @submit="onSearchSubmit"
     />
+
+    <!-- 快捷键说明：行数据与 onKeydown 行为一一对应，见 script 快捷键段 -->
+    <el-dialog v-model="shortcutsVisible" append-to-body title="快捷键说明" width="480px">
+      <el-table :data="shortcutRows" size="small" border>
+        <el-table-column label="按键" width="190">
+          <template #default="{ row }">
+            <span class="kbd-row">
+              <kbd v-for="k in row.keys" :key="k" class="kbd">{{ k }}</kbd>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="desc" label="功能" min-width="220" />
+      </el-table>
+      <div class="shortcuts-hint muted">
+        焦点在输入框（搜索、发帖等）或弹窗打开时不生效。
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -1195,5 +1283,28 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
     flex-wrap: wrap;
     gap: 8px;
   }
+}
+/* 快捷键弹窗：键帽样式（teleport 到 body，slot 内容仍带 scoped 属性可命中） */
+.kbd-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.kbd {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--el-border-color);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  font-family: Consolas, Menlo, monospace;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--nga-txt1, inherit);
+  white-space: nowrap;
+}
+.shortcuts-hint {
+  margin-top: 8px;
+  line-height: 1.6;
 }
 </style>
