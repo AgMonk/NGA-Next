@@ -521,8 +521,10 @@ export default defineComponent({
           return h('td', { style: cellStyle(p), colspan: p.colspan, rowspan: p.rowspan }, renderNodes(cell))
         }
         case 'code': {
-          // rawContent 分支内 \x07（换行占位）还原为换行；pre 包裹下正常显示
-          const codeText = textOf(node.children).replace(/\x07/g, '\n')
+          // rawContent 分支内 \x07（换行占位）还原为换行；去掉 code 标签自带的首尾空行
+          const codeText = textOf(node.children)
+            .replace(/\x07/g, '\n')
+            .replace(/^\n+|\n+$/g, '')
           return h('div', { class: 'bb-code-block' }, [
             h('div', { class: 'bb-code-bar' }, [
               h(
