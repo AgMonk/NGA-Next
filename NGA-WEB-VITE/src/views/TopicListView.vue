@@ -1059,21 +1059,21 @@ onMounted(() => { void load(); if (accounts.active) void favorStore.fetch() })
   border: 1px solid currentColor;
   border-radius: 3px;
 }
-/* 官方标题颜色语义（topic_misc _BIT1） */
+/* 官方标题颜色语义（topic_misc _BIT1），色值随主题见 theme.css */
 .subject.red {
-  color: #c58080;
+  color: var(--nga-title-red, #d00);
 }
 .subject.blue {
-  color: #8080c5;
+  color: var(--nga-title-blue, #06b);
 }
 .subject.green {
-  color: #80c080;
+  color: var(--nga-title-green, #3d9f0e);
 }
 .subject.orange {
-  color: #ffd280;
+  color: var(--nga-title-orange, #a06700);
 }
 .subject.silver {
-  color: #b6b9c7;
+  color: var(--nga-title-silver, #888);
 }
 .subject.t-bold {
   font-weight: 700;

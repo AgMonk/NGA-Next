@@ -491,11 +491,11 @@ async function onFind() {
   cursor: pointer;
   font-size: 14px;
 }
-.subject.red { color: #c58080; }
-.subject.blue { color: #8080c5; }
-.subject.green { color: #80c080; }
-.subject.orange { color: #ffd280; }
-.subject.silver { color: #b6b9c7; }
+.subject.red { color: var(--nga-title-red, #d00); }
+.subject.blue { color: var(--nga-title-blue, #06b); }
+.subject.green { color: var(--nga-title-green, #3d9f0e); }
+.subject.orange { color: var(--nga-title-orange, #a06700); }
+.subject.silver { color: var(--nga-title-silver, #888); }
 .subject.t-bold { font-weight: 700; }
 .subj-row {
   display: flex;

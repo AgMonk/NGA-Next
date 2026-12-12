@@ -36,6 +36,13 @@
   --nga-o-danger: #f5541e;
   --nga-o-invert1: #f5faf9;
   --nga-o-invert2: #bbb;
+
+  /* 主题标题染色（topic_misc _BIT1）：取官方 css_default*.css 的 .red/.blue/... 原值 */
+  --nga-title-red: #d00;
+  --nga-title-blue: #06b;
+  --nga-title-green: #3d9f0e;
+  --nga-title-orange: #a06700;
+  --nga-title-silver: #888;
 }
 
 /* ---------- 官方「默认」黄 ---------- */
@@ -114,6 +121,13 @@
   --nga-o-danger: #a56059;
   --nga-o-invert1: #1f1d1c;
   --nga-o-invert2: #525252;
+
+  /* 黑底上沿用官方浅色系（css_default*.css 中深底使用的浅色变体），保证可读 */
+  --nga-title-red: #ff8080;
+  --nga-title-blue: #8080ff;
+  --nga-title-green: #80c080;
+  --nga-title-orange: #ffd280;
+  --nga-title-silver: #d0d0d0;
 }
 
 /* ---------- 结构变量（由原始色板派生） ---------- */
