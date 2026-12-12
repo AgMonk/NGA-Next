@@ -23,7 +23,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
-import { Bell, ChatDotRound, Checked, DataAnalysis, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
+import { Bell, ChatDotRound, Checked, DataAnalysis, Download, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import PidPeekDialog from '@/components/PidPeekDialog.vue'
@@ -243,6 +243,9 @@ onBeforeUnmount(() => {
           <el-icon><Bell /></el-icon>
           <span v-if="notices.unreadCount > 0" class="badge">{{ notices.unreadCount > 99 ? '99+' : notices.unreadCount }}</span>
         </button>
+        <router-link to="/install" class="nav-item nav-gear" title="安装 Windows 客户端">
+          <el-icon><Download /></el-icon>
+        </router-link>
         <router-link to="/settings" class="nav-item nav-gear" title="设置">
           <el-icon><Setting /></el-icon>
         </router-link>
@@ -474,10 +477,13 @@ onBeforeUnmount(() => {
   line-height: 16px;
   text-align: center;
 }
-/* 设置入口 */
+/* 设置 / 安装入口 */
 .nav-gear {
   display: inline-flex;
   align-items: center;
+}
+.nav-gear:hover {
+  color: var(--nga-color-primary);
 }
 .spacer {
   flex: 1;

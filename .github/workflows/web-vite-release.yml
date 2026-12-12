@@ -122,6 +122,21 @@ jobs:
           echo "path=$GITHUB_WORKSPACE/release/$NAME" >> "$GITHUB_OUTPUT"
           ls -lh "release/$NAME"
 
+      - name: 构建 Windows 安装包
+        id: installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'release'
+          & "$env:GITHUB_WORKSPACE/$env:WEB_DIR/deploy/installer/build-installer.ps1" -OutputDir $outDir
+          $zip = Join-Path $outDir 'NGA-Next-Installer.zip'
+          if (-not (Test-Path -LiteralPath $zip)) {
+            throw "安装包未生成：$zip"
+          }
+          "path=$zip" >> $env:GITHUB_OUTPUT
+          "sha256=$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+          Get-ChildItem -LiteralPath $outDir | Select-Object Name, Length
+
       - name: 生成 Release notes
         env:
           TAG: ${{ needs.check.outputs.tag }}
@@ -138,7 +153,7 @@ jobs:
           fi
           [ -z "$BODY" ] && BODY="（本次没有 $WEB_DIR 模块的提交记录）"
 
-          printf '## 变更\n\n%s：\n\n%s\n' "$HEADER" "$BODY" > "$RUNNER_TEMP/notes.md"
+          printf '## 变更\n\n%s：\n\n%s\n\n## 安装包\n\n- `NGA-Next-Installer.zip`：Windows 在线安装脚本（仅含 `install.bat` / `install.ps1`）\n' "$HEADER" "$BODY" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
 
       - name: 探测 token 是否有写权限
@@ -165,6 +180,7 @@ jobs:
           TAG: ${{ needs.check.outputs.tag }}
           NAME: ${{ steps.package.outputs.filename }}
           ZIP: ${{ steps.package.outputs.path }}
+          INSTALLER_ZIP: ${{ steps.installer.outputs.path }}
           FORCE: ${{ inputs.force }}
         run: |
           # tag 不存在时，gh release create 会自动按本次提交创建 tag（即幂等标记生效）
@@ -178,9 +194,24 @@ jobs:
             fi
           fi
 
-          gh release create "$TAG" "$ZIP" \
+          gh release create "$TAG" "$ZIP" "$INSTALLER_ZIP" \
             --title "$NAME" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --target "$GITHUB_SHA"
 
           echo "已发布：$TAG"
+
+      - name: 校验 Release 安装包资产
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+          INSTALLER_SHA256: ${{ steps.installer.outputs.sha256 }}
+        run: |
+          # 页面使用 /releases/latest/download/NGA-Next-Installer.zip；
+          # 这里至少校验本次 tag 的固定资产名可以下载，避免发布缺附件。
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx 'NGA-Next-Installer.zip'
+          curl -fsSL -o "$RUNNER_TEMP/NGA-Next-Installer.zip" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/NGA-Next-Installer.zip"
+          ACTUAL=$(sha256sum "$RUNNER_TEMP/NGA-Next-Installer.zip" | awk '{print $1}')
+          echo "asset sha256=$ACTUAL"
+          test "$ACTUAL" = "$INSTALLER_SHA256"

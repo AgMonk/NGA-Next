@@ -178,6 +178,16 @@ const router = createRouter({
       meta: { title: '设置' },
     },
     {
+      /**
+       * Windows 安装入口：只提供安装脚本下载和步骤说明。
+       * 安装包作为 GitHub Release 资产发布，页面不打包二进制。
+       */
+      path: '/install',
+      name: 'install',
+      component: () => import('@/views/InstallView.vue'),
+      meta: { title: '安装 Windows 客户端' },
+    },
+    {
       path: '/forum/:fid',
       name: 'topic-list',
       component: () => import('@/views/TopicListView.vue'),

@@ -6,4 +6,6 @@
 /*.bak-*/
 /*.failed
 /.test-runtime/
+/installer/out/
+/installer/install.ps1
 /docker/.env

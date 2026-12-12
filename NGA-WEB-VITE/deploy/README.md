@@ -1,9 +1,10 @@
 # NGA-WEB-VITE 部署指南
 
-部署套件位于模块目录 `NGA-WEB-VITE/deploy`。三种方式产物相同：静态 SPA + nginx 反代。
+部署套件位于模块目录 `NGA-WEB-VITE/deploy`。三种部署方式产物相同：静态 SPA + nginx 反代；网页安装包是面向普通 Windows 用户的一键入口。
 
 | 方式 | 适用场景 | 需要 Node | 需要 Docker | 前端来源 |
 | --- | --- | --- | --- | --- |
+| 网页安装包 | 普通 Windows 用户，下载脚本后双击安装 | 否 | 否 | 安装时下载最新 GitHub Release |
 | 全手动 | 想完全控制目录、端口、nginx 配置 | 可选（源码编译时） | 否 | Release 包或本地源码编译 |
 | 自动批处理 | Windows 上快速起一套可运行的实例 | 否 | 否 | GitHub Release 包 |
 | Docker | Linux / NAS / 云主机，环境隔离 | 否（镜像内构建） | 是 | 构建时从源码编译 |
@@ -22,6 +23,10 @@ NGA-WEB-VITE/
    ├─ .gitignore                    忽略自动部署产生的运行目录
    ├─ deploy-auto.bat               自动部署双击入口
    ├─ deploy-stop.bat               停止 nginx 双击入口
+   ├─ installer/
+   │  ├─ install.bat                下载安装包内的双击入口
+   │  ├─ install.ps1.template       自包含安装器模板（构建时注入配置）
+   │  └─ build-installer.ps1        生成 NGA-Next-Installer.zip
    ├─ config/
    │  ├─ nginx.windows.conf.template
    │  ├─ nginx.docker.conf.template
@@ -73,6 +78,32 @@ https://v4.gh-proxy.org/https://api.github.com/repos/AgMonk/NGA-Next/releases
 脚本下载 Release 和查询 API 都默认带这个前缀；代理失败会自动回退 GitHub 直连。需要强制直连时加 `-NoGitHubProxy`，或把 `-GitHubProxy` 设为空。
 
 首页还列出 `gh-proxy.org`、`v6.gh-proxy.org`、`cdn.gh-proxy.org` 等节点，可用 `-GitHubProxy https://v6.gh-proxy.org/` 切换。
+
+---
+
+## 网页下载安装包（Windows 用户）
+
+站点顶部导航的下载图标进入 `/install`，页面只提供安装脚本下载和步骤说明。
+
+安装包固定发布在 GitHub Release：
+
+```
+NGA-Next-Installer.zip
+├─ install.bat
+└─ install.ps1
+```
+
+压缩包里**没有** nginx、前端 Release 或独立配置目录。`install.ps1` 已内嵌 nginx 配置模板，运行时再下载 nginx 和最新 `web-*` 前端包。
+
+页面下载地址：
+
+```
+https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/latest/download/NGA-Next-Installer.zip
+```
+
+用户解压后双击 `install.bat`，按提示确认安装目录、端口和上游模式即可。默认安装到 `%LOCALAPPDATA%\NGA-Next`，默认端口 `20635`，不需要管理员权限。
+
+> 每个 `web-*` Release 都必须带 `NGA-Next-Installer.zip` 资产；发布工作流会在同一个 Release 中上传前端包和安装包。
 
 ---
 

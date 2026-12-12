@@ -14,5 +14,7 @@ deploy/tmp
 deploy/*.bak-*
 deploy/*.failed
 deploy/docker/.env
+deploy/installer/out
+deploy/installer/install.ps1
 *.md
 *.tsbuildinfo
