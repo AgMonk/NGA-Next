@@ -38,6 +38,13 @@ const TAG_REGEX = new RegExp(
   'i'
 );
 
+/**
+ * 允许不写闭合标签、直接包到所在作用域末尾的标签。
+ * 官方版头模板只写 `[fixsize …]`（见 `NGA-OFFICIAL-JS/data/admin.js:2499`），
+ * 闭合由 parseFix 在作用域末尾补 `</div></div>`。
+ */
+const SCOPE_TO_END_TAGS = new Set(['fixsize']);
+
 export interface ParseInput {
   source: string;
   options?: ParseOptions;
@@ -104,8 +111,11 @@ function preprocessRemoveTags(text: string): string {
   let result = text;
   // [comment ...] 和 [/comment] — 官方: replace(/\[\/?comment (.+?)\]/g,'')
   result = result.replace(/\[\/?comment(?:\s[^\]]*)?\]/gi, '');
-  // [stripbr] — 官方: replace(/\[stripbr\][\x00\s]*/g,'')
-  result = result.replace(/\[stripbr\][\s\x00]*/gi, '');
+  // [stripbr] — 官方: replace(/\[stripbr\][\x00\s]*/g,'')，其中 `\x00` 是官方管线里
+  // `<br>` 的占位符；本站占位符是 `\x07`，且本函数在 preprocess 之前执行（`<br/>`
+  // 还没变成占位符），所以三种形态都要吞掉，否则版头里 `[style]…[/style][stripbr]<br/>`
+  // 会残留换行，把绝对定位子块挤开（实测 tid=38789197 版头整块错位）。
+  result = result.replace(/\[stripbr\](?:[\s\x00\x07]|<br\s*\/?>)*/gi, '');
   return result;
 }
 
@@ -185,6 +195,20 @@ function parseNodes(
         const closePos = findCloseTag(text, innerStart, canonicalName, cfg);
 
         if (closePos === -1) {
+          // `[fixsize]` 官方从不写闭合标签（`NGA-OFFICIAL-JS/data/bbscode.js:1469`
+          // 的 parseFix 只匹配开标签，外框一直包到所在作用域结束；版头模板见
+          // `admin.js:2499`）。这里按「包到当前作用域末尾」处理，否则整块排版
+          // 会被当普通文本降级。
+          if (SCOPE_TO_END_TAGS.has(canonicalName)) {
+            if (buffer.length > 0) {
+              nodes.push(makeTextNode(buffer));
+              buffer = '';
+            }
+            nodes.push(
+              buildTagNode(canonicalName, rawParams, text.substring(innerStart), cfg, ctx, warnings)
+            );
+            return nodes;
+          }
           buffer += match[0];
           i += matchLen;
           warnings.push(`Unclosed tag: [${rawTagName}]`);

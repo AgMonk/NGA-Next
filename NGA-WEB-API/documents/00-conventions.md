@@ -1445,3 +1445,19 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 **客户端契约**：UTF-8 客户端提交 `post_content` 前必须逐 code point 把非 GBK 字符转 `&#<十进制码点>;` 实体（服务端渲染还原）。Kotlin `StrUtils.encodeNotGbk`（仅 `post_content`）为已验证参考；web-vite 落地 `utils/gbkSafe.ts`（.NET 936 编码器往返验证生成 142 区间表、二分判定；实体例：😨 → `&#128552;`，转义后 GBK 编码往返完全无损）。详录见 `PostApi.md` 实测补充（2026-12-12）。
 
 **待验证**：`post_subject` / 私信 content / `newvote` 选项等其它写入口是否同机制（Kotlin 未转义 subject，web-vite 暂与参考对齐不处理）。
+
+### 9.49 版面版头排版标签 `[fixsize]` / `[style]` 的语义（`[权威]` 官方 JS + 线上对照，2026-12-13，tid=38789197）
+
+**范围**：游戏版面「版头」帖（`[randomblock]` 包一整块）几乎必用这两个标签。它们不是普通样式标签，而是**一套绝对定位排版 DSL**，漏实现会让整块版头塌成流式（图片堆在左上、高度丢失）。
+
+**官方实现**：`NGA-OFFICIAL-JS/data/bbscode.js:1467` `ubbcode.parseFix`；版头模板见 `admin.js:2499`（`[randomblock]\n[fixsize height … width 50 90]…[/style][/randomblock]`）。
+
+1. **`[fixsize height H width W [MAXW] background B [B2]]`**：外层 `clear:both;overflow:hidden;height:Hem`（背景 B，缺省 `inset 0 0 15px -8px #000` + 主题底色），内层 `margin:auto;overflow:hidden;position:relative;z-index:0;height:Hem`，宽度：给 MAXW 时 `max-width:MAXWem;min-width:Wem`，否则 `width:Wem`。**仅当 `0<W<300 && 0<H<300`** 才渲染排版，否则官方显示「点击或复制」按钮。
+2. **em 基准是正文 13px**（官方 `19.3em` ≈ 251px）。本站按 13px 换算成 px，避免字号不同导致整块尺寸漂移。
+3. **`[fixsize]` 不写闭合标签**：parseFix 只匹配开标签，外框一直包到所在作用域末尾（`[randomblock]` 结尾）。解析器需按「包到作用域末尾」处理，否则整块被当普通文本。
+4. **`[style k v k v …]`** → `display:inline-block` 的 `div`；`top/right/bottom/left` 数值为 em 且置 `position:absolute`；`width/height/border-radius/line-height` 为 em（带 `%` 保留百分比）；`margin/padding` 最多 4 个值；`font` 为「字号 em + 可选颜色 + 可选 serif」；`background/color` 只认 `#hex`；`aligntobottom` = `position:absolute;bottom:0`；`parentfitwidth` 仅在元素本身是图片时有意义（div 上无效）；`src` 把该 div 换成 `<img>`；`dybg s%;x%;y%;…;./附件.webp` = 背景图 + `background-size:s%` + `background-position:x% y%`（官方另带鼠标平移）。
+5. **`[stripbr]` 要连后面的换行一起吞**：官方把 `<br>` 记作 `\x00` 占位符，`replace(/\[stripbr\][\x00\s]*/g,'')` 同时吃掉紧跟的换行；本站占位符是 `\x07`/未预处理的 `<br/>`，只删标签会把绝对定位子块整体挤下去（实测遮罩图 y=0 → 27px）。
+6. **块内换行不可见**：parseFix 区域里的 `<br>` 在官方是 `\x00`（浏览器当空字符），渲染时不应产生 `<br>`。
+7. **验证**：官方页 `https://bbs.nga.cn/read.php?tid=38789197` 与本站 `/topic/38789197` 逐块比对，`.fixblk` 内每个 `[style]` 子块的宽高/坐标已一致（差异仅来自内容列宽 1190 vs 1172）。
+
+**本站落点**：`NGA-WEB-VITE/src/components/BbsCodeRender.vue`（`fixsize`/`style` 分支、`dropBlankNodes`）、`src/utils/bbscode/parser.ts` 与 `NGA-BBSCODE-TO-JSON/typescript/src/parser.ts`（`SCOPE_TO_END_TAGS`、`stripbr` 正则）。

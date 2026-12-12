@@ -194,6 +194,217 @@ export default defineComponent({
       return children.map((c) => (c.type === 'text' ? c.content : '')).join('')
     }
 
+    /**
+     * 版头块（`[fixsize]` / `[style]`）里的换行要去掉。
+     *
+     * 官方 parseFix 区域内的 `<br>` 在管线里是 `\x00` 占位符（浏览器当空字符忽略），
+     * 不会真的产生换行；本站保留 `<br>` 会把绝对定位子块整体往下挤（实测
+     * tid=38789197：遮罩图从 y=0 掉到 y=27、卡片高度多出 8~17px）。
+     */
+    function dropBlankNodes(nodes: BbscodeNode[]): BbscodeNode[] {
+      return nodes.filter(
+        (n) => n.type !== 'newline' && !(n.type === 'text' && n.content.trim() === ''),
+      )
+    }
+
+    // ================= 版头排版：[fixsize] / [style] =================
+
+    /**
+     * 官方 `ubbcode.parseFix`（`NGA-OFFICIAL-JS/data/bbscode.js:1467`）的移植。
+     *
+     * 游戏版面的「版头」整块排版只靠这两个标签：`[fixsize height 19.3 width 90 153
+     * background #080605]` 给出定高外框，内部一串 `[style left 1 top 0.5]` /
+     * `[style width 19 padding 0 0]` 用**绝对定位 + em 尺寸**把徽标、按钮、卡片、
+     * 背景图叠出来。以前这里把二者都渲染成普通 `<div>`，版面直接塌成流式（图片
+     * 全部堆在左上、整块高度丢失），看起来和官方完全不一样。
+     *
+     * 官方 em 基准是正文 13px，这里统一换算成 px，避免本站字号不同导致尺寸漂移。
+     */
+    const FIX_EM = 13
+
+    /** `[fixsize]` / `[style]` 的空格交替参数里被官方识别为 key 的单词 */
+    const FIX_KEYS = new Set([
+      // fixsize
+      'width', 'height', 'background',
+      // style
+      'rotate', 'scale', 'margin', 'padding', 'clear', 'float',
+      'top', 'right', 'bottom', 'left', 'align',
+      'border-radius', 'line-height', 'line', 'font', 'innerHTML', 'src',
+      'extendtop', 'color', 'background-repeat', 'filter-drop-shadow',
+      'dybg', 'parentfitwidth', 'aligntobottom', 'randprop',
+    ])
+
+    /** 无值开关型 key（`[style parentfitwidth padding 0 0]`） */
+    const FIX_BOOL_KEYS = new Set(['parentfitwidth', 'aligntobottom', 'extendtop', 'randprop'])
+
+    /** 每个 key 最多吃几个 value（官方按 key 特判） */
+    const FIX_VALUE_LIMIT: Record<string, number> = {
+      width: 2, // fixsize: width 90 153 → width + max-width
+      background: 2, // fixsize: background #080605 #080605
+      font: 3, // style: font 2 #fff serif
+      margin: 4,
+      padding: 4,
+    }
+
+    interface SpaceArgs {
+      /** 是否有该 key（布尔开关型 key 也记 true） */
+      has: (key: string) => boolean
+      /** 该 key 的全部值（按出现顺序） */
+      values: (key: string) => string[]
+      first: (key: string) => string | undefined
+    }
+
+    /** 按官方 switch-case 的「key value key value…」顺序解析参数 */
+    function parseSpaceArgs(raw: string | undefined): SpaceArgs {
+      const map = new Map<string, string[]>()
+      const tokens = (raw ?? '')
+        .replace(/^=/, '')
+        .split(/[\s,]+/)
+        .filter(Boolean)
+      for (let i = 0; i < tokens.length; i++) {
+        const key = tokens[i].toLowerCase()
+        if (!FIX_KEYS.has(key)) continue
+        const list = map.get(key) ?? []
+        map.set(key, list)
+        if (FIX_BOOL_KEYS.has(key)) continue
+        const limit = FIX_VALUE_LIMIT[key] ?? 1
+        while (i + 1 < tokens.length && list.length < limit) {
+          const next = tokens[i + 1].toLowerCase()
+          if (FIX_KEYS.has(next)) break
+          list.push(tokens[++i])
+        }
+      }
+      return {
+        has: (key) => map.has(key),
+        values: (key) => map.get(key) ?? [],
+        first: (key) => map.get(key)?.[0],
+      }
+    }
+
+    /** em → px（官方基准 13px）；带 `%` 原样保留；`auto` 原样保留 */
+    function emPx(raw: string | undefined): string | undefined {
+      if (raw == null) return undefined
+      const t = raw.trim()
+      if (!t) return undefined
+      if (t === 'auto') return 'auto'
+      const n = Number.parseFloat(t)
+      if (!Number.isFinite(n)) return undefined
+      if (t.endsWith('%')) return `${n}%`
+      return `${n * FIX_EM}px`
+    }
+
+    function emNum(raw: string | undefined): number {
+      if (raw == null) return 0
+      const n = Number.parseFloat(raw)
+      return Number.isFinite(n) ? n : 0
+    }
+
+    function hexColor(raw: string | undefined): string | undefined {
+      return raw && /^#[0-9a-fA-F]{3,8}$/.test(raw.trim()) ? raw.trim() : undefined
+    }
+
+    /** `[style]` 参数 → CSS（含 `dybg` 背景图的尺寸/位置） */
+    function styleCssOf(args: SpaceArgs): Record<string, string> {
+      const css: Record<string, string> = { display: 'inline-block' }
+      const transforms: string[] = []
+
+      const rotate = emNum(args.first('rotate'))
+      if (rotate) transforms.push(`rotate(${rotate}deg)`)
+      const scale = emNum(args.first('scale'))
+      if (scale) transforms.push(`scale(${scale})`)
+
+      for (const box of ['margin', 'padding'] as const) {
+        const vals = args.values(box).map((v) => emPx(v)).filter((v): v is string => !!v)
+        if (vals.length) css[box] = vals.join(' ')
+      }
+
+      if (args.first('clear') === 'both') css.clear = 'both'
+      const float = args.first('float')
+      if (float === 'left' || float === 'right') css.float = float
+
+      for (const pos of ['top', 'right', 'bottom', 'left'] as const) {
+        const v = emPx(args.first(pos))
+        if (v) {
+          css.position = 'absolute'
+          css[pos] = v
+        }
+      }
+      if (args.has('aligntobottom')) {
+        css.position = 'absolute'
+        if (!css.bottom) css.bottom = '0'
+      }
+
+      const align = args.first('align')
+      if (align === 'justify-all') {
+        css.textAlign = 'justify'
+      } else if (align === 'center' || align === 'left' || align === 'right') {
+        css.textAlign = align
+      }
+
+      for (const prop of ['border-radius', 'line-height'] as const) {
+        const v = emPx(args.first(prop))
+        if (v) css[prop] = v
+      }
+      for (const prop of ['width', 'height'] as const) {
+        const v = emPx(args.first(prop))
+        if (v) css[prop] = v
+      }
+
+      // font：字号（em）+ 可选颜色/字体族
+      const fontVals = args.values('font')
+      if (fontVals.length) {
+        const size = emPx(fontVals[0])
+        if (size) css.fontSize = size
+        for (const extra of fontVals.slice(1)) {
+          const color = hexColor(extra)
+          if (color) css.color = color
+          else if (extra === 'serif') css.fontFamily = 'serif'
+        }
+      }
+
+      const bg = hexColor(args.first('background'))
+      if (bg) css.background = bg
+      const color = hexColor(args.first('color'))
+      if (color) css.color = color
+
+      const repeat = args.first('background-repeat')
+      if (repeat != null) css.backgroundRepeat = emNum(repeat) ? 'repeat' : 'no-repeat'
+
+      const shadow = args.first('filter-drop-shadow')
+      if (shadow) {
+        const co = /#[0-9a-fA-F]{3,8}/.exec(shadow)?.[0]
+        if (co) {
+          const nums = shadow
+            .replace(co, '')
+            .match(/-?[\d.]+%?/g)
+            ?.map((n) => (n.endsWith('%') ? n : `${n}em`))
+          if (nums?.length) css.filter = `drop-shadow(${nums.join(' ')} ${co})`
+        }
+      }
+
+      // dybg：背景图（可随鼠标平移）。格式：缩放%;x%;y%;横向活动;纵向活动;./附件路径
+      const dybg = args.first('dybg')
+      if (dybg) {
+        const segs = dybg.split(';')
+        const path = segs.find((s) => /^\.\//.test(s))
+        const nums = segs.filter((s) => /^-?[\d.]+%?$/.test(s))
+        const url = path ? displaySrc(path) : undefined
+        if (url) {
+          css.backgroundImage = `url("${url}")`
+          if (nums[0]) css.backgroundSize = `${emNum(nums[0])}%`
+          css.backgroundPosition = `${nums[1] ?? '0%'} ${nums[2] ?? '0%'}`
+          css.backgroundRepeat = 'no-repeat'
+          css.transition = 'background-position 0.1s linear'
+        }
+      }
+
+      if (transforms.length) css.transform = transforms.join(' ')
+      return css
+    }
+
+    /** `[style src]`：官方把该 div 直接换成 `<img>`（地址必须是附件相对路径） */
+    const FIX_SRC_RE = /^\.\/[a-zA-Z0-9_/.-]+\.(?:jpg|jpeg|png|svg|webp)$/
+
     /** `[code]` 块右上角的「复制全部」：复制原文，不含 code 标签本身 */
     function copyCode(text: string) {
       if (!text) {
@@ -475,7 +686,14 @@ export default defineComponent({
         case 'color':
           return h('span', { style: { color: value } }, kids)
         case 'size': {
-          const n = Number(value)
+          // 官方两种写法：`[size=4]`（px 基准）与 `[size=130%]`（相对父级百分比，
+          // 版头表格的表头就用 130%）。以前直接 Number('130%') = NaN → 字号丢失。
+          const raw = value.trim()
+          if (/%$/.test(raw)) {
+            const n = Number.parseFloat(raw)
+            return h('span', { style: { fontSize: Number.isFinite(n) ? `${n}%` : undefined } }, kids)
+          }
+          const n = Number(raw)
           return h('span', { style: { fontSize: Number.isFinite(n) && n > 0 ? `${n}px` : undefined } }, kids)
         }
         case 'font':
@@ -732,10 +950,62 @@ export default defineComponent({
         }
         case 'urlreplace':
           return h('span', textOf(node.children))
-        case 'fixsize':
-        case 'style':
+        case 'fixsize': {
+          // 官方 ubbcode.parseFix：定高外框 + 居中的定宽内框；h 超过 300（或宽高非法）
+          // 时不渲染排版，只保留内容（官方此时显示「点击或复制」按钮）。
+          const args = parseSpaceArgs(node.rawParams)
+          const boxW = emNum(args.first('width'))
+          const boxMaxW = emNum(args.values('width')[1])
+          const boxH = emNum(args.first('height'))
+          const bg = hexColor(args.values('background')[0])
+          const bg2 = hexColor(args.values('background')[1])
+          const body = renderNodes(dropBlankNodes(node.children))
+          if (!(boxW > 0 && boxW < 300 && boxH > 0 && boxH < 300)) return h('div', body)
+          return h(
+            'div',
+            {
+              class: 'bb-fixblk',
+              style: {
+                clear: 'both',
+                overflow: 'hidden',
+                width: 'auto',
+                height: `${boxH * FIX_EM}px`,
+                background: bg ?? 'var(--el-fill-color-light)',
+              },
+            },
+            [
+              h(
+                'div',
+                {
+                  class: 'bb-fixblk-inner',
+                  style: {
+                    margin: 'auto',
+                    overflow: 'hidden',
+                    position: 'relative',
+                    zIndex: '0',
+                    height: `${boxH * FIX_EM}px`,
+                    ...(boxMaxW > 0
+                      ? { maxWidth: `${boxMaxW * FIX_EM}px`, minWidth: `${boxW * FIX_EM}px` }
+                      : { width: `${boxW * FIX_EM}px` }),
+                    ...(bg2 ? { background: bg2 } : {}),
+                  },
+                },
+                body,
+              ),
+            ],
+          )
+        }
+        case 'style': {
+          const args = parseSpaceArgs(node.rawParams)
+          const css = styleCssOf(args)
+          const src = args.first('src')
+          if (src && FIX_SRC_RE.test(src)) {
+            const url = displaySrc(src)
+            if (url) return h('img', { src: url, style: css, alt: '' })
+          }
+          return h('div', { class: 'bb-style', style: css }, renderNodes(dropBlankNodes(node.children)))
+        }
         case 'parentfitwidth':
-        case 'aligntobottom':
         case 'extendtop':
         case 'lessernuke':
           return h('div', kids)
@@ -798,8 +1068,24 @@ export default defineComponent({
 <style>
 .bbs-render {
   display: flow-root;
+  position: relative;
   line-height: 1.7;
   word-break: break-word;
+}
+/* 版头定高外框（[fixsize]）：内部子块一律绝对定位，靠外框裁掉溢出 */
+.bbs-render .bb-fixblk {
+  max-width: 100%;
+}
+/* 版头里的图片按块级排版：el-image 是 inline-block，行框的下沿空隙会让每个
+   [style] 子块凭空高出 8px（官方没有这个空隙） */
+.bbs-render .bb-fixblk .el-image,
+.bbs-render .bb-style .el-image {
+  display: block;
+}
+.bbs-render .bb-fixblk img,
+.bbs-render .bb-style img {
+  max-width: 100%;
+  vertical-align: top;
 }
 .bbs-render .bb-img {
   max-width: 100%;
