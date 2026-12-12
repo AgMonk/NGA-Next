@@ -65,22 +65,16 @@ const LOGIN_URL = 'https://bbs.nga.cn/'
         </p>
       </el-tab-pane>
 
-      <el-tab-pane label="方式三：控制台一行指令">
+      <el-tab-pane label="方式三：浏览器扩展导出">
         <ol class="cg-steps">
           <li>
-            登录
-            <a :href="LOGIN_URL" target="_blank" rel="noopener noreferrer">bbs.nga.cn</a>
-            后按 <kbd>F12</kbd>，切到 <b>Console / 控制台</b>。
+            安装任一 Cookie 管理扩展（如 Cookie-Editor、EditThisCookie），登录
+            <a :href="LOGIN_URL" target="_blank" rel="noopener noreferrer">bbs.nga.cn</a> 后点开扩展。
           </li>
-          <li>粘贴下面这一行并回车：它会挑出三个 <code>ngaPassport*</code> 字段，自动复制到剪贴板并打印出来。</li>
+          <li>选择 <b>Export / 导出</b>，格式选 <b>Header String / 请求头</b>（或直接「复制全部」）。</li>
+          <li>把导出的内容粘贴到导入框。</li>
         </ol>
-        <pre class="cg-code">copy((document.cookie.match(/ngaPassport(Uid|UrlencodedUname|Cid)=[^;]*/g) || []).join('; '))</pre>
-        <ol class="cg-steps" start="3">
-          <li>回本站点「导入 Cookie」，<kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴即可。</li>
-        </ol>
-        <p class="cg-note">
-          打印结果里若缺 <code>ngaPassportCid</code>，说明该字段被标为 HttpOnly（页面脚本读不到），请改用方式一。
-        </p>
+        <p class="cg-note">扩展导出通常是整串 Cookie，同样只需要其中三个 <code>ngaPassport*</code> 字段。</p>
       </el-tab-pane>
     </el-tabs>
 
@@ -133,22 +127,6 @@ const LOGIN_URL = 'https://bbs.nga.cn/'
   font-size: 12px;
   line-height: 1.6;
   color: var(--nga-txt2);
-}
-/* 控制台指令：单击即可整段选中，方便 Ctrl+C */
-.cg-code {
-  margin: 6px 0 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--nga-border1);
-  border-radius: 4px;
-  background: var(--nga-bg2);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--nga-txt0);
-  white-space: pre-wrap;
-  word-break: break-all;
-  user-select: all;
-  cursor: text;
 }
 .cg-steps code,
 .cg-note code {
