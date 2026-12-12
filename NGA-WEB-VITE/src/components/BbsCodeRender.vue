@@ -525,19 +525,37 @@ export default defineComponent({
           const codeText = textOf(node.children)
             .replace(/\x07/g, '\n')
             .replace(/^\n+|\n+$/g, '')
+          const lineCount = codeText ? codeText.split('\n').length : 0
+          const copyButton = h(
+            'button',
+            {
+              type: 'button',
+              class: 'bb-code-copy',
+              title: '复制 code 标签内的全部内容',
+              onClick: (e: MouseEvent) => {
+                // 长代码块外层是 <summary>，复制按钮不能触发折叠切换
+                e.preventDefault()
+                e.stopPropagation()
+                copyCode(codeText)
+              },
+            },
+            '复制全部',
+          )
+          // 超过 10 行默认折叠；短代码块保持原样展开
+          if (lineCount > 10) {
+            return h('details', { class: 'bb-code-block bb-code-folded' }, [
+              h('summary', { class: 'bb-code-bar' }, [
+                h('span', { class: 'bb-code-toggle' }, [
+                  h('span', { class: 'bb-code-when-closed' }, `展开代码（${lineCount} 行）`),
+                  h('span', { class: 'bb-code-when-open' }, '收起代码'),
+                ]),
+                copyButton,
+              ]),
+              h('pre', { class: 'bb-code' }, codeText),
+            ])
+          }
           return h('div', { class: 'bb-code-block' }, [
-            h('div', { class: 'bb-code-bar' }, [
-              h(
-                'button',
-                {
-                  type: 'button',
-                  class: 'bb-code-copy',
-                  title: '复制 code 标签内的全部内容',
-                  onClick: () => copyCode(codeText),
-                },
-                '复制全部',
-              ),
-            ]),
+            h('div', { class: 'bb-code-bar' }, [copyButton]),
             h('pre', { class: 'bb-code' }, codeText),
           ])
         }
@@ -916,9 +934,32 @@ export default defineComponent({
 }
 .bbs-render .bb-code-bar {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   padding: 3px 6px;
   border-bottom: 1px solid var(--el-border-color-lighter);
+  list-style: none;
+}
+.bbs-render .bb-code-bar::-webkit-details-marker {
+  display: none;
+}
+.bbs-render .bb-code-folded > .bb-code-bar {
+  cursor: pointer;
+}
+.bbs-render .bb-code-toggle {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  user-select: none;
+}
+.bbs-render .bb-code-when-open {
+  display: none;
+}
+.bbs-render .bb-code-folded[open] .bb-code-when-open {
+  display: inline;
+}
+.bbs-render .bb-code-folded[open] .bb-code-when-closed {
+  display: none;
 }
 .bbs-render .bb-code-copy {
   padding: 1px 8px;
