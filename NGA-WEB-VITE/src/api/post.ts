@@ -567,7 +567,10 @@ export interface UploadedAttachment {
   size: number
   /** 是否图片（1/0） */
   isImg: boolean
-  /** 附件相对路径（`./mon_...` 形态，可用于预览与正文 BBCode） */
+  /**
+   * 附件目录（如 `mon_202612/12`）。
+   * 完整相对路径 = `path` + `/` + `name`，不是 `./mon_...` 全路径。
+   */
   path: string
   /** 服务端下发的水印/压缩位（原样保留） */
   watermark?: string
@@ -625,6 +628,47 @@ function parseUploadPayload(text: string): Record<string, unknown> | null {
   }
 }
 
+/**
+ * 读取上传响应体，但**一旦拿到完整 JS 字面量就立即返回**。
+ *
+ * `[实测]` 2026-12-12：上传接口偶发已经返回完整 `{data:{attachments:…}}`，
+ * 但连接迟迟不结束（无 content-length），`resp.text()` 会一直等 EOF，界面卡在
+ * “上传中”。按块读取并在能解析出完整对象时主动取消读取，可避开该问题。
+ */
+async function readUploadResponse(resp: Response): Promise<string> {
+  if (!resp.body) return resp.text()
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buf = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (value) {
+        buf += decoder.decode(value, { stream: true })
+        const body = buf.trim().replace(/;$/, '')
+        // 解析成功，或已经拿到 attachments_check 且对象闭合，就视为响应完整
+        const complete =
+          parseUploadPayload(body) ||
+          (/attachments_check\s*:/.test(body) && /}\s*$/.test(body))
+        if (complete) {
+          void reader.cancel().catch(() => undefined)
+          return buf
+        }
+      }
+      if (done) {
+        buf += decoder.decode()
+        return buf
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock()
+    } catch {
+      /* 已取消或已释放 */
+    }
+  }
+}
+
 /** 上传一个附件；返回附件对象与需要回传的两个串 */
 export async function uploadAttachment(p: {
   /** prepare 响应的 `attach_url` */
@@ -645,8 +689,14 @@ export async function uploadAttachment(p: {
   form.append('attachment_file1_url_utf8_name', encodeURIComponent(p.file.name))
 
   // 上传端点不同源，走同源 `/upload` 反代；多账号切换必须带上账号头（nginx/dev 据此拼 Cookie）
-  const resp = await fetch('/upload', { method: 'POST', body: form, headers: accountHeader() })
-  const text = await resp.text()
+  // 实测偶发响应体迟迟不结束（界面会永远停在“上传中”），90s 超时后交给 UI 提示重试。
+  const resp = await fetch('/upload', {
+    method: 'POST',
+    body: form,
+    headers: accountHeader(),
+    signal: AbortSignal.timeout(90_000),
+  })
+  const text = await readUploadResponse(resp)
   if (!resp.ok) throw new NgaApiError(`附件上传失败：HTTP ${resp.status}`)
   const payload = parseUploadPayload(text)
   if (!payload) throw new NgaApiError(`附件上传失败：响应无法解析（${text.slice(0, 120)}）`)

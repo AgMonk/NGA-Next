@@ -666,6 +666,20 @@ function openModify(pid: number) {
   })
 }
 
+/** 第三方表情包上传：把当前主题作为附件图床，正文写入表情分类 JSON */
+function openEmoteUpload() {
+  const d = detail.value
+  if (!d) return
+  void router.push({
+    name: 'third-party-emote-upload',
+    query: {
+      tid: String(d.tid),
+      fid: String(d.fid),
+      subject: d.subject,
+    },
+  })
+}
+
 /**
  * 发帖/评论成功：定位到新楼层。
  *
@@ -889,6 +903,7 @@ onUnmounted(() => {
           <el-button size="small" @click="jumpToFloor">楼层跳转</el-button>
           <el-button size="small" @click="shortcutsVisible = true">快捷键</el-button>
           <el-button size="small" @click="showLevels">声望</el-button>
+          <el-button size="small" @click="openEmoteUpload">上传表情包</el-button>
           <el-dropdown trigger="click" @command="(c: string) => (c === 'bbscode' ? shareBbscode() : shareOfficial())">
             <el-button size="small">分享</el-button>
             <template #dropdown>

@@ -74,6 +74,18 @@ const router = createRouter({
     },
     {
       /**
+       * 第三方表情包上传：图片先作为主题回复的附件上传，正文写入 `[code]` 包裹的
+       * 第三方表情分类 JSON（结构见 api/thirdPartyEmote.ts）。
+       *
+       * query：`tid`（必填，目标主题）、`fid`、`subject`（仅展示，省一次请求）。
+       */
+      path: '/emote-upload',
+      name: 'third-party-emote-upload',
+      component: () => import('@/views/ThirdPartyEmoteUploadView.vue'),
+      meta: { title: '第三方表情包上传' },
+    },
+    {
+      /**
        * 发帖页（完整模式）：新主题 / 回复 / 引用 / 编辑。
        *
        * query：`action`（`new|reply|quote|modify`）、`fid`、`tid`、`pid`、

@@ -61,3 +61,55 @@ export function fetchThirdPartyEmoteCategories(): Promise<ThirdPartyEmoteCategor
   })
   return cachePromise
 }
+
+/** 上传页里一张已上传图片 → 第三方表情规范的一项 */
+export interface NewEmoteItem {
+  /** 附件相对路径（`./mon_...`） */
+  img: string
+  /** 表情名，留空则不写入 JSON */
+  name?: string
+}
+
+/**
+ * NGA 上传响应里的 `path` 是**目录**（如 `mon_202612/12`），不是完整文件路径；
+ * 第三方表情规范要求 `./mon_202612/12/<落盘文件名>` 形态。
+ */
+export function thirdPartyEmoteImgPath(p: { path: string; name: string }): string {
+  const dir = p.path.trim().replace(/^\.?\//, '').replace(/\/+$/, '')
+  const file = p.name.trim().replace(/^\/+/, '')
+  return dir ? `./${dir}/${file}` : `./${file}`
+}
+
+/**
+ * 生成第三方表情分类 JSON（已上传图片 + 一个分组）。
+ *
+ * 结构必须与 gitee `nga-common-asset/emotes/*.json` 一致：
+ * `{name, groups:[{author,name,data:[{img,name?}]}]}`。
+ * `name` 字段留空时整个键省略，避免第三方加载器把空串当表情名。
+ */
+export function buildThirdPartyEmoteCategory(p: {
+  categoryName: string
+  author: string
+  groupName: string
+  items: NewEmoteItem[]
+}): ThirdPartyEmoteCategory {
+  return {
+    name: p.categoryName.trim(),
+    groups: [
+      {
+        author: p.author.trim(),
+        name: p.groupName.trim(),
+        data: p.items.map((it) => {
+          const name = it.name?.trim()
+          return name ? { img: it.img.trim(), name } : { img: it.img.trim() }
+        }),
+      },
+    ],
+  }
+}
+
+/** 分类 JSON → 可直接作为回复正文的 `[code]` 块 */
+export function buildThirdPartyEmoteReply(p: Parameters<typeof buildThirdPartyEmoteCategory>[0]): string {
+  // 不在 [code] 内外加换行：复制按钮取到的是纯 JSON，不会带首尾空行
+  return `[code]${JSON.stringify(buildThirdPartyEmoteCategory(p), null, 2)}[/code]`
+}

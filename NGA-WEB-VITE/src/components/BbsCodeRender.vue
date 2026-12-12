@@ -177,6 +177,18 @@ export default defineComponent({
       return children.map((c) => (c.type === 'text' ? c.content : '')).join('')
     }
 
+    /** `[code]` 块右上角的「复制全部」：复制原文，不含 code 标签本身 */
+    function copyCode(text: string) {
+      if (!text) {
+        ElMessage.warning('代码为空')
+        return
+      }
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => ElMessage.success('已复制全部代码'))
+        .catch((e) => ElMessage.error(`复制失败：${String(e)}`))
+    }
+
     /**
      * 站内路由链接：直接渲染成 `router-link`（普通左键站内跳转，
      * 带修饰键时由 RouterLink 交还浏览器开新标签，与原来的手写判断等价）。
@@ -508,9 +520,25 @@ export default defineComponent({
           const cell = trimTableEdges(node.children)
           return h('td', { style: cellStyle(p), colspan: p.colspan, rowspan: p.rowspan }, renderNodes(cell))
         }
-        case 'code':
+        case 'code': {
           // rawContent 分支内 \x07（换行占位）还原为换行；pre 包裹下正常显示
-          return h('pre', { class: 'bb-code' }, textOf(node.children).replace(/\x07/g, '\n'))
+          const codeText = textOf(node.children).replace(/\x07/g, '\n')
+          return h('div', { class: 'bb-code-block' }, [
+            h('div', { class: 'bb-code-bar' }, [
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'bb-code-copy',
+                  title: '复制 code 标签内的全部内容',
+                  onClick: () => copyCode(codeText),
+                },
+                '复制全部',
+              ),
+            ]),
+            h('pre', { class: 'bb-code' }, codeText),
+          ])
+        }
         case 'collapse':
           return h('details', { class: 'bb-collapse' }, [
             h('summary', value || '折叠内容'),
@@ -878,11 +906,37 @@ export default defineComponent({
 .bbs-render .bb-quote-body {
   padding: 6px 10px;
 }
-.bbs-render .bb-code {
+.bbs-render .bb-code-block {
   margin: 6px 0;
-  padding: 8px 10px;
   background: var(--el-fill-color);
   border-radius: 4px;
+  overflow: hidden;
+}
+.bbs-render .bb-code-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.bbs-render .bb-code-copy {
+  padding: 1px 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 3px;
+  background: var(--el-fill-color-blank);
+  color: var(--el-color-primary);
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.bbs-render .bb-code-copy:hover {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.bbs-render .bb-code {
+  margin: 0;
+  padding: 8px 10px;
+  background: transparent;
+  border-radius: 0;
   overflow-x: auto;
   font-size: 13px;
   white-space: pre-wrap;
