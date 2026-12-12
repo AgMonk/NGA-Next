@@ -51,7 +51,6 @@ import {
   type CompletionOption,
 } from '@/utils/postCompletion'
 import { fetchThirdPartyEmoteCategories, type ThirdPartyEmoteCategory } from '@/api/thirdPartyEmote'
-import { attachProxyUrl } from '@/utils/imageUrl'
 import { useAccountsStore } from '@/stores/accounts'
 import { SMILE_GROUPS } from '@/utils/smiles-data'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
@@ -501,75 +500,56 @@ function removeAttach(i: number) {
 interface InsertAttachTarget {
   /** BBCode 内使用的相对地址（`./mon_...`） */
   url: string
-  /** 读取尺寸用的相对路径（不带 `./`） */
-  proxyPath: string
   isImg: boolean
-  /** 新上传文件：优先用本地 objectURL 读尺寸，避免服务端文件尚未可用 */
-  file?: File
+  /** 服务端缩略图位（官方 `getDispThumb` 的 bitmask） */
+  thumb?: string
+}
+
+interface AttachSizeOption {
+  /** 追加在原图地址后的后缀（官方同款） */
+  suffix: string
+  /** 官方下拉文案 */
+  label: string
+}
+
+/**
+ * 官方 `post.js` 的 `add1Attach.getDispThumb`：
+ * 按 `thumb` bitmask 生成可用缩略图后缀，插入时直接拼在**原图地址后面**。
+ * 例：`./mon_x/file.jpg` + `.thumb.jpg` → `./mon_x/file.jpg.thumb.jpg`。
+ */
+function attachSizeOptions(thumb?: string): AttachSizeOption[] {
+  const t = Number.parseInt(String(thumb ?? ''), 10) || 0
+  const out: AttachSizeOption[] = []
+  if (!t) return out
+  if (t & 64) out.push({ suffix: '.medium.jpg', label: '640x?' })
+  if (t & 32 || t === 1) out.push({ suffix: '.thumb.jpg', label: '320x240' })
+  if (t & 16 || t === 2) out.push({ suffix: '.thumb_s.jpg', label: '130x97' })
+  if (t & 8 || t === 3) out.push({ suffix: '.thumb_ss.jpg', label: '60x45' })
+  return out
 }
 
 function existingAttachTarget(a: ExistingAttachment): InsertAttachTarget {
-  const path = a.url.replace(/^\.?\//, '')
-  return { url: `./${path}`, proxyPath: path, isImg: a.isImg }
+  return { url: `./${a.url.replace(/^\.?\//, '')}`, isImg: a.isImg, thumb: a.thumb }
 }
 
 function newAttachTarget(a: AttachEntry): InsertAttachTarget {
   const path = `${a.att.path}/${a.att.name}`.replace(/^\.?\//, '')
-  return { url: `./${path}`, proxyPath: path, isImg: a.att.isImg, file: a.file }
-}
-
-/** 读取图片原始宽高；新上传文件用本地 objectURL，已有附件走站内代理 */
-function probeImageSize(target: InsertAttachTarget): Promise<{ w: number; h: number } | null> {
-  let src = ''
-  let revoke = false
-  if (target.file) {
-    src = URL.createObjectURL(target.file)
-    revoke = true
-  } else {
-    src = attachProxyUrl(target.proxyPath)
-  }
-  return new Promise((resolve) => {
-    const done = (v: { w: number; h: number } | null) => {
-      if (revoke) URL.revokeObjectURL(src)
-      resolve(v)
-    }
-    const img = new Image()
-    img.onload = () => {
-      done(
-        img.naturalWidth > 0 && img.naturalHeight > 0
-          ? { w: img.naturalWidth, h: img.naturalHeight }
-          : null,
-      )
-    }
-    img.onerror = () => done(null)
-    img.src = src
-  })
+  return { url: `./${path}`, isImg: a.att.isImg, thumb: a.att.thumb }
 }
 
 /**
  * 把附件插入正文光标处。
  *
- * - 图片：`[img]url[/img]`（原图）或 `[img=W,H]url[/img]`（按原比例算出高度）；
- * - 非图片：`[attach]url[/attach]`。
+ * - 图片：`[img]原图地址+尺寸后缀[/img]`；`suffix` 为空表示完整大小；
+ * - 非图片：`[attach]原图地址[/attach]`。
  *
  * 预览态先切回编辑器，再在下一帧插入。
  */
-async function insertAttachment(target: InsertAttachTarget, width = 0) {
-  let bb = ''
-  if (!target.isImg) {
-    bb = `[attach]${target.url}[/attach]`
-  } else if (width > 0) {
-    const size = await probeImageSize(target)
-    if (size) {
-      const height = Math.max(1, Math.round((width * size.h) / size.w))
-      bb = `[img=${width},${height}]${target.url}[/img]`
-    } else {
-      bb = `[img]${target.url}[/img]`
-      ElMessage.warning('读取图片尺寸失败，已插入原图')
-    }
-  } else {
-    bb = `[img]${target.url}[/img]`
-  }
+async function insertAttachment(target: InsertAttachTarget, suffix = '') {
+  if (suffix === 'full') suffix = ''
+  const bb = target.isImg
+    ? `[img]${target.url}${suffix}[/img]`
+    : `[attach]${target.url}[/attach]`
   const snippet = `\n${bb}\n`
   if (showPreview.value) showPreview.value = false
   await nextTick()
@@ -943,16 +923,19 @@ attachments: attachmentsRaw.value,
               <el-dropdown
                 v-if="a.isImg"
                 trigger="click"
-                @command="(w: string) => insertAttachment(existingAttachTarget(a), Number(w))"
+                @command="(s: string) => insertAttachment(existingAttachTarget(a), s)"
               >
                 <el-button size="small" text type="primary">插入正文</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="0">原图</el-dropdown-item>
-                    <el-dropdown-item command="640">宽 640px</el-dropdown-item>
-                    <el-dropdown-item command="320">宽 320px</el-dropdown-item>
-                    <el-dropdown-item command="130">宽 130px</el-dropdown-item>
-                    <el-dropdown-item command="60">宽 60px</el-dropdown-item>
+                    <el-dropdown-item
+                      v-for="opt in attachSizeOptions(a.thumb)"
+                      :key="opt.suffix"
+                      :command="opt.suffix"
+                    >
+                      {{ opt.label }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="full">完整大小</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -989,16 +972,19 @@ attachments: attachmentsRaw.value,
               <el-dropdown
                 v-if="a.att.isImg"
                 trigger="click"
-                @command="(w: string) => insertAttachment(newAttachTarget(a), Number(w))"
+                @command="(s: string) => insertAttachment(newAttachTarget(a), s)"
               >
                 <el-button size="small" text type="primary">插入正文</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="0">原图</el-dropdown-item>
-                    <el-dropdown-item command="640">宽 640px</el-dropdown-item>
-                    <el-dropdown-item command="320">宽 320px</el-dropdown-item>
-                    <el-dropdown-item command="130">宽 130px</el-dropdown-item>
-                    <el-dropdown-item command="60">宽 60px</el-dropdown-item>
+                    <el-dropdown-item
+                      v-for="opt in attachSizeOptions(a.att.thumb)"
+                      :key="opt.suffix"
+                      :command="opt.suffix"
+                    >
+                      {{ opt.label }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="full">完整大小</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
