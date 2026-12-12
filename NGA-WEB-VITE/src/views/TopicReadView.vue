@@ -10,7 +10,8 @@
  *
  * 键盘快捷键（焦点在任何输入框/弹层打开时不生效）：
  * `w`/`s` 上下滚动 1/3 屏，`Shift+w`/`Shift+s` 顶部/底部；
- * `a`/`d` 上一页/下一页，`Shift+a`/`Shift+d` 第一页/末页；`Shift+R` 刷新。
+ * `a`/`d` 上一页/下一页，`Shift+a`/`Shift+d` 第一页/末页；
+ * `R` 回复该主题，`Shift+R` 刷新；`Q` 退出到主题所属版面。
  */
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -789,11 +790,20 @@ function onKeydown(e: KeyboardEvent) {
     }
     return
   }
-  // 刷新：Shift+R，等同工具条「刷新」按钮
+  // 刷新 / 回复：Shift+R 等同工具条「刷新」按钮；裸 R 回复该主题（等同「回复」按钮）
   if (code === 'KeyR') {
-    if (!shift || loading.value) return
+    if (loading.value) return
     e.preventDefault()
-    void load()
+    if (shift) void load()
+    else openReply(0)
+    return
+  }
+  // Q：退出到主题所属版面（面包屑「版面」链接的站内跳转，非浏览器后退）
+  if (code === 'KeyQ') {
+    e.preventDefault()
+    if (detail.value.fid) {
+      void router.push({ name: 'topic-list', params: { fid: String(detail.value.fid) } })
+    }
     return
   }
   // 滚动组：w/s ↑/↓ 1/3 屏，Shift+w/s 顶部/底部，smooth 平滑滚动
@@ -828,7 +838,9 @@ const shortcutRows = [
   { keys: ['Shift+W', 'Shift+S'], desc: '滚动到顶部 / 底部' },
   { keys: ['A', 'D'], desc: '上一页 / 下一页（边界静默不动）' },
   { keys: ['Shift+A', 'Shift+D'], desc: '跳转到第一页 / 末页' },
+  { keys: ['R'], desc: '回复该主题' },
   { keys: ['Shift+R'], desc: '刷新（等同工具条「刷新」按钮）' },
+  { keys: ['Q'], desc: '退出到主题所属版面' },
 ]
 
 watch(route, () => void syncLoad(), { immediate: true })
