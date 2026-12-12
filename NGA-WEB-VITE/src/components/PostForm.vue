@@ -51,6 +51,7 @@ import {
   type CompletionOption,
 } from '@/utils/postCompletion'
 import { fetchThirdPartyEmoteCategories, type ThirdPartyEmoteCategory } from '@/api/thirdPartyEmote'
+import { attachProxyUrl } from '@/utils/imageUrl'
 import { useAccountsStore } from '@/stores/accounts'
 import { SMILE_GROUPS } from '@/utils/smiles-data'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
@@ -435,6 +436,8 @@ interface AttachEntry {
   raw: string
   /** 服务端返回的 `attachments_check` */
   check: string
+  /** 原始 File，仅用于插入正文时读取图片尺寸 */
+  file?: File
 }
 
 const attachList = ref<AttachEntry[]>([])
@@ -479,7 +482,7 @@ async function onAttachFiles(e: Event) {
         fid: info.fid || props.fid,
         file,
       })
-      attachList.value.push({ att: r.attachment, raw: r.attachments, check: r.attachmentsCheck })
+      attachList.value.push({ att: r.attachment, raw: r.attachments, check: r.attachmentsCheck, file })
     }
     ElMessage.success('附件已上传（发布后才会挂到帖子里）')
   } catch (err) {
@@ -492,6 +495,90 @@ async function onAttachFiles(e: Event) {
 /** 本地移除（未发布的附件无需调服务端删除，临时文件会过期清理） */
 function removeAttach(i: number) {
   attachList.value.splice(i, 1)
+}
+
+/** 插入正文时统一使用的附件地址信息 */
+interface InsertAttachTarget {
+  /** BBCode 内使用的相对地址（`./mon_...`） */
+  url: string
+  /** 读取尺寸用的相对路径（不带 `./`） */
+  proxyPath: string
+  isImg: boolean
+  /** 新上传文件：优先用本地 objectURL 读尺寸，避免服务端文件尚未可用 */
+  file?: File
+}
+
+function existingAttachTarget(a: ExistingAttachment): InsertAttachTarget {
+  const path = a.url.replace(/^\.?\//, '')
+  return { url: `./${path}`, proxyPath: path, isImg: a.isImg }
+}
+
+function newAttachTarget(a: AttachEntry): InsertAttachTarget {
+  const path = `${a.att.path}/${a.att.name}`.replace(/^\.?\//, '')
+  return { url: `./${path}`, proxyPath: path, isImg: a.att.isImg, file: a.file }
+}
+
+/** 读取图片原始宽高；新上传文件用本地 objectURL，已有附件走站内代理 */
+function probeImageSize(target: InsertAttachTarget): Promise<{ w: number; h: number } | null> {
+  let src = ''
+  let revoke = false
+  if (target.file) {
+    src = URL.createObjectURL(target.file)
+    revoke = true
+  } else {
+    src = attachProxyUrl(target.proxyPath)
+  }
+  return new Promise((resolve) => {
+    const done = (v: { w: number; h: number } | null) => {
+      if (revoke) URL.revokeObjectURL(src)
+      resolve(v)
+    }
+    const img = new Image()
+    img.onload = () => {
+      done(
+        img.naturalWidth > 0 && img.naturalHeight > 0
+          ? { w: img.naturalWidth, h: img.naturalHeight }
+          : null,
+      )
+    }
+    img.onerror = () => done(null)
+    img.src = src
+  })
+}
+
+/**
+ * 把附件插入正文光标处。
+ *
+ * - 图片：`[img]url[/img]`（原图）或 `[img=W,H]url[/img]`（按原比例算出高度）；
+ * - 非图片：`[attach]url[/attach]`。
+ *
+ * 预览态先切回编辑器，再在下一帧插入。
+ */
+async function insertAttachment(target: InsertAttachTarget, width = 0) {
+  let bb = ''
+  if (!target.isImg) {
+    bb = `[attach]${target.url}[/attach]`
+  } else if (width > 0) {
+    const size = await probeImageSize(target)
+    if (size) {
+      const height = Math.max(1, Math.round((width * size.h) / size.w))
+      bb = `[img=${width},${height}]${target.url}[/img]`
+    } else {
+      bb = `[img]${target.url}[/img]`
+      ElMessage.warning('读取图片尺寸失败，已插入原图')
+    }
+  } else {
+    bb = `[img]${target.url}[/img]`
+  }
+  const snippet = `\n${bb}\n`
+  if (showPreview.value) showPreview.value = false
+  await nextTick()
+  if (taRef.value) {
+    taRef.value.insertAt(snippet)
+    taRef.value.focus()
+  } else {
+    content.value += snippet
+  }
 }
 
 /** 删除已挂在本帖上的附件（服务端立即删除，官方同款不可撤销） */
@@ -852,15 +939,42 @@ attachments: attachmentsRaw.value,
               {{ a.isImg ? '🖼' : '📎' }} {{ a.orgName || a.name }}
             </span>
             <span class="muted">{{ fmtSize(a.size) }} · 已随帖发布</span>
-            <el-button
-              size="small"
-              text
-              type="danger"
-              :loading="deletingAttach === a.name"
-              @click="removeExistingAttach(i)"
-            >
-              删除
-            </el-button>
+            <div class="pf-attach-actions">
+              <el-dropdown
+                v-if="a.isImg"
+                trigger="click"
+                @command="(w: string) => insertAttachment(existingAttachTarget(a), Number(w))"
+              >
+                <el-button size="small" text type="primary">插入正文</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="0">原图</el-dropdown-item>
+                    <el-dropdown-item command="640">宽 640px</el-dropdown-item>
+                    <el-dropdown-item command="320">宽 320px</el-dropdown-item>
+                    <el-dropdown-item command="130">宽 130px</el-dropdown-item>
+                    <el-dropdown-item command="60">宽 60px</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button
+                v-else
+                size="small"
+                text
+                type="primary"
+                @click="insertAttachment(existingAttachTarget(a))"
+              >
+                插入正文
+              </el-button>
+              <el-button
+                size="small"
+                text
+                type="danger"
+                :loading="deletingAttach === a.name"
+                @click="removeExistingAttach(i)"
+              >
+                删除
+              </el-button>
+            </div>
           </div>
         </div>
 
@@ -871,7 +985,34 @@ attachments: attachmentsRaw.value,
               {{ a.att.isImg ? '🖼' : '📎' }} {{ a.att.orgName || a.att.name }}
             </span>
             <span class="muted">{{ fmtSize(a.att.size) }}</span>
-            <el-button size="small" text type="danger" @click="removeAttach(i)">移除</el-button>
+            <div class="pf-attach-actions">
+              <el-dropdown
+                v-if="a.att.isImg"
+                trigger="click"
+                @command="(w: string) => insertAttachment(newAttachTarget(a), Number(w))"
+              >
+                <el-button size="small" text type="primary">插入正文</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="0">原图</el-dropdown-item>
+                    <el-dropdown-item command="640">宽 640px</el-dropdown-item>
+                    <el-dropdown-item command="320">宽 320px</el-dropdown-item>
+                    <el-dropdown-item command="130">宽 130px</el-dropdown-item>
+                    <el-dropdown-item command="60">宽 60px</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button
+                v-else
+                size="small"
+                text
+                type="primary"
+                @click="insertAttachment(newAttachTarget(a))"
+              >
+                插入正文
+              </el-button>
+              <el-button size="small" text type="danger" @click="removeAttach(i)">移除</el-button>
+            </div>
           </div>
         </div>
       </div>
@@ -1044,6 +1185,13 @@ attachments: attachmentsRaw.value,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.pf-attach-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 .pf-head {
   display: flex;
