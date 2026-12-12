@@ -822,7 +822,8 @@ onMounted(() => {
             </el-breadcrumb-item>
           </template>
         </el-breadcrumb>
-        <!-- 收藏按钮放在面包屑尾部；tooltip 挂外层 span，禁用态仍可显示提示 -->
+      </div>
+      <div class="toolbar-actions">
         <el-tooltip v-if="!isAuthorMode" :content="favorTip" placement="top">
           <span class="favor-btn-wrap">
             <el-button
@@ -840,41 +841,41 @@ onMounted(() => {
             </el-button>
           </span>
         </el-tooltip>
+        <el-button v-if="!isAuthorMode" size="small" type="primary" :disabled="!accounts.active" @click="openPost">
+          发帖
+        </el-button>
+        <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
+        <el-button size="small" @click="shortcutsVisible = true">快捷键</el-button>
+        <el-button v-if="!isAuthorMode" size="small" @click="searchDialogVisible = true">搜索</el-button>
+        <el-button
+          v-if="!isAuthorMode && subForums.length"
+          size="small"
+          @click="subDialogVisible = true"
+        >
+          子版面（{{ subForums.length }}）
+        </el-button>
+        <!-- 精华切换：回复视角没有「精华」概念，只在主题视角出现 -->
+        <el-button
+          v-if="!isAuthorReplies"
+          size="small"
+          :type="recommendOn ? 'primary' : 'default'"
+          @click="toggleRecommend"
+        >
+          {{ recommendOn ? '返回全部' : '精华区' }}
+        </el-button>
+        <el-button v-if="!isAuthorMode" size="small" @click="privDialogVisible = true">权限信息</el-button>
+        <el-dropdown v-if="!isAuthorMode" trigger="click" @command="onShare">
+          <el-button size="small">分享</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="bbscode">复制 BBCode 链接</el-dropdown-item>
+              <el-dropdown-item command="url">复制网址</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
-      <div class="spacer" />
-      <el-button v-if="!isAuthorMode" size="small" type="primary" :disabled="!accounts.active" @click="openPost">
-        发帖
-      </el-button>
-      <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
-      <el-button size="small" @click="shortcutsVisible = true">快捷键</el-button>
-      <el-button v-if="!isAuthorMode" size="small" @click="searchDialogVisible = true">搜索</el-button>
-      <el-button
-        v-if="!isAuthorMode && subForums.length"
-        size="small"
-        @click="subDialogVisible = true"
-      >
-        子版面（{{ subForums.length }}）
-      </el-button>
-      <!-- 精华切换：回复视角没有「精华」概念，只在主题视角出现 -->
-      <el-button
-        v-if="!isAuthorReplies"
-        size="small"
-        :type="recommendOn ? 'primary' : 'default'"
-        @click="toggleRecommend"
-      >
-        {{ recommendOn ? '返回全部' : '精华区' }}
-      </el-button>
-      <el-button v-if="!isAuthorMode" size="small" @click="privDialogVisible = true">权限信息</el-button>
-      <el-dropdown v-if="!isAuthorMode" trigger="click" @command="onShare">
-        <el-button size="small">分享</el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item command="bbscode">复制 BBCode 链接</el-dropdown-item>
-            <el-dropdown-item command="url">复制网址</el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <el-radio-group :model-value="orderBy" size="small" style="margin-left: 12px" @change="onOrderChange">
+      <!-- 排序不属于功能按钮组，位置保持不动 -->
+      <el-radio-group :model-value="orderBy" size="small" class="order-group" @change="onOrderChange">
         <el-radio-button value="postdatedesc">发帖时间</el-radio-button>
         <el-radio-button value="lastpostdesc">最后回复</el-radio-button>
       </el-radio-group>
@@ -1042,10 +1043,24 @@ onMounted(() => {
 .toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 12px;
 }
-.spacer {
-  flex: 1;
+/* 功能按钮统一归入右侧按钮组；排序组独立，位置不变 */
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.toolbar-actions > .el-button,
+.toolbar-actions > .el-dropdown {
+  margin-left: 0;
+}
+.order-group {
+  margin-left: 0;
 }
 /* 面包屑与收藏图标同一行；不新增 breadcrumb-item，避免出现多余分隔符 */
 .crumb-bar {

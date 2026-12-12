@@ -876,31 +876,32 @@ onUnmounted(() => {
     <template v-if="detail">
       <!-- 工具条（主题信息由面包屑与楼层承载，不再单列主题头） -->
       <div class="toolbar">
-        <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
-        <el-button size="small" @click="filterAuthor(detail.authorid)">只看作者</el-button>
-        <el-button v-if="accounts.active?.uid" size="small" @click="filterAuthor(accounts.active.uid)">只看我</el-button>
-        <el-button v-if="authoridParam()" size="small" type="warning" plain @click="clearAuthorFilter">
-          取消只看（{{ authoridParam() }}）
-        </el-button>
-        <el-button v-if="anonymParam()" size="small" type="warning" plain @click="clearAnonymousFilter">
-          取消只看（匿名）
-        </el-button>
-        <el-button size="small" @click="jumpToFloor">楼层跳转</el-button>
-        <el-button size="small" @click="shortcutsVisible = true">快捷键</el-button>
-        <el-button size="small" @click="showLevels">声望</el-button>
-        <el-dropdown trigger="click" @command="(c: string) => (c === 'bbscode' ? shareBbscode() : shareOfficial())">
-          <el-button size="small">分享</el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="url">复制官方地址</el-dropdown-item>
-              <el-dropdown-item command="bbscode">复制论坛代码</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <span class="spacer" />
-        <el-button size="small" type="primary" @click="openReply(0)">回复</el-button>
-        <el-button size="small" @click="openFavor(0)">收藏</el-button>
-        <el-button size="small" type="danger" plain @click="openReport">举报</el-button>
+        <div class="toolbar-actions">
+          <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
+          <el-button size="small" @click="filterAuthor(detail.authorid)">只看作者</el-button>
+          <el-button v-if="accounts.active?.uid" size="small" @click="filterAuthor(accounts.active.uid)">只看我</el-button>
+          <el-button v-if="authoridParam()" size="small" type="warning" plain @click="clearAuthorFilter">
+            取消只看（{{ authoridParam() }}）
+          </el-button>
+          <el-button v-if="anonymParam()" size="small" type="warning" plain @click="clearAnonymousFilter">
+            取消只看（匿名）
+          </el-button>
+          <el-button size="small" @click="jumpToFloor">楼层跳转</el-button>
+          <el-button size="small" @click="shortcutsVisible = true">快捷键</el-button>
+          <el-button size="small" @click="showLevels">声望</el-button>
+          <el-dropdown trigger="click" @command="(c: string) => (c === 'bbscode' ? shareBbscode() : shareOfficial())">
+            <el-button size="small">分享</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="url">复制官方地址</el-dropdown-item>
+                <el-dropdown-item command="bbscode">复制论坛代码</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-button size="small" type="primary" @click="openReply(0)">回复</el-button>
+          <el-button size="small" @click="openFavor(0)">收藏</el-button>
+          <el-button size="small" type="danger" plain @click="openReport">举报</el-button>
+        </div>
       </div>
 
       <!-- 分页（顶部）：total 展示总楼层数 -->
@@ -1100,8 +1101,17 @@ onUnmounted(() => {
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
-.spacer {
-  flex: 1;
+/* 顶部功能按钮统一归入右侧按钮组 */
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.toolbar-actions > .el-button,
+.toolbar-actions > .el-dropdown {
+  margin-left: 0;
 }
 .pager {
   display: flex;
