@@ -97,7 +97,11 @@ git -C $RepoRoot pull --ff-only
 
 GitHub 直连正常时，把地址换成 `https://github.com/AgMonk/NGA-Next.git` 即可。只拉取公开仓库，不要把带 Token 的私有地址交给第三方代理。
 
-### 2. 编译前端
+即使使用下面的 Release 方式，也需要仓库里的 `deploy/config` 配置模板，所以仍要拉取代码。
+
+### 2. 获取前端文件（二选一）
+
+#### 2A. 源码编译
 
 ```powershell
 $RepoRoot = Join-Path $HOME 'NGA-Next'
@@ -105,9 +109,39 @@ $ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
 Set-Location $ModuleRoot
 npm ci
 npm run build
+$WebSource = Join-Path $ModuleRoot 'dist'
 ```
 
 产物是 `$ModuleRoot\dist`，入口 `dist\index.html`。Node 版本用 22。
+
+#### 2B. 下载 Release（不编译）
+
+适合只部署现成前端。查询最新 `web-*` Release，下载资产并解压：
+
+```powershell
+$Proxy = 'https://v4.gh-proxy.org/'
+$Api = $Proxy + 'https://api.github.com/repos/AgMonk/NGA-Next/releases?per_page=30'
+$Headers = @{ 'User-Agent' = 'NGA-Next-Deploy' }
+
+$Releases = Invoke-RestMethod -Uri $Api -Headers $Headers
+$Release = $Releases | Where-Object { $_.tag_name -like 'web-*' -and -not $_.draft } | Select-Object -First 1
+if (-not $Release) { throw '没有找到 web-* Release' }
+
+$Asset = $Release.assets | Where-Object { $_.name -like 'NGA-Next-Web-*.zip' } | Select-Object -First 1
+if (-not $Asset) { throw "Release $($Release.tag_name) 中没有 NGA-Next-Web-*.zip" }
+
+$ReleaseZip = Join-Path $HOME $Asset.name
+Invoke-WebRequest -Uri ($Proxy + $Asset.browser_download_url) -OutFile $ReleaseZip -UseBasicParsing
+
+$ReleaseRoot = Join-Path $HOME 'nga-release'
+Remove-Item $ReleaseRoot -Recurse -Force -ErrorAction SilentlyContinue
+Expand-Archive -LiteralPath $ReleaseZip -DestinationPath $ReleaseRoot -Force
+
+$WebSource = if (Test-Path (Join-Path $ReleaseRoot 'index.html')) { $ReleaseRoot } else { Join-Path $ReleaseRoot 'dist' }
+if (-not (Test-Path (Join-Path $WebSource 'index.html'))) { throw 'Release 包中没有 index.html' }
+```
+
+Release 包的 `index.html` 在压缩包根层，脚本同时兼容 `dist\index.html`。代理不可用时，把 `$Proxy` 改为空字符串走直连。
 
 ### 3. 下载并解压 nginx
 
@@ -132,14 +166,24 @@ $HOME\nginx\
 
 ### 4. 放置前端文件
 
+`$WebSource` 由 2A 或 2B 设置。若中途换过 PowerShell 窗口，先按所选方式重新设置：
+
+```powershell
+# 2A 源码编译
+# $WebSource = Join-Path $HOME 'NGA-Next\NGA-WEB-VITE\dist'
+
+# 2B Release
+# $WebSource = Join-Path $HOME 'nga-release'
+# 如果 Release 包内还有一层 dist，则改为：Join-Path $HOME 'nga-release\dist'
+```
+
 ```powershell
 $NginxHome = Join-Path $HOME 'nginx'
-$RepoRoot = Join-Path $HOME 'NGA-Next'
-$ModuleRoot = Join-Path $RepoRoot 'NGA-WEB-VITE'
 $Www = Join-Path $NginxHome 'www'
 
 New-Item -ItemType Directory -Force $Www | Out-Null
-Copy-Item -Path (Join-Path $ModuleRoot 'dist\*') -Destination $Www -Recurse -Force
+Remove-Item (Join-Path $Www '*') -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -Path (Join-Path $WebSource '*') -Destination $Www -Recurse -Force
 ```
 
 最终 `$Www\index.html` 必须存在。
@@ -228,6 +272,8 @@ Copy-Item -Path (Join-Path $ModuleRoot 'dist\*') -Destination $Www -Recurse -For
 ```
 
 静态文件替换不需要重启 nginx；`index.html` 被缓存时强制刷新一次。
+
+只更新 Release 时，重复 2B，再执行第 4 步的复制命令即可，不需要 `npm ci` / `npm run build`。
 
 ---
 
