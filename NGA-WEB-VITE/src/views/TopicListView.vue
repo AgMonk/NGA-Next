@@ -822,8 +822,7 @@ onMounted(() => {
             </el-breadcrumb-item>
           </template>
         </el-breadcrumb>
-      </div>
-      <div class="toolbar-actions">
+        <!-- 收藏按钮归位：贴在面包屑尾部；tooltip 挂外层 span，禁用态仍可显示提示 -->
         <el-tooltip v-if="!isAuthorMode" :content="favorTip" placement="top">
           <span class="favor-btn-wrap">
             <el-button
@@ -841,6 +840,8 @@ onMounted(() => {
             </el-button>
           </span>
         </el-tooltip>
+      </div>
+      <div class="toolbar-actions">
         <el-button v-if="!isAuthorMode" size="small" type="primary" :disabled="!accounts.active" @click="openPost">
           发帖
         </el-button>
