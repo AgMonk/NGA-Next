@@ -637,6 +637,13 @@ function replyPid(row: { __P?: AuthorReplyExcerpt }): number | undefined {
   return Number.isFinite(pid) && pid > 0 ? pid : undefined
 }
 
+/** 命中回复的发布时间（相对短格式「x 分钟前 / x 小时前」；缺失或无效返回空串，模板据此不渲染） */
+function replyTime(row: { __P?: AuthorReplyExcerpt }): string {
+  const n = Number(row.__P?.postdate)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  return fmtRelative(n)
+}
+
 /** 表格行的最小形状（el-table 作用域插槽给的是 DefaultRow，此处只约束用到的字段） */
 interface RowLike {
   tid?: number
@@ -1113,6 +1120,13 @@ onMounted(() => {
           <div v-if="isAuthorReplies && replyContent(row)" class="reply-block">
             <div class="reply-block-head">
               <span class="muted">回复 {{ replyPid(row) ? `#${row.__P.pid}` : '' }}</span>
+              <el-tooltip
+                v-if="replyTime(row)"
+                :content="`回复于：${fmtUnixTime(row.__P.postdate)}`"
+                placement="top"
+              >
+                <span class="muted reply-time">{{ replyTime(row) }}</span>
+              </el-tooltip>
               <el-button link type="primary" size="small" class="reply-jump" @click.stop="openReply(row)">
                 跳转到该回复
               </el-button>
@@ -1335,6 +1349,11 @@ onMounted(() => {
   font-size: 12px;
   padding: 0;
   height: auto;
+}
+/* 命中回复的发布时间：紧跟在 pid 后，比 pid 再淡一档 */
+.reply-time {
+  font-size: 12px;
+  opacity: 0.75;
 }
 .reply-body {
   font-size: 13px;
