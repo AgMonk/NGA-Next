@@ -37,6 +37,10 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  build:{
+    emptyOutDir:true,
+    outDir:"D:\\Working\\pixiv-nginx\\nga_next_vite",
+  },
   server: {
     proxy: {
       // 四条前缀全部交给 nginx：dev 与生产走同一条上游链路（读、写都在 /api）
