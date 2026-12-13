@@ -11,7 +11,7 @@
 #
 # 依赖：curl、unzip（Debian/Ubuntu: apt-get install -y curl unzip）
 # 可选环境变量：
-#   GITHUB_TOKEN   私有仓库或遇到 API 限流时填（60 次/小时 → 5000 次/小时）
+#   GITHUB_TOKEN   私有仓库必须填；匿名调用 GitHub API 仅 60 次/小时，批量重装易触发 403
 #   TARGET_DIR     覆盖目标目录（默认脚本所在目录）
 #
 # 行为说明：
@@ -70,22 +70,65 @@ API_HEADERS=(-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 
 if [ -n "${GITHUB_TOKEN:-}" ]; then
   API_HEADERS+=(-H "Authorization: Bearer $GITHUB_TOKEN")
 fi
-api() { curl -fsSL --retry 3 --retry-delay 2 "${API_HEADERS[@]}" "$1"; }
+# GitHub API 包装：成功输出 body；失败给出可操作的原因（限流 / 404 / 网络）
+api() {
+  local url="$1" tmp code
+  tmp="$(mktemp)"
+  code="$(curl -sSL --retry 3 --retry-delay 2 "${API_HEADERS[@]}" -o "$tmp" -w '%{http_code}' "$url" || echo 000)"
+  if [ "$code" != "200" ]; then
+    rm -f -- "$tmp"
+    case "$code" in
+      403) warn "GitHub API 403：多半是未认证限流（60 次/小时）。设置 token 后重试：GITHUB_TOKEN=<token> $SELF_NAME" ;;
+      404) warn "GitHub API 404：$REPO 或 tag 不存在；私有仓库需要 GITHUB_TOKEN" ;;
+      000) warn "连不上 api.github.com：检查网络或代理（HTTPS_PROXY）" ;;
+      *) warn "GitHub API 返回 HTTP $code" ;;
+    esac
+    return 1
+  fi
+  cat -- "$tmp"
+  rm -f -- "$tmp"
+}
+
+# API 限流/不可用时的兜底：直接读 GitHub 的 HTML
+# `releases/latest` 会 302 到 `releases/tag/<tag>`；资产列表在 `releases/expanded_assets/<tag>`
+resolve_by_html() {
+  local tag_page tag html url
+  if [ -n "$TAG" ]; then
+    tag="$TAG"
+  else
+    tag_page="$(curl -sSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")" || return 1
+    tag="${tag_page##*/}"
+    case "$tag" in ""|latest|releases) return 1 ;; esac
+  fi
+  html="$(curl -sSL "https://github.com/$REPO/releases/expanded_assets/$tag")" || return 1
+  url="$(printf '%s' "$html" | grep -o 'href="[^"]*'"$ASSET_GLOB"'[^"]*\.zip"' | head -n1 | sed 's/^href="//; s/"$//')"
+  [ -n "$url" ] || return 1
+  case "$url" in http*) ;; *) url="https://github.com$url" ;; esac
+  printf '%s' "$url"
+}
 
 # ---- 1. 解析 Release 资产 ----
 if [ -n "$ASSET_URL" ]; then
   log "使用指定下载地址"
 elif [ -n "$TAG" ]; then
   log "查询 Release：$TAG"
-  body="$(api "https://api.github.com/repos/$REPO/releases/tags/$TAG")" || die "Release $TAG 查询失败"
-  ASSET_URL="$(printf '%s' "$body" | grep -o "\"browser_download_url\": *\"[^\"]*${ASSET_GLOB}[^\"]*\.zip\"" | head -n1 | sed 's/.*"\(http[^"]*\)"/\1/')"
+  if body="$(api "https://api.github.com/repos/$REPO/releases/tags/$TAG")"; then
+    ASSET_URL="$(printf '%s' "$body" | grep -o "\"browser_download_url\": *\"[^\"]*${ASSET_GLOB}[^\"]*\.zip\"" | head -n1 | sed 's/.*"\(http[^"]*\)"/\1/')"
+  else
+    log "改走 HTML 页面解析"
+    ASSET_URL="$(resolve_by_html || true)"
+  fi
   [ -n "$ASSET_URL" ] || die "Release $TAG 里没有 ${ASSET_GLOB}*.zip 资产"
 else
   log "查询最新 Release（$REPO）"
   # 最近的 Release 可能是 Windows 安装包那条，这里按时间倒序找第一个带 Web 包的
-  body="$(api "https://api.github.com/repos/$REPO/releases?per_page=20")" || die "Release 列表查询失败（可设 GITHUB_TOKEN 提升限额）"
-  ASSET_URL="$(printf '%s' "$body" | grep -o "\"browser_download_url\": *\"[^\"]*${ASSET_GLOB}[^\"]*\.zip\"" | head -n1 | sed 's/.*"\(http[^"]*\)"/\1/')"
-  [ -n "$ASSET_URL" ] || die "最近 20 个 Release 中都没有 ${ASSET_GLOB}*.zip 资产"
+  if body="$(api "https://api.github.com/repos/$REPO/releases?per_page=20")"; then
+    ASSET_URL="$(printf '%s' "$body" | grep -o "\"browser_download_url\": *\"[^\"]*${ASSET_GLOB}[^\"]*\.zip\"" | head -n1 | sed 's/.*"\(http[^"]*\)"/\1/')"
+  else
+    log "改走 HTML 页面解析"
+    ASSET_URL="$(resolve_by_html || true)"
+  fi
+  [ -n "$ASSET_URL" ] || die "找不到 ${ASSET_GLOB}*.zip：最近没有发布过 Web 包，或需要 GITHUB_TOKEN"
 fi
 
 # 从文件名解析版本与打包时间：NGA-Next-Web-<version>-<yyyyMMddHHmm>.zip
@@ -165,4 +208,3 @@ chmod 755 "$TARGET_DIR/$SELF_NAME" 2>/dev/null || true
 [ -f "$TARGET_DIR/index.html" ] || die "落地后 index.html 缺失，请检查目录权限"
 
 log "完成：$VERSION（$NEW_COUNT 个文件）→ $TARGET_DIR"
-log "提示：入口 HTML 建议 no-cache、assets 可长缓存，nginx 侧按需确认"
