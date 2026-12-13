@@ -39,7 +39,6 @@ export default defineConfig({
   },
   build:{
     emptyOutDir:true,
-    outDir:"D:\\Working\\pixiv-nginx\\nga_next_vite",
   },
   server: {
     proxy: {
