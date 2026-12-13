@@ -15,7 +15,7 @@
  * 隐私名单是服务端数据，按账号实时拉取、不落本地缓存。
  */
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   useSettingsStore,
@@ -26,6 +26,7 @@ import {
 } from '@/stores/settings'
 import { useAccountsStore } from '@/stores/accounts'
 import { useThemeStore } from '@/stores/theme'
+import { useBlockFilterStore } from '@/stores/blockFilter'
 import { OFFICIAL_PALETTES } from '@/styles/themes'
 import { resolveUidByUsername } from '@/api/user'
 import {
@@ -45,14 +46,17 @@ const settings = useSettingsStore()
 const accounts = useAccountsStore()
 const themeStore = useThemeStore()
 const router = useRouter()
+const route = useRoute()
+/** 本地屏蔽（关键词/屏蔽用户）的展示层过滤开关 */
+const blockFilter = useBlockFilterStore()
 
 /** 界面主题：与右上角主题菜单共用 store，选择即生效并写入 localStorage */
 function onThemeChange(v: string | number | boolean | undefined) {
   if (typeof v === 'string') themeStore.setTheme(v)
 }
 
-/** 当前标签 */
-const activeTab = ref('behavior')
+/** 当前标签（支持 `?tab=privacy` 直达，列表页「规则」按钮据此跳转） */
+const activeTab = ref(route.query.tab === 'privacy' ? 'privacy' : 'behavior')
 
 /**
  * 清空提醒消息方式（与 store 双向绑定）。
@@ -284,6 +288,9 @@ async function saveConfig(keywords: string, users: string) {
     const msg = await setBlockConfig({ keywords, users })
     ElMessage.success(msg)
     await loadBlock()
+    // 规则变了：丢弃过滤层缓存，回到列表/详情时按新规则重新判定
+    blockFilter.invalidate()
+    void blockFilter.ensure(accounts.activeUid)
   } catch (e) {
     ElMessage.error(errText(e))
   } finally {
@@ -631,6 +638,18 @@ watch(() => accounts.activeUid, () => {
           :closable="false"
           show-icon
         />
+
+        <!-- 服务端只保存这两行配置、不做过滤：实际屏蔽由前端在列表/楼层展示时执行 -->
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">本地屏蔽生效</span>
+            <el-switch :model-value="blockFilter.enabled" @change="(v: unknown) => blockFilter.setEnabled(Boolean(v))" />
+          </div>
+          <p class="setting-desc">
+            NGA 只保存下面的关键词与用户名单，<b>不会替你过滤</b>；开关打开后，主题列表与帖子楼层在前端展示时折叠命中项
+            （占位条可一键展开）。规则按账号拉取，仅当前浏览器生效，关掉即可看全部内容。
+          </p>
+        </div>
 
         <div class="setting-item">
           <div class="setting-head">

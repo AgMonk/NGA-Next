@@ -31,6 +31,8 @@ import { authorDisplayName, isAnonymousAuthor } from '@/utils/anonymous'
 import { useForumNamesStore } from '@/stores/forumNames'
 import { useFavorForumsStore } from '@/stores/favorForums'
 import { favorAdd, favorDel, parseSubForums, type SubForumEntry } from '@/api/forum'
+import BlockedPlaceholder from '@/components/BlockedPlaceholder.vue'
+import { useBlockFilterStore } from '@/stores/blockFilter'
 
 /** 表格行：作者回复检索会多带 `__P`（命中的那条回复） */
 type Row = TopicRow & { __P?: AuthorReplyExcerpt }
@@ -89,6 +91,29 @@ const currentCrumbTo = computed<RouteLocationRaw>(() => (isSet.value
   ? { name: 'topic-list-set', params: { stid: stid.value }, query: {} }
   : { name: 'topic-list', params: { fid: fid.value }, query: {} }))
 const topics = ref<Row[]>([])
+/**
+ * 本地屏蔽过滤（`ucp get_block_word` 的两行规则，服务端不下发过滤结果）：
+ * 表格只渲染未命中项，命中项在表格上方的折叠条里按「已屏蔽」列出，可一次性展开。
+ * 原始 `topics` 不动，保证回复数、分页与服务端一致。
+ */
+const blockFilter = useBlockFilterStore()
+const showBlocked = ref(false)
+const topicViews = computed(() =>
+  topics.value.map((row, i) => ({
+    key: `${row.tid}-${i}`,
+    row,
+    // 版面/合集入口行不是主题，按关键词屏蔽没有意义，直接放行
+    hits: isEntryRow(row.type) ? [] : blockFilter.matchTopic(row),
+  })),
+)
+const visibleTopics = computed(() => topicViews.value.filter((v) => !v.hits.length).map((v) => v.row))
+const blockedTopicViews = computed(() => topicViews.value.filter((v) => v.hits.length))
+function exemptTopic(v: { row: Row }) {
+  blockFilter.exemptOnce(`tid:${v.row.tid}`)
+}
+function openBlockRules() {
+  void router.push({ name: 'settings', query: { tab: 'privacy' } })
+}
 /** 版面列表的默认页大小（服务端 `__T__ROWS_PAGE` 缺失时兜底） */
 const PAGE_SIZE = 35
 /** 总条数：作者回复检索不返回 __ROWS → null（分页按已知页推下界） */
@@ -243,6 +268,8 @@ async function load() {
     errorText.value = '请先在右上角导入账号 Cookie'
     return
   }
+  // 屏蔽规则随账号拉取（同一账号只请求一次）
+  void blockFilter.ensure(accounts.activeUid)
   loading.value = true
   errorText.value = ''
   try {
@@ -310,6 +337,7 @@ async function loadAuthor() {
     errorText.value = '请先在右上角导入账号 Cookie'
     return
   }
+  void blockFilter.ensure(accounts.activeUid)
   loading.value = true
   errorText.value = ''
   // 用户名/版面名与列表请求无关：放在请求之前发起，查询失败（如「没有符合条件的结果」）时面包屑照样完整
@@ -1022,7 +1050,26 @@ onMounted(() => {
       :title="errorText"
     />
 
-    <el-table v-if="!errorText" :data="topics" stripe style="width: 100%" :row-class-name="rowClass" :row-style="rowStyle" :cell-style="cellStyle">
+    <!-- 本地屏蔽折叠条：命中关键词/屏蔽用户的主题不进表格，只在这里计数并可一次性展开 -->
+    <div v-if="blockedTopicViews.length" class="blocked-bar">
+      <span class="blocked-bar-title">本页已屏蔽 {{ blockedTopicViews.length }} 条主题</span>
+      <el-button link type="primary" size="small" @click="showBlocked = !showBlocked">
+        {{ showBlocked ? '收起' : '查看' }}
+      </el-button>
+      <el-button link size="small" @click="openBlockRules">规则</el-button>
+      <div v-if="showBlocked" class="blocked-bar-list">
+        <BlockedPlaceholder
+          v-for="v in blockedTopicViews"
+          :key="v.key"
+          kind="topic"
+          :hits="v.hits"
+          @expand="exemptTopic(v)"
+          @edit-rules="openBlockRules"
+        />
+      </div>
+    </div>
+
+    <el-table v-if="!errorText" :data="visibleTopics" stripe style="width: 100%" :row-class-name="rowClass" :row-style="rowStyle" :cell-style="cellStyle">
       <el-table-column label="回复" width="80" align="center">
         <template #default="{ row }">
           <!-- 点回复数 → 末页（page=e）打开主题；入口行没有主题，按普通文本显示 -->
@@ -1232,6 +1279,28 @@ onMounted(() => {
 /* 服务端报错（如「2048:没有符合条件的结果」）：只展示服务端文案，不追加提示、不重试 */
 .error-box {
   margin: 8px 0 12px;
+}
+/* 本地屏蔽折叠条（命中 `ucp` 的屏蔽关键词/屏蔽用户） */
+.blocked-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--nga-txt2, var(--el-text-color-secondary));
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+}
+.blocked-bar-title {
+  font-weight: 600;
+}
+.blocked-bar-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 /* 面包屑尾部的状态标记（如「仅精华」） */
 .crumb-tag {

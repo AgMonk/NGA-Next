@@ -27,11 +27,22 @@ import ReportDialog from '@/components/ReportDialog.vue'
 import ItemUseDialog from '@/components/ItemUseDialog.vue'
 import AnonymousRevealDialog from '@/components/AnonymousRevealDialog.vue'
 import VoteBlock from '@/components/VoteBlock.vue'
+import BlockedPlaceholder from '@/components/BlockedPlaceholder.vue'
+import { useBlockFilterStore } from '@/stores/blockFilter'
+import type { BlockHit } from '@/utils/blockMatch'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
 const router = useRouter()
 const accounts = useAccountsStore()
+/** 本地屏蔽（`ucp get_block_word` 两行规则）：命中楼层渲染占位，保留 lou 与分页 */
+const blockFilter = useBlockFilterStore()
+function exemptFloor(item: ReplyItem) {
+  blockFilter.exemptOnce(`pid:${item.pid}`)
+}
+function openBlockRules() {
+  void router.push({ name: 'settings', query: { tab: 'privacy' } })
+}
 
 const loading = ref(false)
 const errorText = ref('')
@@ -251,6 +262,8 @@ async function load() {
     errorText.value = '无效的主题 ID'
     return
   }
+  // 屏蔽规则随账号拉取（同一账号只请求一次）
+  void blockFilter.ensure(accounts.activeUid)
   loading.value = true
   errorText.value = ''
   try {
@@ -335,6 +348,8 @@ interface FloorSlot {
   key: string
   lou: number
   item?: ReplyItem
+  /** 本地屏蔽命中：有值时渲染占位条（楼层号保留，展开后可恢复） */
+  hits?: BlockHit[]
 }
 
 /**
@@ -354,13 +369,22 @@ const floorSlots = computed<FloorSlot[]>(() => {
   const d = detail.value
   if (!d) return []
   const items = d.items ?? []
-  if (onlyView.value) return items.map((it) => ({ key: `${it.pid}-${it.lou}`, lou: it.lou, item: it }))
+  /** 本地屏蔽：命中项标在槽位上（不删行，展开后按原 lou 恢复） */
+  const applyBlock = (slots: FloorSlot[]): FloorSlot[] =>
+    slots.map((s) => {
+      if (!s.item) return s
+      const hits = blockFilter.matchReply(s.item)
+      return hits.length ? { ...s, hits } : s
+    })
+  if (onlyView.value) {
+    return applyBlock(items.map((it) => ({ key: `${it.pid}-${it.lou}`, lou: it.lou, item: it })))
+  }
 
   const size = d.rowsPage > 0 ? d.rowsPage : rowsPage.value
   const start = (d.page - 1) * size
   const end = Math.min(d.page * size - 1, d.rows - 1)
   if (!Number.isFinite(start) || start < 0 || end < start) {
-    return items.map((it) => ({ key: `${it.pid}-${it.lou}`, lou: it.lou, item: it }))
+    return applyBlock(items.map((it) => ({ key: `${it.pid}-${it.lou}`, lou: it.lou, item: it })))
   }
   const byLou = new Map<number, ReplyItem>()
   for (const it of items) byLou.set(it.lou, it)
@@ -372,7 +396,7 @@ const floorSlots = computed<FloorSlot[]>(() => {
   }
   // 理论上不该有越界行（服务端页与 lou 槽位一致）；真出现就按原样追加，不丢数据
   for (const [lou, item] of byLou) slots.push({ key: `${item.pid}-${lou}`, lou, item })
-  return slots
+  return applyBlock(slots)
 })
 /** 最近一次成功加载的 pageKey（用于跳过 URL 归一引起的重复请求） */
 let loadedKey = ''
@@ -939,8 +963,16 @@ onUnmounted(() => {
       <!-- 楼层列表 -->
       <div class="reply-list">
         <template v-for="slot in floorSlots" :key="slot.key">
+          <!-- 本地屏蔽：命中关键词/屏蔽用户的楼层折叠成占位，楼层号与槽位保持不变 -->
+          <BlockedPlaceholder
+            v-if="slot.item && slot.hits"
+            :lou="slot.lou"
+            :hits="slot.hits"
+            @expand="exemptFloor(slot.item)"
+            @edit-rules="openBlockRules"
+          />
           <TopicReplyItem
-            v-if="slot.item"
+            v-else-if="slot.item"
             :item="slot.item"
             :detail="detail"
             :ip-loc-map="ipLocMap"
