@@ -422,6 +422,20 @@ watch(activeTab, (tab) => {
   if (tab === 'privacy') loadPrivacy()
   if (tab === 'emote') loadEmotes()
 })
+/**
+ * `?tab=privacy` 直达（列表/楼层「规则」按钮）：
+ * - 首帧就要拉一次，否则隐私页只显示空的「暂无」，看起来像没加载设置；
+ * - 已经停在设置页时再次跳转（`activeTab` 不变）也要重新读一次。
+ */
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab !== 'privacy') return
+    if (activeTab.value !== 'privacy') activeTab.value = 'privacy'
+    else loadPrivacy()
+  },
+  { immediate: true },
+)
 watch(() => accounts.activeUid, () => {
   if (activeTab.value === 'privacy') loadPrivacy()
 })

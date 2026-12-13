@@ -98,12 +98,17 @@ const topics = ref<Row[]>([])
  */
 const blockFilter = useBlockFilterStore()
 const showBlocked = ref(false)
+/**
+ * 用户页（该用户的主题 / 该用户的回复）不做本地屏蔽：
+ * 进这两个页面就是为了看这个人在发什么，折叠掉他的内容等于把页面清空。
+ */
+const blockEnabled = computed(() => route.name !== 'user-topics' && route.name !== 'user-replies')
 const topicViews = computed(() =>
   topics.value.map((row, i) => ({
     key: `${row.tid}-${i}`,
     row,
     // 版面/合集入口行不是主题，按关键词屏蔽没有意义，直接放行
-    hits: isEntryRow(row.type) ? [] : blockFilter.matchTopic(row),
+    hits: !blockEnabled.value || isEntryRow(row.type) ? [] : blockFilter.matchTopic(row),
   })),
 )
 const visibleTopics = computed(() => topicViews.value.filter((v) => !v.hits.length).map((v) => v.row))
