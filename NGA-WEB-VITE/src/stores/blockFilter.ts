@@ -37,6 +37,8 @@ export interface BlockableReply {
   subject?: string
   content?: string
   authorid?: number
+  /** 作者名（楼层数据里可能没有，调用方可从 users 表补上） */
+  author?: string
 }
 
 const ENABLED_KEY = 'nga-next:block-filter:enabled'
@@ -104,7 +106,7 @@ export const useBlockFilterStore = defineStore('blockFilter', () => {
     return [
       ...matchKeywords(item.subject, rules.value, 'subject'),
       ...matchKeywords(item.content, rules.value, 'content'),
-      ...matchAuthor(item.authorid, undefined, rules.value),
+      ...matchAuthor(item.authorid, item.author, rules.value),
     ]
   }
 

@@ -13,9 +13,11 @@ const props = withDefaults(
     hits: BlockHit[]
     /** 楼层号（列表行不传） */
     lou?: number
+    /** 主题标题（仅「按作者屏蔽」时展示：标题本身没泄露关键词） */
+    subject?: string
     kind?: 'topic' | 'floor'
   }>(),
-  { kind: 'floor', lou: undefined },
+  { kind: 'floor', lou: undefined, subject: undefined },
 )
 
 const emit = defineEmits<{
@@ -24,6 +26,8 @@ const emit = defineEmits<{
 }>()
 
 const reason = computed(() => describeHits(props.hits))
+/** 只在命中原因与标题无关时显示标题，避免把关键词语境又露出来 */
+const showSubject = computed(() => !!props.subject && props.hits.every((h) => h.kind === 'user'))
 </script>
 
 <template>
@@ -31,6 +35,7 @@ const reason = computed(() => describeHits(props.hits))
     <div class="blocked-head">
       <span v-if="lou != null" class="blocked-lou">#{{ lou }}</span>
       <span class="blocked-tag">已屏蔽</span>
+      <span v-if="showSubject" class="blocked-subject">{{ subject }}</span>
       <span class="blocked-reason">{{ reason }}</span>
       <span class="blocked-actions">
         <el-button link type="primary" size="small" @click="emit('expand')">展开</el-button>
@@ -76,6 +81,13 @@ const reason = computed(() => describeHits(props.hits))
 }
 .blocked-reason {
   min-width: 0;
+}
+.blocked-subject {
+  max-width: 46em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nga-txt1, var(--el-text-color-regular));
 }
 .blocked-actions {
   margin-left: auto;

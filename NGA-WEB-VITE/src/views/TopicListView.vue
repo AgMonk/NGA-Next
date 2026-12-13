@@ -1062,6 +1062,7 @@ onMounted(() => {
           v-for="v in blockedTopicViews"
           :key="v.key"
           kind="topic"
+          :subject="rowSubject(v.row)"
           :hits="v.hits"
           @expand="exemptTopic(v)"
           @edit-rules="openBlockRules"

@@ -373,7 +373,11 @@ const floorSlots = computed<FloorSlot[]>(() => {
   const applyBlock = (slots: FloorSlot[]): FloorSlot[] =>
     slots.map((s) => {
       if (!s.item) return s
-      const hits = blockFilter.matchReply(s.item)
+      const hits = blockFilter.matchReply({
+        ...s.item,
+        // 楼层项本身没有作者名，补上 users 表里的用户名，名单里「只写用户名」的规则才能命中
+        author: d.users?.[s.item.authorid]?.username,
+      })
       return hits.length ? { ...s, hits } : s
     })
   if (onlyView.value) {
@@ -968,6 +972,7 @@ onUnmounted(() => {
             v-if="slot.item && slot.hits"
             :lou="slot.lou"
             :hits="slot.hits"
+            :subject="detail.subject"
             @expand="exemptFloor(slot.item)"
             @edit-rules="openBlockRules"
           />

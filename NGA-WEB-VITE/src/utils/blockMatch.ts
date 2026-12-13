@@ -94,10 +94,11 @@ export function matchAuthor(
   if (!rules.enabled) return []
   if ((!rules.uids.size && !rules.names.size) || authorid == null) return []
   if (authorid < 0) return []
-  const name = normalizeText(author)
-  if (!name || name.startsWith('#anony_')) return []
+  // uid 先判：楼层数据通常只有 authorid、没有作者名，不能因为缺名字就跳过
   const uidKey = String(authorid)
   if (rules.uids.has(uidKey)) return [{ kind: 'user', value: uidKey, field: 'author' }]
+  const name = normalizeText(author)
+  if (!name || name.startsWith('#anony_')) return []
   for (const n of rules.names) {
     if (n === name) return [{ kind: 'user', value: n, field: 'author' }]
   }
