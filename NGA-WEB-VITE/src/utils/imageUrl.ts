@@ -25,6 +25,7 @@ export const RES_ORIGIN = 'https://img4.nga.cn'
  * - `/static/attach/x` → `https://img.nga.cn/x`
  * - `/static/res/x`    → `https://img4.nga.cn/x`
  * - `https://img.nga.cn/x` / `img4.nga.cn` → 原样（仍是直连）
+ * - `img*.nga.178.com` 老域名 → **换域名**成 `img.nga.cn` / `img4.nga.cn`，路径与查询串原样
  * - `./mon_x` 相对路径 → `https://img.nga.cn/attachments/mon_x`
  * - 站外绝对 URL → 原样（https 页面把 `http://` 升级，避免混合内容）
  */
@@ -35,10 +36,29 @@ export function toDirectUrl(url: string | undefined | null): string | undefined 
   if (u.startsWith('/static/attach/')) return `${ATTACH_ORIGIN}/${u.slice('/static/attach/'.length)}`
   if (u.startsWith('/static/res/')) return `${RES_ORIGIN}/${u.slice('/static/res/'.length)}`
   if (u.startsWith('/static/')) return undefined
-  if (/^https?:\/\//i.test(u)) return upgradeScheme(u)
+  if (/^https?:\/\//i.test(u)) {
+    const legacy = legacy178Target(u)
+    if (legacy) return legacy
+    return upgradeScheme(u)
+  }
   const p = u.replace(/^\.\//, '').replace(/^\//, '')
   const full = /^attachments\//i.test(p) ? p : `attachments/${p}`
   return `${ATTACH_ORIGIN}/${full}`
+}
+
+/**
+ * 178 图片域名 → 对应 `nga.cn` 域名的直连地址（不是 178 域名返回 undefined）。
+ *
+ * 2026-12-14 实测（`00-conventions.md` §9.57）：`img*.nga.178.com` 全系连不上，
+ * 直连侧必须**换域名**（路径、查询串原样）：
+ * - `img4.nga.178.com` → `img4.nga.cn`（`/ngabbs/` 静态资源：徽章、表情、换脸图）
+ * - 其余 `imgN.nga.178.com`（`img` / `img9` …）→ `img.nga.cn`（附件、头像）
+ */
+function legacy178Target(u: string): string | undefined {
+  const m = /^https?:\/\/(img\d*\.nga\.178\.com)\/(.*)$/i.exec(u)
+  if (!m) return undefined
+  const host = m[1].toLowerCase() === 'img4.nga.178.com' ? RES_ORIGIN : ATTACH_ORIGIN
+  return `${host}/${m[2]}`
 }
 
 /** 相对附件路径 → 站内附件代理地址。
@@ -77,6 +97,10 @@ export function toProxyUrl(url: string | undefined | null): string | undefined {
     // img4.nga.178.com / img4.nga.cn（静态资源）
     const mRes = /^https?:\/\/img4\.nga\.(?:178\.com|cn)\/(.*)$/i.exec(u)
     if (mRes) return `/static/res/${mRes[1]}`
+    // 其余 imgN.nga.178.com（img9 等，178 图片域名 2026-12-14 起全系连不上，见 §9.57）：
+    // 与 img.nga.cn 同后端，按附件走 `/static/attach/`
+    const mOther178 = /^https?:\/\/img\d*\.nga\.178\.com\/(.*)$/i.exec(u)
+    if (mOther178) return `/static/attach/${mOther178[1]}`
     // 站外资源：https 页面上把 http 图片升级，否则被当成混合内容拦截
     return upgradeScheme(u)
   }
