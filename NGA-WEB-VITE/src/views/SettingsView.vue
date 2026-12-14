@@ -41,6 +41,7 @@ import {
 import { fetchThirdPartyEmoteCategories, type ThirdPartyEmoteCategory } from '@/api/thirdPartyEmote'
 import { SMILE_GROUPS } from '@/utils/smiles-data'
 import { displaySrc, displaySrcList } from '@/utils/imageSource'
+import { absorbBlockNames, getBlockName, rememberBlockName } from '@/utils/blockNames'
 
 const settings = useSettingsStore()
 const accounts = useAccountsStore()
@@ -55,8 +56,10 @@ function onThemeChange(v: string | number | boolean | undefined) {
   if (typeof v === 'string') themeStore.setTheme(v)
 }
 
-/** 当前标签（支持 `?tab=privacy` 直达，列表页「规则」按钮据此跳转） */
-const activeTab = ref(route.query.tab === 'privacy' ? 'privacy' : 'behavior')
+/** 当前标签（支持 `?tab=privacy` / `?tab=emote` 直达，列表页「规则」按钮据此跳转） */
+const activeTab = ref(['behavior', 'appearance', 'emote', 'privacy'].includes(String(route.query.tab ?? ''))
+  ? String(route.query.tab)
+  : 'behavior')
 
 /**
  * 清空提醒消息方式（与 store 双向绑定）。
@@ -188,14 +191,63 @@ const enabledEmoteGroupCount = computed(
   () => emoteGroups.value.filter((g) => !settings.settings.disabledEmoteGroups.includes(g.key)).length,
 )
 
+/**
+ * 分类 → 分组（每个分类一个内部标签页：官方表情 + 各第三方分类）。
+ * 分类名来自数据本身，新增第三方分类无需改代码。
+ */
+const emoteCategories = computed(() => {
+  const map = new Map<string, ManageEmoteGroup[]>()
+  for (const g of emoteGroups.value) {
+    const list = map.get(g.category)
+    if (list) list.push(g)
+    else map.set(g.category, [g])
+  }
+  return [...map.entries()].map(([name, groups]) => ({ name, groups }))
+})
+
+/** 表情包管理内部的分类标签（与设置页顶层 activeTab 区分） */
+const activeEmoteCat = ref('')
+watch(
+  emoteCategories,
+  (cats) => {
+    if (!cats.length) return
+    // 首次进入 / 刷新后分类变化：落到第一个分类
+    if (!cats.some((c) => c.name === activeEmoteCat.value)) activeEmoteCat.value = cats[0].name
+  },
+  { immediate: true },
+)
+
 function isEmoteGroupEnabled(key: string): boolean {
   return !settings.settings.disabledEmoteGroups.includes(key)
+}
+
+/** 某个分类下已启用的分组数（标签页标题与分类工具条用） */
+function enabledGroupCount(groups: ManageEmoteGroup[]): number {
+  return groups.filter((g) => isEmoteGroupEnabled(g.key)).length
 }
 
 function setEmoteGroupEnabled(key: string, enabled: boolean) {
   const current = settings.settings.disabledEmoteGroups
   const next = enabled ? current.filter((k) => k !== key) : [...new Set([...current, key])]
   settings.set('disabledEmoteGroups', next)
+}
+
+/**
+ * 分类内批量启用/禁用：一次写入，避免逐组 set 触发多次 localStorage 写与重渲染。
+ * 只动本分类的 key，其他分类的禁用状态原样保留。
+ */
+function setAllEmoteGroups(groups: ManageEmoteGroup[], enabled: boolean) {
+  const keys = new Set(groups.map((g) => g.key))
+  const current = settings.settings.disabledEmoteGroups
+  const next = enabled
+    ? current.filter((k) => !keys.has(k))
+    : [...new Set([...current, ...keys])]
+  if (next.length === current.length && enabled) {
+    ElMessage.info('该分类已全部启用')
+    return
+  }
+  settings.set('disabledEmoteGroups', next)
+  ElMessage.success(enabled ? '已启用该分类下全部表情包' : '已禁用该分类下全部表情包')
 }
 
 function toggleEmotePreview(key: string) {
@@ -228,7 +280,12 @@ const config = ref<BlockConfig>({ keywords: '', users: '' })
 /** 配置第二行：空格分隔的屏蔽关键词（官方 _sf 按空白切分，故 token 内不含空格） */
 const keywordTokens = computed(() => config.value.keywords.split(/\s+/).filter(Boolean))
 
-/** 配置第三行：空格分隔的「UID/用户名」「用户名」「UID」 */
+/**
+ * 配置第三行：空格分隔的「UID/用户名」「用户名」「UID」。
+ *
+ * 写回时只传 UID（见 `normalizeBlockUsers`），所以读回来多半只剩 `12345`；
+ * 人名从本地对照表补（`utils/blockNames.ts`），没记录过的显示「UID 12345」。
+ */
 const blockedPosters = computed<BlockedPoster[]>(() => config.value.users
   .split(/\s+/)
   .filter(Boolean)
@@ -238,10 +295,10 @@ const blockedPosters = computed<BlockedPoster[]>(() => config.value.users
     if (slash > 0) {
       const uid = raw.slice(0, slash)
       if (/^\d+$/.test(uid)) {
-        return { key, uid, name: raw.slice(slash + 1) || `UID ${uid}`, raw }
+        return { key, uid, name: raw.slice(slash + 1) || getBlockName(uid) || `UID ${uid}`, raw }
       }
     }
-    if (/^\d+$/.test(raw)) return { key, uid: raw, name: `UID ${raw}`, raw }
+    if (/^\d+$/.test(raw)) return { key, uid: raw, name: getBlockName(raw) || `UID ${raw}`, raw }
     return { key, name: raw, raw }
   }))
 
@@ -255,6 +312,8 @@ async function loadBlock() {
   blockLoading.value = true
   try {
     config.value = await fetchBlockConfig(accounts.activeUid)
+    // 名单里若还带「UID/用户名」，顺手把名字记进本地对照表（之后只剩 UID 也能显示人名）
+    absorbBlockNames(config.value.users)
   } catch (e) {
     ElMessage.error(`屏蔽配置加载失败：${errText(e)}`)
   } finally {
@@ -343,12 +402,29 @@ async function addPoster() {
     return
   }
   if (!value) return
+  // 名单只写 UID：输入是用户名（或「UID/用户名」里的用户名部分）时先反查 UID
+  const slash = value.indexOf('/')
+  const givenUid = slash > 0 ? value.slice(0, slash) : value
+  const givenName = slash > 0 ? value.slice(slash + 1) : ''
+  let token = givenUid
+  if (!/^\d+$/.test(givenUid)) {
+    try {
+      token = await resolveUidByUsername(givenUid)
+    } catch (e) {
+      ElMessage.error(`按用户名查 UID 失败：${errText(e)}`)
+      return
+    }
+    // 反查到 UID：把输入的用户名记进本地对照表，列表里仍显示人名
+    rememberBlockName(token, givenUid)
+  } else if (givenName) {
+    rememberBlockName(token, givenName)
+  }
   const tokens = config.value.users.split(/\s+/).filter(Boolean)
-  if (tokens.includes(value)) {
+  if (tokens.some((t) => t === token || t.split('/')[0] === token)) {
     ElMessage.info('该用户已在屏蔽列表中')
     return
   }
-  await saveConfig(config.value.keywords, [...tokens, value].join(' '))
+  await saveConfig(config.value.keywords, [...tokens, token].join(' '))
 }
 
 async function removePoster(u: BlockedPoster) {
@@ -357,7 +433,11 @@ async function removePoster(u: BlockedPoster) {
   } catch {
     return
   }
-  const users = config.value.users.split(/\s+/).filter((t) => t && t !== u.raw).join(' ')
+  // 按 UID 判定要删的条目：名单里可能是「UID/用户名」，也可能只剩 UID
+  const users = config.value.users
+    .split(/\s+/)
+    .filter((t) => t && t.split('/')[0] !== (u.uid ?? u.raw))
+    .join(' ')
   await saveConfig(config.value.keywords, users)
 }
 
@@ -418,14 +498,19 @@ async function removePmBlocked(u: PmBlockedUser) {
   }
 }
 
-watch(activeTab, (tab) => {
-  if (tab === 'privacy') loadPrivacy()
-  if (tab === 'emote') loadEmotes()
-})
+/** 切到隐私/表情包标签才拉数据（避免停在「行为」标签时产生额外请求） */
+watch(
+  activeTab,
+  (tab) => {
+    if (tab === 'privacy') loadPrivacy()
+    if (tab === 'emote') loadEmotes()
+  },
+  { immediate: true },
+)
 /**
  * `?tab=privacy` 直达（列表/楼层「规则」按钮）：
- * - 首帧就要拉一次，否则隐私页只显示空的「暂无」，看起来像没加载设置；
- * - 已经停在设置页时再次跳转（`activeTab` 不变）也要重新读一次。
+ * - 首帧由上面的 `immediate` watcher 负责（切标签即拉取）；
+ * - 已经停在设置页时再次跳转（`activeTab` 不变、watcher 不触发）也要重新读一次。
  */
 watch(
   () => route.query.tab,
@@ -434,7 +519,6 @@ watch(
     if (activeTab.value !== 'privacy') activeTab.value = 'privacy'
     else loadPrivacy()
   },
-  { immediate: true },
 )
 watch(() => accounts.activeUid, () => {
   if (activeTab.value === 'privacy') loadPrivacy()
@@ -572,7 +656,8 @@ watch(() => accounts.activeUid, () => {
             </div>
           </div>
           <p class="setting-desc">
-            这里可以预览所有表情包，并按<strong>分组</strong>禁用不需要的表情。
+            这里可以预览所有表情包，并按<strong>分类标签</strong>管理：每个第三方分类独立一个标签，
+            标签内可<strong>整类「全部启用 / 全部禁用」</strong>，也可单独开关某个分组。
             被禁用的分组不会出现在发帖表单的「官方表情」「第三方表情」弹窗里，也不会出现在
             <code>@</code> / <code>#</code> 自动补全候选中；已插入正文的历史表情不受影响。
           </p>
@@ -598,49 +683,69 @@ watch(() => accounts.activeUid, () => {
           />
         </div>
 
-        <div v-for="g in emoteGroups" :key="g.key" class="emote-group">
-          <div class="emote-group-head">
-            <div class="emote-group-title">
-              <span class="emote-group-name" :title="g.name">{{ g.name }}</span>
-              <el-tag size="small" effect="plain" class="emote-group-cat">{{ g.category }}</el-tag>
-              <span class="emote-group-meta">
-                {{ g.items.length }} 张<span v-if="g.author"> · {{ g.author }}</span>
+        <!-- 按分类分标签：官方表情 + 各第三方分类，每个标签内可整类启用/禁用 -->
+        <el-tabs v-if="emoteCategories.length" v-model="activeEmoteCat" class="emote-tabs">
+          <el-tab-pane v-for="cat in emoteCategories" :key="cat.name" :name="cat.name">
+            <template #label>
+              <span class="emote-cat-label">{{ cat.name }}</span>
+              <span class="emote-cat-num">{{ enabledGroupCount(cat.groups) }}/{{ cat.groups.length }}</span>
+            </template>
+
+            <div class="emote-cat-bar">
+              <span class="emote-count">
+                已启用 {{ enabledGroupCount(cat.groups) }} / {{ cat.groups.length }} 组
+                · 共 {{ cat.groups.reduce((n, g) => n + g.items.length, 0) }} 张
               </span>
+              <div class="emote-cat-actions">
+                <el-button size="small" @click="setAllEmoteGroups(cat.groups, true)">全部启用</el-button>
+                <el-button size="small" @click="setAllEmoteGroups(cat.groups, false)">全部禁用</el-button>
+              </div>
             </div>
-            <div class="emote-group-actions">
-              <el-button size="small" link @click="toggleEmotePreview(g.key)">
-                {{ expandedEmoteGroups.has(g.key) ? '收起' : '预览' }}
-              </el-button>
-              <span class="emote-switch-label">
-                {{ isEmoteGroupEnabled(g.key) ? '启用' : '已禁用' }}
-              </span>
-              <el-switch
-                size="small"
-                :model-value="isEmoteGroupEnabled(g.key)"
-                @change="(v) => setEmoteGroupEnabled(g.key, v === true)"
-              />
+
+            <div v-for="g in cat.groups" :key="g.key" class="emote-group">
+              <div class="emote-group-head">
+                <div class="emote-group-title">
+                  <span class="emote-group-name" :title="g.name">{{ g.name }}</span>
+                  <span class="emote-group-meta">
+                    {{ g.items.length }} 张<span v-if="g.author"> · {{ g.author }}</span>
+                  </span>
+                </div>
+                <div class="emote-group-actions">
+                  <el-button size="small" link @click="toggleEmotePreview(g.key)">
+                    {{ expandedEmoteGroups.has(g.key) ? '收起' : '预览' }}
+                  </el-button>
+                  <span class="emote-switch-label">
+                    {{ isEmoteGroupEnabled(g.key) ? '启用' : '已禁用' }}
+                  </span>
+                  <el-switch
+                    size="small"
+                    :model-value="isEmoteGroupEnabled(g.key)"
+                    @change="(v) => setEmoteGroupEnabled(g.key, v === true)"
+                  />
+                </div>
+              </div>
+              <div v-if="expandedEmoteGroups.has(g.key)" class="emote-preview">
+                <el-image
+                  v-for="(it, i) in g.items"
+                  :key="`${it.img}-${i}`"
+                  :src="displaySrc(it.img)"
+                  :preview-src-list="previewList(g)"
+                  :initial-index="i"
+                  preview-teleported
+                  hide-on-click-modal
+                  fit="contain"
+                  loading="lazy"
+                  class="emote-thumb"
+                  :title="it.name || ''"
+                >
+                  <template #error>
+                    <div class="emote-thumb-broken" :title="`${it.name || it.img}加载失败`">!</div>
+                  </template>
+                </el-image>
+              </div>
             </div>
-          </div>
-          <div v-if="expandedEmoteGroups.has(g.key)" class="emote-preview">
-            <el-image
-              v-for="(it, i) in g.items"
-              :key="`${it.img}-${i}`"
-              :src="displaySrc(it.img)"
-              :preview-src-list="previewList(g)"
-              :initial-index="i"
-              preview-teleported
-              hide-on-click-modal
-              fit="contain"
-              loading="lazy"
-              class="emote-thumb"
-              :title="it.name || ''"
-            >
-              <template #error>
-                <div class="emote-thumb-broken" :title="`${it.name || it.img}加载失败`">!</div>
-              </template>
-            </el-image>
-          </div>
-        </div>
+          </el-tab-pane>
+        </el-tabs>
       </el-tab-pane>
 
       <!-- 第三个标签：隐私（服务端名单，随生效账号切换） -->
@@ -727,8 +832,9 @@ watch(() => accounts.activeUid, () => {
             </div>
           </div>
           <p class="setting-desc">
-            来自账号的屏蔽发帖人配置；支持用户名、UID 或「UID/用户名」。写入时
-            <b>屏蔽关键词原样保留</b>；取消屏蔽为服务端写操作，不可撤销。
+            来自账号的屏蔽发帖人配置；支持用户名、UID 或「UID/用户名」。
+            <b>名单里只保存 UID</b>（输入用户名时先反查 UID 再写，改名不会失效）；
+            写入时<b>屏蔽关键词原样保留</b>；取消屏蔽为服务端写操作，不可撤销。
           </p>
           <div v-loading="blockLoading" class="block-list">
             <div v-for="u in blockedPosters" :key="u.key" class="block-row">
@@ -912,6 +1018,30 @@ watch(() => accounts.activeUid, () => {
   border: 1px solid var(--nga-border1);
   border-radius: 4px;
 }
+/* 分类标签页：标题带「已启用/总数」，标签内容顶部一条整类开关栏 */
+.emote-tabs {
+  margin-top: 12px;
+}
+.emote-cat-label {
+  margin-right: 6px;
+}
+.emote-cat-num {
+  font-size: 12px;
+  color: var(--nga-txt2);
+  font-variant-numeric: tabular-nums;
+}
+.emote-cat-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 2px 0 4px;
+}
+.emote-cat-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
 .emote-group-head {
   display: flex;
   align-items: center;
@@ -936,8 +1066,7 @@ watch(() => accounts.activeUid, () => {
 }
 .emote-group-cat {
   flex-shrink: 0;
-}
-.emote-group-meta {
+}.emote-group-meta {
   font-size: 12px;
   color: var(--nga-txt2);
 }
