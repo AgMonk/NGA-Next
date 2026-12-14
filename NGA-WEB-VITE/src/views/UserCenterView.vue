@@ -21,6 +21,7 @@ import { fetchOldNames, fetchUserInfo, type OldName, type UserInfo } from '@/api
 import { fetchAvatarEditInfo } from '@/api/avatar'
 import { followUser, unfollowUser } from '@/api/follow'
 import { fetchBlockConfig, setBlockConfig } from '@/api/privacy'
+import { compileRules, matchAuthor } from '@/utils/blockMatch'
 import { fmtUnixTime } from '@/utils/format'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
@@ -30,10 +31,13 @@ import SignatureEditDialog from '@/components/SignatureEditDialog.vue'
 import AvatarEditDialog from '@/components/AvatarEditDialog.vue'
 import NewMessageDialog from '@/components/NewMessageDialog.vue'
 import { useAccountsStore } from '@/stores/accounts'
+import { useBlockFilterStore } from '@/stores/blockFilter'
 
 const route = useRoute()
 const router = useRouter()
 const accounts = useAccountsStore()
+/** 名单变更后同步过滤层（否则已打开的列表仍按旧规则折叠） */
+const blockFilter = useBlockFilterStore()
 
 /** 被查看的用户（路由参数）——与生效账号无关 */
 const uid = computed(() => String(route.params.uid ?? ''))
@@ -114,10 +118,16 @@ const blockBusy = ref(false)
 /** 当前被查看者是否已在屏蔽名单里 */
 const blocked = ref(false)
 
-/** 屏蔽名单条目是否指向该用户（名字或 uid 都可能被别处写入，两种都认） */
-function isTargetEntry(entry: string, targetUid: string, username: string): boolean {
-  const e = entry.trim()
-  return e === targetUid || e === username
+/**
+ * 屏蔽名单里是否有该用户。
+ *
+ * 直接复用过滤层的 `compileRules` + `matchAuthor`，而不是自己比对字符串：
+ * 名单里三种形态都有（`12345/某用户`、`某用户`、`12345`），且可能全角/大小写/零宽字符不同，
+ * 自己比对会漏掉 `uid/用户名` 这种最常见形态，表现为「明明在名单里，按钮却显示『拉黑』」。
+ */
+function isBlockedIn(list: string, targetUid: number, username: string): boolean {
+  if (!(targetUid > 0)) return false
+  return matchAuthor(targetUid, username, compileRules('', list, true)).length > 0
 }
 
 /** 读一次屏蔽名单判断当前状态；失败静默（不打断用户中心主体，也避免 503 打扰） */
@@ -126,8 +136,7 @@ async function loadBlockState() {
   if (!d || isSelf.value || !accounts.active || d.uid <= 0) return
   try {
     const cfg = await fetchBlockConfig(accounts.activeUid)
-    const entries = cfg.users.split(/\s+/).filter(Boolean)
-    blocked.value = entries.some((e) => isTargetEntry(e, String(d.uid), d.username))
+    blocked.value = isBlockedIn(cfg.users, Number(d.uid), d.username)
   } catch {
     blocked.value = false
   }
@@ -161,10 +170,13 @@ async function toggleBlock() {
   try {
     const cfg = await fetchBlockConfig(accounts.activeUid)
     const entries = cfg.users.split(/\s+/).filter(Boolean)
-    const rest = entries.filter((e) => !isTargetEntry(e, String(d.uid), d.username))
+    const rest = entries.filter((e) => !isBlockedIn(e, Number(d.uid), d.username))
     const next = blocked.value ? rest : [...rest, String(d.uid)]
     const msg = await setBlockConfig({ keywords: cfg.keywords, users: next.join(' ') })
     blocked.value = !blocked.value
+    // 名单变了：丢弃过滤层缓存，列表/楼层按新规则重新判定（同设置页保存后的处理）
+    blockFilter.invalidate()
+    void blockFilter.ensure(accounts.activeUid)
     ElMessage.success(`${blocked.value ? '已屏蔽' : '已取消屏蔽'}「${d.username}」${msg ? `：${msg}` : ''}`)
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : String(e))

@@ -148,6 +148,58 @@ export async function rawRequest(
 }
 
 /**
+ * 读取「可能 UTF-8、也可能 GBK 字节」的文本响应（不做 JSON 解析）。
+ *
+ * 用途：NGA 有些字段**提交什么字节就原样存、原样吐**，最典型是
+ * `ucp get/set_block_word` 的三行配置串。旧客户端按 UTF-8 提交，服务端原样存；
+ * 带 `__inchst=UTF8` 提交则是「收 UTF-8、内部转 GBK 存」，落盘为 GBK。
+ * 两种历史数据会同时存在，所以这里**先按 UTF-8 严格解码**（非法序列才回退 GB18030）：
+ * - UTF-8 存的数据 → 正确还原；
+ * - GBK 存的数据 → UTF-8 严格解码必然失败 → 回退 GB18030 正确还原。
+ *
+ * `Content-Type` 里的 `charset=GBK` 不能作为判据（`nuke.php` 固定声明 GBK）。
+ * 注意：不传 `__inchst` 写入会造出「关键词 UTF-8 + 用户名 GBK」的混编码串，
+ * 那种串任何单一解码都救不回来，只能靠一次正确写入自愈（见 `privacy.ts`）。
+ */
+export async function requestText(
+  path: string,
+  params: Record<string, string | number | undefined>,
+  method: 'GET' | 'POST' = 'GET',
+  body?: Record<string, string | number | undefined>,
+): Promise<string> {
+  const query = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && String(v) !== '') query.set(k, String(v))
+  }
+  const qs = query.toString()
+  const url = qs ? `${BASE}/${path}?${qs}` : `${BASE}/${path}`
+
+  const headers: Record<string, string> = { ...accountHeader() }
+  if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded'
+
+  const resp = await fetch(url, {
+    method,
+    headers,
+    ...(body ? { body: toFormBody(body) } : {}),
+  })
+  if (resp.status === 503) throw new NgaRateLimitError()
+  const buf = await resp.arrayBuffer()
+  if (buf.byteLength === 0) throw new NgaApiError('空响应（可能为该端点不支持的输出模式）')
+  const text = decodeAutoUtf8(buf)
+  if (!resp.ok) throw new NgaApiError(text.slice(0, 120) || `HTTP ${resp.status}`)
+  return text
+}
+
+/** UTF-8 严格解码优先，失败回退 GB18030（见 `requestText` 说明） */
+function decodeAutoUtf8(buf: ArrayBuffer): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf)
+  } catch {
+    return decodeBuffer(buf, 'gb18030')
+  }
+}
+
+/**
  * 宽松 JSON 解析：兼容服务端返回的**裸 JS 对象字面量**。
  *
  * 实测形态（`__lib=noti&__act=get_all&__output=8`，2026-12-09）：响应为
