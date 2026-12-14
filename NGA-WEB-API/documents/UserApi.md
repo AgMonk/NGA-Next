@@ -563,3 +563,17 @@ curl -sS -X POST \
 > `[实测]` 2026-12-10（补充）：`ucp get` 的 `follow` 字段是**「当前登录者是否关注该用户」**（1/0，看自己时缺失），不是关注数；关注数用 `follow_num`（仅本人可见）。详见 `00-conventions.md` §9.41 ⑤。
 
 **`__output=11` 的 `data` 是数组（`[实测]` 2026-12-14，Android 客户端直连 + 1440p 设备）**：`nuke.php?__lib=ucp&__act=get&uid=25020670&__output=11` 返回 `{"data":[{"uid":25020670,...}],"time":...}`——`data` 是**单元素数组**，不是 `data["0"]` 数字键对象（那是 `__output=8` 的形态）。按对象取 `data` 会直接抛 `ParseError`，真机用户中心整页显示「解析失败（ucp get data）」。客户端统一用「数组下标或数字键都能取第 0 个」的访问器；矩阵与两端口径见 `00-conventions.md` §9.59。另：`__output=11` 下用户信息比 `__output=8` 多 `group`（用户组名，如「助手」）字段，可直接展示。
+
+**`username=` 反查同样是数组，且本次 `username` 未匿名化（`[实测]` 2026-12-14）**：`nuke.php?__lib=ucp&__act=get&username=Demonsist&__output=11&__inchst=UTF8`（UA `NGA_WP_JW`）返回
+
+```json
+{"data":[{"uid":42812857,"username":"Demonsist","gid":39,"group":"学徒","ipLoc":"江苏省","posts":102,"follow_by_num":1,...}],"time":1797253479}
+```
+
+三点差异要记住：
+
+| 项 | 实测结论 | 影响 |
+| --- | --- | --- |
+| `data` 形态 | 单元素数组（与按 uid 取一致） | 按 `data` 当对象取 `uid` 会 `ParseError`，App 侧表现为「解析失败（ucp get user）」；必须兼容数组 |
+| `username` 字段 | **原样回显**（本例即 `Demonsist`），未见 §6.1 中 2026-12-09「`username=月弧` → `UID553117`」的匿名化 | 反查可以顺带回显；但客户端仍只取 `uid`，不依赖该字段（防服务端回退） |
+| 中文用户名 | 需 URL 编码 + `__inchst=UTF8` | 未编码会 503/乱码 |
