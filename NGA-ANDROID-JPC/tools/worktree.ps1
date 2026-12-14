@@ -32,14 +32,62 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# git 的输出是 UTF-8，而 PS 5.1 捕获原生命令输出时按**本地代码页**（GBK）解码，
+# 于是 `git log --oneline` 里的中文提交信息被捕获后再打印就成乱码（Invoke-Git 正是
+# 先捕获再输出）。这里把控制台输出编码对齐 UTF-8，只影响本进程。
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
+# ---------- git 调用包装（PS 5.1 下必须）----------
+# 为什么需要：PowerShell 5.1 在 $ErrorActionPreference='Stop' 下，把原生命令**写往 stderr 的
+# 每一行**都当成终止错误（NativeCommandError）。而 git 恰好爱把正常信息写 stderr：
+# `worktree add` 的 "Preparing worktree…"、"HEAD is now at …"，`merge` 的 "Already up to date."，
+# `checkout` 的 "Switched to branch …" 全在 stderr——于是脚本会在「成功的那一步」被中断：
+# merge 就死在第 223 行的 worktree add 上，android/base 指针根本没动，表面上却像合并失败。
+#
+# 这里统一把 stdout+stderr 收进返回对象，由调用方按 ExitCode 判断成败，不再受 EA 影响。
+function Invoke-Git {
+  param(
+    [Parameter(Mandatory = $true, Position = 0)][string]$RepoPath,
+    [Parameter(Mandatory = $true, Position = 1)][string[]]$GitArgs
+  )
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $out = & git -C $RepoPath @GitArgs 2>&1
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+  $lines = @($out | ForEach-Object { "$_" })
+  return [pscustomobject]@{
+    ExitCode = $code
+    Lines    = $lines
+    Text     = ($lines -join "`n")
+  }
+}
+
+# 分支是否存在（空输出 = 不存在）
+function Test-GitBranch {
+  param([string]$RepoPath, [string]$Branch)
+  $r = Invoke-Git $RepoPath @('branch', '--list', $Branch)
+  return ($r.ExitCode -eq 0 -and $r.Text.Trim() -ne '')
+}
+
+# 未提交改动条数
+function Get-DirtyCount {
+  param([string]$RepoPath)
+  $r = Invoke-Git $RepoPath @('status', '--porcelain=v1')
+  return @($r.Lines | Where-Object { $_ -ne '' }).Count
+}
+
 # 仓库根：一律锚到 git common dir 的父目录，而不是脚本所在位置。
 # 在某个 worktree 里跑本脚本时，两种算法差别很大：按脚本位置算会把租约/工作区
 # 建到 <worktree>\worktrees 下，和别的 Agent 各租各的模拟器。
 function Resolve-RepoRoot {
   param([string]$Start)
   try {
-    $common = git -C $Start rev-parse --path-format=absolute --git-common-dir 2>$null
-    if ($LASTEXITCODE -eq 0 -and $common) {
+    $common = (Invoke-Git $Start @('rev-parse', '--path-format=absolute', '--git-common-dir')).Text
+    if ($common) {
       $root = Split-Path -Parent (Resolve-Path -LiteralPath $common.Trim()).Path
       if (Test-Path -LiteralPath (Join-Path $root 'NGA-ANDROID-JPC')) { return $root }
     }
@@ -83,7 +131,7 @@ function Invoke-WithRepoLock {
 }
 
 function Get-Worktrees {
-  $raw = git -C $RepoRoot worktree list --porcelain
+  $raw = (Invoke-Git $RepoRoot @('worktree', 'list', '--porcelain')).Lines
   $list = [Collections.Generic.List[object]]::new()
   $cur = @{}
   foreach ($line in $raw) {
@@ -131,13 +179,13 @@ function Cmd-Join {
     if (Test-Path -LiteralPath $wtPath) {
       throw "工作区已存在：$wtPath（若确认是你的，直接在那里开发；要重建先 remove $agent）"
     }
-    if (git -C $RepoRoot branch --list $branch) {
-      git -C $RepoRoot worktree add $wtPath $branch | Out-Null
+    if (Test-GitBranch $RepoRoot $branch) {
+      $r = Invoke-Git $RepoRoot @('worktree', 'add', $wtPath, $branch)
     } else {
-      $base = if (git -C $RepoRoot branch --list 'android/base') { 'android/base' } else { 'main' }
-      git -C $RepoRoot worktree add -b $branch $wtPath $base | Out-Null
+      $base = if (Test-GitBranch $RepoRoot 'android/base') { 'android/base' } else { 'main' }
+      $r = Invoke-Git $RepoRoot @('worktree', 'add', '-b', $branch, $wtPath, $base)
     }
-    if ($LASTEXITCODE -ne 0) { throw 'git worktree add 失败，检查上面输出' }
+    if ($r.ExitCode -ne 0) { throw "git worktree add 失败：`n$($r.Text)" }
   }
 
   $lp = Join-Path $RepoRoot 'NGA-ANDROID-JPC\local.properties'
@@ -165,14 +213,21 @@ function Cmd-Sync {
   if (-not $Target) { throw '用法: sync <你的名字>' }
   $wtPath = Join-Path $WtRoot "NGA-Next-$Target"
   if (-not (Test-Path -LiteralPath $wtPath)) { throw "$wtPath 不存在" }
-  $up = if (git -C $RepoRoot branch --list 'android/base') { 'android/base' } else { 'main' }
-  git -C $wtPath merge $up --ff-only
+  $up = if (Test-GitBranch $RepoRoot 'android/base') { 'android/base' } else { 'main' }
+  $r = Invoke-Git $wtPath @('merge', $up, '--ff-only')
+  Write-Output $r.Text
+  if ($r.ExitCode -ne 0) {
+    throw "快进失败（多半是工作区还有未提交改动或本地提交）：先 commit/stash，再 sync $Target"
+  }
 }
 
 function Cmd-Status {
   $rows = foreach ($wt in Get-Worktrees) {
-    $dirty = (git -C $wt.Path status --porcelain=v1 | Measure-Object -Line).Lines
-    [pscustomobject]@{ Agent = Get-AgentName $wt.Branch; 未提交 = $dirty; Path = $wt.Path }
+    [pscustomobject]@{
+      Agent  = Get-AgentName $wt.Branch
+      未提交 = Get-DirtyCount $wt.Path
+      Path   = $wt.Path
+    }
   }
   $rows | Format-Table -AutoSize | Out-String -Width 140
 }
@@ -183,13 +238,14 @@ function Cmd-Remove {
   $branch = "agent/$Target"
   Invoke-WithRepoLock {
     if (Test-Path -LiteralPath $wtPath) {
-      $dirty = (git -C $wtPath status --porcelain=v1 | Measure-Object -Line).Lines
+      $dirty = Get-DirtyCount $wtPath
       if ($dirty -gt 0) { throw "$wtPath 还有 $dirty 个未提交改动，先提交或丢弃" }
-      git -C $RepoRoot worktree remove $wtPath | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw 'worktree remove 失败' }
+      $r = Invoke-Git $RepoRoot @('worktree', 'remove', $wtPath)
+      if ($r.ExitCode -ne 0) { throw "worktree remove 失败：`n$($r.Text)" }
     }
-    if (git -C $RepoRoot branch --list $branch) {
-      git -C $RepoRoot branch -D $branch | Out-Null
+    if (Test-GitBranch $RepoRoot $branch) {
+      $r = Invoke-Git $RepoRoot @('branch', '-D', $branch)
+      if ($r.ExitCode -ne 0) { throw "删除分支失败：`n$($r.Text)" }
     }
   }
   if (Test-Path -LiteralPath $wtPath) {
@@ -207,35 +263,36 @@ function Cmd-Merge {
   if (-not $Target) { throw '用法: merge <你的名字>（把 agent/<名字> 合进 android/base，提交后会自动快进你的工作区）' }
   $agent = $Target
   $branch = "agent/$agent"
-  if (-not (git -C $RepoRoot branch --list $branch)) { throw "找不到分支 $branch（先 join/commit）" }
-  if (-not (git -C $RepoRoot branch --list 'android/base')) { throw '找不到 android/base' }
+  if (-not (Test-GitBranch $RepoRoot $branch)) { throw "找不到分支 $branch（先 join/commit）" }
+  if (-not (Test-GitBranch $RepoRoot 'android/base')) { throw '找不到 android/base' }
   $wtPath = Join-Path $WtRoot "NGA-Next-$agent"
   if (Test-Path -LiteralPath $wtPath) {
-    $dirty = (git -C $wtPath status --porcelain=v1 | Measure-Object -Line).Lines
+    $dirty = Get-DirtyCount $wtPath
     if ($dirty -gt 0) { throw "工作区还有 $dirty 个未提交改动，先 commit 再 merge" }
   }
   $tmp = Join-Path $WtRoot '.base-merge'
   Invoke-WithRepoLock {
     if (Test-Path -LiteralPath $tmp) {
-      git -C $RepoRoot worktree remove $tmp --force 2>$null | Out-Null
+      Invoke-Git $RepoRoot @('worktree', 'remove', $tmp, '--force') | Out-Null
       Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
-    git -C $RepoRoot worktree add --detach $tmp 'android/base' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "临时工作区创建失败：$tmp" }
-    git -C $tmp merge --no-ff $branch -m "android-jpc: 合并 $branch 到 android/base" | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-      throw "合并有冲突，已留在 $tmp：进去解决后 commit，再跑一次 merge $agent；放弃就 git -C `"$RepoRoot`" worktree remove --force `"$tmp`""
+    $r = Invoke-Git $RepoRoot @('worktree', 'add', '--detach', $tmp, 'android/base')
+    if ($r.ExitCode -ne 0) { throw "临时工作区创建失败：$tmp`n$($r.Text)" }
+    $r = Invoke-Git $tmp @('merge', '--no-ff', $branch, '-m', "android-jpc: 合并 $branch 到 android/base")
+    if ($r.ExitCode -ne 0) {
+      throw "合并有冲突，已留在 $tmp：`n$($r.Text)`n进去解决后 commit，再跑一次 merge $agent；放弃就 git -C `"$RepoRoot`" worktree remove --force `"$tmp`""
     }
-    $head = (git -C $tmp rev-parse HEAD).Trim()
-    git -C $RepoRoot branch -f 'android/base' $head | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "更新 android/base 失败（可能被别的 Agent 同时改动），重试一次" }
-    git -C $RepoRoot worktree remove $tmp --force | Out-Null
+    $head = (Invoke-Git $tmp @('rev-parse', 'HEAD')).Text.Trim()
+    if (-not $head) { throw '取合并结果失败（rev-parse HEAD 无输出）' }
+    $r = Invoke-Git $RepoRoot @('branch', '-f', 'android/base', $head)
+    if ($r.ExitCode -ne 0) { throw "更新 android/base 失败（可能被别的 Agent 同时改动），重试一次：`n$($r.Text)" }
+    Invoke-Git $RepoRoot @('worktree', 'remove', $tmp, '--force') | Out-Null
   }
   if (Test-Path -LiteralPath $wtPath) {
-    git -C $wtPath merge 'android/base' --ff-only 2>$null | Out-Null
+    Invoke-Git $wtPath @('merge', 'android/base', '--ff-only') | Out-Null
   }
   Write-Output "已合并：$branch -> android/base"
-  git -C $RepoRoot log --oneline -1 'android/base'
+  Write-Output (Invoke-Git $RepoRoot @('log', '--oneline', '-1', 'android/base')).Text
   Write-Output '现在可以 board.ps1 submit <id> <你的名字> 了。'
 }
 
