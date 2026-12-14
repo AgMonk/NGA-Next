@@ -228,8 +228,17 @@ const forumHeader = ref<ForumHeaderTopic | null>(null)
 const forumHeaderExpanded = ref(false)
 /** 请求序号：翻页/切版面时丢弃迟到的旧版头响应 */
 let forumHeaderSeq = 0
+/**
+ * 版头内容的内存缓存（tid → 标题/正文）。
+ *
+ * 版头是版面级配置，翻页、切排序都不会变，而 `read.php?tid=` 是一次完整楼层请求。
+ * 缓存后：翻页只复用内存里的内容，**只有工具条「刷新」/ Shift+R 才重新拉取**（见 `load` 的 force 参数）。
+ * 只存内存（刷新页面即丢），不落 localStorage——版头是可变内容，不该跨会话陈旧。
+ */
+const forumHeaderCache = new Map<number, ForumHeaderTopic>()
 
-function resetForumHeader() {
+/** 撤掉当前版头（切版面时用，避免上一版的版头短暂留在新版面列表上） */
+function clearForumHeader() {
   forumHeaderSeq++
   forumHeader.value = null
   forumHeaderExpanded.value = false
@@ -239,31 +248,53 @@ function toggleForumHeader() {
   if (forumHeader.value) forumHeaderExpanded.value = !forumHeaderExpanded.value
 }
 
-async function loadForumHeader(tidValue: unknown) {
+/**
+ * 取版头内容：命中缓存直接复用（不闪、不发请求）；`force` 时强制重取（用户主动刷新）。
+ */
+async function loadForumHeader(tidValue: unknown, force = false) {
   const tid = Number(tidValue) || 0
-  resetForumHeader()
-  if (!tid) return
-  const seq = forumHeaderSeq
+  const seq = ++forumHeaderSeq
+  if (!tid) {
+    forumHeader.value = null
+    forumHeaderExpanded.value = false
+    return
+  }
+  // 换了版面：先撤掉上一版的版头（同版面翻页则原样保留，不闪）
+  const sameAsBefore = forumHeader.value?.tid === tid
+  if (!sameAsBefore) {
+    forumHeader.value = null
+    forumHeaderExpanded.value = false
+  }
+  const cached = forumHeaderCache.get(tid)
+  if (cached && !force) {
+    if (seq === forumHeaderSeq) forumHeader.value = cached
+    return
+  }
   try {
     // 版头主题通常只有主楼；这里取第 1 页即可，不跟随分页
     const detail = await fetchTopic(tid, 1)
     if (seq !== forumHeaderSeq) return
     const main = detail.items.find((i) => i.lou === 0) ?? detail.items[0]
-    forumHeader.value = {
+    const header: ForumHeaderTopic = {
       tid,
       subject: detail.subject || `主题 ${tid}`,
       content: main?.content ?? '',
     }
+    forumHeaderCache.set(tid, header)
+    forumHeader.value = header
     // 「版头折叠」只决定初始状态；用户手动展开/折叠后不再被设置强制覆盖
-    forumHeaderExpanded.value = !settings.settings.forumHeaderCollapsed
+    if (!sameAsBefore) forumHeaderExpanded.value = !settings.settings.forumHeaderCollapsed
   } catch {
-    // 版头是附加信息：取不到（无权限/主题已删/限流）时静默隐藏
-    if (seq === forumHeaderSeq) forumHeader.value = null
+    if (seq !== forumHeaderSeq) return
+    // 版头是附加信息：取不到（无权限/主题已删/限流）时优先用旧缓存，否则静默隐藏
+    forumHeader.value = forumHeaderCache.get(tid) ?? null
   }
 }
 
-async function load() {
-  resetForumHeader()
+/**
+ * @param forceRefresh 重新拉取版头（工具条「刷新」/ Shift+R）；翻页、切排序走缓存
+ */
+async function load(forceRefresh = false) {
   if (isAuthorMode.value) {
     await loadAuthor()
     return
@@ -313,8 +344,8 @@ const data: ForumListData = recommend.value
     document.title = `${forumName.value} · NGA-Next Web`
     // 子版面列表（含合集条目；bit 判定可配置/合并状态）
     subForums.value = parseSubForums(f?.sub_forums)
-    // 版头主题：列表响应只给 tid，标题与主楼正文再单独取（失败静默）
-    void loadForumHeader(f?.topped_topic)
+    // 版头主题：列表响应只给 tid，标题与主楼正文再单独取（命中缓存则不发请求）
+    void loadForumHeader(f?.topped_topic, forceRefresh)
     // 当前列表本身是合集（stid 进入）：合集名直接来自 __F，写入映射
     const setTid = f?.set_topic_tid
     if (setSubject && setTid) forumNames.setStidName(setTid, setSubject)
@@ -330,8 +361,15 @@ const data: ForumListData = recommend.value
 }
 
 /**
+ * 工具条「刷新」/ Shift+R：列表与版头内容都强制重取（版头平时走内存缓存）。
+ */
+function refresh() {
+  if (loading.value) return
+  void load(true)
+}
+
+/**
  * 作者发言列表：`thread.php?authorid=<uid>[&searchpost=1][&fid=][&recommend=1]`。
- *
  * 与版面列表的差异（实测 2026-12-10）：
  * - 响应 `__F` 为空对象，版面名无从取得 → 有 fid 时另查一次版面名（失败不阻塞）；
  * - 回复检索不返回 `__ROWS`（total=null），分页按「已知页 + 是否满页」推下界；
@@ -833,6 +871,8 @@ watch(
 // 版面/合集切换：作者模式由上方作者 watcher 负责（同一组件实例复用时避免重复请求）
 watch(targetId, () => {
   if (isAuthorMode.value) return
+  // 换版面：上一版的版头不应留在新版面列表上（同版面翻页不会走到这里）
+  clearForumHeader()
   void load()
   if (accounts.active) void favorStore.fetch()
 })
@@ -865,12 +905,12 @@ function onKeydown(e: KeyboardEvent) {
   const shift = e.shiftKey
   const code = e.code
 
-  // Shift+R：等同工具条「刷新」；裸 R 不占用（列表页无回复语义）
+  // Shift+R：等同工具条「刷新」（列表与版头一起重取）；裸 R 不占用（列表页无回复语义）
   if (code === 'KeyR') {
     if (!shift) return
     if (loading.value) return
     e.preventDefault()
-    void load()
+    refresh()
     return
   }
 
@@ -977,7 +1017,7 @@ onMounted(() => {
         <el-button v-if="!isAuthorMode" size="small" type="primary" :disabled="!accounts.active" @click="openPost">
           发帖
         </el-button>
-        <el-button size="small" :disabled="loading" @click="load">刷新</el-button>
+        <el-button size="small" :disabled="loading" @click="refresh">刷新</el-button>
         <el-button size="small" @click="shortcutsVisible = true">快捷键</el-button>
         <el-button v-if="!isAuthorMode" size="small" @click="searchDialogVisible = true">搜索</el-button>
         <el-button
