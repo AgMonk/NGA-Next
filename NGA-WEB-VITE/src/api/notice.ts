@@ -15,6 +15,7 @@
  * 且 `get_all` 拉取后 `unread` 归零、`lasttime` 更新——即**读取即已读**。
  */
 import { nukeRequest, parseEnvelope, rawRequest } from './http'
+import { anonymousNameOf, isAnonymousPlaceholder } from '@/utils/anonymous'
 
 /** 分组位（官方 KEY 的 _BIT_*） */
 export const NoticeBit = {
@@ -53,10 +54,17 @@ export interface NoticeItem {
   type: number
   /** 分组位（见 NoticeBit） */
   bit: number
-  /** 触发者 uid（`0` 或缺省表示系统，如 `#SYSTEM#`） */
+  /** 触发者 uid（`0` 或缺省表示系统或匿名，如 `#SYSTEM#` / `#ANONYMOUS#`） */
   fromUid?: number
-  /** 触发者用户名 */
+  /** 触发者用户名（匿名为占位名时已换算成中文匿名名，取不到则缺省） */
   fromUname?: string
+  /**
+   * 触发者是否匿名。
+   *
+   * 实测（2026-12-14，type 2 匿名回复）：`1`=`0`、`2`=`#ANONYMOUS#`，与系统消息的
+   * `1`=`0`、`2`=`#SYSTEM#` 完全同形，只有名字能区分；另有可能给 `#anony_<hex>`。
+   */
+  fromAnonymous?: boolean
   /** 被提醒者 uid */
   toUid?: number
   /** 被提醒者用户名 */
@@ -153,11 +161,23 @@ export async function fetchNotices(timeLimit: 1 | 'lastgettime' = 1): Promise<No
       const o = raw as Record<string, unknown>
       const type = num(o['0'])
       if (type === undefined) continue
+      // 触发者名：匿名者在服务端写成占位名（`#ANONYMOUS#` 或 `#anony_<hex>`），
+      // 这类条目 `1`(uid) 同样是 `0`，与系统消息同形，故必须先认名字再判系统。
+      const rawFromUname = str(o['2'])
+      const fromAnonymous =
+        isAnonymousPlaceholder(rawFromUname) ||
+        (rawFromUname?.toLowerCase().startsWith('#anony_') ?? false)
       bucket.push({
         type,
         bit,
         fromUid: num(o['1']),
-        fromUname: str(o['2']),
+        // 占位名 `#ANONYMOUS#` 没有 hex，换不出中文名 → 留空，由展示层给「匿名用户」
+        fromUname: fromAnonymous
+          ? isAnonymousPlaceholder(rawFromUname)
+            ? undefined
+            : anonymousNameOf(rawFromUname)
+          : rawFromUname,
+        fromAnonymous,
         toUid: num(o['3']),
         toUname: str(o['4']),
         title: str(o['5']),

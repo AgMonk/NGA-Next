@@ -33,6 +33,20 @@ export function anonymousNameOf(username?: string): string | undefined {
   return out.join('') || undefined
 }
 
+/**
+ * 匿名占位名：`#ANONYMOUS#`。
+ *
+ * 提醒消息（`noti get_all`）里匿名者就是这么给的——`1`(from uid)=`0`、`2`(from uname)=`#ANONYMOUS#`，
+ * 与系统消息同形（uid 0），只能靠这个名字区分（实测 2026-12-14，type 2 匿名回复）。
+ * 它不带 hex，换不出中文匿名名，只能统一显示「匿名用户」。
+ */
+export const ANONYMOUS_PLACEHOLDER = '#ANONYMOUS#'
+
+/** 是否匿名占位名 `#ANONYMOUS#`（大小写不敏感） */
+export function isAnonymousPlaceholder(name?: string): boolean {
+  return String(name ?? '').trim().toUpperCase() === ANONYMOUS_PLACEHOLDER
+}
+
 /** 是否是匿名作者：`authorid < 0`（匿名桶）或用户名仍是 `#anony_<hex>` 原串 */
 export function isAnonymousAuthor(row: { authorid?: number; author?: string }): boolean {
   if (typeof row.authorid === 'number' && row.authorid < 0) return true

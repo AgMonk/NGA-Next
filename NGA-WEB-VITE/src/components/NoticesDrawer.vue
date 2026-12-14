@@ -199,9 +199,15 @@ function bitLabel(item: NoticeItem): string {
 
 /**
  * 触发者显示名。
- * 服务端系统消息的 `2` 字段为 `#SYSTEM#`（占位名，无对应 uid），此处统一显示「系统」。
+ *
+ * 三种情况必须按顺序判：
+ * 1. **匿名**（`fromAnonymous`）：服务端给 `1`=0、`2`=`#ANONYMOUS#`（或 `#anony_<hex>`），
+ *    与系统消息同形，只能靠名字区分；名字缺省时显示「匿名用户」。
+ * 2. **系统**：`2`=`#SYSTEM#`，`1` 为 0/缺省 → 显示「系统」。
+ * 3. 普通用户：用 `2` 的名字，缺名字回落 `UID:xxx`。
  */
 function actorName(item: NoticeItem): string {
+  if (item.fromAnonymous) return item.fromUname || '匿名用户'
   if (!item.fromUid) return '系统'
   return item.fromUname ?? `UID:${item.fromUid}`
 }
@@ -349,7 +355,7 @@ async function onClear() {
           <div class="notice-main">
             <div class="notice-text">
               <router-link
-                v-if="item.fromUid"
+                v-if="item.fromUid && !item.fromAnonymous"
                 class="u-link"
                 :to="{ name: 'user-center', params: { uid: String(item.fromUid) } }"
                 @click.stop="onNoticeLink(item)"
