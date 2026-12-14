@@ -1508,3 +1508,13 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 5. **末页信号只有「返回 0 行」**。
 
 对应契约文档：`TopicListApi.md` §13。
+
+### 9.53 `read.php?__output=8` 是 GBK，`__inchst=UTF8` 不生效
+
+1. **响应头是 `Content-Type: text/javascript; charset=GBK`**，不是 9.51 里 `thread.php` / `forum.php` 的 `text/json; charset=UTF-8`。整包按 UTF-8 解会得到满屏 `\uFFFD`（实测一页 2542 个）。
+2. **加 `__inchst=UTF8` 没有任何区别**（字节长度、替换字符数都一致），所以「`__inchst` 能统一服务端输出编码」只对 `nuke.php` 的写接口成立，读接口要按端点分档。
+3. **解码档位**：UTF-8 严格优先 → 回退 GB18030（与屏蔽配置读侧 9.50 同一档），实现为 `DecodeMode.UTF8_STRICT_THEN_GB18030`。
+4. **正文渲染的编码外细节**：换行是 `<br/>`、图片是相对路径 `[img]./mon_…[/img]`、表情是 `[s:a2:干杯]`（分类字母+序号）、正文里存在双层转义实体 `&amp;#160;`，渲染前要连解两轮实体。
+5. **样本存储规则**：真实响应样本要存原始字节或显式注明「已转码为 UTF-8」，否则回归测试会掩盖真实编码（`read-47389174-p1.json` 就是这样埋的坑）。
+
+对应契约文档：`TopicReadApi.md` §14。

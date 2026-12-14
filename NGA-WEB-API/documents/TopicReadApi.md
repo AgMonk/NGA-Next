@@ -752,3 +752,17 @@ page=2 → __ROWS=163、__R__ROWS=20、lou=[20..39]、authorid=-1..-20
 3. **`__T.quote_to` 可能是空串 `""`**、`__U.mute_time` 是 `""`、`__T.jdata` 是**字符串**。数字字段收到 `""` 会让整行 decode 抛 `Failed to parse literal ... as a long`，解析前把 `:""` 归一成 `:null`（见 §9.51 第 7 条）。
 4. **`postdate` 可能是本地时间串**：某层楼 `"2026-08-17 16:26"`，同条带 `postdatetimestamp: 1786955209`。客户端按「数字优先 → `yyyy-MM-dd HH:mm[:ss]` @Asia/Shanghai → 0」，并以 `postdatetimestamp` 为准。
 5. **楼层体量**：主楼 `content` 1895 字符，换行是 `<br/>`；`__R` 是数字键对象，按插入顺序取值。
+---
+
+## 14. 2026-12-14 实测补充：`__output=8` **不是 UTF-8**
+
+Android 客户端按 `thread.php` 的经验用 UTF-8 解码正文，结果整页标题和楼层全是 `\uFFFD`（实测一页 2542 个替换字符），**这是本节最重要的一条**：
+
+1. **响应头**：`Content-Type: text/javascript; charset=GBK`。不是 `text/json`，charset 是 **GBK**。
+2. **带不带 `__inchst=UTF8` 结果完全一样**：两次抓取字节长度都是 17205、替换字符都是 2542 —— 也就是说 `__inchst=UTF8` 对 `read.php` **不生效**，`thread.php` / `forum.php` 那套「`__inchst` 让服务端转 UTF-8」在这里不成立。
+3. **正确的解码档位**：UTF-8 严格优先、失败回退 GB18030（与屏蔽配置读侧同档）。纯 UTF-8 会静默出替换字符，纯 GB18030 又会在服务端哪天真给 UTF-8 时出乱码。
+4. **样本文件的陷阱**：`kotlin/src/test/resources/nga/read-47389174-p1.json` 是**抓下来后转成 UTF-8 存的**，所以回归测试一直绿，掩盖了真实响应是 GBK 这件事。以后存样本要么存原始字节，要么在断言里注明已转码。
+
+同一轮顺带确认（正文渲染相关，非接口契约）：楼层正文里的换行是 `<br/>`；图片是 `[img]./mon_202612/…jpg[/img]`（相对路径，要走附件基址）；表情是 `[s:a2:干杯]` 这种「分类字母+序号」形式，不是纯数字；正文里还会出现**双层转义**的 HTML 实体 `&amp;#160;`（原文应是 `&#160;`）。
+
+**落点**：`TopicReadApi.readTopic` 改用 `DecodeMode.UTF8_STRICT_THEN_GB18030`，并补一条按 GBK 编码响应体的回归用例。
