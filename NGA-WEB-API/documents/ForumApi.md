@@ -44,6 +44,8 @@ curl -sS \
   'https://bbs.nga.cn/forum.php?key=<KEYWORD>'
 ```
 **响应结构示意（`[实测]` 2026-12-07，`key=NGA&__output=11`）**：Content-Type `text/json;charset=UTF-8`，`data` 为**数组**（100 项），每项实测字段：`fid, stid, name, topic_misc_var, index, relevance, descrip, url, parent`（`parent` 为嵌套版面对象）——与 Kotlin `ForumInfo` 别名（`fid/id/info/name/stid/url/descrip/relevance/index/parent`）高度吻合；实测未见 `id` 别名键（数据用 `fid`）。不带 `__output` 时返回完整 HTML 页面（49KB，200）。`page` 参数未复测。
+
+**`[实测]` 2026-12-14（Android 客户端直连）：本接口需要登录态**——匿名请求（无 Cookie，UA `NGA_WP_JW`）返回 **HTTP 200 + 业务错误** `{"error":["2048:必须登录才能使用此功能",null,null],"data":{"__MESSAGE":{"0":2048,"1":"必须登录才能使用此功能","3":200}}}`（HTTP 状态码 200、业务码 2048，不是 403/410）。客户端判定：`error.0` 含「必须登录」→ 引导登录（needLogin），不当错误页展示。实测记录字段（返回给登录用户的行内没有版主/今日帖数字段，想要这两个信息需另查版面页）。
 **错误**：按公共 `error` / 空 `data` 规则处理；未实测错误分支。
 
 ---
@@ -317,3 +319,24 @@ curl -sS -X POST \
 - ~~`favorSync`：响应字段未在官方 JS 中完整读取，结构待确认。（写操作未实测）~~ **`[静态确认]`（9.16 节，2026-12-08）**：官方 JS **零调用**（`favorSync`/`favor_sync` 全库检索无结果）——Kotlin 独有接口且无任何 JS 调用上下文，语义无法评估，**静态封存不测**。
 - ~~`getModifyInfo`：响应字段未在官方 JS 中完整读取，结构待确认。~~ `[实测]`（9.1/9.3 两轮）普通账号"权限不够"；版主账号任意版面可用，`data[0]` 仅 `{fid, owner_id}`（自管版面 `owner_id`=版主 uid，非管版面 `owner_id=0`）——接口语义为「版面管理归属查询」；`owner_id` 之外的字段未出现。
 - 所有写操作（`blockSubForumAdd`、`blockSubForumDel`、`favorAdd`、`favorDel`、`favorSync`）**未执行实测**；`forum.php` 与上述 `nuke.php` 模块的输出模式集合未验证。
+
+## 10. Android 客户端实测补充（2026-12-14，1440p 真机链路）
+
+### 10.1 版面收藏**写操作必须 `__output=11`**
+
+`forum_favor2&action=add` / `action=del` 原先按官方 JS 用 `__output=3`，真机点击「☆本版」后表现是**按钮毫无变化 + 底部 Snackbar 报解析失败**：
+
+```
+ParseError(envelope(len=201, head=<html><head><meta http-equiv='Content-Type' content='text/html; charset=GBK'…,
+         tail=time":1797250377}</script></body></html>))
+```
+
+即 `__output=3` 返回的是 **GBK 的 `<html>…<script>window.script_muti_get_var_store={…}</script>` 壳**（和收藏夹写操作同一现象，见 `FavorApi.md` §9.1）。改成 `__output=11` 后返回纯 UTF-8 业务 JSON，写入正常。读接口 `action=get` 本来就是 `11`，不受影响。
+
+### 10.2 客户端判据：收藏态必须按「登录态变化」重查
+
+`action=get` 在 Cookie 尚未落到 `NgaClient` 时会走未登录分支，`favorList()` 抛异常。若按 `fid` 单键做 `LaunchedEffect`，冷启动第一次进版面拿到的是「全部未收藏」，之后即使登录态就绪也不会重查（真机表现为「明明已收藏却一直显示 ☆」）。客户端做法：`LaunchedEffect(favorKey, activeUid)`，`activeUid` 一就绪就重查一次；`favorKey = stid ?: fid`，合集与版面分开收藏。
+
+### 10.3 `FavorForum` 的合集判据
+
+合集收藏时 `id` 与 `fid` 不一致（`id != fid` 即合集，见 `FavorForum.isCollection`），但两者都会出现在列表里；客户端判「本版是否已收藏」用 `it.fid == favorKey || it.id == favorKey`，别只比 `fid`。
