@@ -1498,3 +1498,13 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 9. **`read.php` 游客可读公开主题**：`tid=47389174` 游客 200，16 楼齐全；`__U` 里除数字 uid 外还混着 `__GROUPS` / `__MEDALS` / `__REPUTATIONS` 三个非数字键，必须跳过而不是整表失败；游客视角 `username` 为 `UID:<uid>`、`avatar` 为空串。
 
 **落点**：`NGA-WEB-API/kotlin` 的 `core/NgaClient.kt`（`DecodeMode.UTF8`、403 错误归一）、`core/LooseJson.kt`（`emptyStringToNull`）、`core/Envelope.kt`（`error` 数组形态、`JsonNull` 视为无值）、`model/NgaEpochSerializer.kt`、`model/TopicList.kt`（`TopicMisc`）。回归样本见 `kotlin/src/test/resources/nga/`。
+
+### 9.52 版面列表的分页深度与末页判定
+
+1. **`__ROWS` = 版面主题总数**：`thread.php` 的 `fid=7` 实测 `3770576`，一页仍只回 ~35 条；它不是可翻页条数，不能拿来做「还有几页」。
+2. **行数少于 `__T__ROWS_PAGE` 不算末页**：`page=1..8` 实测行数 `48/40/35/35/35/34/35/34`，第 6 页 34 行、第 7 页又有 35 行。
+3. **越界页给 `__T: null`**：`page=300` 的 `data.__T` 是 JSON `null`（`__ROWS` 不变）。当空页处理，别按解析失败报错。
+4. **跨页有重复条目**（第 7 页 1 条与前页同 `tid`），客户端合并要按 `tid` 去重。
+5. **末页信号只有「返回 0 行」**。
+
+对应契约文档：`TopicListApi.md` §13。
