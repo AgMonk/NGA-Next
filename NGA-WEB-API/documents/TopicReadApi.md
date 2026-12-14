@@ -766,3 +766,13 @@ Android 客户端按 `thread.php` 的经验用 UTF-8 解码正文，结果整页
 同一轮顺带确认（正文渲染相关，非接口契约）：楼层正文里的换行是 `<br/>`；图片是 `[img]./mon_202612/…jpg[/img]`（相对路径，要走附件基址）；表情是 `[s:a2:干杯]` 这种「分类字母+序号」形式，不是纯数字；正文里还会出现**双层转义**的 HTML 实体 `&amp;#160;`（原文应是 `&#160;`）。
 
 **落点**：`TopicReadApi.readTopic` 改用 `DecodeMode.UTF8_STRICT_THEN_GB18030`，并补一条按 GBK 编码响应体的回归用例。
+---
+
+## 15. 2026-12-14 实测补充：信封可以没有 `error`，且 `__F.custom_level` 是「字符串里的裸键字面量」
+
+针对「客户端报解析失败、curl 直连却是合法 JSON」的排查结论（细节见 `00-conventions.md` §9.54）：
+
+1. **信封缺 `error` 是合法形态**：`tid=35183539&page=1&__output=8` 的顶层是 `{"data":{…},"encode":"GBK","time":1797226288}`，没有 `error` 字段。缺 `error` 一律按成功、`code=0`。
+2. **`__F.custom_level` 是字符串**，内容形如 `[{r:100,n:"临时盒饭"},{r:500,n:"跑龙套"},…]`（军衔档位）。它不是 JSON 子结构，**不要二次解析**；同时「宽松 JSON」补裸键引号时必须跳过字符串内部，否则会把合法响应改成非法。
+3. **同贴正文里的表情是原生 emoji**（`U+1F44D`），不是 `[s:a2:…]`：一条贴内两种形态都可能出现。
+4. **回归样本**：`kotlin/src/test/resources/nga/read-35183539-p1.json`（UTF-8 转码），用例 `TopicReadRealResponseTest."真实响应 无error字段的data信封可解析"`。
