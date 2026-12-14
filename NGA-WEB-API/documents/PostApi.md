@@ -573,3 +573,23 @@ curl -sS -X POST \
 **未覆盖 / 待验证**：
 - `post_subject`（标题）被粘贴 emoji 同样可能触发（服务端处理链路相同），Kotlin 未转义；web-vite 暂不处理（保持与已验证参考一致），实测复现后再加。
 - 私信 `mgmt send_new_pm` 的 content、投票 `newvote` 选项等其它写入口是否同机制，未实测。
+
+---
+
+## 附加实测（2026-12-14，Android 客户端 prepare 链路）
+
+**合集（collection）主题不可回复**：`POST /post.php`（query `__output=8&__inchst=UTF8`，body `action=reply&fid=<FID>&tid=<TID>&pid=<PID>`）在**合集内主题**上返回
+
+```json
+{"error":{"0":"2048:你不能回复一个集合"},"time":…}
+```
+
+HTTP 200 + 纯 `error.0`（无 `data`）。客户端要求：
+
+| 项 | 结论 |
+| --- | --- |
+| 触发条件 | 主题属于合集（`stid != 0` / 楼层 `pid` 为 0 的合集入口主题） |
+| 客户端处理 | 弹窗打开即 `prepare`，失败文案**剥掉 `2048:` 前缀**后展示（App 走 `userMessage()` 的 `stripServerCode`） |
+| 不要做的事 | 不要把它当网络错误重试；也不要据此禁用整个楼层菜单——普通主题同样走这条接口 |
+
+**附带**：`error.0` 的业务码前缀（`2048:`、`39:` 等）属日志信息，界面展示统一剥离（`00-conventions.md` §9.28 的同口径）。
