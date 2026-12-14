@@ -827,3 +827,14 @@ web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代�
 所以徽章和换脸图都固定用 `img4.nga.cn`，不要再跟 web-vite 抄 `178`；正文附件另有一域（`img.nga.cn`），两者不可互换，节点分工与全套实测见 `00-conventions.md` §9.57。
 
 **回归**：`TopicReadRealResponseTest` 新增 3 条（组/徽章字典、声望种类+两条取值路径、自定义等级降序与边界），API 用例 71 → 74；样本 `read-35183539-p1.json`（该样本三张表齐全，`__REPUTATIONS` 种类 75 =「圈内人」，`custom_level` 10 档）。
+
+### 19. 楼中楼 / 热评（`comment`、`hotreply`）（`[实测]` 2026-12-14，样本 `tid=35183539` p1）
+
+1. **两处都是数字键对象，不是数组**：`"comment":{"0":{…},"1":{…},"2":{…}}`；`hotreply` 同构。类型上要当列表用，解析器必须兼容「对象 / 数组 / null」三形态（数组形态是历史写法，别写死成一种）。
+2. **子项与楼层同构**，键集合：`pid/fid/tid/authorid/type(=1)/score/score_2/recommend/postdate/subject/alterinfo/content/lou/content_length/comment_to_id/from_client/postdatetimestamp`。
+3. **`lou` 恒为 0**：楼中楼没有主题内楼层号，UI 不能拿它当「第几楼」显示，也不要拿它排序；排序用对象**键的数值**（字典序会把 `"10"` 排到 `"2"` 前面）。
+4. **`comment_to_id`**：被回复的目标 `pid`，`-1` 表示直接回主楼/主题。楼中楼子项**不再嵌套**（子项自身没有 `comment`）。
+5. **同层还有 `comment_id`**：`{"0":pid,"1":pid,…}` 是楼中楼 pid 列表，可当「有没有评论」的快速判据，但正文内容只在上面的 `comment` 里。
+6. **正文照旧是 BBCode 原文**（`<br/>` 换行），常以 `[b]Reply to [tid=…]Topic[/tid] Post by [uid=…]…[/b]` 开头——渲染时按行内样式处理即可，不必当引用块。
+7. **客户端实现**（`NGA-ANDROID-JPC`）：`TopicPost.comments` / `hotReplies` 用 `TopicPostListSerializer`（对象按键数值排序、单条解析失败只丢那一条），`commentToId` 单列；楼层底部默认折叠成「热评 N · 展开」「楼中楼 N · 展开」，展开后每行「用户名 + 时间 + 正文（`BbCodeLite`）」。
+8. **缓存**：`TopicPage` 直接序列化，楼中楼跟着 `topic_read_cache` 一起进出（`TopicReadRealResponseTest` 有往返用例），老缓存缺字段走默认空列表，不会解析失败。
