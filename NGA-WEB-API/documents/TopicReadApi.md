@@ -776,3 +776,54 @@ Android 客户端按 `thread.php` 的经验用 UTF-8 解码正文，结果整页
 2. **`__F.custom_level` 是字符串**，内容形如 `[{r:100,n:"临时盒饭"},{r:500,n:"跑龙套"},…]`（军衔档位）。它不是 JSON 子结构，**不要二次解析**；同时「宽松 JSON」补裸键引号时必须跳过字符串内部，否则会把合法响应改成非法。
 3. **同贴正文里的表情是原生 emoji**（`U+1F44D`），不是 `[s:a2:…]`：一条贴内两种形态都可能出现。
 4. **回归样本**：`kotlin/src/test/resources/nga/read-35183539-p1.json`（UTF-8 转码），用例 `TopicReadRealResponseTest."真实响应 无error字段的data信封可解析"`。
+
+---
+
+## 18. 2026-12-14 实测补充：`__U` 的三张字典表、`__F.custom_level` 与 `buffs`
+
+Android 客户端做「楼层信息区对齐旧 App」时把这三张表和 buff 全部接上了，结构和口径记录在此（实现：`TopicReadApi.parseGroups/parseMedals/parseReputationKind/parseCustomLevels`，模型 `TopicUserMeta`）。
+
+### 18.1 `__U` 里混着三张字典表
+
+`__U` 不是纯 `uid → 用户` 映射，还混着三个以 `__` 开头的键。遍历用户时必须 `key.toLongOrNull() ?: skip`，但**不要丢掉它们**——楼层要显示的组名/徽章/声望全在这三张表里，`read.php` 不会另开字段：
+
+| 键 | 形态 | 取值 |
+|---|---|---|
+| `__GROUPS` | `{"42":{"0":"警告等级1","1":98528,"2":42}, …}` | 键是 memberid；`[0]`=组名、`[1]`=权限 bit、`[2]`=memberid |
+| `__MEDALS` | `{"260":{"0":"260.gif","1":"一周年","2":"连续签到一年","3":260}, …}` | 键是徽章子类型 id；`[0]`=图标文件名、`[1]`=名称、`[2]`=描述、`[3]`=id |
+| `__REPUTATIONS` | `{"75":{"63919389":-600,"0":"圈内人", …}}` | **第一个键就是本版声望种类 id**；该对象里 `"0"` 是种类名，其余键是 `uid → 数值` |
+
+用户侧的对应字段：`__U[uid].memberid` 查 `__GROUPS`；`__U[uid].medal` 是**逗号分隔的徽章子类型 id**（`"423,260"`，空串或 `"0"` 表示没有）；`__U[uid].reputation` 是 **`种类id_值` 逗号串**（`"61_0,157_30,-7_-525,75_-600"`，负数种类 id 也存在）。
+
+**两条路都有声望值**：`__U[uid].reputation` 串里带全部种类，`__REPUTATIONS[kind][uid]` 也能直接读。实测两者偶尔不同步，客户端先用串、缺了再查表兜底（`TopicPage.reputationOf`）。
+
+### 18.2 `__F.custom_level`：字符串里的裸键数组，升序
+
+`__F.custom_level` 是**字符串**，内容 `[{r:100,n:"临时盒饭"},{r:500,n:"跑龙套"},…,{r:21000,n:"大独裁者"}]`：
+
+1. 解析要 `LooseJson.quoteBareKeys`（`r`/`n` 是裸键），**不能整串正则补引号**（会破坏字符串内部，见 §15 第 2 条）；
+2. 存储是 **rank 升序**，展示要**降序**后再「从高往低找第一个 `value >= rank`」；
+3. 够不到最低档（例如声望 0 而最低档 rank=100）时**不给等级名**，只显示数值——web-vite `levelNameOf` 同款，不要兜底成最低档名。
+
+### 18.3 `__U[uid].buffs`：按 bid 分组，记录两种下标形态
+
+`buffs` 是**按 bid 分组**的对象（`{"131":{"0":{…}}}`，组内还是「下标 → 记录」）；`ucp get` 的 `buffs` 则是扁平行表（`{"0":{…}}`）。单条紧凑记录有两种下标含义，靠「有没有下标 `6`」区分：
+
+- form B（有 `6`）：`0=id, 1=bid, 2=from, 3=to, 4=start, 5=end, 6=v0, 7=v1, 8=name, 9=extra`
+- form A（无 `6`）：`0=from, 1=end, 2=bid, 3=v0, 4=v1, 5=id`
+
+归一规则：先丢 `end < now` 的过期记录，同 bid 取 **`id` 最大**者（`id` 是服务端分配序号，**与施加顺序无关**）。语义：`bid=131` 换脸（`v0` 是官方 `__AVATAR_LIST` 键，命中换成 `img4.nga.cn/ngabbs/face/<file>`，其中 4 项还带正文小尾巴 `append`：「咩」「咕」「poi」「待机中」）；`bid=111` 隐藏头像（优先级高于 131，但**小尾巴照旧追加**）；`bid=120` 头像特效不还原动效。
+
+### 18.4 徽章图标的**直连**域名
+
+web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代理，域名无所谓。客户端直连实测：
+
+| 地址 | 结果 |
+|---|---|
+| `https://img4.nga.178.com/ngabbs/medal/260.gif` | 连接失败（curl `000`） |
+| `https://img4.nga.cn/ngabbs/medal/260.gif` | `200 image/gif` |
+| `https://img4.nga.cn/ngabbs/face/a_sheep.png` | `200 image/png` |
+
+所以徽章和换脸图都固定用 `img4.nga.cn`，不要再跟 web-vite 抄 `178`。
+
+**回归**：`TopicReadRealResponseTest` 新增 3 条（组/徽章字典、声望种类+两条取值路径、自定义等级降序与边界），API 用例 71 → 74；样本 `read-35183539-p1.json`（该样本三张表齐全，`__REPUTATIONS` 种类 75 =「圈内人」，`custom_level` 10 档）。
