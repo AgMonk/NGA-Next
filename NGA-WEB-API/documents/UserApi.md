@@ -243,6 +243,21 @@ curl -sS \
 **错误**：缺 `uid` → `{"error":["参数错误"], "time": …}`；**匿名（不带登录态 Cookie）不报错，返回空 `{"data":[[]]}`** —— 使用方必须区分「登录态失效」与「该用户确实没有主题」（二者的 JSON 形态相同）。
 **与 Kotlin 的差异**：`List<LinkedHashMap<Int, TopicInfoSimple>>`（`UserApi.kt:129`）对应 `__output=11` 的 `data`（外层数组、内层 `data[0]`），字段别名与 `TopicInfoSimple.kt:18-59` 一致。
 
+### 6.1 双形态实测补充（2026-12-14，Kotlin 已实现 `UserApi.recentTopics`）
+
+同一端点 `__output=11` 在**同一天、同一账号、同一 Cookie** 下返回过两种 `data` 形态，客户端必须都吃：
+
+| 形态 | 原文片段 | `Envelope.data`（JsonObject?） |
+|---|---|---|
+| A 对象 | `{"data":{"0":{…},"1":{…}},"time":…}` | 非空，直接是数字键 map |
+| B 数组包 map | `{"data":[{"1":{…},"2":{…}}],"time":…}` | **null**（element 是 JsonArray），首个元素才是数字键 map |
+
+- B 形态的键**可能从 `1` 起**（没有 `0`），任何「取 `data[0]`」的写法都会拿不到条目；
+- 只判 A 形态的实现在 B 下会**静默返回空列表**（真机现象：用户中心「最近」tab 空白，而 curl 有 6 条）；
+- 取值口径：`env.data ?: (env.array?.firstOrNull() as? JsonObject)`，再 `values` 逐条映射；
+- `recommend` 是**字符串** `"recommend"`（不是数字/布尔）→ 用 `TopicSummary` 严格反序列化会抛，必须逐字段取值；
+- 条目**无作者名**（只有 `authorid`）→ `author` 填 `UID<uid>` 兜底，否则列表行作者列为空。
+
 ---
 
 ## 7. 获取头像 `getAvatar` `[权威]`（Kotlin 未覆盖）
@@ -546,3 +561,5 @@ curl -sS -X POST \
 10. **`User-Agent` 硬依赖**（`[实测]` 2026-12-07）：`info` 接口浏览器 UA 下 `username` 匿名化为 `UID<uid>` 且响应缺字段，无 UA/curl 直接 503——**客户端必须使用 `NGA_WP_JW`**；其他接口（thread/read）未观察到 UA 依赖。另注意 `__lib=ucp` 有频率限制（约 8 次连续请求后 503，冷却约 90 秒）。
 
 > `[实测]` 2026-12-10（补充）：`ucp get` 的 `follow` 字段是**「当前登录者是否关注该用户」**（1/0，看自己时缺失），不是关注数；关注数用 `follow_num`（仅本人可见）。详见 `00-conventions.md` §9.41 ⑤。
+
+**`__output=11` 的 `data` 是数组（`[实测]` 2026-12-14，Android 客户端直连 + 1440p 设备）**：`nuke.php?__lib=ucp&__act=get&uid=25020670&__output=11` 返回 `{"data":[{"uid":25020670,...}],"time":...}`——`data` 是**单元素数组**，不是 `data["0"]` 数字键对象（那是 `__output=8` 的形态）。按对象取 `data` 会直接抛 `ParseError`，真机用户中心整页显示「解析失败（ucp get data）」。客户端统一用「数组下标或数字键都能取第 0 个」的访问器；矩阵与两端口径见 `00-conventions.md` §9.59。另：`__output=11` 下用户信息比 `__output=8` 多 `group`（用户组名，如「助手」）字段，可直接展示。

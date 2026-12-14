@@ -279,3 +279,88 @@ curl -sS -X POST \
 4. `del`（v2）中 JS 传 `page`、Kotlin 不传；`folder` 在 JS 可为 `''`，Kotlin 必填 `Long`，空值语义待确认。`[实测]` `folder` 传字符串 `null` 也"操作成功"——校验宽松，客户端必须自行传真实夹 ID。
 5. ~~所有收藏写操作均未执行实测~~。`[实测]`（2026-12-07）`add`（v2）/`del`（v2）/`folderList`（9.4）、`folderModify`/`del_folder`（9.8/9.9）均已闭环；旧版 `favorTopic`/`del`（旧）仍未实测（P3）。
 6. `forum_favor2` 相关接口（`common.js:8235,8352`）属于版面收藏，见 `ForumApi.md`（已实测闭环）。
+
+**夹内列表的 `__F` / `__CU` 是空数组（`[实测]` 2026-12-14，Android 客户端直连 + 1440p 设备）**：`thread.php?favor=321433&page=1&__output=11` 的 `__T` 是数组、`__T__ROWS_PAGE=35`，但 `__F` 与 `__CU` 都是 `[]`。按对象取会抛 `JsonArray is not a JsonObject`（真机表现为收藏夹内容页整页报错）。另注意夹 id 是 6 位（`321433`），用显示名里的 `#433` 去请求会得 `2048:你没有权限查看这个收藏夹`。矩阵见 `00-conventions.md` §9.59。
+
+---
+
+## 9. Android 客户端实测补充（2026-12-14，1440p 真机链路）
+
+### 9.1 写操作必须 `__output=11`（**硬约束**）
+
+`add` / `del` / `modify_folder` / `del_folder` 四个动作，用官方 JS 的 `__output=3`（或 `raw=3`）会返回：
+
+```
+<html>…<script>window.script_muti_get_var_store={…}</script></body></html>
+```
+
+即 **GBK 编码的 script 壳**，直接 `JSONObject` 解析抛 `ParseError(envelope(len=213, head=<html>…))`——真机「收藏」按钮就是这么挂的。换成 `__output=11` 后返回纯 UTF-8 JSON：
+
+```json
+{"data":["操作成功"],"time":1797249583}
+```
+
+成功文案放在 `data` **数组**里（不是对象），客户端按 `Envelope` 取数组首元素即可。四个动作全部按 `__output=11` 实现并实测通过（App 侧 `FavoriteApi.write()` 统一走这一个私有方法）。
+
+### 9.2 `opt` 组合位实测：`type` 可以是 `3`
+
+`modify_folder` 传 `opt=3`（公开 + 默认）后，`list_folder` 复查得到 `type=3`，即 **`type` 是两位组合掩码而不是枚举**：
+
+| `type` | 含义 |
+|---|---|
+| `0` | 私密、非默认 |
+| `1` | 公开、非默认 |
+| `2` | 私密、默认 |
+| `3` | 公开、默认 |
+
+客户端判据必须按位：`isPublic = type and 1 != 0`、`isDefault = default == 1 || type and 2 != 0`。写成 `type == 1` 会把「公开的默认夹」误判成私密夹（真机表现为：设了公开但卡片不显示「· 公开」；已修并补单测）。改夹时保留未改动的那一位用 `(if (isPublic) 1 else 0) or (if (isDefault) 2 else 0)`。
+
+### 9.3 `del_folder` 实测闭环
+
+`POST /nuke.php?__lib=topic_favor_v2&__act=del_folder&__output=11`，body `folder=<夹ID>`，返回 `{"data":["操作成功"]}`；`list_folder` 复查该夹消失、夹内收藏一并清除（实测删掉「未命名的收藏夹#444」，夹内 1 条收藏同时消失）。删除不可逆，客户端必须先弹确认。
+
+### 9.4 夹内列表的楼层行：`__P.content` 可做摘要，`__P` 无楼号
+
+收藏某**楼层**后，夹内列表里同 `tid` 会出现两行：一行是主楼（无 `__P`），一行是楼层（`__P.tid/pid/authorid/postdate/content`）。`__P` **没有楼号字段**，所以列表里区分楼层行只能用「有 `__P`」这个事实 + `__P.content` 摘要：
+
+```json
+"__P": {"tid":47389174,"pid":886330788,"authorid":61705696,"type":0,
+        "postdate":1793376983,"subject":"","content":"最高1100的奖励…"}
+```
+
+`subject` 在 `__P` 里是空串，标题要取外层 `__T[i].subject`。取消收藏的键由行自行推导：`pid > 0 ? "<tid>_<pid>" : "<tid>"`（见 §5）；传错键服务端仍回「操作成功」但不生效。
+
+### 9.5 `fav=` 标记只在收藏夹视角下发
+
+`tpcurl` 里的 `fav=:F<HASH>` **只有** `thread.php?favor=` 的返回带；`thread.php?fid=`（版面列表）与 `thread.php?…&key=`（搜索结果）都不带（已分别 curl 抓 `fid=-7` 与搜索 `4090` 验证）。所以版面列表/搜索列表里的星标无法从响应判断，客户端只能用本地乐观标记（本屏有效，刷新回 ☆）。
+
+### 9.6 `folder=-1` 建夹这次没有抢默认标记
+
+同一账号两次 `folder=-1` 表现不同（§常见坑第 6 条）：本次实测新夹得到 `type=0`（未抢默认），此前一次得到 `type=2 + default:1`（抢默认）。结论不变：**不要依赖新建夹的默认标记**，需要默认夹时用 `modify_folder` 显式 `opt=2`。
+
+## 10. 他人收藏夹（8.10 用户收藏夹，只读）`[实测]` 2026-12-14
+
+### 10.1 夹列表带 `uid`
+
+`POST /nuke.php?__lib=topic_favor_v2&__act=list_folder`，body `__output=11&page=1&uid=<被查看者 UID>`。
+
+- 返回 `{"data":[[{"id":1298308,"type":1,"name":"上古记录","bytes":416,"length":26}],0],"time":…}`；
+- 与查自己相比多一层尾部 `0`（自己的形态是 `[folders]`，他人的是 `[folders, 0]`），解析按「`data[0]` 是夹数组」即可两边通吃；
+- 只返回**公开**夹（`type & 1 != 0`）；全私密的用户返回空数组，不报错；
+- 不传 `uid` = 查自己。
+
+### 10.2 他人夹内主题要带 `uid`
+
+`GET /thread.php?favor=<夹 id>&uid=<被查看者 UID>&__output=11&page=1`。
+
+- 缺 `uid` 会被当成自己的夹 id 去查，通常回空或错夹；
+- 响应结构与自己夹内一致（`__T` / `__ROWS` / `__T__ROWS_PAGE`），`__CU` 仍是**自己**的 uid（登录态没变）；
+- 实测 uid=39841854、夹 `1298308`：`__ROWS=26`，整页一次返回，`page` 有效；
+- **`__act=list` 不存在**（回 `ACTION NOT FOUND __act_list lib_topic_favor_v2`），夹内列表只能用 `thread.php?favor=` 这条路径。
+
+### 10.3 客户端实现口径（App）
+
+- 只读：不挂长按菜单、不挂取消收藏、不挂改夹/删夹（服务端写操作只对自己的夹生效）；
+- 两层导航用一个页内状态机（夹列表 ↔ 夹内分页），BACK 先回夹列表再回用户中心；
+- 未登录引导去账号页，文案区分「未登录」与「该用户没有公开收藏夹」。
+
