@@ -11,8 +11,8 @@
 #   pwsh tools/worktree.ps1 merge    codearts        # 交付：把自己的分支合进 android/base（--no-ff）
 #   pwsh tools/worktree.ps1 remove   codearts        # 退场：删工作区与分支（要求干净）
 #   pwsh tools/worktree.ps1 device-status            # 模拟器现在谁在用
-#   pwsh tools/worktree.ps1 device-acquire codearts "跑 7.17 附件"   # 抢占（40 分钟租约）
-#   pwsh tools/worktree.ps1 device-release codearts  # 释放
+#   pwsh tools/worktree.ps1 device-acquire qa "验收 9.1"   # 只有 qa 能拿（40 分钟租约）
+#   pwsh tools/worktree.ps1 device-release qa        # 释放
 #
 # 约定：
 #   - 主工作区（仓库根）永远是 main 分支，只装文档；源码在 android/base。
@@ -21,7 +21,8 @@
 #   - 工作区从 android/base 起（含全部源码），不从 main 起（main 里没有源码）。
 #   - 分支长驻不删，任务边界靠 commit message 前缀区分。删分支要重建工作区，
 #     build/ 增量缓存一起丢，一次冷编译 50 秒起步。
-#   - 模拟器只有一台，是独占资源：编译不需要租约，adb 操作需要。
+#   - 模拟器只有一台，是独占资源，且**只给测试（qa）用**：开发 Agent 装自己的 APK 会互相
+#     打断，让验收结果不可复现。qa 用 adb 前要租约；开发 Agent 一律不许 adb 操作设备。
 #   - 多个 Agent 同时编译会抢内存（每个 Gradle daemon 2 GB 堆），建议同时编译不超过 2 个。
 
 param(
@@ -100,6 +101,8 @@ $WtRoot = Join-Path $RepoRoot 'worktrees'
 $DeviceLock = Join-Path $WtRoot '.device.lock'
 $OpLock = Join-Path $WtRoot '.git-op.lock'
 $LeaseMinutes = 40
+# 模拟器只给测试用；其余 Agent 不许碰设备，避免互相打断、验收不可复现
+$DeviceAgents = @('qa')
 
 function Ensure-WtRoot {
   if (-not (Test-Path -LiteralPath $WtRoot)) {
@@ -318,10 +321,17 @@ function Cmd-DeviceStatus {
 }
 
 function Cmd-DeviceAcquire {
-  if (-not $Target) { throw '用法: device-acquire <名字> [用途]' }
+  if (-not $Target) { throw '用法: device-acquire qa [用途]' }
+  if ($DeviceAgents -notcontains $Target.ToLower()) {
+    throw "模拟器只给测试用：只有 qa 能操作设备，$Target 不许 adb install/截图。自测请靠单测和编译，界面留给人看，把「待目视的路径」写进 submit 后的交接说明"
+  }
   $l = Get-DeviceLease
   if ($l -and -not $l.expired -and $l['agent'] -ne $Target) {
-    throw "模拟器被 $($l['agent']) 占用（已用 $($l['minutes']) 分钟）；等它释放，或等租约过期"
+    if ($DeviceAgents -notcontains $l['agent'].ToLower()) {
+      Write-Output "忽略 $($l['agent']) 的不合规租约（只有 qa 能动模拟器），由 $Target 接管"
+    } else {
+      throw "模拟器被 $($l['agent']) 占用（已用 $($l['minutes']) 分钟）；等它释放，或等租约过期"
+    }
   }
   Ensure-WtRoot
   @(
@@ -333,7 +343,7 @@ function Cmd-DeviceAcquire {
 }
 
 function Cmd-DeviceRelease {
-  if (-not $Target) { throw '用法: device-release <名字>' }
+  if (-not $Target) { throw '用法: device-release qa' }
   $l = Get-DeviceLease
   if (-not $l) { Write-Output '模拟器本来空闲'; return }
   if ($l['agent'] -ne $Target) { throw "当前持有者是 $($l['agent'])，不能替它释放" }

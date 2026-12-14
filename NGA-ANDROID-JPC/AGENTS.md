@@ -27,16 +27,16 @@ pwsh tools/worktree.ps1 join <你的名字>
 1. **只 commit 到自己的分支。** 不要 commit/push 到 `main`，不要 push 任何分支（远程只收 main 的文档）。
 2. **共享文件只登记、不直接改**：`HomeScreen.kt`、`AppContainer.kt`、`routes/` 的路由表、`libs.versions.toml`、`build.gradle.kts`。需要改动就写进任务单，由 main 统一改，否则合并必冲突。
 3. **交付前自己合 base**：`pwsh tools/worktree.ps1 merge <你的名字>`，把自己的 `agent/<名字>` 合进 `android/base`。**谁交付谁合**，qa 只验合并后的 `android/base`；没合过就 `submit` 会被脚本直接拦下并提示这条命令。
-4. **模拟器是独占资源。** 动 `adb` 之前先租，用完释放：
+4. **模拟器只有测试（qa）能操作。** 设备是独占资源，而且只能由 qa 碰——开发 Agent 装自己的 APK 会互相打断，也让验收结果不可复现。非 qa 执行 `device-acquire` 会被脚本直接拒绝，`adb install`/截图/`androidTest` 一律交给 qa 做。qa 用设备前租约、用完释放：
 
 ```powershell
 pwsh tools/worktree.ps1 device-status
-pwsh tools/worktree.ps1 device-acquire <你的名字> "要干什么"
-# … install / 截图 / androidTest …
-pwsh tools/worktree.ps1 device-release <你的名字>
+pwsh tools/worktree.ps1 device-acquire qa "验收哪些条目"
+# … install / 截图 …
+pwsh tools/worktree.ps1 device-release qa
 ```
 
-租约 40 分钟，重新 `device-acquire` 即续租。**编译不需要租约**，只有 adb 操作需要。
+租约 40 分钟，重新 `device-acquire` 即续租；不合规的旧租约（持有者不是 qa）会被忽略并由 qa 接管。**编译不需要租约**，只有设备操作需要。开发 Agent 自测靠单测 + 编译，界面留给 qa 目视，把「待目视的路径」写进交接说明。
 
 ## 3. 任务从哪来
 
@@ -69,7 +69,7 @@ cd <repo>\worktrees\NGA-Next-<你的名字>\NGA-ANDROID-JPC
 
 `NGA-WEB-API/kotlin` 与 `NGA-BBSCODE-TO-JSON/kotlin` 走 `includeBuild` 复合构建，改完 App 侧自动带上，不需要单独发布。
 
-装到模拟器：
+装到模拟器（**只有 qa 做**，其他 Agent 交给 qa 目视）：
 
 ```powershell
 & 'E:\repository\android-sdk\platform-tools\adb.exe' -s emulator-5554 install -r <apk>
