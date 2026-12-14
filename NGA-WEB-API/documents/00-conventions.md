@@ -1477,3 +1477,24 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 8. **读响应的形态坑**：`__output=8` 的配置串里可能含**真实制表符**，严格 JSON 非法，解析前需 `\t` → `\\t` 转义（同 9.4x 的宽松 JSON 预处理）；首行首字符非 `1` 视为空配置（官方 `common.js:7334-7340` 同款判据）。
 
 **落点**：web-vite `src/api/http.ts`（`requestText` / `decodeAutoUtf8`）、`src/api/privacy.ts`（`fetchBlockConfig` / `setBlockConfig` / `normalizeBlockUsers`）。Android 侧对应 `com.nga.webapi.core.NgaCharset.decodeStrictUtf8ThenGb18030` 与 `AccountApi.blockConfigGet/Set`。
+
+---
+
+### 9.51 版面可见性三档与 `__output` JSON 的宽松解码（`[实测]` 2026-12-14，Android 客户端直连）
+
+用仓库根目录两个账号（`cookies-39841854.txt` 形态的三元组）与游客身份直连 `bbs.nga.cn` 对比，确认三件事：**可见性分档**、**JSON 端点是真的 UTF-8**、**空串与字符串时间戳会把整行 decode 打断**。
+
+1. **可见性三档**（同一端点 `GET /thread.php?fid=&page=&__output=11&__inchst=UTF8`）：
+   - **公开版面**：游客 200，响应没有 `__CU`（游客没有身份），条目齐全。示例 `fid=7`（网事杂谈）。
+   - **需登录版面**：游客 **403**，响应体仍是 JSON：`{"error":["1:未登录","<br/><a style=\"color:darkred\" href=\"\/nuke.php?__lib=login…\">[登录]</a> …"]}`。客户端要取 `error[0]` 前导码（`1`）并把文案里的 HTML 剥掉，归类为「未登录」而不是通用错误。
+   - **需登录 + 需签到版面**（如 `fid=-7`）：带 Cookie 的两个账号实测均 200。**未签到账号的具体回执本次没有复现**（两个账号都已签到），客户端按「403/业务错误文案原样透出 + 引导登录/签到」处理，不做特判。
+2. **`__output` 系列响应是真 UTF-8**：`Content-Type: text/json; charset=UTF-8`，按 GB18030 解码会得到 `娴嬭瘯鐗堥潰` 这类乱码。只有 `nuke.php` 的文本类接口才是 GB18030（9.18）。因此解码策略要按端点分档，不能全局 GB18030。
+3. **`__T` 条数可以大于 `__T__ROWS_PAGE`**：实测 `fid=-7` 第一页 `__T` 39 条、`__T__ROWS_PAGE` 35。置顶帖、合集镜像帖会额外塞进来，**不能拿容量反推条数**，也不要用它算分页末尾。
+4. **`topic_misc` 可能为 `null`，`topic_misc_var` 也可能整页缺席**：粉丝多的版面新响应里 34/39 行 `topic_misc` 是 `null`。模型把这类字段声明成非空 + 默认值时必须开 `coerceInputValues`，否则整行 decode 失败，而 `mapNotNull` 会把失败行**静默丢掉**（实测 39 行只剩 5 行）。
+5. **合集识别主要靠 `parent`**：合集镜像行的 `parent` 只有 `{"0":fid,"2":"合集名"}`，**没有 `[1]` colTid**，且该行自身 `fid` 是**子版面 fid**（如 `-343809` 汽车俱乐部），不是当前浏览的版面。合集 id 的可靠来源仍是 `topic_misc` 字段 2 / `topic_misc_var[2]`，`parent` 只用来显示名字与跳转。
+6. **`topic_misc` 是 base64（无 padding）、每 5 字节一组 = 1 字节字段号 + 4 字节大端值**：实测 `AgLQUfU` → 字段 2 = `47206901`；`AwAAAP8BAAAAIg` → 字段 3 = `255`、字段 1 = `34`（蓝 + 粗）。字段 1 是标题字体位（1 红 2 蓝 4 绿 8 橙 16 银 32 粗 64 斜 128 下划线）。
+7. **值位置的 `""` 必须当 `null` 处理**：`read.php` 的 `__T.quote_to` 会给 `""`、`__U.mute_time` 给 `""`、`__T.jdata` 给字符串。数字字段收到 `""` 会让整行 decode 失败（`coerceInputValues` 只兜 `null` 不兜空串），解析前把 `:""` 归一成 `:null` 即可，默认值接住。
+8. **`postdate` 可能是本地时间串**：实测某楼层 `postdate` 直接是 `"2026-08-17 16:26"`（其余楼层是 unix 秒），同一条还有 `postdatetimestamp: 1786955209` 兜底。时间字段解析要「数字优先 → `yyyy-MM-dd HH:mm[:ss]` 按 Asia/Shanghai 换算 → 0」，并以 `postdatetimestamp` 为准。
+9. **`read.php` 游客可读公开主题**：`tid=47389174` 游客 200，16 楼齐全；`__U` 里除数字 uid 外还混着 `__GROUPS` / `__MEDALS` / `__REPUTATIONS` 三个非数字键，必须跳过而不是整表失败；游客视角 `username` 为 `UID:<uid>`、`avatar` 为空串。
+
+**落点**：`NGA-WEB-API/kotlin` 的 `core/NgaClient.kt`（`DecodeMode.UTF8`、403 错误归一）、`core/LooseJson.kt`（`emptyStringToNull`）、`core/Envelope.kt`（`error` 数组形态、`JsonNull` 视为无值）、`model/NgaEpochSerializer.kt`、`model/TopicList.kt`（`TopicMisc`）。回归样本见 `kotlin/src/test/resources/nga/`。
