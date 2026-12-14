@@ -1346,7 +1346,10 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 - `id` 与 `type` 放在 POST 表单即可（官方 JS 是 `type` 拼 query、`id` 放表单，两种位置服务端都接受）。
 - 对**不存在关注关系**的 uid 执行 `type=8` 同样回「操作成功」（幂等，不报错）；`type=1` 重复关注亦然。
 
-**④ 头像域名**：关注列表 `avatar` 大量仍是 `http://img.nga.178.com/avatars/…`（老版附件基域），与 `img.nga.cn` 同一后端。实测 `GET /static/attach/avatars/…`（经 nginx 代理到 img.nga.cn）返回 200，故客户端 `toProxyUrl` 把 `img.nga.178.com` 一并映射到 `/static/attach/`；直连 `img.nga.cn` 在本机被网络拦截（T14），必须有这条回退。
+**④ 头像域名**：关注列表 `avatar` 仍大量写 `http://img.nga.178.com/avatars/…`（老版附件基域，与 `img.nga.cn` 同一后端）。
+**注意 2026-12-14 起 `img*.nga.178.com` 全系连不上**（见 9.57），所以两种客户端各走一条：
+站点侧 `toProxyUrl` 把它映射到 `/static/attach/`（nginx 后端还是 `img.nga.cn`，能出图）；
+直连侧（Android）直接**换域名**成 `https://img.nga.cn/avatars/…`，路径不动。
 
 **⑤ `ucp get` 的 `follow` 字段 = 「当前登录者是否关注了该用户」**（`[实测]` 2026-12-10，四账号交叉）：已关注的用户返回 `follow:1`，未关注返回 `follow:0`，查看自己时**字段缺失**。它与 `follow_num`（本人「关注了多少人」）不是一回事：`ucp get` 只对本人返回 `follow_num`，看别人时只有 `follow_by_num`（被关注数）。客户端据此在用户中心渲染「已关注 / 关注」按钮，写入仍走 `follow_v2&__act=follow`（`type=1/8`）。
 
@@ -1529,7 +1532,7 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 ### 9.55 正文附件基址与表情 code 的归一（`[实测]` 2026-12-14，Android 客户端直连）
 
 1. **附件基址**：`read.php` 的 `data.__GLOBAL._ATTACH_BASE_VIEW` 实测是 `img.nga.cn/attachments`（不带 scheme）。正文里 `[img]./mon_202612/10/x.jpg[/img]` 这类**相对路径**拼在它后面；字段缺失时用同一常量兜底（服务端目前没换过域名，但不保证）。
-2. **图床节点同后端**：`img.nga.cn`、`img9.nga.cn`、`img.nga.178.com` 指向同一附件服务（web-vite 关注列表里老头像大量是 `img.nga.178.com`），客户端可以「首个 404/超时就换下一个」而不必改 URL 语义。
+2. **~~图床节点同后端~~（已作废，见 9.57）**：原先 `img.nga.cn` / `img9.nga.cn` / `img.nga.178.com` 是同一附件服务，可「首个 404/超时换下一个」；2026-12-14 重测后**只剩 `img.nga.cn` 能出附件图**，轮换退化为单节点。
 3. **表情 code 形态**：正文写 `[s:ac:愁]`（命名分组）或 `[s::1]`（默认分组），解析归一成 `[smile=…]` 后 **`rawParams` 带前导 `=`**：
    - `[s:ac:愁]` → `rawParams = "=ac:愁"`、`params["value"] = "ac:愁"`；
    - `[s::1]` → `rawParams = "::1"`（**两个**冒号，没有 `=`）；
@@ -1549,3 +1552,12 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 4. **合集判定只能看 `stid`**：合集条目一定带 `stid`，其中一部分**没有 `fid`**、也不带 `bit`；但**也有同时带 `fid` 和 `stid` 的**——所以既不能拿「有没有 fid」判，也不能拿 `bit & 16` 判。回归用例 `ForumIndexApiTest` 已钉住「存在只有 stid 的条目」这一事实。
 5. **回归样本**：`NGA-WEB-API/kotlin/src/test/resources/nga/forum_index.txt`（原始 GBK 响应**显式转成 UTF-8** 存盘，同 9.53 第 5 条的做法），用例在 `ForumIndexApiTest`（剥壳、分组/版面计数、合集形态、编码不裂、序列化往返）。
 6. **客户端缓存口径**：索引放通用 `cache_entry`（`scope=forum`、`key=forum_index`），TTL 12 小时；首页显式刷新走 `force=true` 跳缓存（D20）。
+
+### 9.57 178 域名与图床节点分工（`[实测]` 2026-12-14，Android 客户端直连）
+
+1. **`img*.nga.178.com` 全系已失效**：`img.nga.178.com`、`img4.nga.178.com`、`img9.nga.178.com` 三个域名 curl 一律 `000`（连不上，不是 404）。附件与徽章/换脸的「178 老域名」写法必须改写，不能靠重试。
+2. **网页域名的生死不一样**：`nga.178.com` 仍 301 → `https://bbs.nga.cn/`（apex 还活着）；`bbs.nga.178.com` 与 `ngabbs.com` 都是 `000`。所以「178 全死」只适用于图片与 bbs 子域，apex 仍可当跳板。
+3. **附件**：只有 `img.nga.cn` 出图。同一张 `mon_202608/17/…jpg` 实测 `img.nga.cn` 200（79950 B）、`img8.nga.cn` 403、`img4.nga.cn` 404、`img9.nga.cn` 000、`img2/3/5/6/7/10/11.nga.cn` 全部 404（1698 B 错误页，是另一个后端）。
+4. **静态资源（`/ngabbs/` 下）**：只有 `img4.nga.cn` 出图（`medal/260.gif` 200 `image/gif`、`face/a_sheep.png` 200 `image/png`、`post/smile/*.gif` 同域）；`img.nga.cn` / `img8.nga.cn` 对 `ngabbs/medal/…` 都是 404。
+5. **客户端口径**（`ui/image/NgaImageUrl.kt`）：`NODE_HOSTS` 收敛成 `["img.nga.cn"]`；新增 `LEGACY_HOSTS` 做域名改写 —— `img.nga.178.com → img.nga.cn`、`img4.nga.178.com → img4.nga.cn`、`img9.nga.178.com → img.nga.cn`，**只换域名、路径与查询串原样保留**（历史事实：`img.nga.178.com` 与 `img.nga.cn` 本来就是同一附件后端，头像 `/avatars/…` 也走这条路）。回归用例 `NgaImageUrlTest` 已钉住三条改写与「候选只剩一个节点」。
+6. **web-vite 不需要跟着改**：它把 `img.nga.178.com` 映射到 `/static/attach/`、`img4.nga.178.com` 映射到 `/static/res/`，而 nginx 后端本身就是 `img.nga.cn` / `img4.nga.cn`，所以页面上的徽章与头像仍能出图。这是「客户端直连」与「站点走代理」两条链路的根本差异：**直连必须自己换域名，代理只要映射路径**。

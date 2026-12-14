@@ -200,4 +200,4 @@ curl -sS -X POST \
 3. **`get_follow` 无分页元数据**：`data[0]` 是关注条目（数字键对象），超出末页时为 `{"0":{}}`（`data[1]` 不存在）。「是否还有更多」只能靠「请求下一页看是否为空」判断。
 4. **`follow` 写操作形态**：`id` 与 `type` 放 POST 表单（或 `type` 在 query）都有效，回执 `{"data":{"0":"操作成功"}}`；对不存在的关系/重复操作同样回「操作成功」，写操作幂等。
 5. **`get_push_list` 分页**：35 条/页，`data[2]`=总页数、`data[3]`=当前页，可直接用于分页控件；`data[1]`（用户表）与 `data[4]`（主题表）用于把动态里的 `uid`/`tid` 补成用户名与标题。
-6. **头像域名**：条目/用户表的 `avatar` 出现 `http://img.nga.178.com/avatars/…`，需由客户端映射到 `/static/attach/`（见 00-conventions §9.41 ④）。
+6. **头像域名**：条目/用户表的 `avatar` 出现 `http://img.nga.178.com/avatars/…`，路径与 `img.nga.cn` 同后端，但**178 图片域名 2026-12-14 起已连不上**（00-conventions §9.57）。站点侧映射 `/static/attach/`、直连侧换域名成 `img.nga.cn`，见 §9.41 ④。

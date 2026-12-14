@@ -240,7 +240,7 @@ curl -sS \
 `[实测]` 2026-12-09 字段结构补充（web-vite 主题详情页实施时 dump）：
 - `__T` 键全集：`fid/tid/topic_misc/subject/locked/recommend/quote_to/quote_from/type/replies/authorid/postdate/lastpost/jdata/author/lastposter/digest/lastmodify/tpid/topic_misc_var{1:bit}/post_misc_var{14,16:处罚uid串,17,content_length,fid}/this_visit_rows`；**无 `__ST` 键**——合集 id 需从 `topic_misc` 解包（`unpackTopicMisc.stid`，与 thread.php 同格式）。
 - `__F` 仅 `custom_level`/`name` 两键，**无 `fid`**——版面 id 从 `__T.fid` 取，不能依赖 `__F.fid`。
-- `__U` uid 条目键全集：`uid/username/credit/medal(逗号串=徽章子类型id)/reputation("种类_值"逗号串)/groupid/memberid/avatar/yz/site/honor/regdate/mute_time/postnum/rvrc/money/thisvisit/signature/nickname/bit_data`；`__GROUPS` 值 `{0:组名,1:bit,2:memberid}`（按 memberid 键）；`__MEDALS` 值 `{0:icon文件,1:名,2:描述,3:子类型id}`（icon 拼 `img4.nga.178.com/ngabbs/medal/`）；`__REPUTATIONS` 值 `{种类id: {0:种类名, uid:值}}`——**版面声望种类 = 首键**，用户声望值从 `reputation` 串按种类 id 取；负数 uid 键为匿名桶（username `#anony_<hex>` 转中文匿名名）。
+- `__U` uid 条目键全集：`uid/username/credit/medal(逗号串=徽章子类型id)/reputation("种类_值"逗号串)/groupid/memberid/avatar/yz/site/honor/regdate/mute_time/postnum/rvrc/money/thisvisit/signature/nickname/bit_data`；`__GROUPS` 值 `{0:组名,1:bit,2:memberid}`（按 memberid 键）；`__MEDALS` 值 `{0:icon文件,1:名,2:描述,3:子类型id}`（icon 拼 `img4.nga.cn/ngabbs/medal/`，直连域名见 §18.4）；`__REPUTATIONS` 值 `{种类id: {0:种类名, uid:值}}`——**版面声望种类 = 首键**，用户声望值从 `reputation` 串按种类 id 取；负数 uid 键为匿名桶（username `#anony_<hex>` 转中文匿名名）。
 - 主楼行 `score`（赞）/`score_2`（踩）/`recommend`（推荐分）语义已在 #1 要点确认；主楼亦有 `lou=0`。
 - **附件与 `[img]` 相对路径基址（`[实测]` 2026-12-09）**：正文 BBCode `[img]./mon_201802/07/x.png` 与 `attachs[n].url` 的相对路径均基于 `img.nga.cn/attachments/`（官方 `bbscode.js:4512` 为 `__ATTACH_BASE_VIEW+'/attachments'`）——代理/改写时需补 `attachments/` 前缀（如站内 `/static/attach/attachments/mon_xxx` → 200，不加前缀 → 404）。`[img]` 实测样本：`./mon_201802/07/-bqqbQ5-avriK1gToS5k-77.png`。
 - **表情 BBCode 形态（`[实测]` 2026-12-09）**：正文表情以**分组命名**为主（如 `[s:a2:干杯]`），并非旧数字形态；code → 图片 URL 映射由官方 `bbscode.js` 表驱动（提取版见 `NGA-BBSCODE-SMILES/data/groups.json`，url 基址 `img4.nga.cn/ngabbs/post/smile/...`）。
@@ -816,14 +816,14 @@ Android 客户端做「楼层信息区对齐旧 App」时把这三张表和 buff
 
 ### 18.4 徽章图标的**直连**域名
 
-web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代理，域名无所谓。客户端直连实测：
+web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代理（后端仍是 `img4.nga.cn`），域名写法无所谓。客户端直连实测（2026-12-14）：
 
 | 地址 | 结果 |
 |---|---|
-| `https://img4.nga.178.com/ngabbs/medal/260.gif` | 连接失败（curl `000`） |
+| `https://img4.nga.178.com/ngabbs/medal/260.gif` | 连接失败（curl `000`，178 图片域名全系失效） |
 | `https://img4.nga.cn/ngabbs/medal/260.gif` | `200 image/gif` |
 | `https://img4.nga.cn/ngabbs/face/a_sheep.png` | `200 image/png` |
 
-所以徽章和换脸图都固定用 `img4.nga.cn`，不要再跟 web-vite 抄 `178`。
+所以徽章和换脸图都固定用 `img4.nga.cn`，不要再跟 web-vite 抄 `178`；正文附件另有一域（`img.nga.cn`），两者不可互换，节点分工与全套实测见 `00-conventions.md` §9.57。
 
 **回归**：`TopicReadRealResponseTest` 新增 3 条（组/徽章字典、声望种类+两条取值路径、自定义等级降序与边界），API 用例 71 → 74；样本 `read-35183539-p1.json`（该样本三张表齐全，`__REPUTATIONS` 种类 75 =「圈内人」，`custom_level` 10 档）。
