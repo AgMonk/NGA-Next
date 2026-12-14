@@ -45,6 +45,15 @@
 - 若需要修改的文件**与本会话工作有关**（且可能同时被其他会话改动），修改前先重新读取最新内容，基于最新版本做增量修改，**注意不要相互覆盖**。
 - **提交 commit 时，只提交本会话修改的内容**：逐文件 `git add` 本会话实际改动的文件，**禁止** `git add .` / `git add -A` / `git commit -a` 等会把无关改动一并带入的命令。
 
+### Android 客户端（`NGA-ANDROID-JPC`）的并行开发
+
+该模块采用 **git worktree 文件隔离**，多个 Agent 各有独立工作区：
+
+- 接入方式见 **`NGA-ANDROID-JPC/AGENTS.md`**，一句话概括：`cd NGA-ANDROID-JPC; pwsh tools/worktree.ps1 join <你的名字>`，之后只在自己的 `worktrees/NGA-Next-<name>` 里干活。
+- 仓库根永远是 `main`（只装文档），Android 源码在**本地分支 `android/base`**，不推送；各 Agent 分支为 `agent/<name>`。
+- 任务状态与归属统一走 `NGA-ANDROID-JPC/tools/board.ps1`，**不要用编辑器改 `功能追踪表.md` 的状态/负责两列**。
+- 模拟器只有一台，是独占资源：`tools/worktree.ps1 device-acquire/release` 租约制，编译不占用、adb 操作必须占用。
+
 ## Commit Message 格式
 
 提交 commit 时，以自己模块名（不含 "NGA" 前缀）作为 commit message 前缀。
