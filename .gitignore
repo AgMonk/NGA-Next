@@ -29,3 +29,11 @@ venv/
 .gradle/
 /.dumate/
 /.idea/
+
+# 例外：源码文件叫 NgaCookie*.kt，别被凭据规则误伤
+!**/*.kt
+# Kotlin / Android 构建缓存（worktree 各自一份，不入库）
+**/build/
+**/.kotlin/
+# 多 Agent 工作区（仓库内，避免跨目录授权）
+worktrees/

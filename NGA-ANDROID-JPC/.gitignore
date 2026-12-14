@@ -1,0 +1,16 @@
+*.iml
+.gradle/
+.kotlin/
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+# 签名与本地 SDK 路径不入仓
+local.properties
+jks/
+# 抓包与临时快照
+.tmp/
+nul
+# 图标生成产物（源文件在 design/app-icon）
+design/app-icon/out/
