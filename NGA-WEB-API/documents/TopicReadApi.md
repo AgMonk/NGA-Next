@@ -280,7 +280,16 @@ curl -sS \
 - 主题级：`commonui.postArg.setDefault(<参数串>)` 参数序（0 起）：`0=fid、1=stid、2=tid、3=authorid、4=主题杂项bit（_BIT1 标题样式）、5=处罚uid列表串、10=type`；`__CURRENT_TID=<TID>`；`__PAGE = {0:'列表url', 1:总页数, 2:当前页, 3:每页楼层数}`（裸键 JS 字面量，解析前需补引号）；`__CUSTOM_LEVEL=<json>`。
 - 楼层级：每个楼层为 `.forumbox.postbox` 表格，**相邻 `<script>`** 内 `commonui.postArg.proc(<参数串>)`（参数过滤 `$` 前缀后：`0=lou、3=pid、4=type、6=authorid、7=postdatetimestamp、8="recommend,score,score_2"串、12=from_client、15=gifts串`）；正文/标题/时间在 DOM `#postcontent<lou>` / `#postsubject<lou>` / `#postdate<lou>`（innerText/innerHTML，实体已由 DOM 解码）；`#alertc<lou>` 相邻脚本 `commonui.loadAlertInfo(<参数串>)` 即 `alterinfo`；`#postattach<lou>` 相邻脚本 `attach.load(...)` 数组即附件（单引号+裸键，需规范化后 JSON.parse）。
 - 用户级：`commonui.userInfo.setAll(<json>)`——形态与 `__output=8` 的 `__U` 一致（含 `__GROUPS`/`__MEDALS`/`__REPUTATIONS`/匿名负 uid 桶），**JSON 内含真实制表符**，解析前需 `\t` → `\\t` 转义。
-- 注意：HTML 模式正文为**官方渲染后 HTML**（非 BBCode 源码），客户端直接净化后展示，不经 BBCode 解析。
+- 注意：HTML 模式正文**基本是 BBCode 源码**（`[img]./mon_…[/img]`、`[s:ac:偷笑]` 等原样保留），换行是 `<br/>` 而非 `[br]`，夹杂少量官方已渲染标签（`a`/`table`）；客户端去标签 + `<br>`→`\n` + 实体解码后即可交同一个 BBCode 渲染器（Android 侧 `TopicHtmlParser` 同口径）。~~早期记作「渲染后 HTML、不经 BBCode 解析」~~ —— `[实测]` 2026-12-14 更正。
+
+`[实测]` 2026-12-14 补充（Android 客户端截断降级落地验证，`tid=48101003&page=1`，无 `__output`，`text/html; charset=GBK`，62,354 B，20 楼）：
+
+- `postArg.setDefault` 实测参数串：`(-576177,0,48101003,67072949,0,"","",",36620487,…","",null,8192,52,1797232347,20)` → `0=fid(-576177 为负数子版)、1=stid(0)、2=tid、3=authorid、5=处罚 uid 串、8=vote(null)、10=type(8192)、11=全帖回复数(52)、13=每页行数(20)`。**降级页没有 `__ROWS`**，`setDefault[11]+1 = 53` 才是全帖楼层数（多页视图可用 `__PAGE[1]`/`[3]` 配合末页行数还原，作者筛选视图更保守）。
+- `__PAGE = {0:'/read.php?tid=48101003',1:3,2:1,3:20}`：**键 0 的值是单引号字符串**，`quoteBareKeys` 只补键引号、不动单引号值，`JSON.parse` 必失败 → 按「键 → 数字」正则直接取值（`1=总页数 3、2=当前页、3=每页 20`）。
+- 楼层 `postArg.proc` 过滤 `$('…')` 后的实测序（与上文一致，补一条真实值链）：`1, null, null, 890823507(pid), 0(type), null, '38855446'(authorid，**带引号**), 1797215936(postTime), '0,0,0'(recommend,score,score_2), '64'(cLength), '', '', '0 /'(from_client), '', null, 0(atItem)`。**作者 uid / pid 等数字位可能是字符串字面量**，取值前先剥引号。
+- `userInfo.setAll({…})` 顶层是 `{"<uid>":{…}, "__GROUPS":…, "__MEDALS":…, "__REPUTATIONS":…}`，与 `__U` 同构；**签名/正文里含 `);` 序列，必须按括号深度 + 字符串状态提取**（朴素正则会被截断，导致用户表全空、全部显示 `UID:<uid>`）。
+- 标题/版面名在 `#currentTopicName` / `#currentForumName`；`__CUSTOM_LEVEL=[{r:100,n:"临时盒饭"},…]` 与 `__F.custom_level` 同格式。
+- 降级页**没有**的字段（客户端要按 null/默认值兜底）：`__ROWS`、`__GLOBAL._ATTACH_BASE_VIEW`（附件基址按 `img.nga.cn/attachments` 兜底）、`__T.topic_misc`（合集 id）、`__T.locked`（回复/编辑入口只能靠上层状态判断）。
 
 ---
 

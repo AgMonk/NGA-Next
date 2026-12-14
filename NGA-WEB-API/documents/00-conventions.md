@@ -1561,3 +1561,13 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 4. **静态资源（`/ngabbs/` 下）**：只有 `img4.nga.cn` 出图（`medal/260.gif` 200 `image/gif`、`face/a_sheep.png` 200 `image/png`、`post/smile/*.gif` 同域）；`img.nga.cn` / `img8.nga.cn` 对 `ngabbs/medal/…` 都是 404。
 5. **客户端口径**（`ui/image/NgaImageUrl.kt`）：`NODE_HOSTS` 收敛成 `["img.nga.cn"]`；新增 `LEGACY_HOSTS` 做域名改写 —— `img.nga.178.com → img.nga.cn`、`img4.nga.178.com → img4.nga.cn`、`img9.nga.178.com → img.nga.cn`，**只换域名、路径与查询串原样保留**（历史事实：`img.nga.178.com` 与 `img.nga.cn` 本来就是同一附件后端，头像 `/avatars/…` 也走这条路）。回归用例 `NgaImageUrlTest` 已钉住三条改写与「候选只剩一个节点」。
 6. **web-vite 不需要跟着改**：它把 `img.nga.178.com` 映射到 `/static/attach/`、`img4.nga.178.com` 映射到 `/static/res/`，而 nginx 后端本身就是 `img.nga.cn` / `img4.nga.cn`，所以页面上的徽章与头像仍能出图。这是「客户端直连」与「站点走代理」两条链路的根本差异：**直连必须自己换域名，代理只要映射路径**。
+
+### 9.58 `read.php` 长响应截断与压缩无关，客户端只能「重试 + HTML 降级」（`[实测]` 2026-12-14，Android 客户端直连）
+
+1. **不是压缩问题**：`read.php?tid=48101003&page=1&__output=8` 完整 **26788 B**，偶发只收到 **17859 B**（切在 JSON 中间，末字节非 `}`）。同一 URL 用 `Accept-Encoding: identity` 与 `Accept-Encoding: gzip` **两种都分别出现过完整与截断**，与 9.5/9.6 的「服务端瞬时异常」一致，属**概率性**截断，不是 identity/边沿节点特性。
+2. **因此压缩保持开启**：不要为了规避截断而禁压缩（`Accept-Encoding: identity` 既解决不了问题，又白丢流量）。OkHttp 默认协商 gzip 并透明解压，`body.bytes()` 拿到的是解压后字节，GB18030 解码不受影响。
+3. **节点无关**：`WEB_POOL` 13 个边沿 IP 逐个 `--resolve` 复现时，截断长度一致（17859 B），说明不是某一个坏节点，换 IP 重试不是解法。
+4. **客户端口径（两端一致）**：完整性校验失败（JSON 解析不了 / 空 body）→ **退避重试** → 仍失败则**降级为无 `__output` 的 HTML 形态**自解析。web-vite 在 `api/topicRead.ts` 的 `requestTopic` 里做「非 JSON / HTTP 错误 / 空响应 → `fetchTopicFromHtml`」；Android 在 `TopicReadApi.readTopic` 里做「JSON 失败重试 3 次 → `TopicHtmlParser`」（结构与字段见 `TopicReadApi.md` §6 2026-12-14 补测）。业务错误（官方 `error` 文案、503、403）**不降级**，原样上抛。
+5. **诊断**：失败文案带 `len=/head=/tail=`，能一眼区分「截断」与「打到了不返 JSON 的节点」。
+6. **HTML 降级页同样可能被截断**：页面里没有 `postArg` / `__CURRENT_TID` 就当残缺包处理（Android 侧直接抛 ParseError），不要拿半个页面当「这页没楼」。
+7. **Android 端实现坑**：静态 `Regex` 里 `\{([^}]*)}` 在 JVM 能编，**Android ICU 直接抛 `PatternSyntaxException`**（类初始化即崩）。花括号两侧都要转义，新增正则按设备口径验一遍。
