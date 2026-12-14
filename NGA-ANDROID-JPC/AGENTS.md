@@ -22,11 +22,12 @@ pwsh tools/worktree.ps1 join <你的名字>
 
 之后**所有读写都在自己的工作区里**，仓库根只被 Git 用来合并。多个 Agent 同时 `join` 有文件锁保护，不会撞 `index.lock`。
 
-## 2. 三条硬规则
+## 2. 四条硬规则
 
 1. **只 commit 到自己的分支。** 不要 commit/push 到 `main`，不要 push 任何分支（远程只收 main 的文档）。
 2. **共享文件只登记、不直接改**：`HomeScreen.kt`、`AppContainer.kt`、`routes/` 的路由表、`libs.versions.toml`、`build.gradle.kts`。需要改动就写进任务单，由 main 统一改，否则合并必冲突。
-3. **模拟器是独占资源。** 动 `adb` 之前先租，用完释放：
+3. **交付前自己合 base**：`pwsh tools/worktree.ps1 merge <你的名字>`，把自己的 `agent/<名字>` 合进 `android/base`。**谁交付谁合**，qa 只验合并后的 `android/base`；没合过就 `submit` 会被脚本直接拦下并提示这条命令。
+4. **模拟器是独占资源。** 动 `adb` 之前先租，用完释放：
 
 ```powershell
 pwsh tools/worktree.ps1 device-status
@@ -44,11 +45,14 @@ pwsh tools/worktree.ps1 device-release <你的名字>
 ```powershell
 pwsh tools/board.ps1 list waiting          # 待领取
 pwsh tools/board.ps1 claim  7.17 <你的名字>  # 认领：⬜ → 🚧
+pwsh tools/worktree.ps1 merge <你的名字>      # 交付：自己的分支合进 android/base（submit 会检查）
 pwsh tools/board.ps1 submit 7.17 <你的名字>  # 交付：🚧 → 🧪
 pwsh tools/board.ps1 note   7.17 "补了附件映射"
 ```
 
 `⬜ 待领取 → 🚧 开发中 → 🧪 待测试 → ✅ 完成`，打回回 `🚧`。只有 `qa` 能 `pass`/`reject`。
+
+`submit` 会先校验 `agent/<你的名字>` 是否已并入 `android/base`：没合就报错并让你去跑 `merge`——qa 只对合并后的 base 做验收，代码停在个人分支上等于没交付。
 
 **不要用编辑器直接改状态列**——会绕过文件锁，把别人的更新冲掉。状态变更一律走 `board.ps1`（独占锁 + 行级替换）。
 

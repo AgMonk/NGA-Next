@@ -1,4 +1,4 @@
-# 多 Agent 工作区自助接入（worktree 隔离 + 设备串行）
+﻿# 多 Agent 工作区自助接入（worktree 隔离 + 设备串行）
 #
 # 任何 Agent 都可以自己跑 join 加入，不需要 main 代为创建：
 #   pwsh NGA-ANDROID-JPC/tools/worktree.ps1 join <你的名字>
@@ -8,6 +8,7 @@
 #   pwsh tools/worktree.ps1 list                     # 看现在有哪些 Agent、各自分支与提交
 #   pwsh tools/worktree.ps1 status                   # 各工作区是否有未提交改动
 #   pwsh tools/worktree.ps1 sync     codearts        # 跟上基线 android/base（快进）
+#   pwsh tools/worktree.ps1 merge    codearts        # 交付：把自己的分支合进 android/base（--no-ff）
 #   pwsh tools/worktree.ps1 remove   codearts        # 退场：删工作区与分支（要求干净）
 #   pwsh tools/worktree.ps1 device-status            # 模拟器现在谁在用
 #   pwsh tools/worktree.ps1 device-acquire codearts "跑 7.17 附件"   # 抢占（40 分钟租约）
@@ -31,8 +32,22 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# 仓库根：本脚本在 <repo>/NGA-ANDROID-JPC/tools/ 下
-$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+# 仓库根：一律锚到 git common dir 的父目录，而不是脚本所在位置。
+# 在某个 worktree 里跑本脚本时，两种算法差别很大：按脚本位置算会把租约/工作区
+# 建到 <worktree>\worktrees 下，和别的 Agent 各租各的模拟器。
+function Resolve-RepoRoot {
+  param([string]$Start)
+  try {
+    $common = git -C $Start rev-parse --path-format=absolute --git-common-dir 2>$null
+    if ($LASTEXITCODE -eq 0 -and $common) {
+      $root = Split-Path -Parent (Resolve-Path -LiteralPath $common.Trim()).Path
+      if (Test-Path -LiteralPath (Join-Path $root 'NGA-ANDROID-JPC')) { return $root }
+    }
+  } catch { }
+  return (Resolve-Path (Join-Path $Start '..\..')).Path
+}
+
+$RepoRoot = Resolve-RepoRoot $PSScriptRoot
 $WtRoot = Join-Path $RepoRoot 'worktrees'
 $DeviceLock = Join-Path $WtRoot '.device.lock'
 $OpLock = Join-Path $WtRoot '.git-op.lock'
@@ -183,6 +198,47 @@ function Cmd-Remove {
   Write-Output "已退出：$branch"
 }
 
+# ---------- 合入集成分支 ----------
+
+# 交付方自己把自己的分支合进 android/base：谁交付谁合，qa 只验合并后的产物。
+# android/base 不能直接在仓库根 checkout（根是 main，且里面全是未跟踪的源码目录），
+# 所以开一个临时 detached 工作区做合并，再把 android/base 指过去。
+function Cmd-Merge {
+  if (-not $Target) { throw '用法: merge <你的名字>（把 agent/<名字> 合进 android/base，提交后会自动快进你的工作区）' }
+  $agent = $Target
+  $branch = "agent/$agent"
+  if (-not (git -C $RepoRoot branch --list $branch)) { throw "找不到分支 $branch（先 join/commit）" }
+  if (-not (git -C $RepoRoot branch --list 'android/base')) { throw '找不到 android/base' }
+  $wtPath = Join-Path $WtRoot "NGA-Next-$agent"
+  if (Test-Path -LiteralPath $wtPath) {
+    $dirty = (git -C $wtPath status --porcelain=v1 | Measure-Object -Line).Lines
+    if ($dirty -gt 0) { throw "工作区还有 $dirty 个未提交改动，先 commit 再 merge" }
+  }
+  $tmp = Join-Path $WtRoot '.base-merge'
+  Invoke-WithRepoLock {
+    if (Test-Path -LiteralPath $tmp) {
+      git -C $RepoRoot worktree remove $tmp --force 2>$null | Out-Null
+      Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    git -C $RepoRoot worktree add --detach $tmp 'android/base' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "临时工作区创建失败：$tmp" }
+    git -C $tmp merge --no-ff $branch -m "android-jpc: 合并 $branch 到 android/base" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      throw "合并有冲突，已留在 $tmp：进去解决后 commit，再跑一次 merge $agent；放弃就 git -C `"$RepoRoot`" worktree remove --force `"$tmp`""
+    }
+    $head = (git -C $tmp rev-parse HEAD).Trim()
+    git -C $RepoRoot branch -f 'android/base' $head | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "更新 android/base 失败（可能被别的 Agent 同时改动），重试一次" }
+    git -C $RepoRoot worktree remove $tmp --force | Out-Null
+  }
+  if (Test-Path -LiteralPath $wtPath) {
+    git -C $wtPath merge 'android/base' --ff-only 2>$null | Out-Null
+  }
+  Write-Output "已合并：$branch -> android/base"
+  git -C $RepoRoot log --oneline -1 'android/base'
+  Write-Output '现在可以 board.ps1 submit <id> <你的名字> 了。'
+}
+
 # ---------- 设备租约 ----------
 
 function Get-DeviceLease {
@@ -233,6 +289,7 @@ switch ($Cmd.ToLower()) {
   'join' { Cmd-Join }
   'create' { Cmd-Join }
   'sync' { Cmd-Sync }
+  'merge' { Cmd-Merge }
   'status' { Cmd-Status }
   'remove' { Cmd-Remove }
   'device-status' { Cmd-DeviceStatus }

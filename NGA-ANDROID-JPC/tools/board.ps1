@@ -1,4 +1,4 @@
-# 功能追踪表看板工具（多 Agent 并行开发共用）
+﻿# 功能追踪表看板工具（多 Agent 并行开发共用）
 #
 # 为什么需要它：多个 Agent 会同时改 功能追踪表.md。各自「读全文 → 改 → 整表写回」
 # 会互相覆盖（后写者赢，先写者的状态全丢）。本脚本只用独占文件锁 + 行级替换，
@@ -29,7 +29,24 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$BoardPath = Join-Path (Split-Path -Parent $PSScriptRoot) '功能追踪表.md'
+
+# 看板是跨 worktree 的共享件：一律锚到仓库根（git common dir 的父目录）。
+# 否则在某个 worktree 里跑本脚本会改到那份私有副本：别人看不见你的状态，
+# 两边也不争同一把文件锁，并发更新会静默丢失。
+function Resolve-RepoRoot {
+  param([string]$Start)
+  try {
+    $common = git -C $Start rev-parse --path-format=absolute --git-common-dir 2>$null
+    if ($LASTEXITCODE -eq 0 -and $common) {
+      $root = Split-Path -Parent (Resolve-Path -LiteralPath $common.Trim()).Path
+      if (Test-Path -LiteralPath (Join-Path $root 'NGA-ANDROID-JPC')) { return $root }
+    }
+  } catch { }
+  return (Resolve-Path (Join-Path $Start '..\..')).Path
+}
+
+$RepoRoot = Resolve-RepoRoot $PSScriptRoot
+$BoardPath = Join-Path $RepoRoot 'NGA-ANDROID-JPC\功能追踪表.md'
 if (-not (Test-Path -LiteralPath $BoardPath)) { throw "找不到看板：$BoardPath" }
 
 $S_WAIT = '⬜'   # 待领取
@@ -202,6 +219,15 @@ function Cmd-Claim {
 function Cmd-Submit {
   if (-not $Id -or -not $Arg) { throw '用法: submit <id> <agent>' }
   $agent = $Arg
+  # 交付前必须自己把 agent/<name> 合进 android/base：否则 qa 手上没有产物，提交也是空转。
+  $merged = $false
+  try {
+    git -C $RepoRoot merge-base --is-ancestor "agent/$agent" 'android/base' 2>$null
+    $merged = ($LASTEXITCODE -eq 0)
+  } catch { $merged = $false }
+  if (-not $merged) {
+    throw "agent/$agent 还没并进 android/base，qa 拿不到可测产物。先跑 `"pwsh tools/worktree.ps1 merge $agent`"，再 submit $Id $agent"
+  }
   Update-Row $Id {
     param($lines, $row)
     Assert-Owner $row $agent
@@ -295,6 +321,9 @@ function Cmd-Stats {
 
 function Cmd-Init {
   $changed = 0
+  # 注意：mutate 块的返回值就是整个写回文件的内容，只能返回正文。
+  # 提示语走 Script 作用域变量，否则消息会被拼进文件首行（曾把标题行污染成 "init 改动 N 行 # …"）。
+  $script:InitMsg = ''
   [void](Read-BoardLocked {
       param($text)
       $nl = if ($text -match "`r`n") { "`r`n" } else { "`n" }
@@ -322,9 +351,10 @@ function Cmd-Init {
           $changed++
         }
       }
-      "init 改动 $changed 行"
+      $script:InitMsg = "init 改动 $changed 行"
       ($lines -join $nl)
     })
+  Write-Output $script:InitMsg
 }
 
 switch ($Cmd.ToLower()) {
