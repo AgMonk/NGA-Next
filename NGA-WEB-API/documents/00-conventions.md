@@ -1462,3 +1462,18 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 8. **窄窗口横向滚动（本站补充）**：官方外框 `overflow:hidden`，内框 `min-width:Wem`（版头 90em≈1170px）；当内容列窄于该值时官方直接裁掉右侧内容且不出现滚动条。本站改为外层 `overflow-x:auto;overflow-y:hidden`、定高框 `width:max-content;min-width:100%`：内容列足够宽时与官方一致（无滚动条），不足时在版头下方出现横向滚动条，右侧被裁的卡片/按钮可滚动查看。
 
 **本站落点**：`NGA-WEB-VITE/src/components/BbsCodeRender.vue`（`fixsize`/`style` 分支、`dropBlankNodes`）、`src/utils/bbscode/parser.ts` 与 `NGA-BBSCODE-TO-JSON/typescript/src/parser.ts`（`SCOPE_TO_END_TAGS`、`stripbr` 正则）。
+
+### 9.50 `ucp get/set_block_word` 的混编码成因、`__inchst=UTF8` 与读侧双解码（`[实测]` 2026-12-14，web-vite）
+
+**这是本站第一条「服务端不做编码归一、把提交字节原样落库」的写接口**，与 9.18（按 `__output` 决定响应编码）是两类问题，客户端必须单独处理，否则一次错误的写回就会把用户配置永久写坏。
+
+1. **成因**：`set_block_word` 的 `data` 是三行文本 `1\n<关键词空格串>\n<屏蔽用户空格串>`。**不带 `__inchst`** 时，服务端把关键词按**提交的原样字节**存（UTF-8 客户端即 UTF-8），却把第三行里**自己由纯 UID 补出来的 `UID/用户名`** 按 **GBK** 写。一条配置串因此混了两种编码：整包按 UTF-8 解码 → 用户名部分乱码（`铻嶅悎婕斾範`）；按 GB18030 解码 → 关键词部分乱码（`鐐嶅悎婕斾範`）。**任何单一解码都救不回来**，而且读出来再整份写回会把乱码写死。
+2. **正确写法：写接口必须带 `__inchst=UTF8`**（`POST /nuke.php?__lib=ucp&__act=set_block_word&__output=8&__inchst=UTF8`）。服务端按 UTF-8 收入参、内部统一转 GBK 落库，整包统一 GBK，与响应头声明的 `charset=GBK` 自洽；这也是本站其余写接口的老约定（见 9.5、`PostApi.md`）。
+3. **表单体仍按 UTF-8 百分号编码**：服务端会校验入参是合法 UTF-8，**真发 GBK 字节会被拒**（返回「数据格式错误」）。「先把表单体转成 GBK 再发」这条思路已实测证伪，客户端不要再保留该分支。
+4. **读侧：UTF-8 严格解码优先、失败回退 GB18030**。历史上被旧客户端写成 UTF-8 的配置要能读对，带 `__inchst=UTF8` 写成 GBK 的也要读对：先按 UTF-8 **严格**（非法序列即失败）解码，失败再按 GB18030 解码。`Content-Type: charset=GBK` **不能作为判据**（`nuke.php` 对所有这类端点固定声明 GBK）。Java/Kotlin 侧即 `CharsetDecoder` 配 `CodingErrorAction.REPORT`，捕获 `CharacterCodingException` 后回退。
+5. **混编码历史配置只能靠一次正确写入自愈**：读对之后按新规则整份写回（带 `__inchst=UTF8`），整包即统一为 GBK；不要试图在客户端做「半段 UTF-8 半段 GBK」的拼接修复。
+6. **名单归一：有 UID 的只写 UID**。第三行 token 有三种形态：`12345/某用户`、`12345`、`某用户`。前两种写回时统一成 `12345`——改名不会让规则失效，也少一条中文走「UTF-8 → GBK」的服务端转码链路；纯用户名条目（无法反查 UID）必须原样保留，否则等于删规则。客户端若要展示名字，另存 `uid → 用户名` 本地映射，未命中回落 `UID 12345`。
+7. **写回前必须先把整份配置重读一遍**（`get_block_word` 无缓存延迟，见 `AccountApi.md` §7）；只改自己要改的那一行/那一段再整份写回，**不能拿本地残缺副本覆盖**（第二行关键词在「拉黑/取消拉黑」场景里是只读的，覆盖即丢关键词）。
+8. **读响应的形态坑**：`__output=8` 的配置串里可能含**真实制表符**，严格 JSON 非法，解析前需 `\t` → `\\t` 转义（同 9.4x 的宽松 JSON 预处理）；首行首字符非 `1` 视为空配置（官方 `common.js:7334-7340` 同款判据）。
+
+**落点**：web-vite `src/api/http.ts`（`requestText` / `decodeAutoUtf8`）、`src/api/privacy.ts`（`fetchBlockConfig` / `setBlockConfig` / `normalizeBlockUsers`）。Android 侧对应 `com.nga.webapi.core.NgaCharset.decodeStrictUtf8ThenGb18030` 与 `AccountApi.blockConfigGet/Set`。
