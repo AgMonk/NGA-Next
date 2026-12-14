@@ -18,7 +18,7 @@
 #   - 每个 Agent 一个工作区，目录在仓库内 worktrees/（已在 .gitignore 排除）。放仓库内是为了不跨目录，避免触发文件授权。
 #   - 分支名固定 agent/<name>，长驻不删；任务边界用 commit message 区分，不靠分支。
 #     理由：删分支就要重建 worktree，Android 的 build/ 增量编译缓存会一起丢掉。
-#   - qa 的工作区分支跟 main 走（merge --ff-only），测的是合并后的产物，不是开发分支。
+#   - qa 的工作区分支跟 android/base 走（merge --ff-only），测的是合并后的产物，不是开发分支。
 
 param(
   [Parameter(Position = 0)][string]$Cmd = 'list',
@@ -62,10 +62,12 @@ function Cmd-Create {
   $branch = "agent/$agent"
   if (Test-Path -LiteralPath $wtPath) { throw "$wtPath 已存在；先 remove 或换名字" }
   $exists = (git -C $RepoRoot branch --list $branch)
+  # Android 源码在 android/base 上（不进远程、不进 main），新工作区必须从它起
+  $base = if (git -C $RepoRoot branch --list 'android/base') { 'android/base' } else { 'main' }
   if ($exists) {
     git -C $RepoRoot worktree add $wtPath $branch
   } else {
-    git -C $RepoRoot worktree add -b $branch $wtPath main
+    git -C $RepoRoot worktree add -b $branch $wtPath $base
   }
   if ($LASTEXITCODE -ne 0) { throw "建 worktree 失败" }
   # 本地配置不入库，每个 worktree 各来一份
@@ -82,7 +84,8 @@ function Cmd-Sync {
   if (-not $Target) { throw '用法: sync <agent>' }
   $wtPath = Join-Path $WtRoot "NGA-Next-$Target"
   if (-not (Test-Path -LiteralPath $wtPath)) { throw "$wtPath 不存在" }
-  git -C $wtPath merge main --ff-only
+  $up = if (git -C $RepoRoot branch --list 'android/base') { 'android/base' } else { 'main' }
+  git -C $wtPath merge $up --ff-only
 }
 
 function Cmd-Status {
