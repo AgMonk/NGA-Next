@@ -1526,3 +1526,14 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 4. **另一条同源事实**：`read.php` 的信封**可能没有 `error` 字段**，直接就是 `{"data":{…},"encode":"GBK","time":…}`。缺 `error` 一律按成功处理（`code=0`），不要当解析失败。
 5. **回归样本**：`NGA-WEB-API/kotlin/src/test/resources/nga/read-35183539-p1.json`（已显式转码为 UTF-8，见 9.53 第 5 条），用例在 `TopicReadRealResponseTest`，`LooseJsonTest` 另有两条定点用例。
 6. **顺带记录**：该贴主楼正文里出现的是**原生 emoji**（`U+1F44D`），不是 `[s:a2:…]`；提到「表情」时两种形态都要覆盖。
+### 9.55 正文附件基址与表情 code 的归一（`[实测]` 2026-12-14，Android 客户端直连）
+
+1. **附件基址**：`read.php` 的 `data.__GLOBAL._ATTACH_BASE_VIEW` 实测是 `img.nga.cn/attachments`（不带 scheme）。正文里 `[img]./mon_202612/10/x.jpg[/img]` 这类**相对路径**拼在它后面；字段缺失时用同一常量兜底（服务端目前没换过域名，但不保证）。
+2. **图床节点同后端**：`img.nga.cn`、`img9.nga.cn`、`img.nga.178.com` 指向同一附件服务（web-vite 关注列表里老头像大量是 `img.nga.178.com`），客户端可以「首个 404/超时就换下一个」而不必改 URL 语义。
+3. **表情 code 形态**：正文写 `[s:ac:愁]`（命名分组）或 `[s::1]`（默认分组），解析归一成 `[smile=…]` 后 **`rawParams` 带前导 `=`**：
+   - `[s:ac:愁]` → `rawParams = "=ac:愁"`、`params["value"] = "ac:愁"`；
+   - `[s::1]` → `rawParams = "::1"`（**两个**冒号，没有 `=`）；
+   - 老形态 `[s:1]` → `rawParams = "=1"`。
+   查表前要先去掉 `=`、把默认分组统一成 `:1`（`::1` → `:1`、`1` → `:1`），否则整页表情会全部降级成占位文本。
+4. **表情表来源**：`NGA-BBSCODE-SMILES/data/groups.json`（265 条，`code → img4.nga.cn/ngabbs/...` 原始 URL）。web-vite 导出为 `src/utils/smiles-data.ts`，Android 侧编进 APK（`ui/bbcode/Smiles.kt`）；上游增删表情后重新导出两边。
+5. **渲染侧**：`[s:*]` 是行内元素，走 `appendInlineContent` 占位 + 图片内容；未收录的表情降级成 `[表情]` 文本而不是丢弃（新版表情先落地为可见占位，避免正文缺字）。
