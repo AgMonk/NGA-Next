@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
     "build:Gin": "vue-tsc -b && vite build --outDir=D:\\Working\\pixiv-nginx\\nga_next_vite",
-    "build:Work": "vue-tsc -b && vite build",
+    "build:Work": "vue-tsc -b && vite build --outDir=D:\\software\\pixiv-nginx\\nga_next_vite",
     "preview": "vite preview"
   },
   "dependencies": {
