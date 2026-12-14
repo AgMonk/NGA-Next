@@ -1537,3 +1537,15 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
    查表前要先去掉 `=`、把默认分组统一成 `:1`（`::1` → `:1`、`1` → `:1`），否则整页表情会全部降级成占位文本。
 4. **表情表来源**：`NGA-BBSCODE-SMILES/data/groups.json`（265 条，`code → img4.nga.cn/ngabbs/...` 原始 URL）。web-vite 导出为 `src/utils/smiles-data.ts`，Android 侧编进 APK（`ui/bbcode/Smiles.kt`）；上游增删表情后重新导出两边。
 5. **渲染侧**：`[s:*]` 是行内元素，走 `appendInlineContent` 占位 + 图片内容；未收录的表情降级成 `[表情]` 文本而不是丢弃（新版表情先落地为可见占位，避免正文缺字）。
+### 9.56 版面索引的编码与层级（`nuke.php?__lib=nga_index&__act=get_all_forums`）（`[实测]` 2026-12-14，Android 客户端直连）
+
+1. **编码是 GBK，不是 UTF-8**：这条走 `__output=1`，与 `__output=11` 系列（真 UTF-8）**不同档**。2026-12-14 游客抓包 43308 B，按 UTF-8 解出 5058 个替换字符；按 GB18030 解全部正常。客户端用「UTF-8 严格解失败再退 GB18030」的两段式（`DecodeMode.UTF8_STRICT_THEN_GB18030`）一次覆盖两类节点。
+2. **整体被 `window.script_muti_get_var_store=` 包裹**，不是裸 JSON；剥壳交给 `LooseJson.normalize`（与 9.54 同一套扫壳逻辑），不要另写正则。
+3. **层级三层，且每层的容器形态不定**：
+   - 顶层：`data["0"].all`（也可能是 `data.all`），对象（键=分组 id）或数组；
+   - 分组：`{id, name, content}`，`content` 是**子组**集合（同样对象/数组两形态）；
+   - 子组：`{content}`，**通常没有 `name`**（有就显示，没有就直接铺版面项）；
+   - 版面项：`{fid, name, info, nameS, bit}`，字段也可能落在数字键上（`0`=fid、`1`=name）。
+4. **合集判定只能看 `stid`**：合集条目一定带 `stid`，其中一部分**没有 `fid`**、也不带 `bit`；但**也有同时带 `fid` 和 `stid` 的**——所以既不能拿「有没有 fid」判，也不能拿 `bit & 16` 判。回归用例 `ForumIndexApiTest` 已钉住「存在只有 stid 的条目」这一事实。
+5. **回归样本**：`NGA-WEB-API/kotlin/src/test/resources/nga/forum_index.txt`（原始 GBK 响应**显式转成 UTF-8** 存盘，同 9.53 第 5 条的做法），用例在 `ForumIndexApiTest`（剥壳、分组/版面计数、合集形态、编码不裂、序列化往返）。
+6. **客户端缓存口径**：索引放通用 `cache_entry`（`scope=forum`、`key=forum_index`），TTL 12 小时；首页显式刷新走 `force=true` 跳缓存（D20）。

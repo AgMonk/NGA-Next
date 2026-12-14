@@ -64,6 +64,25 @@ curl -sS 'https://img4.nga.cn/proxy/cache_attach/bbs_index_data.js?7<TIME_BUCKET
 > **客户端实现要点**：合集 id 必须单独走 `stid` 通道（见 `TopicListApi.md` §4.1「合集定位参数」）；
 > 把合集 id 当 `fid` 传，服务端返回「56:版面ID<stid>不存在」，用户感知为「点了版面卡片没反应」。
 
+### 1.2 `nuke.php` 版本的编码、包裹与层级容器（`[实测]` 2026-12-14，Android 客户端直连）
+
+`src/api/resource.ts` 走的是 `nuke.php?__lib=nga_index&__act=get_all_forums&__output=1`（不是 §1 的静态 JS）。三条额外事实：
+
+| 项 | 实测 | 客户端处理 |
+|---|---|---|
+| 响应编码 | **GBK**（43308 B 按 UTF-8 解出 5058 个替换字符，GB18030 解全部正常） | 两段式解码：UTF-8 严格解失败再退 GB18030（`DecodeMode.UTF8_STRICT_THEN_GB18030`） |
+| 外层包裹 | `window.script_muti_get_var_store=` + JSON | `LooseJson.normalize` 剥壳（同 `00-conventions.md` §9.54，不要另写正则） |
+| 容器形态 | `data["0"].all` 可能是对象（键=分组 id）或数组；子组 `content`、版面项列表同样两形态；版面项字段也可能落在数字键（`0`=fid、`1`=name） | 解析时对象/数组都吃，具名键优先、数字键兜底 |
+
+**合集判定的补充实测**（对 §1.1 的修正）：2026-12-14 的响应里，合集条目**既有「只有 `stid`」的，也有「`fid` + `stid` 同时存在」的**。所以：
+
+- ✅ 判据只能是 **`stid` 是否存在**；
+- ❌ 不能拿「有没有 `fid`」判（会漏掉带 `fid` 的那批）；
+- ❌ 不能拿 `bit & 16` 判（§1.1 已说明）；
+- 跳转时 `fid` 有就带上（合集列表页某些分支要用父版面），没有就传 0。
+
+回归样本 `NGA-WEB-API/kotlin/src/test/resources/nga/forum_index.txt`（原始 GBK 显式转 UTF-8 存盘），用例 `ForumIndexApiTest`；通用约定见 `00-conventions.md` §9.56。
+
 ---
 
 ## 2. BBCode 核心资源 `bbsCode` `[权威]` `[次要]`
