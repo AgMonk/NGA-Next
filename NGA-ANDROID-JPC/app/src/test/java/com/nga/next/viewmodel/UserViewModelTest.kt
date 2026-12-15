@@ -12,10 +12,12 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * 用户中心 VM（8.1–8.9/8.17）。三条容易回退的口径：
+ * 用户中心 VM（8.1–8.8）。两条容易回退的口径：
  * ① 曾用名只在 `usernameChanged != 0` 时请求（`ucp` 限流窗口很窄）；
- * ② 曾用名失败静默，不污染概要；
- * ③ 内嵌列表失败只写 `list.error`，概要仍然可用。
+ * ② 曾用名失败静默，不污染概要。
+ *
+ * 8.9 / 8.17 / 8.11 的列表状态机已搬出本 VM（独立列表页 `UserPostListViewModelTest` 覆盖），
+ * 所以这里也不该再出现任何列表请求。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class UserViewModelTest {
@@ -37,7 +39,10 @@ class UserViewModelTest {
         assertEquals("银之石", state.user.username)
         assertTrue(state.oldNames.isEmpty())
         assertTrue("没改过名就别浪费 ucp 限流窗口", repo.oldNameCalls.isEmpty())
-        assertEquals(listOf<Pair<Long, Int>>(25020670L to 1), repo.topicsCalls)
+        // 2026-12-15：列表搬去独立页面后，进用户中心只打概要，不再顺手拉主题列表
+        assertTrue("用户中心不该再查 TA 的主题", repo.topicsCalls.isEmpty())
+        assertTrue("用户中心不该再查 TA 的回复", repo.repliesCalls.isEmpty())
+        assertTrue("用户中心不该再查最近主题", repo.recentTopicsCalls.isEmpty())
     }
 
     @Test
@@ -81,92 +86,6 @@ class UserViewModelTest {
         val state = vm.uiState.value as UserUiState.Error
         assertTrue(state.needLogin)
         assertEquals("账号状态异常", state.message)
-    }
-
-    @Test
-    fun `切 tab 换数据源`() = runTest(main.dispatcher) {
-        repo.onInfo = { user(it, changed = 0) }
-        val vm = UserViewModel(repo)
-        vm.load(25020670L)
-        advanceUntilIdle()
-
-        vm.switchTab(UserListTab.REPLIES)
-        advanceUntilIdle()
-
-        val state = vm.uiState.value as UserUiState.Ready
-        assertEquals(UserListTab.REPLIES, state.list.tab)
-        assertEquals(1, repo.repliesCalls.size)
-        assertEquals(3002L, state.list.items.single().tid)
-    }
-
-    @Test
-    fun `最近主题 tab 整份加载且没有翻页`() = runTest(main.dispatcher) {
-        repo.onInfo = { user(it, changed = 0) }
-        val vm = UserViewModel(repo)
-        vm.load(25020670L)
-        advanceUntilIdle()
-
-        vm.switchTab(UserListTab.RECENT)
-        advanceUntilIdle()
-
-        val state = vm.uiState.value as UserUiState.Ready
-        assertEquals(UserListTab.RECENT, state.list.tab)
-        assertEquals(1, repo.recentTopicsCalls.size)
-        assertEquals(3003L, state.list.items.single().tid)
-        assertEquals(1, state.list.page)
-        // 整份返回：即便 rawRowCount > 0 也不能给出「下一页」
-        assertFalse(state.list.hasNext)
-
-        vm.gotoPage(2)
-        advanceUntilIdle()
-        assertEquals(1, repo.recentTopicsCalls.size)
-    }
-
-    @Test
-    fun `同 tab 已有数据不重复请求`() = runTest(main.dispatcher) {
-        repo.onInfo = { user(it, changed = 0) }
-        val vm = UserViewModel(repo)
-        vm.load(25020670L)
-        advanceUntilIdle()
-
-        vm.switchTab(UserListTab.TOPICS)
-        advanceUntilIdle()
-
-        assertEquals(1, repo.topicsCalls.size)
-    }
-
-    @Test
-    fun `翻页沿用当前 tab`() = runTest(main.dispatcher) {
-        repo.onInfo = { user(it, changed = 0) }
-        val vm = UserViewModel(repo)
-        vm.load(25020670L)
-        advanceUntilIdle()
-        vm.switchTab(UserListTab.REPLIES)
-        advanceUntilIdle()
-
-        vm.gotoPage(2)
-        advanceUntilIdle()
-
-        val state = vm.uiState.value as UserUiState.Ready
-        assertEquals(2, state.list.page)
-        assertTrue(state.list.hasPrev)
-        assertEquals(listOf<Pair<Long, Int>>(25020670L to 1, 25020670L to 2), repo.repliesCalls)
-        assertTrue("翻回复不该回头打主题列表", repo.topicsCalls.size == 1)
-    }
-
-    @Test
-    fun `列表失败不清概要`() = runTest(main.dispatcher) {
-        repo.onInfo = { user(it, changed = 0) }
-        repo.onTopics = { _, _ -> throw NgaApiException.ApiError(200, null, "该用户设置了隐私") }
-        val vm = UserViewModel(repo)
-
-        vm.load(25020670L)
-        advanceUntilIdle()
-
-        val state = vm.uiState.value as UserUiState.Ready
-        assertEquals("银之石", state.user.username)
-        assertFalse(state.list.loading)
-        assertEquals("该用户设置了隐私", state.list.error)
     }
 
     @Test

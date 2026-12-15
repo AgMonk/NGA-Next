@@ -19,12 +19,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -40,6 +44,8 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -222,16 +228,41 @@ fun BbCodeContent(
                     // 表情是行内图片：AnnotatedString 用 appendInlineContent 占位，
                     // 真正的 AsyncImage 由 inlineContent 提供（见 Smiles.kt 的映射表）
                     val smiles = remember(block.nodes) { collectSmileUrls(block.nodes) }
-                    val inlineContent = remember(smiles) { smileInlineContents(smiles) }
+                    // 表情按图片自身像素渲染（1px = 1dp，对齐官方网页的 CSS px 口径）：占位框必须在
+                    // 排版前就定好大小，所以先并发量一次尺寸。量不到时沿用 1.35em 占位（见 SmileSizes）
+                    val density = LocalDensity.current
+                    // 注意别叫 context：本函数的 context 是 BbCodeContext（跳转能力），两个都得用
+                    val appContext = LocalContext.current
+val smileRevision = SmileSizes.revision
+                    LaunchedEffect(smiles) { SmileSizes.resolve(appContext, smiles) }
+                    val smileSizes = remember(smiles, smileRevision) { SmileSizes.sizesOf(smiles) }
+                    val inlineContent = remember(smileSizes, density) {
+                        smileInlineContents(smiles, smileSizes, density)
+                    }
+                    // 表情比一行高时，段落行距必须跟着抬到同一高度：Compose 的行内图片只占位的
+                    // 尺寸变了，行的 baseline 不会自动让出空间，不抬 lineHeight 就会压住下一行
+                    // （实机验收：主楼日期被大表情盖住）。抬到「本段最高表情」即可，不用全段统一固定值。
+                    val bodyStyle = MaterialTheme.typography.bodyMedium
+                    // 默认行高按字号 1.4 倍估算（M3 bodyMedium 的 fontSize 14sp → ≈19.6dp），
+                    // 只用来判断「表情是否比一行高」；不需要精确值，也不必读可能为 Unspecified 的 lineHeight
+                    val baseLineHeightDp = bodyStyle.fontSize.value * 1.4f
+                    val smileMaxHeightDp = smileSizes.values
+                        .mapNotNull { SmileSizes.dpOf(it)?.height }
+                        .maxOrNull() ?: 0
+                    val textStyle = if (smileMaxHeightDp > baseLineHeightDp) {
+                        bodyStyle.copy(lineHeight = with(density) { smileMaxHeightDp.dp.toSp() })
+                    } else {
+                        bodyStyle
+                    }
                     Text(
                         text = inlineString(
                             nodes = block.nodes,
                             baseColor = base,
-                            baseSizeSp = MaterialTheme.typography.bodyMedium.fontSize.value,
+                            baseSizeSp = bodyStyle.fontSize.value,
                             linkColor = linkColor,
                             context = context,
                         ),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = textStyle,
                         color = base,
                         textAlign = textAlign,
                         inlineContent = inlineContent,
@@ -254,20 +285,39 @@ private fun collectSmileUrls(nodes: List<BbsNode>, out: MutableSet<String> = mut
     return out
 }
 
-/** 表情占位与图片：1.35em 见方，与官方网页的 `bb-smile` 视觉接近。 */
-private fun smileInlineContents(urls: Set<String>): Map<String, InlineTextContent> {
+/**
+ * 表情占位与图片：拿得到原始像素尺寸时按「1px = 1dp」铺开（等比，不拉伸），
+ * 拿不到（未探测完 / 探测失败 / 尺寸非法）时沿用 1.35em 见方，与旧行为一致。
+ *
+ * 两点换算说明：
+ * - `Placeholder` 的宽高是 [androidx.compose.ui.unit.TextUnit]（sp），而布局要的是 dp，
+ *   所以用 [Density.toSp] 反算（`dp.toSp()` 会扣掉 fontScale，回填到排版时刚好等于 dp）；
+ * - `ContentScale.Fit` 显式写死（它本来就是 `AsyncImage` 的默认值）：占位框与图片宽高比不一致
+ *   （只有回落分支会遇到）时图等比缩进框里，不变形；拿到真实尺寸后框就是图片的宽高比，
+ *   Fit 等价于 1:1 铺满。
+ *
+ * 拿到尺寸时框的大小就是「图片像素数 → dp」，所以非正方形表情按自身比例显示，不再被塞进
+ * 1.35em 的方框里、左右（或上下）留一圈空隙。
+ */
+private fun smileInlineContents(
+    urls: Set<String>,
+    sizes: Map<String, IntSize>,
+    density: Density,
+): Map<String, InlineTextContent> {
     if (urls.isEmpty()) return emptyMap()
     return urls.associateWith { url ->
+        val box = sizes[url]?.let { SmileSizes.dpOf(it) }
         InlineTextContent(
             Placeholder(
-                width = 1.35f.em,
-                height = 1.35f.em,
+                width = box?.let { with(density) { it.width.dp.toSp() } } ?: 1.35f.em,
+                height = box?.let { with(density) { it.height.dp.toSp() } } ?: 1.35f.em,
                 placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
             ),
         ) {
             AsyncImage(
                 model = url,
                 contentDescription = null,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -14,37 +13,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nga.next.viewmodel.UserListTab
-import com.nga.next.viewmodel.UserUiState
 import com.nga.webapi.model.TopicSummary
 
 /**
- * 基础信息页底部的主题/回复/最近主题列表（8.9 / 8.17 / 8.11）。
+ * 用户主题 / 回复列表的行渲染（8.9 / 8.17 / 8.11）。
  *
- * 这部分沿用旧单页实现：tab 切换即加载、非最近主题显式翻页；渲染条目拆到这里，
- * 方便基础信息页按「概要卡 → 列表」顺序编排。
+ * 2026-12-15 用户口径：「不要在用户中心查用户发布的主题/回复，用专门路由查询」——
+ * 列表搬进独立列表页 `routes/UserPostListScreen.kt` 后，本文件只留两件共用件：
+ * 单行 [UserTopicRow] 与分页条 [PagerRow]（原用户中心里的 tab 条 `ListTabs` 随之删除）。
  */
-
-@Composable
-internal fun ListTabs(state: UserUiState.Ready, onSwitch: (UserListTab) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 16.dp)) {
-        FilterChip(
-            selected = state.list.tab == UserListTab.TOPICS,
-            onClick = { onSwitch(UserListTab.TOPICS) },
-            label = { Text("主题") },
-        )
-        FilterChip(
-            selected = state.list.tab == UserListTab.REPLIES,
-            onClick = { onSwitch(UserListTab.REPLIES) },
-            label = { Text("回复") },
-        )
-        FilterChip(
-            selected = state.list.tab == UserListTab.RECENT,
-            onClick = { onSwitch(UserListTab.RECENT) },
-            label = { Text("最近") },
-        )
-    }
-}
 
 @Composable
 internal fun UserTopicRow(topic: TopicSummary, onClick: () -> Unit) {

@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.ui.common.NgaSectionTopBar
+import com.nga.next.ui.common.ShareLinks
 import com.nga.next.ui.common.PageJumpDialog
 import com.nga.next.ui.common.rememberFloatActionsVisible
 import com.nga.next.ui.components.NgaCommonMenuButton
@@ -223,13 +224,21 @@ fun TopicListScreen(
                                 },
                                 onClick = { dismiss(); reloadTop { vm.toggleDigest(stid = stid) } },
                             )
+// 分享组（2026-12-15 用户口径：按所在页面给复制 BBCode / 官方链接 + 系统分享）
                             DropdownMenuItem(
-                                text = { Text("复制链接") },
-                                onClick = { dismiss(); copy(forumLink, "已复制链接") },
+                                text = { Text("分享版面") },
+                                onClick = {
+                                    dismiss()
+                                    ShareLinks.share(context, forumLink, "分享版面")
+                                },
                             )
                             DropdownMenuItem(
-                                text = { Text("复制代码") },
-                                onClick = { dismiss(); copy(forumCode, "已复制代码") },
+                                text = { Text("复制官方链接") },
+                                onClick = { dismiss(); copy(forumLink, "已复制官方链接") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制 BBCode") },
+                                onClick = { dismiss(); copy(forumCode, "已复制 BBCode") },
                             )
                             DropdownMenuItem(
                                 text = { Text(if (forumFavored) "已收藏" else "收藏版面") },

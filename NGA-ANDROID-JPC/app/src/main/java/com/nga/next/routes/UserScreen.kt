@@ -1,5 +1,6 @@
 package com.nga.next.routes
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,11 +8,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,11 +32,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,30 +46,32 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.AppIpLocations
 import com.nga.next.data.DefaultUserRepository
+import com.nga.next.ui.common.ShareLinks
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.user.IpLocationPanel
-import com.nga.next.ui.user.ListTabs
-import com.nga.next.ui.user.PagerRow
 import com.nga.next.ui.user.ProfileHeaderCard
 import com.nga.next.ui.user.SignaturePanel
-import com.nga.next.ui.user.UserTopicRow
 import com.nga.next.ui.user.formatVersion
-import com.nga.next.viewmodel.UserListTab
 import com.nga.next.viewmodel.UserUiState
 import com.nga.next.viewmodel.UserViewModel
 import com.nga.webapi.api.UserApi
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 
 /**
  * 用户中心（B5.1 三分页骨架，对齐 nga-kot `UserCenterActivity`）：
  *
- * 顶栏标题 = 用户名，左上返回；actions = 刷新 + 通用菜单（收藏夹入口接回调，其余待接入）。
- * 主体三页：**基础信息**（概要卡 + 主题/回复/最近列表）、**签名**（BBCode 展示；仅本人可进编辑页写回）、
- * **IP 轨迹**（属地快照时间线）；页面底部居中显示「数据版本：<取回时间>」。
+ * 顶栏标题 = 用户名，左上返回；actions = 刷新 + 通用菜单（收藏夹入口接回调；
+ * 「复制用户主页链接 / 复制 BBCode」两条分享项由本页 `trailing` 追加）。
+ * 主体三页：**基础信息**（概要卡 + TA 的主题/回复/最近主题三个**入口**）、
+ * **签名**（BBCode 展示；仅本人可进编辑页写回）、**IP 轨迹**（属地快照时间线）；
+ * 页面底部居中显示「数据版本：<取回时间>」。
  *
- * 概要与列表失败互不影响；Loading / Error / needLogin 三态保留，错误态居中提示 + 重试。
+ * 2026-12-15 用户口径：「不要在用户中心查用户发布的主题/回复，用专门路由查询」——
+ * 8.9 / 8.17 / 8.11 的列表已搬到独立列表页 [UserPostListScreen]，本页只留入口
+ * （[onOpenUserTopics] / [onOpenUserReplies] / [onOpenUserRecent]），不再内嵌列表、
+ * 也不再为列表占用 `ucp` 限流窗口。
+ *
+ * 概要失败给整页错误态 + 重试；曾用名 / 签名 / IP 轨迹各自独立加载，失败不阻塞主体。
  * 依赖在 VM 工厂自建（AppContainer 未加字段，导航挂载由 HomeScreen 统一合并）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,7 +79,11 @@ import kotlinx.coroutines.launch
 fun UserScreen(
     container: AppContainer,
     uid: Long,
-    onBack: () -> Unit,
+onBack: () -> Unit,
+    /**
+     * 保留参数：宿主既有调用仍在传（列表中已有独立页面 [UserPostListScreen]，
+     * 本页基础信息里不再有可点的主题行，等宿主统一清理时可一并删除）。
+     */
     onOpenTopic: (Long) -> Unit = {},
     /** 8.10 用户收藏夹（只读）：从通用菜单进。 */
     onOpenFavorites: (Long) -> Unit = {},
@@ -86,6 +94,12 @@ fun UserScreen(
      * 就省掉一次读请求；传 `null` 时编辑页自己读。
      */
     onEditSignature: (Long, String?) -> Unit = { _, _ -> },
+    /** 8.9 TA 的主题：进独立列表页 [UserPostListScreen]（`initialTab = TOPICS`）。 */
+    onOpenUserTopics: (Long) -> Unit = {},
+    /** 8.17 TA 的回复：进独立列表页 [UserPostListScreen]（`initialTab = REPLIES`）。 */
+    onOpenUserReplies: (Long) -> Unit = {},
+    /** 8.11 TA 的最近主题：进独立列表页 [UserPostListScreen]（`initialTab = RECENT`）。 */
+    onOpenUserRecent: (Long) -> Unit = {},
 ) {
     val vm: UserViewModel = viewModel(key = "user-$uid") {
         UserViewModel(
@@ -102,8 +116,8 @@ fun UserScreen(
     val state by vm.uiState.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     // 签名编辑（2.4）：仅本人用户中心可进，点按钮走独立编辑页（宿主路由），不再用弹窗
     var signatureOverride by remember { mutableStateOf<String?>(null) }
@@ -127,6 +141,14 @@ fun UserScreen(
             vm.consumeMessage()
         }
     }
+
+    // ---- 分享（用户口径：右上角「更多」按所在页面给复制 bbcode / 官方链接）----
+    // 链接与 BBCode 统一由 `ui/common/ShareLinks.kt` 拼（与主题页/版面页同一套：官方个人页
+    // `nuke.php?func=ucp&uid=`）、复制走它的 `copy`（剪贴板 + Toast，不引新依赖）。
+    // 用户名取概要里的 `username`，概要没回来时 ShareLinks 自己用「UID:x」兜底，不额外发请求。
+    val username = (state as? UserUiState.Ready)?.user?.username.orEmpty()
+    val profileUrl = ShareLinks.userLink(uid)
+    val profileBbCode = ShareLinks.userBbCode(uid, username)
 
     // 三页选中态：rememberSaveable 保留（页面重建 / 旋转后不丢当前页）
     val tabTitles = listOf("基础信息", "签名", "IP轨迹")
@@ -156,8 +178,20 @@ fun UserScreen(
                     IconButton(onClick = { vm.load(uid, force = true) }) {
                         Icon(NgaIcons.Refresh, contentDescription = "刷新")
                     }
-                    // 本屏能接的只有收藏夹；提醒/私信/历史等回调未挂，菜单内标「待接入」
-                    NgaCommonMenuButton(onFavorites = { onOpenFavorites(uid) })
+                    NgaCommonMenuButton(
+                        onFavorites = { onOpenFavorites(uid) },
+                        // 页面级分享项：本屏能复制的是用户主页链接与其 BBCode
+                        trailing = { dismiss ->
+                            DropdownMenuItem(
+                                text = { Text("复制用户主页链接") },
+                                onClick = { dismiss(); ShareLinks.copy(context, profileUrl) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制 BBCode") },
+                                onClick = { dismiss(); ShareLinks.copy(context, profileBbCode) },
+                            )
+                        },
+                    )
                 },
             )
         },
@@ -202,10 +236,10 @@ fun UserScreen(
                             state = s,
                             selfUid = container.accountRepository.cachedUid,
                             onToggleFollow = { vm.toggleFollow(s.user.uid, !s.user.isFollowed) },
-                            onOpenTopic = onOpenTopic,
-                            vm = vm,
-                            scope = scope,
                             listState = listState,
+                            onOpenTopics = { onOpenUserTopics(s.user.uid) },
+                            onOpenReplies = { onOpenUserReplies(s.user.uid) },
+                            onOpenRecent = { onOpenUserRecent(s.user.uid) },
                         )
                         1 -> SignaturePanel(
                             state = s,
@@ -237,61 +271,81 @@ fun UserScreen(
     // 签名编辑已改为独立页面（Screen.SignatureEdit）：本页只负责把入口抛给宿主
 }
 
-// ==================== 基础信息页（概要卡 + 主题/回复/最近列表） ====================
+// ==================== 基础信息页（概要卡 + 主题/回复/最近主题入口） ====================
 
+/**
+ * 基础信息页：概要卡在上，下面只放「TA 的主题 / TA 的回复 / TA 的最近主题」三个**入口**。
+ *
+ * 列表本体（8.9 / 8.17 / 8.11）已搬到独立列表页 [UserPostListScreen]，
+ * 这里点一下由宿主路由带对应 tab 打开；本页不再发列表请求，也不再有列表错误提示
+ * （原「列表失败只写 list.error」的分支随内嵌列表一起删除，不留点了没反应的死按钮）。
+ *
+ * `UserScreen` 的 `onOpenTopic` 参数保留只为兼容既有宿主调用；基础信息页已无主题行可点。
+ */
 @Composable
 private fun BaseInfoContent(
     state: UserUiState.Ready,
     selfUid: Long?,
     onToggleFollow: () -> Unit,
-    onOpenTopic: (Long) -> Unit,
-    vm: UserViewModel,
-    scope: CoroutineScope,
     listState: LazyListState,
+    onOpenTopics: () -> Unit,
+    onOpenReplies: () -> Unit,
+    onOpenRecent: () -> Unit,
 ) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item { ProfileHeaderCard(state, selfUid, onToggleFollow) }
-        item { ListTabs(state, onSwitch = { vm.switchTab(it) }) }
+        item {
+            PostEntrySection(
+                onOpenTopics = onOpenTopics,
+                onOpenReplies = onOpenReplies,
+                onOpenRecent = onOpenRecent,
+            )
+        }
+    }
+}
 
-        if (state.list.loading) {
-            item {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) { CircularProgressIndicator() }
-            }
-        }
-        state.list.error?.let { err ->
-            item {
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-        }
-        items(state.list.items, key = { "${it.tid}-${it.hitPid ?: 0}" }) { topic ->
-            UserTopicRow(topic, onClick = { onOpenTopic(topic.tid) })
-            HorizontalDivider()
-        }
-        // 8.11 最近主题整份返回，没有翻页
-        if (state.list.tab != UserListTab.RECENT) {
-            item {
-                PagerRow(
-                    page = state.list.page,
-                    hasPrev = state.list.hasPrev,
-                    hasNext = state.list.hasNext,
-                    onPrev = {
-                        vm.gotoPage(state.list.page - 1)
-                        scope.launch { listState.scrollToItem(0) }
-                    },
-                    onNext = {
-                        vm.gotoPage(state.list.page + 1)
-                        scope.launch { listState.scrollToItem(0) }
-                    },
-                )
-            }
-        }
+/**
+ * 三个列表入口区（8.9 / 8.17 / 8.11）。
+ *
+ * 与收藏夹入口（通用菜单里的「收藏夹」）分开摆：这三个是「用户中心往下钻」的主路径，
+ * 放在概要卡正下方比藏进溢出菜单更容易发现。
+ */
+@Composable
+private fun PostEntrySection(
+    onOpenTopics: () -> Unit,
+    onOpenReplies: () -> Unit,
+    onOpenRecent: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            text = "TA 的内容",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+        PostEntryRow(title = "TA 的主题", subtitle = "TA 发布过的主题，可翻页", onClick = onOpenTopics)
+        HorizontalDivider()
+        PostEntryRow(title = "TA 的回复", subtitle = "TA 回复过的主题，可翻页", onClick = onOpenReplies)
+        HorizontalDivider()
+        PostEntryRow(title = "TA 的最近主题", subtitle = "最近发过的主题，整份展示", onClick = onOpenRecent)
+    }
+}
+
+/** 一行入口：标题 + 说明，整行可点（样式对齐 `ui/user/UserTopicList.kt` 的行内边距）。 */
+@Composable
+private fun PostEntryRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

@@ -81,9 +81,9 @@ import com.nga.next.ui.floor.uiFloorSlots
 import com.nga.next.ui.floor.PenaltyBadge
 import com.nga.next.ui.floor.penaltyHighlight
 import com.nga.next.ui.floor.registerDurationText
-import com.nga.next.ui.floor.QuickReplyDialog
 import com.nga.next.ui.floor.ReportDialog
 import com.nga.next.ui.floor.ReplyPeekDialog
+import com.nga.next.ui.common.ShareLinks
 import com.nga.next.viewmodel.QuickReplyKind
 import com.nga.next.ui.bbcode.BbCodeContent
 import com.nga.next.ui.bbcode.BbCodeEngine
@@ -150,9 +150,18 @@ fun TopicReadScreen(
     /** 8.1 用户中心：点楼层用户名菜单里的「查看资料」。 */
     onOpenUser: (Long) -> Unit = {},
     /** 6.2 正文里的 `[tid=…]`：同屏打开另一个主题（由宿主路由表提供）。 */
-    onOpenTopic: (Long) -> Unit = {},
+onOpenTopic: (Long) -> Unit = {},
     /** 12.3 编辑楼层：`(tid, pid)` 交给宿主挂 `Screen.Edit`（主楼 `pid = 0`）。 */
     onEditPost: (Long, Long) -> Unit = { _, _ -> },
+    /**
+     * 7.18 回复 / 引用 / 评论：跳独立编辑页（`kind, tid, fid, pid`）。
+     * 2026-12-15 用户口径：弹窗改成专门页面（参照旧 App `PostActivity`）。
+     */
+    onOpenReply: (QuickReplyKind, Long, Long, Long) -> Unit = { _, _, _, _ -> },
+    /** 8.9 该用户发布的主题：跳专门列表页（用户中心不再内嵌查这类列表）。 */
+    onOpenUserTopics: (Long) -> Unit = {},
+    /** 8.17 该用户回复过的主题：跳专门列表页。 */
+    onOpenUserReplies: (Long) -> Unit = {},
 ) {
     val vm: TopicReadViewModel = viewModel(key = "topic-read-$tid") {
         TopicReadViewModel(
@@ -195,9 +204,8 @@ fun TopicReadScreen(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showPageJump by remember { mutableStateOf(false) }
-    var showFloorJump by remember { mutableStateOf(false) }
-    // 7.18 快速回复 / 引用 / 评论：被点亮的楼层（kind + post），非空时弹 QuickReplyDialog
-    var quickReply by remember { mutableStateOf<Pair<QuickReplyKind, TopicPost>?>(null) }
+var showFloorJump by remember { mutableStateOf(false) }
+    // 7.18 回复 / 引用 / 评论：改为跳独立编辑页（宿主的 `Screen.Reply`），本页不再持有弹窗状态
     // 右侧书签/速览抽屉（对齐 nga-kot `activity_reply_list.xml` 的 end 抽屉）；
     // 打开态只是本页临时 UI 状态，不进 ViewModel、不进缓存。
     var drawerOpen by remember { mutableStateOf(false) }
@@ -222,11 +230,11 @@ fun TopicReadScreen(
             action()
         }
     }
-    // 右下角回复按钮（旧 App `float_button_post`）：主楼级回复（pid=0），复用现有 QuickReplyDialog；
-    // 未登录同样由 requireLogin 拦一道，与楼层菜单里的回复同口径。
+    // 右下角回复按钮（旧 App `float_button_post`）：主楼级回复（pid=0），跳独立编辑页；
+    // 未登录同样由 requireLoginFor 拦一道，与楼层菜单里的回复同口径。
     val onFabReply: () -> Unit = {
-        requireLogin {
-            quickReply = QuickReplyKind.REPLY to TopicPost(tid = tid, pid = 0L)
+        requireLoginFor("回复") {
+            onOpenReply(QuickReplyKind.REPLY, tid, state.fid, 0L)
         }
     }
 
@@ -242,14 +250,16 @@ fun TopicReadScreen(
         }.isSuccess
         if (!opened) scope.launch { snackbar.showSnackbar("无法打开链接") }
     }
-    // 顶栏「复制链接」（旧 App `mi_copy_link`）：拼官方站内链 `read.php?tid=`，
-    // 与楼层链接同域；剪贴板写入后弹轻提示，不跳系统分享面板。
+    // 顶栏「更多」的分享组（2026-12-15 用户口径：按所在页面提供复制 BBCode / 官方链接 + 系统分享）。
+    // 链接与 BBCode 由 `ShareLinks` 统一拼，口径与旧 App `mi_copy_link` 同址（`read.php?tid=`）。
     val copyTopicLink: () -> Unit = {
-        val clipboard = appContext.getSystemService(android.content.ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(
-            android.content.ClipData.newPlainText("NGA-Next", "https://bbs.nga.cn/read.php?tid=$tid"),
-        )
-        android.widget.Toast.makeText(appContext, "已复制链接", android.widget.Toast.LENGTH_SHORT).show()
+        ShareLinks.copy(appContext, ShareLinks.topicLink(tid), "已复制官方链接")
+    }
+    val copyTopicBbCode: () -> Unit = {
+        ShareLinks.copy(appContext, ShareLinks.topicBbCode(tid, state.title), "已复制 BBCode")
+    }
+    val shareTopic: () -> Unit = {
+        ShareLinks.share(appContext, ShareLinks.topicLink(tid), "分享主题")
     }
     // 楼层定位：本页滚动；不在本页走 5.8 单楼速览（`[pid]` 与站内 read.php?pid= 共用）
     val openFloor: (Long) -> Unit = { pid ->
@@ -389,18 +399,7 @@ fun TopicReadScreen(
     reportState?.let {
         ReportDialog(state = it, onSubmit = vm::submitReport, onDismiss = vm::dismissReport)
     }
-    quickReply?.let { (kind, post) ->
-        QuickReplyDialog(
-            container = container,
-            tid = post.tid,
-            fid = state.fid,
-            pid = post.pid,
-            kind = kind,
-            onDismiss = { quickReply = null },
-            // 提交成功：VM 已失效该主题缓存，这里刷新正文（走 force 重新拉页）
-            onPosted = { vm.refresh() },
-        )
-    }
+
 
     Scaffold(
         topBar = {
@@ -429,10 +428,18 @@ fun TopicReadScreen(
                         onFavorites = null,
                         onFindUser = null,
                         trailing = { dismiss ->
-                            // 复制链接（旧 App `mi_copy_link`）
+                            // 分享组：系统分享 / 复制官方链接 / 复制 BBCode（旧 App `mi_copy_link` 的延伸）
                             DropdownMenuItem(
-                                text = { Text("复制链接") },
+                                text = { Text("分享主题") },
+                                onClick = { dismiss(); shareTopic() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制官方链接") },
                                 onClick = { dismiss(); copyTopicLink() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制 BBCode") },
+                                onClick = { dismiss(); copyTopicBbCode() },
                             )
                             // 10.3 收藏本帖（主楼）：旧 App 顶栏的星标
                             DropdownMenuItem(
@@ -607,9 +614,19 @@ fun TopicReadScreen(
                                             favoritePicker.open(post.tid, post.pid, "收藏本楼到")
                                         }
                                     },
-                                    onQuickReply = { kind, post ->
-                                        requireLogin { quickReply = kind to post }
+                                    onReply = { kind, post ->
+                                        requireLoginFor("回复") {
+                                            onOpenReply(
+                                                kind,
+                                                post.tid.takeIf { it > 0 } ?: state.tid,
+                                                state.fid,
+                                                post.pid,
+                                            )
+                                        }
                                     },
+                                    // 8.9 / 8.17：看该作者的全部主题 / 回复 → 专门列表页
+                                    onOpenUserTopics = onOpenUserTopics,
+                                    onOpenUserReplies = onOpenUserReplies,
                                     // 5.12 编辑历史：只查不写，权限不足由服务端文案透出
                                     onEditHistory = { post ->
                                         vm.openEditHistory(
@@ -718,10 +735,13 @@ private fun FloorCard(
     onFilterAuthor: (Long) -> Unit,
     onOpenForum: (Long) -> Unit,
     onOpenUser: (Long) -> Unit,
+    /** 8.9 / 8.17 楼层用户菜单里的「TA 的主题 / TA 的回复」：跳专门列表页。 */
+    onOpenUserTopics: (Long) -> Unit = {},
+    onOpenUserReplies: (Long) -> Unit = {},
     /** 10.9 收藏本楼（`pid` 为 0 的楼层只能收主楼，交给调用方判断）。 */
     onFavoriteFloor: (TopicPost) -> Unit = {},
-    /** 7.18 快速回复 / 引用 / 评论（kind + 楼层），弹窗状态由宿主持有。 */
-    onQuickReply: (QuickReplyKind, TopicPost) -> Unit = { _, _ -> },
+    /** 7.18 回复 / 引用 / 评论（kind + 楼层）：跳独立编辑页，页面状态由宿主持有。 */
+    onReply: (QuickReplyKind, TopicPost) -> Unit = { _, _ -> },
     /** 5.12 编辑历史（服务端只允许作者/版主，权限不足时展示服务端文案）。 */
     onEditHistory: (TopicPost) -> Unit = {},
     /** 5.13 举报本楼（主楼 `pid = 0`）。 */
@@ -739,8 +759,7 @@ private fun FloorCard(
     val client = clientText(post.fromClient)
     val attachBase = LocalAttachBase.current
     val context = LocalContext.current
-    var showUserMenu by remember(post.authorid) { mutableStateOf(false) }
-    var showActionMenu by remember(post.pid) { mutableStateOf(false) }
+var showActionMenu by remember(post.pid) { mutableStateOf(false) }
     // 楼层分享：官方站内链是 `read.php?pid=`，没有 pid 时退回 `tid&page`（审核中楼层不给 pid）
     val floorLink = {
         if (post.pid > 0) "https://bbs.nga.cn/read.php?pid=${post.pid}"
@@ -823,47 +842,32 @@ private fun FloorCard(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
+Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            // 8.1：点头像直跳用户中心（2026-12-15 用户口径：不再弹菜单）
             UserAvatar(
                 avatar = portrait.url,
+                modifier = Modifier.clickable(enabled = post.authorid > 0) {
+                    onOpenUser(post.authorid)
+                },
                 placeholderText = username,
                 hidden = portrait.hidden,
             )
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 点用户名弹「只看 TA」：与旧 App 一致，从任意一层楼都能切到该作者的楼
-                    Box(modifier = Modifier.weight(1f, fill = false)) {
-                        Text(
-                            text = username,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable(enabled = post.authorid > 0) {
-                                showUserMenu = true
+                    // 8.1：点用户名直跳用户中心；「只看 TA / TA 的主题 / TA 的回复」收进操作菜单
+                    Text(
+                        text = username,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clickable(enabled = post.authorid > 0) {
+                                onOpenUser(post.authorid)
                             },
-                        )
-                        DropdownMenu(
-                            expanded = showUserMenu,
-                            onDismissRequest = { showUserMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("只看 $username") },
-                                onClick = {
-                                    showUserMenu = false
-                                    onFilterAuthor(post.authorid)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("查看 $username 的资料") },
-                                onClick = {
-                                    showUserMenu = false
-                                    onOpenUser(post.authorid)
-                                },
-                            )
-                        }
-                    }
+                    )
                     status?.let {
                         Spacer(Modifier.width(4.dp))
                         Text(
@@ -874,30 +878,34 @@ private fun FloorCard(
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    if (client != null) {
+                    // 楼层号 + 设备类型：贴右上角右对齐（2026-12-15 用户口径），
+                    // 被处罚徽标跟随同一组，避免和楼层号错位
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (client != null) {
+                            Text(
+                                text = client,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                        // 7.13：本楼被处罚 / 被扣分徽标（与整层高亮同一套判定）
+                        if (penaltyLevel > 0) {
+                            PenaltyBadge(
+                                level = penaltyLevel,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
                         Text(
-                            text = client,
+                            text = formatFloor(post.lou),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 6.dp),
                         )
                     }
-                    // 7.13：本楼被处罚 / 被扣分徽标（与整层高亮同一套判定）
-                    if (penaltyLevel > 0) {
-                        PenaltyBadge(
-                            level = penaltyLevel,
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
-                    }
-                    Text(
-                        text = formatFloor(post.lou),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
                 }
                 // 第二行：组名 / 威望 / 声望 / 发帖（旧 App 把这三项放同一行）
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1038,23 +1046,42 @@ private fun FloorCard(
             )
         }
 
-        // 赞踩：旧 App 用同一个拇指图标、踩那侧旋转 180°；图标库不在依赖里，这里用等价的文字标签
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+// 7.17 楼层操作行（2026-12-15 用户口径：紧凑按钮行，功能参照旧 App）：赞 / 踩（只读计数，
+        // 评分写接口未接入）→ 回复 / 引用 / 评论（贴条）→ 更多（详情菜单）。
+        // 旧版「⋯」是 labelLarge 文本按钮，48dp 最小点击区把整行撑高留白，这里统一 28dp 行高。
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = "赞 ${post.score}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = "踩 ${post.score2}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.weight(1f))
-            // 7.17 楼层操作菜单：先落不依赖后端的项（分享 / 复制 BBCode）
+            FloorActionLabel("回复") { onReply(QuickReplyKind.REPLY, post) }
+            FloorActionLabel("引用") { onReply(QuickReplyKind.QUOTE, post) }
+            FloorActionLabel("评论", enabled = post.pid > 0) { onReply(QuickReplyKind.COMMENT, post) }
             Box {
-                TextButton(onClick = { showActionMenu = true }) {
-                    Text("⋯", style = MaterialTheme.typography.labelLarge)
+                // 不用 IconButton：它强制 48dp 最小交互区，会重新把行撑高
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clickable { showActionMenu = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = NgaIcons.MoreVert,
+                        contentDescription = "楼层更多",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 DropdownMenu(expanded = showActionMenu, onDismissRequest = { showActionMenu = false }) {
                     DropdownMenuItem(
@@ -1104,27 +1131,30 @@ private fun FloorCard(
                             },
                         )
                     }
-                    // 7.18 快速回复 / 引用 / 评论（贴条必须有 pid，审核中楼层没有）
+// 只看 TA（原先藏在用户名下拉里，2026-12-15 起用户名直跳用户中心，入口搬到这里）
                     DropdownMenuItem(
-                        text = { Text("回复") },
+                        text = { Text("只看 $username") },
+                        enabled = post.authorid > 0,
                         onClick = {
                             showActionMenu = false
-                            onQuickReply(QuickReplyKind.REPLY, post)
+                            onFilterAuthor(post.authorid)
+                        },
+                    )
+                    // 8.9 / 8.17：TA 的全部主题 / 回复（专门列表页，不在用户中心内嵌查）
+                    DropdownMenuItem(
+                        text = { Text("TA 的主题") },
+                        enabled = post.authorid > 0,
+                        onClick = {
+                            showActionMenu = false
+                            onOpenUserTopics(post.authorid)
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("引用") },
+                        text = { Text("TA 的回复") },
+                        enabled = post.authorid > 0,
                         onClick = {
                             showActionMenu = false
-                            onQuickReply(QuickReplyKind.QUOTE, post)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("评论（贴条）") },
-                        enabled = post.pid > 0,
-                        onClick = {
-                            showActionMenu = false
-                            onQuickReply(QuickReplyKind.COMMENT, post)
+                            onOpenUserReplies(post.authorid)
                         },
                     )
                     DropdownMenuItem(
@@ -1444,6 +1474,34 @@ private fun PageFooter(
 
 /** 楼层号：主楼固定「楼主」，其余 `N楼`（旧 App 的 `floorNumber` 是主题内绝对楼层）。 */
 private fun formatFloor(lou: Int): String = if (lou == 0) "楼主" else "${lou}楼"
+
+/**
+ * 楼层操作行里的紧凑文字按钮（回复 / 引用 / 评论）。
+ *
+ * 刻意不用 Material `TextButton`：它自带 48dp 最小高度与横向内容内边距，
+ * 会把整行撑高、在楼层底部留出一大片空白（2026-12-15 用户反馈的「三个点按钮过高」同源问题）。
+ * 这里用 `clickable + padding` 自绘，行高由宿主的 `heightIn(min = 28.dp)` 统一约束。
+ */
+@Composable
+private fun FloorActionLabel(
+    text: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (enabled) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+        },
+        maxLines = 1,
+        modifier = Modifier
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+    )
+}
 
 /** 威望是 `rvrc / 10`，一位小数（旧 App 同口径）。 */
 private fun formatPrestige(value: Double): String = String.format(java.util.Locale.US, "%.1f", value)

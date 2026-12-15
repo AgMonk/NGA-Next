@@ -7,27 +7,11 @@ import com.nga.next.data.UserRepository
 import com.nga.webapi.api.AccountApi
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.OldName
-import com.nga.webapi.model.TopicListPage
-import com.nga.webapi.model.TopicSummary
 import com.nga.webapi.model.UserDetail
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-
-/** 用户中心内嵌列表的三个 tab（8.9 / 8.17 / 8.11 最近主题）。 */
-enum class UserListTab { TOPICS, REPLIES, RECENT }
-
-/** 内嵌列表（tab + 显式翻页），与用户概要分离：概要失败/列表失败互不影响。 */
-data class UserListState(
-    val tab: UserListTab = UserListTab.TOPICS,
-    val page: Int = 1,
-    val items: List<TopicSummary> = emptyList(),
-    val hasNext: Boolean = false,
-    val hasPrev: Boolean = false,
-    val loading: Boolean = false,
-    val error: String? = null,
-)
 
 /**
  * IP 轨迹一条记录：属地文案 + 本次查询时间（unix 秒）。
@@ -44,7 +28,6 @@ sealed interface UserUiState {
         val user: UserDetail,
         val oldNames: List<OldName> = emptyList(),
         val oldNamesFailed: Boolean = false,
-        val list: UserListState = UserListState(),
         /** 签名（`AccountApi.getSignature` 回的 BBCode 原文；null = 尚未读到，空串 = 未设置）。 */
         val signature: String? = null,
         /** IP 属地快照记录（按时间倒序展示，见 [IpLocationRecord] 说明）。 */
@@ -57,10 +40,14 @@ sealed interface UserUiState {
 }
 
 /**
- * 用户中心 VM（8.1–8.9/8.17 + B5.1 三页骨架）：
+ * 用户中心 VM（8.1–8.8 + B5.1 三页骨架）：
  * 概要与曾用名并行加载（曾用名只在 `usernameChanged != 0` 时请求，省 ucp 限流窗口）；
- * 内嵌列表显式翻页，tab 切换即加载；签名 / IP 轨迹作为概要之外的附加页各自独立加载，
- * 失败不阻塞主体展示。
+ * 签名 / IP 轨迹作为概要之外的附加页各自独立加载，失败不阻塞主体展示。
+ *
+ * 主题 / 回复 / 最近主题列表（8.9 / 8.17 / 8.11）**不在本 VM**：2026-12-15 用户口径
+ * 「不要在用户中心查用户发布的主题/回复，用专门路由查询」，列表搬到独立列表页
+ * （`viewmodel/UserPostListViewModel.kt` + `routes/UserPostListScreen.kt`），
+ * 用户中心只留三个入口，这里也不再替列表占 ucp 限流窗口。
  */
 class UserViewModel(
     private val repo: UserRepository,
@@ -92,7 +79,6 @@ class UserViewModel(
                 .onSuccess { user ->
                     // 数据版本取概要请求成功的本地时刻（旧 App 用服务端数据时间戳，本端无该字段，用本地时钟兜底）
                     _uiState.value = UserUiState.Ready(user, dataVersion = System.currentTimeMillis())
-                    loadList(uid, UserListTab.TOPICS)
                     if (user.usernameChanged != 0) loadOldNames(uid)
                     loadSignature(uid)
                     loadIpLocation(uid)
@@ -114,20 +100,6 @@ class UserViewModel(
                     _uiState.value = s.copy(oldNamesFailed = true)
                 }
         }
-    }
-
-    fun switchTab(tab: UserListTab) {
-        val s = _uiState.value as? UserUiState.Ready ?: return
-        if (s.list.tab == tab && s.list.items.isNotEmpty()) return
-        loadList(loadedUid, tab)
-    }
-
-    fun gotoPage(page: Int) {
-        val s = _uiState.value as? UserUiState.Ready ?: return
-        if (page < 1) return
-        // 8.11 最近主题整份返回、没有分页语义
-        if (s.list.tab == UserListTab.RECENT) return
-        loadList(loadedUid, s.list.tab, page)
     }
 
     /**
@@ -159,50 +131,6 @@ class UserViewModel(
                 ?.let { listOf(IpLocationRecord(it, System.currentTimeMillis() / 1000)) }
                 ?: emptyList()
             _uiState.value = cur.copy(ipRecords = records)
-        }
-    }
-
-    private fun loadList(uid: Long, tab: UserListTab, page: Int = 1) {
-        val s = _uiState.value as? UserUiState.Ready ?: return
-        _uiState.value = s.copy(
-            list = s.list.copy(tab = tab, page = page, loading = true, error = null),
-        )
-        viewModelScope.launch {
-            runCatching {
-                when (tab) {
-                    UserListTab.TOPICS -> repo.topics(uid, page)
-                    UserListTab.REPLIES -> repo.replies(uid, page)
-                    // 8.11 最近主题整份返回（服务端 `page` 无效），包成单页喂给同一套渲染
-                    UserListTab.RECENT -> {
-                        val items = repo.recentTopics(uid)
-                        TopicListPage(
-                            items = items,
-                            totalRows = items.size,
-                            rowsPage = items.size,
-                            page = 1,
-                            rawRowCount = items.size,
-                        )
-                    }
-                }
-            }
-                .onSuccess { page_ ->
-                    val cur = _uiState.value as? UserUiState.Ready ?: return@launch
-                    _uiState.value = cur.copy(
-                        list = cur.list.copy(
-                            page = page_.page,
-                            items = page_.items,
-                            hasNext = tab != UserListTab.RECENT && page_.rawRowCount > 0,
-                            hasPrev = tab != UserListTab.RECENT && page_.page > 1,
-                            loading = false,
-                        ),
-                    )
-                }
-                .onFailure { e ->
-                    val cur = _uiState.value as? UserUiState.Ready ?: return@launch
-                    _uiState.value = cur.copy(
-                        list = cur.list.copy(loading = false, error = e.userMessage()),
-                    )
-                }
         }
     }
 

@@ -1,0 +1,202 @@
+package com.nga.next.routes
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.nga.next.app.AppContainer
+import com.nga.next.data.DefaultUserRepository
+import com.nga.next.ui.common.NgaSectionTopBar
+import com.nga.next.ui.components.NgaIcons
+import com.nga.next.ui.user.PagerRow
+import com.nga.next.ui.user.UserTopicRow
+import com.nga.next.viewmodel.UserPostListViewModel
+import com.nga.next.viewmodel.UserPostTab
+import com.nga.webapi.api.UserApi
+import kotlinx.coroutines.launch
+
+/**
+ * TA 的主题 / 回复 / 最近主题（8.9 / 8.17 / 8.11）——**独立列表页**。
+ *
+ * 2026-12-15 用户口径：「不要在用户中心查用户发布的主题/回复，用专门路由查询」。
+ * 列表从用户中心基础信息页搬到本页后，用户中心只留三个入口（点进来带各自的 [initialTab]），
+ * 好处有两个：① 用户中心只打 `ucp` 概要，不再被列表请求占限流窗口；
+ * ② 列表有了自己的页面，翻页 / 切 tab / 错误重试都不必和概要共享一个状态机。
+ *
+ * 结构参照同目录的列表页（[UserFavorScreen] / [FollowScreen]）：
+ * 顶栏用 [NgaSectionTopBar]（左箭头返回 + 标题按 tab 变），下面 TabRow + 显式翻页列表；
+ * 行渲染复用 `ui/user/UserTopicList.kt` 里的 [UserTopicRow] / [PagerRow]，不另写一套。
+ *
+ * 依赖在 VM 工厂自建（AppContainer 未加字段，导航挂载由 HomeScreen 统一合并），
+ * 与 [UserScreen] 里建 `UserViewModel` 的写法保持一致。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UserPostListScreen(
+    container: AppContainer,
+    uid: Long,
+    initialTab: UserPostTab = UserPostTab.TOPICS,
+    onBack: () -> Unit,
+    onOpenTopic: (Long) -> Unit = {},
+) {
+    val vm: UserPostListViewModel = viewModel(key = "user-post-$uid-${initialTab.name}") {
+        UserPostListViewModel(
+            repo = DefaultUserRepository(UserApi(container.ngaClient)),
+            uid = uid,
+            initialTab = initialTab,
+        )
+    }
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(uid, initialTab) { vm.load(uid, initialTab) }
+
+    val tabs = listOf(UserPostTab.TOPICS, UserPostTab.REPLIES, UserPostTab.RECENT)
+
+    Scaffold(
+        topBar = {
+            NgaSectionTopBar(
+                title = titleOf(state.tab),
+                onBack = onBack,
+                actions = {
+                    // 列表页唯一动作：重取当前 tab 的当前页（翻页/切 tab 之外的兜底刷新）
+                    IconButton(onClick = { vm.retry() }) {
+                        Icon(NgaIcons.Refresh, contentDescription = "刷新")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            TabRow(selectedTabIndex = state.tab.ordinal) {
+                tabs.forEach { tab ->
+                    Tab(
+                        selected = state.tab == tab,
+                        onClick = {
+                            if (state.tab != tab) {
+                                vm.switchTab(tab)
+                                // 换 tab 是整份替换，回到列表顶部
+                                scope.launch { listState.scrollToItem(0) }
+                            }
+                        },
+                        text = { Text(labelOf(tab), maxLines = 1) },
+                    )
+                }
+            }
+
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (state.loading) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) { CircularProgressIndicator() }
+                    }
+                }
+                // 错误态：文案 + 重试（未登录时弱化红色，提示先去登录）
+                state.error?.let { err ->
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = if (state.needLogin) "$err（请先登录）" else err,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (state.needLogin) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                textAlign = TextAlign.Center,
+                            )
+                            TextButton(onClick = { vm.retry() }) { Text("重试") }
+                        }
+                    }
+                }
+                // 空态：只有「没有错误、不在加载」时才给，否则会和 spinner / 错误文案打架
+                if (!state.loading && state.error == null && state.items.isEmpty()) {
+                    item {
+                        Text(
+                            text = emptyTextOf(state.tab),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                items(state.items, key = { "${it.tid}-${it.hitPid ?: 0}" }) { topic ->
+                    UserTopicRow(topic, onClick = { onOpenTopic(topic.tid) })
+                    HorizontalDivider()
+                }
+                // 8.11 最近主题整份返回，没有翻页：不给分页条
+                if (state.tab != UserPostTab.RECENT && state.items.isNotEmpty()) {
+                    item {
+                        PagerRow(
+                            page = state.page,
+                            hasPrev = state.hasPrev,
+                            hasNext = state.hasNext,
+                            onPrev = {
+                                vm.load(uid, state.tab, (state.page - 1).coerceAtLeast(1))
+                                scope.launch { listState.scrollToItem(0) }
+                            },
+                            onNext = {
+                                vm.load(uid, state.tab, state.page + 1)
+                                scope.launch { listState.scrollToItem(0) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 顶栏标题按 tab 区分，让「从哪个入口进来」一眼可辨。 */
+private fun titleOf(tab: UserPostTab): String = when (tab) {
+    UserPostTab.TOPICS -> "TA的主题"
+    UserPostTab.REPLIES -> "TA的回复"
+    UserPostTab.RECENT -> "TA的最近主题"
+}
+
+/** TabRow 文案（与用户中心入口文案对齐）。 */
+private fun labelOf(tab: UserPostTab): String = when (tab) {
+    UserPostTab.TOPICS -> "主题"
+    UserPostTab.REPLIES -> "回复"
+    UserPostTab.RECENT -> "最近主题"
+}
+
+/** 空态文案按 tab 给，避免「该用户什么都发过」这种对口不到题的提示。 */
+private fun emptyTextOf(tab: UserPostTab): String = when (tab) {
+    UserPostTab.TOPICS -> "该用户还没有发布主题"
+    UserPostTab.REPLIES -> "该用户还没有回复过主题"
+    UserPostTab.RECENT -> "暂无最近主题"
+}

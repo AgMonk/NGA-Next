@@ -17,6 +17,8 @@ import com.nga.next.app.AppContainer
 import com.nga.next.ui.account.AccountScreen
 import com.nga.next.ui.components.MainTab
 import com.nga.next.ui.components.NgaBottomBar
+import com.nga.next.viewmodel.QuickReplyKind
+import com.nga.next.viewmodel.UserPostTab
 
 /**
  * 应用根：底部三个 tab（我的 / 社区 / 设置）+ 二级页（主题正文 / 版面列表 / 用户中心…），用状态切换。
@@ -95,7 +97,7 @@ fun NgaAppRoot(container: AppContainer) {
                     onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
                     onNeedLogin = { screen = Screen.Account(s) },
                 )
-                is Screen.User -> UserScreen(
+is Screen.User -> UserScreen(
                     container = container,
                     uid = s.uid,
                     onBack = { screen = s.from },
@@ -104,6 +106,10 @@ fun NgaAppRoot(container: AppContainer) {
                     onOpenFavorites = { uid -> screen = Screen.UserFavorites(uid, s) },
                     // 2.4 编辑签名：独立编辑页（用户口径：不再用弹窗）
                     onEditSignature = { uid, raw -> screen = Screen.SignatureEdit(uid, s, raw) },
+                    // 8.9 / 8.17 / 8.11：主题 / 回复 / 最近主题都走专门列表页，用户中心不再内嵌查询
+                    onOpenUserTopics = { uid -> screen = Screen.UserPostList(uid, UserPostTab.TOPICS, s) },
+                    onOpenUserReplies = { uid -> screen = Screen.UserPostList(uid, UserPostTab.REPLIES, s) },
+                    onOpenUserRecent = { uid -> screen = Screen.UserPostList(uid, UserPostTab.RECENT, s) },
                 )
                 is Screen.UserFavorites -> UserFavorScreen(
                     container = container,
@@ -130,17 +136,42 @@ fun NgaAppRoot(container: AppContainer) {
                     // 12.1 发新帖：版面列表浮动按钮组进 PostScreen，发出后直接进新帖
                     onComposeTopic = { fid -> screen = Screen.Post(fid, s) },
                 )
-                is Screen.TopicRead -> TopicReadScreen(
+is Screen.TopicRead -> TopicReadScreen(
                     container = container,
                     tid = s.tid,
                     onBack = { screen = s.from },
                     onNeedLogin = { screen = Screen.Account(s) },
                     // 7.17「本版主题」：进该主题所在版面的列表，返回回到这篇主题
                     onOpenForum = { fid -> screen = Screen.TopicList(fid, null, s) },
-                    // 8.1 用户中心：从楼层用户名菜单进
+                    // 8.1 用户中心：楼层头像 / 用户名直跳
                     onOpenUser = { uid -> screen = Screen.User(uid, s) },
                     // 16.8 站内链接：正文里 read.php?tid= 指向别的主题时站内切过去（之前默认空 lambda，
                     // 点跨主题链接没有任何反应）
+                    onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
+                    // 7.18 回复 / 引用 / 评论：独立编辑页（成功后回本页，正文按 force 重拉）
+                    onOpenReply = { kind, tid, fid, pid ->
+                        screen = Screen.Reply(tid = tid, fid = fid, pid = pid, kind = kind, from = s)
+                    },
+                    // 8.9 / 8.17：楼层用户菜单进「TA 的主题 / TA 的回复」专门列表页
+                    onOpenUserTopics = { uid -> screen = Screen.UserPostList(uid, UserPostTab.TOPICS, s) },
+                    onOpenUserReplies = { uid -> screen = Screen.UserPostList(uid, UserPostTab.REPLIES, s) },
+                )
+                // 7.18 回复 / 引用 / 评论编辑页：提交成功回正文页（缓存已由 VM 失效，正文自行重拉）
+                is Screen.Reply -> ReplyScreen(
+                    container = container,
+                    tid = s.tid,
+                    fid = s.fid,
+                    pid = s.pid,
+                    kind = s.kind,
+                    onBack = { screen = s.from },
+                    onPosted = { screen = s.from },
+                )
+                // 8.9 / 8.17 用户主题 / 回复列表（专门路由，user center 只留入口）
+                is Screen.UserPostList -> UserPostListScreen(
+                    container = container,
+                    uid = s.uid,
+                    initialTab = s.tab,
+                    onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
                 )
                 is Screen.Post -> PostScreen(
@@ -228,9 +259,11 @@ private fun Screen.parent(): Screen? = when (this) {
     is Screen.TopicRead -> from
     is Screen.Notices -> from
     is Screen.Messages -> from
-    is Screen.Post -> from
+is Screen.Post -> from
     is Screen.Edit -> from
     is Screen.SignatureEdit -> from
+    is Screen.Reply -> from
+    is Screen.UserPostList -> from
 }
 
 private sealed interface Screen {
@@ -293,5 +326,25 @@ private sealed interface Screen {
      * [initial] 是用户中心**已读到的 BBCode 原文**（`null` = 那边还没读到），编辑页用它做初始值，
      * 免得再发一次读请求。
      */
-    data class SignatureEdit(val uid: Long, val from: Screen, val initial: String? = null) : Screen
+data class SignatureEdit(val uid: Long, val from: Screen, val initial: String? = null) : Screen
+
+    /**
+     * 7.18 回复 / 引用 / 评论（贴条）：独立编辑页（用户口径：不再用弹窗，参照旧 App `PostActivity`）。
+     *
+     * [tid] + [pid] 定位目标楼层（主楼/右下角回复按钮 [pid] = 0），[fid] 供 prepare/send 用，
+     * [kind] 决定预填脚手架（回复 / 引用块 / 评论）。
+     */
+    data class Reply(
+        val tid: Long,
+        val fid: Long,
+        val pid: Long,
+        val kind: QuickReplyKind,
+        val from: Screen,
+    ) : Screen
+
+    /**
+     * 8.9 / 8.17 用户发布的主题 / 回复过的主题：专门列表页（用户中心不再内嵌查这两类列表）。
+     * [tab] 决定进页时的初始分页（主题 / 回复 / 最近主题）。
+     */
+    data class UserPostList(val uid: Long, val tab: UserPostTab = UserPostTab.TOPICS, val from: Screen = Home) : Screen
 }
