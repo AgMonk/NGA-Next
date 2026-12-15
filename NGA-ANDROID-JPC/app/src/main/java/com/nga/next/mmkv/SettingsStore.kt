@@ -52,8 +52,8 @@ object SettingsStore {
     /**
      * 14.2 自动签到：开启了自动签到的账号 uid（逗号分隔，空串=一个都没开）。
      *
-     * 没放进 `AccountEntity`：加列要 Room 迁移，而这两个开关只影响「打开签到页时顺手做一次」，
-     * 与账号登录态无关；MMKV 同步读，进页面即可用。
+     * 没放进 `AccountEntity`：加列要 Room 迁移，而这两个开关只决定后台 Worker 的签到/任务范围，
+     * 与账号登录态无关；MMKV 同步读，Worker 与页面都能直读。
      */
     var autoCheckInUids: String
         get() = kv.decodeString(KEY_AUTO_CHECK_IN_UIDS, "").orEmpty()
@@ -69,6 +69,18 @@ object SettingsStore {
         }
 
     /**
+     * 后台自动签到 Worker 上次执行的回执文案（页面只读展示，见 [com.nga.next.worker.AutoCheckInWorker]）。
+     *
+     * 由 Worker 跑完覆盖；空串表示后台还没跑过，签到页对应位置留空。
+     */
+    var autoCheckInLastReport: String
+        get() = kv.decodeString(KEY_AUTO_CHECK_IN_LAST_REPORT, "").orEmpty()
+        set(value) {
+            if (value.isBlank()) kv.removeValueForKey(KEY_AUTO_CHECK_IN_LAST_REPORT)
+            else kv.encode(KEY_AUTO_CHECK_IN_LAST_REPORT, value)
+        }
+
+    /**
      * 正文页是否显示作者签名（7.9）。默认**关**：与 web-vite `showSignature` 的默认值一致。
      */
     var showSignature: Boolean
@@ -76,11 +88,24 @@ object SettingsStore {
         set(value) {
             kv.encode(KEY_SHOW_SIGNATURE, value)
         }
+
+    /**
+     * 界面配色：NGA 官方四套色板 key（`teal` / `default` / `purple` / `dark`），默认 `teal`（绿色）。
+     * 空串 / 空白回落 `teal`；key 与 web-vite `THEMES` 逐字同字面。
+     */
+    var themeKey: String
+        get() = kv.decodeString(KEY_THEME_KEY, DEFAULT_THEME_KEY).orEmpty().ifBlank { DEFAULT_THEME_KEY }
+        set(value) {
+            kv.encode(KEY_THEME_KEY, value.ifBlank { DEFAULT_THEME_KEY })
+        }
+    private const val KEY_THEME_KEY = "theme_key"
+    private const val DEFAULT_THEME_KEY = "teal"
     private const val KEY_BBCODE_ENGINE = "bbcode_engine"
     private const val KEY_ACTIVE_COOKIE = "active_cookie_header"
     private const val KEY_ACTIVE_UID = "active_uid"
     private const val KEY_SHOW_IP_LOC = "show_ip_loc"
     private const val KEY_AUTO_CHECK_IN_UIDS = "auto_check_in_uids"
     private const val KEY_AUTO_MISSION_UIDS = "auto_mission_uids"
+    private const val KEY_AUTO_CHECK_IN_LAST_REPORT = "auto_check_in_last_report"
     private const val KEY_SHOW_SIGNATURE = "show_signature"
 }

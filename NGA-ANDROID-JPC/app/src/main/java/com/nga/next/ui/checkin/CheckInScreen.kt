@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,6 +37,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.viewmodel.CheckInUiState
 import com.nga.next.viewmodel.CheckInViewModel
+import com.nga.next.worker.AutoCheckInWorker
 import com.nga.webapi.model.CheckInWallet
 import com.nga.webapi.model.MissionInfo
 
@@ -44,10 +46,13 @@ import com.nga.webapi.model.MissionInfo
  *
  * 页面结构对齐 web-vite 的 `CheckInView.vue`：状态卡（连续 / 累计 / 上次签到 / 金币 / N币）+
  * 每日文案 + 任务区；额外的两块是 App 侧语义：
- * - 「自动签到 / 自动任务」是**按账号**的开关，打开本页时对所有开启的账号各跑一次（14.2）；
+ * - 「自动签到 / 自动任务」是**按账号**的开关，后台 Worker 在启动与每日定时执行（14.2）；
  * - 每次写操作后都重载，任务列表跟着服务端走（签到会推进任务计数）。
  *
  * 入口挂在账号页（[com.nga.next.ui.account.AccountScreen]），不动共享的首页路由表。
+ *
+ * 「我的」tab 把同一份状态拆成 [CheckInTabContent]（签到）与 [MissionTabContent]（任务）两屏，
+ * 两个嵌入块复用下面的私有行组件，避免两套排版各改一遍。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,11 +60,13 @@ fun CheckInScreen(
     container: AppContainer,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val vm: CheckInViewModel = viewModel(key = "checkin") {
         CheckInViewModel(
             repo = container.checkInRepository,
             selfUid = { container.accountRepository.cachedUid },
             autoStore = container.autoCheckInStore,
+            onAutoEnabled = { AutoCheckInWorker.enqueueOnStart(context) },
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -113,6 +120,116 @@ fun CheckInScreen(
     }
 }
 
+/**
+ * 「我的」容器里的**签到**嵌入块：状态卡 + 每日文案 + 自动签到开关。
+ *
+ * 与原 `CheckInScreen` 同一份 [CheckInUiState]，只是按 tab 拆开展示；任务列表不在这里。
+ */
+@Composable
+fun CheckInTabContent(
+    state: CheckInUiState,
+    onSign: () -> Unit,
+    onAutoCheckIn: (Boolean) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { StatusCard(state, onSign) }
+
+        if (state.quips.isNotEmpty()) {
+            item {
+                Text(
+                    text = state.quips.joinToString("\n"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        item {
+            AutoCheckInRow(
+                autoCheckIn = state.autoCheckIn,
+                onAutoCheckIn = onAutoCheckIn,
+            )
+        }
+
+        // 后台 Worker 的上次回执（2026-12-15 口径：签到在后台跑，本页只做状态展示与手动补签，
+        // 所以这里必须能看到「后台最近一次到底做了什么」，否则开关打开后用户没有任何反馈）。
+        if (state.lastAutoReport.isNotBlank()) {
+            item {
+                Text(
+                    text = "上次：${state.lastAutoReport}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 「我的」容器里的**任务**嵌入块：自动任务开关 + 今日任务列表。
+ *
+ * 任务进度与完成动作都来自 [CheckInUiState]（签到会推进计数，所以写操作后由 VM 统一重载）。
+ */
+@Composable
+fun MissionTabContent(
+    state: CheckInUiState,
+    onCompleteMission: (Long) -> Unit,
+    onAutoMission: (Boolean) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            AutoMissionRow(
+                autoMission = state.autoMission,
+                onAutoMission = onAutoMission,
+            )
+        }
+
+        item {
+            Text(
+                text = "签到任务",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (state.missions.isEmpty()) {
+            item {
+                Text(
+                    text = if (state.loading) "正在读取任务…" else "今天没有可做的签到任务",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(state.missions, key = { it.id }) { mission ->
+                MissionRow(
+                    mission = mission,
+                    busy = state.busyMissionId == mission.id,
+                    enabled = state.busyMissionId == null && CheckInTexts.missionEnabled(mission),
+                    onClick = { onCompleteMission(mission.id) },
+                )
+            }
+        }
+
+        item {
+            Text(
+                text = "签到会推进任务计数，所以顺序固定为「先签到，再做任务」；" +
+                    "任务结果以服务端回执为准，奖励文案原样展示。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 16.dp),
+            )
+        }
+    }
+}
+
+/** 原账号页整页：签到与任务同列展示（保留旧入口的完整形态）。 */
 @Composable
 private fun CheckInContent(
     state: CheckInUiState,
@@ -138,37 +255,19 @@ private fun CheckInContent(
         }
 
         item {
-            AutoCard(
-                autoCheckIn = state.autoCheckIn,
-                autoMission = state.autoMission,
-                onAutoCheckIn = onAutoCheckIn,
-                onAutoMission = onAutoMission,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AutoCheckInRow(state.autoCheckIn, onAutoCheckIn)
+                AutoMissionRow(state.autoMission, onAutoMission)
+            }
         }
 
-        if (state.autoResults.isNotEmpty()) {
+        if (state.lastAutoReport.isNotBlank()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    state.autoResults.forEach { r ->
-                        Text(
-                            text = buildString {
-                                append("UID ${r.uid}：")
-                                if (r.failed) {
-                                    append(r.message)
-                                } else {
-                                    append(if (r.signed) "已签到" else "今天已签")
-                                    if (r.missionsDone > 0) append("，完成 ${r.missionsDone} 个任务")
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (r.failed) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                }
+                Text(
+                    text = "上次：${state.lastAutoReport}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -237,6 +336,11 @@ private fun StatusCard(state: CheckInUiState, onSign: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = "上次连续 ${status?.lastContinued ?: 0} 天",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             WalletLine(state.wallet)
             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -267,43 +371,54 @@ private fun WalletLine(wallet: CheckInWallet?) {
 }
 
 /**
- * 14.2 的按账号开关。
+ * 14.2 的按账号开关行（自动签到）。
  *
- * 文案刻意写清「打开本页时执行」：它不是后台定时任务（自动签到 Worker 是另一项 A19），
- * 用户不开页面就不会跑，避免误以为后台已经替自己签了。
+ * 签到在后台跑：应用启动与每日定时各执行一次（需联网），本页只做状态展示与手动补签；
+ * 开关只决定该账号是否进入后台任务的范围。
  */
 @Composable
-private fun AutoCard(
+private fun AutoCheckInRow(
     autoCheckIn: Boolean,
-    autoMission: Boolean,
     onAutoCheckIn: (Boolean) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "当前账号自动签到", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "应用启动与每日定时在后台自动执行（需联网）；本页只做状态展示与手动补签",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = autoCheckIn, onCheckedChange = onAutoCheckIn)
+        }
+    }
+}
+
+/** 14.2 的按账号开关行（签到后顺手做任务）。 */
+@Composable
+private fun AutoMissionRow(
+    autoMission: Boolean,
     onAutoMission: (Boolean) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "当前账号自动签到", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = "打开本页时对已开启的账号各执行一次（先查已签，跳过不重复提交）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = autoCheckIn, onCheckedChange = onAutoCheckIn)
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "签到后顺手做任务", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "只做「现在能做」的任务，逐个提交并展示服务端奖励回执",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "签到后顺手做任务", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = "只做「现在能做」的任务，逐个提交并展示服务端奖励回执",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = autoMission, onCheckedChange = onAutoMission)
-            }
+            Switch(checked = autoMission, onCheckedChange = onAutoMission)
         }
     }
 }

@@ -1,5 +1,10 @@
 package com.nga.next.routes
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +38,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -68,6 +76,7 @@ import com.nga.next.ui.floor.AlterLogBlock
 import com.nga.next.ui.floor.EditHistoryDialog
 import com.nga.next.ui.floor.FloorSignature
 import com.nga.next.ui.floor.HiddenFloor
+import com.nga.next.ui.floor.floorReputationText
 import com.nga.next.ui.floor.uiFloorSlots
 import com.nga.next.ui.floor.PenaltyBadge
 import com.nga.next.ui.floor.penaltyHighlight
@@ -94,8 +103,17 @@ import com.nga.next.ui.user.UserAvatar
 import com.nga.next.ui.vote.VoteBlock
 import com.nga.next.ui.user.accountStatusOf
 import com.nga.next.ui.webview.BbsCodeWebViewBlock
+import com.nga.next.ui.components.NgaCommonMenuButton
+import com.nga.next.ui.components.NgaIcons
+import com.nga.next.ui.common.NgaSectionTopBar
+import com.nga.next.ui.common.rememberFloatActionsVisible
+import com.nga.next.ui.read.InPageSearchBar
+import com.nga.next.ui.read.TopicReadEndDrawer
+import com.nga.next.ui.read.searchInPage
+import com.nga.next.ui.read.TopicReadFloatingControls
 import com.nga.next.viewmodel.TopicReadUiState
 import com.nga.next.viewmodel.TopicReadViewModel
+import com.nga.next.viewmodel.TopicReadFilter
 import com.nga.webapi.api.SearchApi
 import com.nga.webapi.model.MedalInfo
 import com.nga.webapi.model.NgaUser
@@ -133,6 +151,8 @@ fun TopicReadScreen(
     onOpenUser: (Long) -> Unit = {},
     /** 6.2 正文里的 `[tid=…]`：同屏打开另一个主题（由宿主路由表提供）。 */
     onOpenTopic: (Long) -> Unit = {},
+    /** 12.3 编辑楼层：`(tid, pid)` 交给宿主挂 `Screen.Edit`（主楼 `pid = 0`）。 */
+    onEditPost: (Long, Long) -> Unit = { _, _ -> },
 ) {
     val vm: TopicReadViewModel = viewModel(key = "topic-read-$tid") {
         TopicReadViewModel(
@@ -154,9 +174,14 @@ fun TopicReadScreen(
         }
     }
     val showIpLoc = remember { SettingsStore.showIpLoc }
+    // 12.3 编辑入口只挂在自己的楼层上：登录态变化时要重算菜单，所以订阅 activeUid
+    val selfUid by container.accountRepository.activeUid
+        .collectAsStateWithLifecycle(initialValue = container.accountRepository.cachedUid)
     // 7.9 作者签名：设置开关控制，默认关
     val showSignature = remember { SettingsStore.showSignature }
     val listState = rememberLazyListState()
+    // E：正文页浮动按钮组按滚动方向显隐（与列表页共用同一个判定）
+    val floatActionsVisible = rememberFloatActionsVisible(listState)
     // 5.20 不可见楼层占位：按 lou 槽位补齐（筛选视角的分页是过滤后的偏移，不补）
     val slots = remember(state.posts, state.page, state.rowsPage, state.totalRows, state.isFiltered) {
         uiFloorSlots(
@@ -173,7 +198,9 @@ fun TopicReadScreen(
     var showFloorJump by remember { mutableStateOf(false) }
     // 7.18 快速回复 / 引用 / 评论：被点亮的楼层（kind + post），非空时弹 QuickReplyDialog
     var quickReply by remember { mutableStateOf<Pair<QuickReplyKind, TopicPost>?>(null) }
-    var showFilterMenu by remember { mutableStateOf(false) }
+    // 右侧书签/速览抽屉（对齐 nga-kot `activity_reply_list.xml` 的 end 抽屉）；
+    // 打开态只是本页临时 UI 状态，不进 ViewModel、不进缓存。
+    var drawerOpen by remember { mutableStateOf(false) }
     // 10.3 / 10.9：收藏本帖 / 收藏本楼共用一个选夹对话框
     val favoritePicker = rememberFavoritePicker(
         repository = container.favoriteRepository,
@@ -195,6 +222,13 @@ fun TopicReadScreen(
             action()
         }
     }
+    // 右下角回复按钮（旧 App `float_button_post`）：主楼级回复（pid=0），复用现有 QuickReplyDialog；
+    // 未登录同样由 requireLogin 拦一道，与楼层菜单里的回复同口径。
+    val onFabReply: () -> Unit = {
+        requireLogin {
+            quickReply = QuickReplyKind.REPLY to TopicPost(tid = tid, pid = 0L)
+        }
+    }
 
     // 正文内链跳转（6.2 / 6.8）：正文里的 [tid]/[pid]/[uid]/[fid]/[@用户名]/外链统一交给宿主。
     // 本页能定位到 pid 就直接滚动；不在本页（含跨帖引用）走 5.8 单楼速览，不静默吞掉点击。
@@ -207,6 +241,15 @@ fun TopicReadScreen(
             )
         }.isSuccess
         if (!opened) scope.launch { snackbar.showSnackbar("无法打开链接") }
+    }
+    // 顶栏「复制链接」（旧 App `mi_copy_link`）：拼官方站内链 `read.php?tid=`，
+    // 与楼层链接同域；剪贴板写入后弹轻提示，不跳系统分享面板。
+    val copyTopicLink: () -> Unit = {
+        val clipboard = appContext.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(
+            android.content.ClipData.newPlainText("NGA-Next", "https://bbs.nga.cn/read.php?tid=$tid"),
+        )
+        android.widget.Toast.makeText(appContext, "已复制链接", android.widget.Toast.LENGTH_SHORT).show()
     }
     // 楼层定位：本页滚动；不在本页走 5.8 单楼速览（`[pid]` 与站内 read.php?pid= 共用）
     val openFloor: (Long) -> Unit = { pid ->
@@ -236,6 +279,32 @@ fun TopicReadScreen(
             is NgaRoute.User -> onOpenUser(route.uid)
             null -> openExternal(url)
         }
+    }
+    /**
+     * B4.3 页内查找：命中是「posts 下标 + 摘要」（`searchInPage` 口径），滚动前要按 pid 映射回
+     * 槽位下标，并补投票块占的那一格——与楼层跳转同一个偏移口径，否则会差一楼。
+     */
+    var inPageSearchOpen by remember { mutableStateOf(false) }
+    var inPageQuery by remember { mutableStateOf("") }
+    var inPageHitIndex by remember { mutableStateOf(-1) }
+    val inPageHits = remember(state.posts, inPageQuery) { searchInPage(state.posts, inPageQuery) }
+    val jumpToHit: (Int) -> Unit = { index ->
+        val hit = inPageHits.getOrNull(index)
+        if (hit == null) {
+            inPageHitIndex = -1
+        } else {
+            inPageHitIndex = index
+            val pid = state.posts.getOrNull(hit.postIndex)?.pid
+            val slotIndex = slots.indexOfFirst { slot -> slot.post?.pid == pid && pid != null }
+            if (slotIndex >= 0) {
+                val offset = if (state.vote != null) 1 else 0
+                scope.launch { listState.animateScrollToItem(slotIndex + offset) }
+            }
+        }
+    }
+    // 换关键词后自动落在第一个命中，省一次「下一个」
+    LaunchedEffect(inPageHits) {
+        if (inPageHits.isNotEmpty()) jumpToHit(0) else inPageHitIndex = -1
     }
     val bbContext = BbCodeContext(
         onOpenUrl = openAnyUrl,
@@ -335,64 +404,106 @@ fun TopicReadScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = state.title.ifBlank { "主题 $tid" },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+            // 与主题列表页同一套顶栏（`ui/common/NgaSectionTopBar.kt`，2026-12-15 用户口径：
+            // 返回左箭头 + 标题 + 右侧同一组按钮，别两页各写一套）。
+            // 正文页顶栏原先堆了 8 个文字按钮把标题挤没了，现在只外露「搜索（页内查找）/ 刷新 / 更多」，
+            // 其余（复制链接、收藏本帖、筛选视角、跳页、目录）收进同一个「更多」菜单。
+            NgaSectionTopBar(
+                title = state.title.ifBlank { "主题 $tid" },
+                onBack = onBack,
                 actions = {
-                    // 10.3 收藏本帖（主楼）：旧 App 顶栏的星标
-                    TextButton(onClick = { requireLogin { favoritePicker.open(tid, 0, "收藏本帖到") } }) {
-                        Text("收藏")
+                    // 搜索 = 页内查找（B4.3）：正文页没有「搜版面」语义，这里对齐列表页那个搜索入口的位置
+                    IconButton(onClick = { inPageSearchOpen = true }) {
+                        Icon(NgaIcons.Search, contentDescription = "页内查找")
                     }
-                    // 5.4/5.5 筛选视角：全部 / 只看楼主 / 只看我（只看 TA 从楼层用户名进）
-                    Box {
-                        TextButton(onClick = { showFilterMenu = true }) { Text(state.filterLabel) }
-                        DropdownMenu(
-                            expanded = showFilterMenu,
-                            onDismissRequest = { showFilterMenu = false },
-                        ) {
+                    IconButton(onClick = { vm.refresh() }, enabled = !state.loading) {
+                        Icon(NgaIcons.Refresh, contentDescription = "刷新")
+                    }
+                    NgaCommonMenuButton(
+                        // 通用菜单里的提醒/私信等本屏没有回调，仍按「待接入」显示
+                        onNotices = null,
+                        onMessages = null,
+                        onTopicHistory = null,
+                        onReplyHistory = null,
+                        onReportHistory = null,
+                        onFavorites = null,
+                        onFindUser = null,
+                        trailing = { dismiss ->
+                            // 复制链接（旧 App `mi_copy_link`）
                             DropdownMenuItem(
-                                text = { Text("全部楼层") },
+                                text = { Text("复制链接") },
+                                onClick = { dismiss(); copyTopicLink() },
+                            )
+                            // 10.3 收藏本帖（主楼）：旧 App 顶栏的星标
+                            DropdownMenuItem(
+                                text = { Text("收藏本帖") },
                                 onClick = {
-                                    showFilterMenu = false
-                                    vm.showAll()
+                                    dismiss()
+                                    requireLogin { favoritePicker.open(tid, 0, "收藏本帖到") }
                                 },
                             )
+                            // 5.4/5.5 筛选视角：全部 / 只看楼主 / 只看我（只看 TA 从楼层用户名进）
                             DropdownMenuItem(
-                                text = { Text("只看楼主") },
-                                enabled = state.topicAuthorId > 0,
-                                onClick = {
-                                    showFilterMenu = false
-                                    vm.showTopicAuthor()
-                                },
+                                text = { Text(if (state.filter == TopicReadFilter.ALL) "✓ 全部楼层" else "全部楼层") },
+                                onClick = { dismiss(); vm.showAll() },
                             )
                             DropdownMenuItem(
-                                text = { Text("只看我") },
+                                text = {
+                                    Text(
+                                        if (state.filter == TopicReadFilter.TOPIC_AUTHOR) "✓ 只看楼主" else "只看楼主",
+                                    )
+                                },
+                                enabled = state.topicAuthorId > 0L,
+                                onClick = { dismiss(); vm.showTopicAuthor() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (state.filter == TopicReadFilter.ME) "✓ 只看我" else "只看我") },
                                 onClick = {
-                                    showFilterMenu = false
+                                    dismiss()
                                     if (!vm.showMine()) {
                                         scope.launch { snackbar.showSnackbar("未登录，无法只看我") }
                                     }
                                 },
                             )
-                        }
-                    }
-                    // 旧 App 的悬浮翻页按钮：显示「当前页/总页数」，点开跳页对话框
-                    TextButton(onClick = { showPageJump = true }) {
-                        Text("${state.page}/${state.totalPages}")
-                    }
-                    TextButton(onClick = { vm.refresh() }) { Text("刷新") }
+                            // 旧 App 的悬浮翻页按钮：显示「当前页/总页数」，点开跳页对话框
+                            DropdownMenuItem(
+                                text = { Text("跳页 ${state.page}/${state.totalPages}") },
+                                onClick = { dismiss(); showPageJump = true },
+                            )
+                            // 右侧书签/速览抽屉（旧 App `mi_bookmark_query`）
+                            DropdownMenuItem(
+                                text = { Text("目录") },
+                                onClick = { dismiss(); drawerOpen = true },
+                            )
+                        },
+                    )
                 },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+        Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // B4.3 页内查找条：挂在列表上方，不参与列表测量
+            if (inPageSearchOpen) {
+                InPageSearchBar(
+                    query = inPageQuery,
+                    onQueryChange = { inPageQuery = it },
+                    hitCount = inPageHits.size,
+                    currentIndex = inPageHitIndex,
+                    onPrev = {
+                        if (inPageHits.isNotEmpty()) {
+                            jumpToHit((inPageHitIndex - 1 + inPageHits.size) % inPageHits.size)
+                        }
+                    },
+                    onNext = {
+                        if (inPageHits.isNotEmpty()) {
+                            jumpToHit((inPageHitIndex + 1) % inPageHits.size)
+                        }
+                    },
+                    onClose = { inPageSearchOpen = false },
+                )
+            }
             state.error?.let { msg ->
                 Surface(color = MaterialTheme.colorScheme.errorContainer) {
                     Row(
@@ -454,7 +565,13 @@ fun TopicReadScreen(
                 }
 
                 else -> CompositionLocalProvider(LocalAttachBase provides state.attachBase) {
-                    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = listState,
+                        // 底部留 ~96dp 安全区：最后一楼不被右下角浮动按钮组遮挡（对齐旧 App
+                        // 浮动控件浮在 ViewPager 之上、列表自身滚到底的口径）
+                        contentPadding = PaddingValues(bottom = 96.dp),
+                    ) {
                         // 5.10 投票 / 投注 / 评分：主题级信息，放在楼层列表上方（与 web-vite 同位置）
                         state.vote?.let { vote ->
                             item(key = "vote-block") {
@@ -479,6 +596,11 @@ fun TopicReadScreen(
                                     onFilterAuthor = { uid -> vm.showAuthor(uid) },
                                     onOpenForum = onOpenForum,
                                     onOpenUser = onOpenUser,
+                                    // 12.3 编辑：只给自己的楼层挂入口（别人的楼服务端必回权限不足）
+                                    selfUid = selfUid,
+                                    onEditPost = { post ->
+                                        requireLoginFor("编辑") { onEditPost(post.tid.takeIf { it > 0 } ?: state.tid, post.pid) }
+                                    },
                                     bbContext = bbContext,
                                     onFavoriteFloor = { post ->
                                         requireLogin {
@@ -509,18 +631,56 @@ fun TopicReadScreen(
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                         }
-                        item {
-                            PageFooter(
-                                state = state,
-                                onPrev = { vm.prev() },
-                                onNext = { vm.next() },
-                                onJumpPage = { showPageJump = true },
-                                onJumpFloor = { showFloorJump = true },
-                            )
+                        // 底部翻页文字条：只在非「全部楼层」视角下显示。
+                        // 正常视角页码以右下角浮动 chip 为主，底部再挂一条文字翻页条会与浮动控件
+                        // 重复；筛选视角（只看楼主/TA/我）下分页是过滤后的偏移，保留文字条方便
+                        // 左右翻页对照楼层号（理由对齐旧 App：浮动 chip 是主入口，文字条是辅助）。
+                        if (state.isFiltered) {
+                            item {
+                                PageFooter(
+                                    state = state,
+                                    onPrev = { vm.prev() },
+                                    onNext = { vm.next() },
+                                    onJumpPage = { showPageJump = true },
+                                    onJumpFloor = { showFloorJump = true },
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+        // 右下角浮动按钮组：页码 chip / 刷新 / 回复（对齐 nga-kot `float_button_*`）。
+        // 滚动显隐与主题列表页同一套判定（`ui/common/FloatActionsVisibility.kt`）：
+        // 下滚隐藏、上滚或回顶恢复；底部 96dp 安全区照旧，隐藏期间最后一楼不被挡。
+        AnimatedVisibility(
+            visible = floatActionsVisible,
+            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+            modifier = Modifier.align(Alignment.BottomEnd),
+        ) {
+            TopicReadFloatingControls(
+                page = state.page,
+                totalPages = state.totalPages,
+                canReply = state.canReply,
+                loading = state.loading,
+                onJumpPage = { showPageJump = true },
+                onRefresh = { vm.refresh() },
+                onReply = onFabReply,
+            )
+        }
+        // 右侧书签/速览抽屉：本页楼层速览 + 收藏夹入口（楼层书签缺口见抽屉文件头注释）
+        TopicReadEndDrawer(
+            open = drawerOpen,
+            posts = state.posts,
+            users = state.users,
+            onOpenFloor = openFloor,
+            onOpenFavorite = {
+                requireLogin { favoritePicker.open(tid, 0, "收藏本帖到") }
+            },
+            onDismiss = { drawerOpen = false },
+            onSearch = { inPageSearchOpen = true },
+        )
         }
     }
 }
@@ -566,6 +726,9 @@ private fun FloorCard(
     onEditHistory: (TopicPost) -> Unit = {},
     /** 5.13 举报本楼（主楼 `pid = 0`）。 */
     onReport: (TopicPost) -> Unit = {},
+    /** 12.3 编辑本楼；[selfUid] 与本楼作者不一致时菜单不显示该项。 */
+    selfUid: Long? = null,
+    onEditPost: (TopicPost) -> Unit = {},
     /** 6.2 / 6.8：正文内链与提及的跳转能力（引擎 A 用注解、引擎 B 用 JS 桥，口径同一个）。 */
     bbContext: BbCodeContext = BbCodeContext.None,
 ) {
@@ -630,11 +793,12 @@ private fun FloorCard(
         BuffAvatar.resolvePortrait(user?.avatar, attachBase, buffs)
     }
     val groupName = meta.groupNameOf(user)
-    val reputation = meta.reputationOf(user)
-    val reputationLabel = reputation?.let { value ->
-        val level = meta.levelNameOf(value)
-        if (level != null) "$level($value)" else value.toString()
-    }
+    // 7.1 本版声望：有自定义等级显示「等级名 数值」，没有就只显示「声望：数值」；
+    // 版面声望种类名（`__REPUTATIONS[kind]["0"]`，形如「用户XXX的声望」）不展示
+    val reputationText = floorReputationText(
+        value = meta.userMeta.reputationOf(user),
+        levelName = meta.userMeta.reputationOf(user)?.let { meta.userMeta.levelNameOf(it) },
+    )
     val medals = meta.medalsOf(user)
     // 引擎 B 的图片点击要从 composition local 取查看器（不能在 lambda 里读 current）
     val imageOpener = LocalImageOpener.current
@@ -754,9 +918,9 @@ private fun FloorCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (reputationLabel != null) {
+                    if (reputationText != null) {
                         Text(
-                            text = "${meta.userMeta.reputationName ?: "声望"} $reputationLabel",
+                            text = reputationText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -930,6 +1094,16 @@ private fun FloorCard(
                             onFavoriteFloor(post)
                         },
                     )
+                    // 12.3 编辑：只在自己的楼层上出现（主楼与回复都可编辑，改的是 tid+pid 定位的那一层）
+                    if (selfUid != null && selfUid == post.authorid) {
+                        DropdownMenuItem(
+                            text = { Text(if (post.pid > 0) "编辑" else "编辑主题") },
+                            onClick = {
+                                showActionMenu = false
+                                onEditPost(post)
+                            },
+                        )
+                    }
                     // 7.18 快速回复 / 引用 / 评论（贴条必须有 pid，审核中楼层没有）
                     DropdownMenuItem(
                         text = { Text("回复") },

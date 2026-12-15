@@ -12,9 +12,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** 提醒页三 tab（9.1，官方 notification.js 的 tab 归并：私信事件并入回复栏）。 */
-enum class NoticeTab { REPLY, MESSAGE, SYSTEM }
-
 sealed interface NoticeUiState {
     data object Loading : NoticeUiState
 
@@ -29,6 +26,7 @@ sealed interface NoticeUiState {
 
 /**
  * 提醒消息 VM（9.1–9.4）：
+ * - 对齐 nga-kot `NoticeActivity`：**单列表无 tab**，三分类信箱在展示层合并按时间倒序；
  * - 拉取即展示（服务端无增量，`unread` 拉取即归零，§9.21.1）；
  * - 「清空」（本地/远程）= 推进水位到当前最大时间戳（§9.24.1，**空列表不推进**）；
  *   「清空远程」在水位推进之上再发 `__act=del`（不可逆，报错透传，§9.24.2）；

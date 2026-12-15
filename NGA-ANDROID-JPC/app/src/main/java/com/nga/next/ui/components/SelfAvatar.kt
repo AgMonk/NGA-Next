@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nga.next.app.AppContainer
+import com.nga.next.data.UnameDecoder
 import com.nga.next.ui.user.UserAvatar
 import com.nga.webapi.api.UserApi
 
@@ -51,7 +52,8 @@ fun SelfAvatar(
     val uid by container.accountRepository.activeUid
         .collectAsState(initial = container.accountRepository.cachedUid)
     val accounts by container.accountRepository.accounts.collectAsState(initial = emptyList())
-    val uname = accounts.firstOrNull { it.uid == uid }?.uname
+    val uname = accounts.firstOrNull { it.uid == uid }
+        ?.let { row -> UnameDecoder.decode(row.uname).ifBlank { "UID ${row.uid}" } }
     val avatar = rememberSelfAvatar(container, uid)
 
     Box(

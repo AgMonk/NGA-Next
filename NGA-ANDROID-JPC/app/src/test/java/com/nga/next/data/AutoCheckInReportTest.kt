@@ -1,0 +1,91 @@
+package com.nga.next.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import org.junit.Test
+
+/**
+ * 后台回执格式化：纯 JVM，时间戳固定时区与时刻，钉住文案口径。
+ */
+class AutoCheckInReportTest {
+
+    private val zone = ZoneId.of("Asia/Shanghai")
+    private val atMillis = ZonedDateTime.of(2026, 12, 15, 8, 12, 0, 0, zone)
+        .toInstant()
+        .toEpochMilli()
+
+    @Test
+    fun `空列表返回空串`() {
+        assertEquals("", formatAutoCheckInReport(emptyList(), atMillis, zone))
+    }
+
+    @Test
+    fun `本次新签展示已签到`() {
+        val results = listOf(
+            AutoCheckInResult(993945, signed = true, missionsDone = 0, message = "签到成功"),
+        )
+        assertEquals(
+            "12-15 08:12 后台自动签到：UID 993945 已签到",
+            formatAutoCheckInReport(results, atMillis, zone),
+        )
+    }
+
+    @Test
+    fun `原本已签追加任务数`() {
+        val results = listOf(
+            AutoCheckInResult(39841854, signed = false, missionsDone = 2, message = "今天已签到"),
+        )
+        assertEquals(
+            "12-15 08:12 后台自动签到：UID 39841854 今天已签，完成 2 个任务",
+            formatAutoCheckInReport(results, atMillis, zone),
+        )
+    }
+
+    @Test
+    fun `失败带原因`() {
+        val results = listOf(
+            AutoCheckInResult(2, false, 0, "本地没有该账号的完整登录态", failed = true),
+        )
+        assertEquals(
+            "12-15 08:12 后台自动签到：UID 2 失败（本地没有该账号的完整登录态）",
+            formatAutoCheckInReport(results, atMillis, zone),
+        )
+    }
+
+    @Test
+    fun `失败原因为空兜底未知原因`() {
+        val results = listOf(AutoCheckInResult(2, false, 0, "", failed = true))
+        assertTrue(
+            formatAutoCheckInReport(results, atMillis, zone).endsWith("UID 2 失败（未知原因）"),
+        )
+    }
+
+    @Test
+    fun `时间戳按固定时区格式化`() {
+        val results = listOf(
+            AutoCheckInResult(993945, signed = true, missionsDone = 0, message = "签到成功"),
+        )
+        // 08:12 +08:00 即 00:12 UTC，换时区后时间跟着变
+        assertEquals(
+            "12-15 00:12 后台自动签到：UID 993945 已签到",
+            formatAutoCheckInReport(results, atMillis, ZoneId.of("UTC")),
+        )
+    }
+
+    @Test
+    fun `多账号拼成一句 对齐示例口径`() {
+        val results = listOf(
+            AutoCheckInResult(993945, signed = true, missionsDone = 0, message = "签到成功"),
+            AutoCheckInResult(39841854, signed = false, missionsDone = 2, message = "今天已签到"),
+            AutoCheckInResult(2, false, 0, "本地没有该账号的完整登录态", failed = true),
+        )
+        assertEquals(
+            "12-15 08:12 后台自动签到：UID 993945 已签到；" +
+                "UID 39841854 今天已签，完成 2 个任务；" +
+                "UID 2 失败（本地没有该账号的完整登录态）",
+            formatAutoCheckInReport(results, atMillis, zone),
+        )
+    }
+}

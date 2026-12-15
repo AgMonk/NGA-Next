@@ -40,10 +40,15 @@ object NgaUrlRoutes {
         "nga.donews.com", "bbs.nga.donews.com", "ngabbs.com", "bbs.ngabbs.com",
     )
 
+    /** `&#39;` 这类十进制数字字符引用；URL 里主要是撇号实体。 */
+    private val NUMERIC_ENTITY = Regex("""&#(\d{1,5});""")
+
     /** 正文里可能出现的短链域名（`b23.tv` 之类）不算站内，交给宿主。 */
     fun parse(url: String?): NgaRoute? {
         val raw = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+        // 链接在正文里常被二次转义：query 分隔符 `&` 落下来是 `&amp;`，不先还原的话
+        // `URI()` 会把 `amp;uid` 当成 query 键，解析直接落空。
+        val uri = runCatching { URI(unescapeHtml(raw)) }.getOrNull() ?: return null
         val host = uri.host?.lowercase() ?: return null
         if (!isInternalHost(host)) return null
 
@@ -60,7 +65,9 @@ object NgaUrlRoutes {
                     else -> null
                 }
             }
-            "thread.php" -> query["fid"]?.toLongOrNull()?.takeIf { it > 0 }?.let { NgaRoute.Forum(it) }
+            // NGA 版面号有负数（`-7` 网事杂谈、`-993945` 个人测试版等），不能只认正数；
+            // 只有 `fid=0` 和非数字视为无效。tid/pid 不存在负数，口径仍保持 `> 0`。
+            "thread.php" -> query["fid"]?.toLongOrNull()?.takeIf { it != 0L }?.let { NgaRoute.Forum(it) }
             "nuke.php" -> {
                 val isUserCenter = query["func"].equals("ucp", true) || query["__lib"].equals("ucp", true)
                 if (!isUserCenter) return null
@@ -85,5 +92,30 @@ object NgaUrlRoutes {
             out[key] = pair.substringAfter('=', "")
         }
         return out
+    }
+
+    /**
+     * 还原 URL 里的 HTML 实体（`&amp;` / `&lt;` / `&gt;` / `&quot;` / `&#39;`）。
+     * 转义可能叠多层（`&amp;amp;`），固定解两轮不够，这里解到「不再变化」为止，上限 4 轮兜住死循环；
+     * 口径对齐 `BbCodeLite.unescapeHtml`，但解析只需要实体这一小段，所以在本文件内独立实现，
+     * 不去改 `BbCodeLite` 的既有行为。
+     */
+    private fun unescapeHtml(raw: String): String {
+        var text = raw
+        repeat(4) {
+            val before = text
+            text = text
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&#39;", "'")
+            text = NUMERIC_ENTITY.replace(text) { m ->
+                m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+            }
+            if (text == before) return text
+        }
+        return text
     }
 }

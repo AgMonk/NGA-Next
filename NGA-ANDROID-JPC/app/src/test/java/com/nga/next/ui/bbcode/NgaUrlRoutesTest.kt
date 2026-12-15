@@ -68,4 +68,32 @@ class NgaUrlRoutesTest {
         assertEquals(NgaRoute.User(7), NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?func=ucp&uid=-7"))
         assertNull(NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?func=ucp&uid=0"))
     }
+
+    @Test
+    fun `负版面号能识别 零与非数字给 null`() {
+        assertEquals(NgaRoute.Forum(-7), NgaUrlRoutes.parse("https://bbs.nga.cn/thread.php?fid=-7"))
+        assertEquals(NgaRoute.Forum(-993945), NgaUrlRoutes.parse("https://bbs.nga.cn/thread.php?fid=-993945"))
+        assertNull(NgaUrlRoutes.parse("https://bbs.nga.cn/thread.php?fid=0"))
+        assertNull(NgaUrlRoutes.parse("https://bbs.nga.cn/thread.php?fid=abc"))
+    }
+
+    @Test
+    fun `二次转义的 query 参数实体还原后再解析`() {
+        assertEquals(
+            NgaRoute.User(25020670),
+            NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?func=ucp&amp;uid=25020670"),
+        )
+        assertEquals(
+            NgaRoute.Topic(123, 456),
+            NgaUrlRoutes.parse("https://bbs.nga.cn/read.php?tid=123&amp;pid=456"),
+        )
+    }
+
+    @Test
+    fun `多层转义的 amp 解到不动点`() {
+        assertEquals(
+            NgaRoute.User(25020670),
+            NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?func=ucp&amp;amp;uid=25020670"),
+        )
+    }
 }

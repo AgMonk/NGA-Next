@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultFollowRepository
+import com.nga.next.ui.bbcode.BbCodeLite
 import com.nga.next.ui.user.UserAvatar
 import com.nga.next.viewmodel.FollowTab
 import com.nga.next.viewmodel.FollowUiState
@@ -208,14 +209,13 @@ private fun FollowDynamicRow(dynamic: FollowDynamic, onClick: () -> Unit) {
             .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // summary 是服务端拼好的 BBCode 文案；查表命中时用更干净的用户名/主题名组合
+        // summary 是服务端拼好的 BBCode 文案；查表命中时用更干净的用户名/主题名组合。
+        // 先解多层 HTML 实体（&amp; / &#10; / &nbsp;，乃至 &amp;amp;#10;），再剥残留
+        // 标签——顺序不能反：被实体转义的标签要先解出实体才剥得掉。
         val text = when {
             dynamic.username != null && dynamic.subject != null ->
-                "${dynamic.username}：" + (dynamic.subject ?: "")
-            else -> dynamic.summary
-                .replace(Regex("\\[/?uid=[^\\]]+]"), "")
-                .replace(Regex("\\[/?tid=[^\\]]+]"), "")
-                .replace(Regex("\\[/?b]"), "")
+                cleanFollowText("${dynamic.username}：${dynamic.subject}")
+            else -> cleanFollowText(dynamic.summary)
         }
         Text(text = text, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,6 +235,16 @@ private fun FollowDynamicRow(dynamic: FollowDynamic, onClick: () -> Unit) {
         }
     }
 }
+
+/**
+ * 关注动态纯文本清理：复用 [BbCodeLite.unescapeHtml] 解 HTML 实体（不解 BBCode 标签），
+ * 再把残留的 [uid]/[tid]/[b] 标签剥掉，最终只留纯文本。
+ */
+private fun cleanFollowText(raw: String): String =
+    BbCodeLite.unescapeHtml(raw)
+        .replace(Regex("\\[/?uid=[^\\]]+]"), "")
+        .replace(Regex("\\[/?tid=[^\\]]+]"), "")
+        .replace(Regex("\\[/?b]"), "")
 
 @Composable
 private fun PagerRow(page: Int, hasPrev: Boolean, hasNext: Boolean, onPrev: () -> Unit, onNext: () -> Unit) {

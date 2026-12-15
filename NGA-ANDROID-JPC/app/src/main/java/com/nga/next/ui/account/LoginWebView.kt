@@ -3,13 +3,20 @@ package com.nga.next.ui.account
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.webkit.CookieManager
+import android.webkit.JsResult
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,8 +29,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
+/**
+ * 登录页地址：旧 App `LoginActivity.LOGIN_URL` 原样照搬。
+ *
+ * 不能用站点首页（`https://bbs.nga.cn/`）：首页没有登录表单，游客打开只是普通版面列表，
+ * 用户根本找不到登录入口；这条 `nuke.php?__lib=login&__act=account&login` 才是官方登录表单页。
+ */
+private const val LOGIN_URL = "https://bbs.nga.cn/nuke.php?__lib=login&__act=account&login"
+
+/** 读 Cookie 用的同源 URL（登录页与 Cookie 都在 bbs.nga.cn 域下）。 */
 private const val HOME_URL = "https://bbs.nga.cn/"
 
 /** 判定「是否已登录」只看这三个键；缺任一项都算没登录（`00-conventions` §9.26）。 */
@@ -32,6 +49,23 @@ private val REQUIRED_KEYS = listOf(
     "ngaPassportUrlencodedUname",
     "ngaPassportCid",
 )
+
+/**
+ * 把官方登录页里那个 iframe 撑到满屏。
+ *
+ * 背景（2026-12-15 真机定位）：`nuke.php?__lib=login&__act=account` 返回的只是一个**外壳页**，
+ * 它自己 `background:gray`，真正的表单在 `document.write` 出来的 `<iframe id='iff'>` 里，
+ * 高度靠 `body{height:100%} + iframe{height:99.5%}` 这条百分比链撑开。这条链在 WebView 里
+ * 算不出高度（实测 iframe 计算高度 = 0px），于是整屏只剩外壳的灰底——就是用户看到的「灰屏」。
+ * 这里改成显式像素高度，不依赖百分比链；百分比链恢复时这段也无害。
+ */
+private const val FIT_IFRAME_JS = "(function(){" +
+    "var h=window.innerHeight||document.documentElement.clientHeight;" +
+    "document.documentElement.style.height='100%';" +
+    "if(document.body)document.body.style.height='100%';" +
+    "var f=document.getElementById('iff');" +
+    "if(f){f.style.display='block';f.style.height=h+'px';}" +
+    "return f?Math.round(f.getBoundingClientRect().height):-1})()"
 
 /** 当前 WebView 里是否已出现完整三元组。 */
 private fun readLoginCookies(): String? =
@@ -46,8 +80,11 @@ private fun readLoginCookies(): String? =
  * 复用网页登录是唯一稳定做法（web-vite 的 Cookie 导入是同一思路，这里省掉手工复制）。
  *
  * 注意：
- * - 只读取 `bbs.nga.cn` 的 Cookie，其它域一律不碰；完成后只把三个 `ngaPassport*` 交给上层；
- * - WebView 本身不在退出时清 Cookie（由系统 CookieManager 管理），所以「取消」不会丢登录态。
+ * - 进页面先清一次 Cookie（旧 App `onPageStarted` 同样做法）：否则上一次会话的 Cookie 会让
+ *   服务端直接把人当成已登录，页面一开就是「已登录」而拿不到新账号的 cid；
+ * - 登录成功时官方页面会调 `confirm()`（旧 App 的 `onJsConfirm` 判据），这里两条判据都认：
+ *   JS 确认框 + 页尾 Cookie 轮询，避免某些机型不弹框时「完成」一直灰着；
+ * - 只读取 `bbs.nga.cn` 的 Cookie，其它域一律不碰；完成后只把三个 `ngaPassport*` 交给上层。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -59,6 +96,7 @@ fun LoginWebViewScreen(
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageLoading by remember { mutableStateOf(true) }
     var loggedIn by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -78,30 +116,88 @@ fun LoginWebViewScreen(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
-                    WebView(context).also { wv ->
-                        wv.settings.javaScriptEnabled = true
-                        wv.settings.domStorageEnabled = true
-                        wv.settings.loadsImagesAutomatically = true
-                        CookieManager.getInstance().apply {
-                            setAcceptCookie(true)
-                            setAcceptThirdPartyCookies(wv, true)
-                        }
-                        wv.webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                pageLoading = true
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                loggedIn = readLoginCookies() != null
-                                pageLoading = false
-                            }
-                        }
-                        wv.loadUrl(HOME_URL)
-                        webView = wv
+                    val wv = WebView(context)
+                    wv.settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        loadsImagesAutomatically = true
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
                     }
+                    wv.webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            pageLoading = true
+                            loadError = null
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            if (readLoginCookies() != null) loggedIn = true
+                            pageLoading = false
+                            // 外壳页的百分比高度在 WebView 里算不出来（实测 iframe 高度 = 0px），显式撑开
+                            view?.evaluateJavascript(FIT_IFRAME_JS, null)
+                            // 表单是 JS 渲染的，可能要 1~2 帧后才有高度，再补一次
+                            view?.postDelayed({ view.evaluateJavascript(FIT_IFRAME_JS, null) }, 600)
+                        }
+
+                        // 加载失败要显示出来：灰色空屏没有报错信息，用户只会以为「卡住了」
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            if (request?.isForMainFrame != true) return
+                            pageLoading = false
+                            loadError = error?.description?.toString() ?: "网页加载失败"
+                        }
+                    }
+                    // 官方登录成功后会调 confirm(...)：旧 App 就是靠这个回调拿到 Cookie 的
+                    wv.webChromeClient = object : WebChromeClient() {
+                        override fun onJsConfirm(
+                            view: WebView?,
+                            url: String?,
+                            message: String?,
+                            result: JsResult?,
+                        ): Boolean {
+                            if (readLoginCookies() != null) loggedIn = true
+                            result?.confirm()
+                            return true
+                        }
+                    }
+                    // 清掉上次会话的 Cookie，让服务端按游客返回登录表单。
+                    // 这里**不能用 removeAllCookies 的回调去触发 loadUrl**：回调在部分机型/WebView 版本上不回调，
+                    // 页面就永远停在灰屏（2026-12-15 实测踩到）。同步清一次随即加载，清不干净最多是页面显示已登录，
+                    // 比整页打不开强。
+                    CookieManager.getInstance().apply {
+                        setAcceptCookie(true)
+                        setAcceptThirdPartyCookies(wv, true)
+                        removeAllCookies(null)
+                        flush()
+                    }
+                    wv.loadUrl(LOGIN_URL)
+                    webView = wv
+                    wv
                 },
             )
-            if (pageLoading) {
+            val error = loadError
+            if (error != null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("登录页打不开：$error", color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = "确认网络能访问 bbs.nga.cn（代理/梯子可能需要关闭或开启），然后重试。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = {
+                        loadError = null
+                        pageLoading = true
+                        webView?.loadUrl(LOGIN_URL)
+                    }) { Text("重试") }
+                }
+            } else if (pageLoading) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
         }
@@ -112,6 +208,7 @@ fun LoginWebViewScreen(
             webView?.apply {
                 stopLoading()
                 webViewClient = WebViewClient()
+                webChromeClient = null
                 destroy()
             }
             webView = null

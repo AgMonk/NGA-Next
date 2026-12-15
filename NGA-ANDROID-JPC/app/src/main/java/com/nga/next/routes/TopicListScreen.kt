@@ -1,22 +1,36 @@
 package com.nga.next.routes
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,35 +50,43 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
-import com.nga.next.ui.favorite.FavoritePickerDialog
-import com.nga.next.ui.favorite.rememberFavoritePicker
+import com.nga.next.ui.common.NgaSectionTopBar
+import com.nga.next.ui.common.PageJumpDialog
+import com.nga.next.ui.common.rememberFloatActionsVisible
+import com.nga.next.ui.components.NgaCommonMenuButton
+import com.nga.next.ui.components.NgaIcons
+import com.nga.next.ui.bbcode.BbCodeLite
+import com.nga.next.ui.forum.TopicListFloatActions
+import com.nga.next.ui.forum.isStaleTopicTime
+import com.nga.next.ui.forum.topicTimeLabel
 import com.nga.next.viewmodel.TopicListUiState
 import com.nga.next.viewmodel.TopicListViewModel
 import com.nga.webapi.api.TopicOrder
 import com.nga.webapi.model.TopicSummary
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /**
  * 版面主题列表页（`routes/topic/list`）。
  *
- * 只做「看一眼列表」这一件事：标题 + 作者 + 回复数 + 最后回复时间，
+ * 顶栏三个右侧控件：提醒（外露图标）→ 搜索（图标）→ 唯一「更多」菜单（通用条目 + 排序 / 精华区 /
+ * 复制链接 / 复制代码 / 收藏版面）。列表行按 nga-kot `item_topic.xml` 五段式：标题＋父版面名、状态标签、
+ * 作者｜最后回复者(回复数)、发帖时间｜最后回复时间；第五行「主题内回复预览」本端无数据源，缺口不渲染。
+ * 行尾不挂收藏按钮（4.13 行内收藏已按用户口径整体移除），收藏主题只在正文页做。
  * 合集行标出合集名，字体位含 32 的子主题加粗。点条目暂时只回调，正文页在下一步接。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,22 +95,34 @@ fun TopicListScreen(
     container: AppContainer,
     fid: Long,
     stid: Long? = null,
+    /** 入口格上的显示名，顶栏在服务端还没回版面名时先用它（合集 fid=0 必传，否则显示「版面 0」）。 */
+    titleHint: String? = null,
     onBack: () -> Unit,
     onNeedLogin: () -> Unit,
     onOpenTopic: (Long) -> Unit = {},
+    onNotices: () -> Unit = {},
+    /** 12.1 发新帖：宿主挂 `Screen.Post(fid)`（合集页不发新帖，按钮隐藏）。 */
+    onComposeTopic: (Long) -> Unit = {},
 ) {
     val vm: TopicListViewModel = viewModel(key = "topic-list-$fid-$stid") {
         TopicListViewModel(DefaultTopicListRepository(container.topicListApi))
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    // 右下浮动按钮组：向下滚动（内容上移）时自动隐藏、向上滚动或有新位置时恢复。
+    // 判定抽在 `ui/common/FloatActionsVisibility.kt`，正文页挂的是同一套（2026-12-15 用户口径：
+    // 别复制粘贴两份实现）；列表底部 96dp 安全区仍保留，隐藏期间最后一行也不会被遮挡。
+    val floatActionsVisible = rememberFloatActionsVisible(listState)
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     // 4.4 / 4.6 列表内搜索弹窗
     var showSearchDialog by remember { mutableStateOf(false) }
-    // 4.13 行内收藏。契约限制：`tpcurl` 的 `fav=` 标记**只在收藏夹视角**下发，
-    // 版面/搜索列表永远拿不到收藏态，所以这里额外用本地集合做乐观标记（本屏有效）。
-    val locallyFavored = remember { mutableStateListOf<Long>() }
+    // 右下角页码 chip：跳页弹窗（复用现有 PageJumpDialog）
+    var showJumpDialog by remember { mutableStateOf(false) }
+    // A01 长按列表行：直接弹跳页框（含「直达末页」按钮），不用先滚到右下角点 chip
+    var rowJumpDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    // 4.13 行内收藏已整体移除（2026-12-15 用户口径：列表行不要收藏按钮，收藏走正文页/收藏夹）。
     // 10.7 版面收藏：fid 与合集（stid）分开收藏，键就是当前视图的那个 id
     val favorKey = stid ?: fid
     var forumFavored by remember(favorKey) { mutableStateOf(false) }
@@ -103,11 +137,43 @@ fun TopicListScreen(
         forumFavored = runCatching { container.forumApi.favorList() }.getOrNull()
             ?.any { group -> group.forums.any { it.fid == favorKey || it.id == favorKey } } == true
     }
-    val favoritePicker = rememberFavoritePicker(
-        repository = container.favoriteRepository,
-        onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
-        onAdded = { tid, _ -> if (!locallyFavored.contains(tid)) locallyFavored.add(tid) },
-    )
+
+    // 10.7 版面收藏：未登录先去登录，写操作进行中禁用防止连点；
+    // 入口从原顶栏文字按钮挪进「更多」下拉（对齐旧 App `follow.xml` 已关注/未关注）。
+    val toggleForumFavor: () -> Unit = {
+        if (container.accountRepository.cachedUid == null) {
+            onNeedLogin()
+        } else {
+            forumFavorBusy = true
+            scope.launch {
+                val target = !forumFavored
+                val msg = runCatching {
+                    if (target) {
+                        container.forumApi.favorAdd(fid = favorKey, stid = stid)
+                    } else {
+                        container.forumApi.favorDel(fid = favorKey, stid = stid)
+                    }
+                }.getOrElse { it.userMessage("操作失败") }
+                if (!msg.contains("失败")) forumFavored = target
+                forumFavorBusy = false
+                snackbar.showSnackbar(msg)
+            }
+        }
+    }
+
+    // 复制到剪贴板 + 轻提示（与正文页楼层复制同一套系统 ClipboardManager 写法）
+    val copy: (String, String) -> Unit = { text, toast ->
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NGA-Next", text))
+        android.widget.Toast.makeText(context, toast, android.widget.Toast.LENGTH_SHORT).show()
+    }
+    // 版面/合集站内链与 BBCode（对齐旧 App `currentForum.obtainUrl / getBbsCode / getColBbsCode`）
+    val forumLink = if (stid != null) {
+        "https://bbs.nga.cn/thread.php?stid=$stid"
+    } else {
+        "https://bbs.nga.cn/thread.php?fid=$fid"
+    }
+    val forumCode = if (stid != null) "[stid=$stid]" else "[fid=$fid]"
 
     // 刷新/切排序都会整页重载，必须回到顶部，否则用户看到的是「内容变了但还在第 40 屏」。
     fun reloadTop(action: () -> Unit) {
@@ -116,7 +182,7 @@ fun TopicListScreen(
     }
 
     LaunchedEffect(fid, stid) {
-        if (state.page == 0 && !state.loading) vm.open(fid = fid, stid = stid)
+        if (state.page == 0 && !state.loading) vm.open(fid = fid, stid = stid, fallbackTitle = titleHint)
     }
 
     // 翻页/刷新/切排序都是整页替换，一律回到列表顶部
@@ -125,57 +191,89 @@ fun TopicListScreen(
         scope.launch { listState.scrollToItem(0) }
     }
 
-    // 4.13 行内收藏：列表行与搜索结果行共用一套行为
-    val onFavorTopic: (TopicSummary) -> Unit = { topic ->
-        when {
-            topic.isFavored -> scope.launch { snackbar.showSnackbar("已收藏（在收藏夹里取消）") }
-            container.accountRepository.cachedUid == null -> scope.launch {
-                snackbar.showSnackbar("未登录，无法收藏")
-            }
-            else -> favoritePicker.open(topic.tid, 0, "收藏到")
-        }
-    }
+    // 4.13 行内收藏已移除：本屏不再有行内收藏行为，收藏主题走正文页右滑抽屉/收藏夹。
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(state.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+            // 与正文页同一套顶栏（`ui/common/NgaSectionTopBar.kt`）：左箭头返回 + 标题缩字号两行 + 右侧图标组
+            NgaSectionTopBar(
+                title = state.title,
+                onBack = onBack,
                 actions = {
-                    TextButton(onClick = { reloadTop { vm.cycleOrder() } }) {
-                        Text(orderLabel(state.order))
+                    // 旧 App `common_menu.xml`：提醒入口提到顶栏直接可见；菜单内不再重复「提醒」行。
+                    IconButton(onClick = onNotices) {
+                        Icon(NgaIcons.Notifications, contentDescription = "提醒")
                     }
-                    // 10.7 版面收藏：未登录先去登录，写操作进行中禁用防止连点
-                    TextButton(
-                        enabled = !forumFavorBusy,
-                        onClick = {
-                            if (container.accountRepository.cachedUid == null) {
-                                onNeedLogin()
-                            } else {
-                                forumFavorBusy = true
-                                scope.launch {
-                                    val target = !forumFavored
-                                    val msg = runCatching {
-                                        if (target) {
-                                            container.forumApi.favorAdd(fid = favorKey, stid = stid)
-                                        } else {
-                                            container.forumApi.favorDel(fid = favorKey, stid = stid)
-                                        }
-                                    }.getOrElse { it.userMessage("操作失败") }
-                                    if (!msg.contains("失败")) forumFavored = target
-                                    forumFavorBusy = false
-                                    snackbar.showSnackbar(msg)
-                                }
-                            }
+                    // 旧 App `search.xml`：搜索入口，打开现有列表内搜索弹窗（语义保持不变）
+                    IconButton(onClick = { showSearchDialog = true }) {
+                        Icon(NgaIcons.Search, contentDescription = "搜索")
+                    }
+                    // 旧 App `common_menu.xml`：私信/历史/举报/收藏夹/找人本屏无回调，全传 null 显示「待接入」，
+                    // 仅自带的 Base64 转换器可用；排序、精华区、复制链接/代码、收藏版面作为页面条目追加进同一个下拉。
+                    NgaCommonMenuButton(
+                        showNotices = false,
+                        trailing = { dismiss ->
+                            DropdownMenuItem(
+                                text = { Text(orderLabel(state.order)) },
+                                onClick = { dismiss(); reloadTop { vm.cycleOrder() } },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (state.digestOnly) "✓ 精华区（已开）" else "精华区")
+                                },
+                                onClick = { dismiss(); reloadTop { vm.toggleDigest(stid = stid) } },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制链接") },
+                                onClick = { dismiss(); copy(forumLink, "已复制链接") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制代码") },
+                                onClick = { dismiss(); copy(forumCode, "已复制代码") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (forumFavored) "已收藏" else "收藏版面") },
+                                enabled = !forumFavorBusy,
+                                onClick = { dismiss(); toggleForumFavor() },
+                            )
                         },
-                    ) { Text(if (forumFavored) "★本版" else "☆本版") }
-                    TextButton(onClick = { reloadTop { vm.refresh(stid = stid) } }) { Text("刷新") }
+                    )
                 },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            // 搜索结果态下不挂浮动按钮组：搜索翻页走结果块自带的 Pager，避免两套页码并存。
+            if (state.search == null && state.items.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = floatActionsVisible,
+                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+                ) {
+                    TopicListFloatActions(
+                        page = state.page.coerceAtLeast(1),
+                        totalPages = state.totalPages,
+                        refreshing = state.loading,
+                        onPagerClick = { showJumpDialog = true },
+                        onRefresh = { reloadTop { vm.refresh(stid = stid) } },
+                        // 12.1 发新帖：只有版面视图（有 fid 且非合集）能发，合集页按契约没有发帖入口。
+                        // 注意不能写 `fid > 0`：网事杂谈等主版面号是负数（-7），正数口径会把发帖钮吞掉。
+                        onPost = if (stid == null && fid != 0L) {
+                            {
+                                if (container.accountRepository.cachedUid == null) {
+                                    onNeedLogin()
+                                } else {
+                                    onComposeTopic(fid)
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+        },
     ) { padding ->
-        FavoritePickerDialog(state = favoritePicker)
         if (showSearchDialog) {
             TopicSearchDialog(
                 isCollection = stid != null,
@@ -186,25 +284,31 @@ fun TopicListScreen(
                 },
             )
         }
+        if (showJumpDialog) {
+            PageJumpDialog(
+                current = state.page.coerceAtLeast(1),
+                total = state.totalPages,
+                onDismiss = { showJumpDialog = false },
+                onJump = { page ->
+                    showJumpDialog = false
+                    goPage { vm.goto(page, stid = stid) }
+                },
+            )
+        }
+        // A01 长按列表行：同一个跳页框，「末页」由 PageJumpDialog 自带入口覆盖
+        if (rowJumpDialog) {
+            PageJumpDialog(
+                current = state.page.coerceAtLeast(1),
+                total = state.totalPages,
+                onDismiss = { rowJumpDialog = false },
+                onJump = { page ->
+                    rowJumpDialog = false
+                    goPage { vm.goto(page, stid = stid) }
+                },
+            )
+        }
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
             val search = state.search
-            if (search == null) {
-                // 4.3 / 4.7 精华区入口 + 4.4 / 4.6 搜索入口
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilterChip(
-                        selected = state.digestOnly,
-                        onClick = { reloadTop { vm.toggleDigest(stid = stid) } },
-                        label = { Text("精华区") },
-                    )
-                    TextButton(onClick = { showSearchDialog = true }) {
-                        Text(if (stid != null) "搜索合集" else "搜索本版")
-                    }
-                }
-            }
 
             if (search != null) {
                 SearchResultBlock(
@@ -215,8 +319,6 @@ fun TopicListScreen(
                     onRetry = { vm.search(search.keyword, search.content, stid = stid) },
                     onPrev = { goPage { vm.searchPrev(stid = stid) } },
                     onNext = { goPage { vm.searchNext(stid = stid) } },
-                    favoredOf = { topic -> topic.isFavored || locallyFavored.contains(topic.tid) },
-                    onFavor = onFavorTopic,
                     onOpenTopic = onOpenTopic,
                 )
             } else {
@@ -244,13 +346,24 @@ fun TopicListScreen(
                 when {
                     state.loading && state.items.isEmpty() -> LoadingBlock()
                     state.isEmpty -> EmptyBlock(onRetry = { vm.refresh(stid = stid) })
-                    else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        items(state.items, key = { "${it.tid}-${it.louKey()}" }) { topic ->
+                    else -> LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        // 底部留出 ≈96dp 安全区，最后一楼不被右下浮动按钮组遮挡
+                        contentPadding = PaddingValues(bottom = 96.dp),
+                    ) {
+                        // 斑马色：奇数行铺一层 surfaceVariant（2026-12-15 验收口径）
+                        itemsIndexed(state.items, key = { _, it -> "${it.tid}-${it.louKey()}" }) { index, topic ->
                             TopicRow(
                                 topic = topic,
-                                favored = topic.isFavored || locallyFavored.contains(topic.tid),
+                                zebra = index % 2 == 1,
                                 onClick = { onOpenTopic(topic.tid) },
-                                onFavorClick = { onFavorTopic(topic) },
+                                // A01 长按直达末页 / 跳页：只有多页时才有意义
+                                onLongClick = if (state.totalPages > 1) {
+                                    { rowJumpDialog = true }
+                                } else {
+                                    null
+                                },
                             )
                             HorizontalDivider()
                         }
@@ -323,8 +436,6 @@ private fun SearchResultBlock(
     onRetry: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
-    favoredOf: (TopicSummary) -> Boolean,
-    onFavor: (TopicSummary) -> Unit,
     onOpenTopic: (Long) -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -377,12 +488,11 @@ private fun SearchResultBlock(
             modifier = Modifier.fillMaxWidth().padding(24.dp),
         )
         else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-            items(search.items, key = { "${it.tid}-${it.hitPid ?: 0}" }) { topic ->
+            itemsIndexed(search.items, key = { _, it -> "${it.tid}-${it.hitPid ?: 0}" }) { index, topic ->
                 TopicRow(
                     topic = topic,
-                    favored = favoredOf(topic),
+                    zebra = index % 2 == 1,
                     onClick = { onOpenTopic(topic.tid) },
-                    onFavorClick = { onFavor(topic) },
                 )
                 HorizontalDivider()
             }
@@ -402,76 +512,107 @@ private fun SearchResultBlock(
 /** 列表行。合集镜像帖的 `tid` 可能与普通帖重复，key 里带上合集名兜底。 */
 private fun TopicSummary.louKey(): String = parentName ?: ""
 
+/**
+ * 列表行（对齐 nga-kot `item_topic.xml` 五段式）：
+ * 1. 标题（maxLines=3、ellipsis，字体位 32 加粗）＋ 右侧父版面名；回复数不再挤在标题行；
+ * 2. 状态标签 `[标签]` 紧排（warn=error、info=primary、其余 onSurfaceVariant）；无标签整行不出现；
+ * 3. 左作者（Person 小图标）｜ 右 `最后回复者(回复数)`；作者名为空时只显示 `(回复数)`；
+ * 4. 左发帖时间 ｜ 右最后回复时间（同一套短格式，见 `topicTimeLabel`）；行尾不再有收藏按钮
+ *   （2026-12-15 用户口径：行内收藏整体移除，收藏主题只在正文页做）；
+ * 5. 主题内回复预览：本端 `TopicSummary` 无回复预览对象（仅搜索态 `hitReply`），缺口，不渲染、不造数据。
+ *
+ * @param zebra 奇数行铺 `surfaceVariant` 淡底（斑马色，2026-12-15 验收口径）；偶数行保持透明，
+ *   底色画在整行上（`background` 在 `padding` 之前），左右不留白边。
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TopicRow(
     topic: TopicSummary,
-    favored: Boolean,
+    zebra: Boolean,
     onClick: () -> Unit,
-    onFavorClick: () -> Unit,
+    /** A01 长按楼层行：弹「跳页 / 直达末页」选择器（`totalPages <= 1` 时宿主不传，避免弹一个只有一页的框）。 */
+    onLongClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .background(
+                if (zebra) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        // 第一行：标题 ＋ 父版面名（`parentName` 实测形如 `[股市]技术分析`，已带括号）
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = topic.subject.ifBlank { "(无标题)" },
+                // 标题是纯文本场景：服务端会夹多层 HTML 实体（`&amp;` / `&#10;` / `&nbsp;`），
+                // 复用正文那套「解到不动点」的解码（只解实体、不碰 BBCode 标签），见 `BbCodeLite.unescapeHtml`。
+                text = BbCodeLite.unescapeHtml(topic.subject).ifBlank { "(无标题)" },
                 modifier = Modifier.weight(1f),
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = if (topic.fontBits and 32 != 0) FontWeight.Bold else FontWeight.Normal,
                 style = MaterialTheme.typography.bodyLarge,
             )
-            // 行内收藏星（4.13）：`favored` 由 tpcurl 的 fav= 标记或「本屏刚收藏」共同决定
-            Text(
-                text = if (favored) "★" else "☆",
-                modifier = Modifier.clickable(onClick = onFavorClick).padding(start = 8.dp),
-                style = MaterialTheme.typography.titleMedium,
-                color = if (favored) Color(0xFFF0A020) else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "${topic.replies}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
             topic.parentName?.let {
                 Text(
-                    text = "合集·$it",
+                    text = it,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
+        }
+        // 第二行：状态标签
+        if (topic.statusBadges.isNotEmpty()) {
+            Row {
+                topic.statusBadges.forEach { badge ->
+                    Text(
+                        text = "[${badge.label}]",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (badge.kind) {
+                            "warn" -> MaterialTheme.colorScheme.error
+                            "info" -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
+        // 第三行：作者 ｜ 最后回复者(回复数)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                NgaIcons.Person,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 text = topic.displayAuthor.ifBlank { "未知" },
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val lastPoster = topic.lastposter
             Text(
-                text = formatTime(topic.lastpost),
+                text = if (lastPoster.isBlank()) "(${topic.replies})" else "$lastPoster(${topic.replies})",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.weight(1f))
-            // 状态角标（4.11）：锁定/隐藏/审核/举报/编辑/合集入口/版面入口/精华
-            topic.statusBadges.forEach { badge ->
-                Text(
-                    text = badge.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (badge.kind) {
-                        "warn" -> MaterialTheme.colorScheme.error
-                        "info" -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
+        }
+        // 第四行：发帖时间 ｜ 最后回复时间（行尾不再挂任何收藏按钮/占位）
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.weight(1f)) {
+                TopicTimeLabel(text = topicTimeLabel(topic.postdate), stale = isStaleTopicTime(topic.postdate))
             }
+            TopicTimeLabel(text = topicTimeLabel(topic.lastpost), stale = isStaleTopicTime(topic.lastpost))
         }
     }
 }
@@ -532,18 +673,35 @@ private fun EmptyBlock(onRetry: () -> Unit) {
     }
 }
 
-private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
-private val DATE_FMT = DateTimeFormatter.ofPattern("MM-dd")
-
-/** 今天只显示时分，今年显示月日，跨年带年份（列表里时间只是参考，不追求精确到秒）。 */
-private fun formatTime(epochSeconds: Long): String {
-    if (epochSeconds <= 0) return ""
-    val zone = ZoneId.systemDefault()
-    val time = Instant.ofEpochSecond(epochSeconds).atZone(zone)
-    val today = LocalDate.now(zone)
-    return when {
-        time.toLocalDate() == today -> time.format(TIME_FMT)
-        time.year == today.year -> time.format(DATE_FMT)
-        else -> time.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+/**
+ * 列表行第四行的时间文本。
+ *
+ * 文本由 [topicTimeLabel] 给出（分钟前 / hh:mm / 昨天·前天 / MM-dd / yyyy-MM-dd 五档）；
+ * [stale]（超过一个月）时额外加一层 error 淡底 + error 文字，让「多久以前的帖子」一眼可辨
+ * （2026-12-15 验收口径：超过一个月的背景高亮）。
+ */
+@Composable
+private fun TopicTimeLabel(
+    text: String,
+    stale: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (!stale) {
+        Text(
+            text = text,
+            modifier = modifier,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
     }
+    Text(
+        text = text,
+        modifier = modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.16f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+    )
 }

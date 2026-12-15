@@ -14,3 +14,4 @@ jks/
 nul
 # 图标生成产物（源文件在 design/app-icon）
 design/app-icon/out/
+/.shots2/

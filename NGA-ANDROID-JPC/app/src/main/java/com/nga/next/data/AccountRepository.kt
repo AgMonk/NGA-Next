@@ -63,6 +63,11 @@ class AccountRepository(
                 SettingsStore.activeCookieHeader = header
             }
         }
+
+        // 存量行修复：与上面的常驻订阅相互独立，跑一次即结束，不留循环。
+        scope.launch(Dispatchers.IO) {
+            runCatching { repairUname() }
+        }
     }
 
     /**
@@ -76,7 +81,7 @@ class AccountRepository(
         dao.upsert(
             AccountEntity(
                 uid = cookie.uid,
-                uname = cookie.unameHint,
+                uname = UnameDecoder.decode(cookie.unameEncoded),
                 unameEncoded = cookie.unameEncoded,
                 cid = cookie.cid,
                 isActive = shouldActivate,
@@ -85,6 +90,19 @@ class AccountRepository(
             )
         )
         if (shouldActivate) dao.activate(cookie.uid)
+    }
+
+    /**
+     * 存量行用户名修复：老版本按固定 GB18030 解 `unameEncoded`，遇到 UTF-8 百分号
+     * 编码就会落库成「涓枃」这类乱码。这里用原始串重新解码，凡与库里 `uname`
+     * 不一致的回写；原始串没坏，**不需要用户重新登录**。解码失败会返回原串，
+     * 不会写空串破坏 `uname TEXT NOT NULL` 约束。
+     */
+    suspend fun repairUname() {
+        dao.allOnce().forEach { row ->
+            val repaired = UnameDecoder.decode(row.unameEncoded)
+            if (repaired != row.uname) dao.updateUname(row.uid, repaired)
+        }
     }
 
     /** 手工粘贴 Cookie 串时用；解析不出完整三元组返回 false。 */

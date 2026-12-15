@@ -13,8 +13,8 @@ import kotlinx.coroutines.flow.Flow
  * 登录账号（多账号，见 开发计划 §5.5）。
  *
  * 只存 Cookie 三元组 + 展示用用户名 + 本地状态：
- * - `uname_encoded` 是**原样**的 `ngaPassportUrlencodedUname`（GB18030 百分号编码），
- *   请求时原样回送，不做二次编码；
+ * - `uname_encoded` 是**原样**的 `ngaPassportUrlencodedUname`（百分号编码，编码集
+ *   可能是 GB18030 或 UTF-8，由 `UnameDecoder` 自适应解），请求时原样回送，不做二次编码；
  * - `uname` 是解码后的明文，仅用于界面展示与「昵称变了」比对；
  * - `is_active` 表示当前生效账号，全表应最多一条为 1（由 DAO 事务保证）。
  *
@@ -44,6 +44,14 @@ interface AccountDao {
 
     @Query("SELECT * FROM account WHERE uid = :uid LIMIT 1")
     suspend fun find(uid: Long): AccountEntity?
+
+    /** 一次性读全表（不挂 Flow）：存量行用户名修复用。 */
+    @Query("SELECT * FROM account")
+    suspend fun allOnce(): List<AccountEntity>
+
+    /** 只回写展示名 `uname`，不动 Cookie 三元组。 */
+    @Query("UPDATE account SET uname = :uname WHERE uid = :uid")
+    suspend fun updateUname(uid: Long, uname: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(account: AccountEntity)

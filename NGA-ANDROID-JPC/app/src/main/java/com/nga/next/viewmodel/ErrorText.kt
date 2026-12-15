@@ -11,7 +11,25 @@ import com.nga.webapi.core.NgaApiException
 internal fun Throwable.userMessage(fallback: String = "加载失败"): String = when (this) {
     is NgaApiException.ApiError -> detail?.stripServerCode() ?: fallback
     is NgaApiException.NoResult -> message?.stripServerCode() ?: fallback
+    is NgaApiException.ParseError -> readableParseError(fallback)
     else -> message?.stripServerCode() ?: "网络异常，请重试"
+}
+
+/**
+ * 解析失败的两副面孔：
+ *
+ * - 业务层给了短句（如「解析失败（该用户设置了隐私）」）→ 原样用，它本身就能读懂；
+ * - 只有诊断信封（`envelope(len=890, head=<html>…`）或长到没法当提示语 → 换成一句人话，
+ *   否则用户会看到整段响应头尾（2026-12-15 真机签名编辑页就是这样）。
+ */
+private fun NgaApiException.ParseError.readableParseError(fallback: String): String {
+    val raw = message?.stripServerCode().orEmpty()
+    val looksLikeEnvelope = raw.length > 80 || raw.contains("envelope(") || raw.contains("<html")
+    return if (raw.isEmpty() || looksLikeEnvelope) {
+        "$fallback：服务端返回了异常页面，请稍后重试"
+    } else {
+        raw
+    }
 }
 
 /**

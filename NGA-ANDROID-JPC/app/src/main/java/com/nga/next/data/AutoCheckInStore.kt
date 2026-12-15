@@ -19,6 +19,16 @@ interface AutoCheckInStore {
     fun setAutoCheckIn(uid: Long, on: Boolean)
 
     fun setAutoMission(uid: Long, on: Boolean)
+
+    /**
+     * 后台 Worker 上次执行的回执（[formatAutoCheckInReport] 格式化后的一句文案）。
+     *
+     * 页面只读展示：VM 不写，Worker 跑完覆盖；空串表示后台还没跑过。
+     */
+    fun lastReport(): String
+
+    /** 覆盖上次后台回执；空串等同于清除。 */
+    fun setLastReport(report: String)
 }
 
 /** MMKV 实现（[SettingsStore] 的两个字符串键）。 */
@@ -34,6 +44,12 @@ class MmkvAutoCheckInStore : AutoCheckInStore {
 
     override fun setAutoMission(uid: Long, on: Boolean) {
         SettingsStore.autoMissionUids = toggle(SettingsStore.autoMissionUids, uid, on)
+    }
+
+    override fun lastReport(): String = SettingsStore.autoCheckInLastReport
+
+    override fun setLastReport(report: String) {
+        SettingsStore.autoCheckInLastReport = report
     }
 
     private fun parse(raw: String): Set<Long> =

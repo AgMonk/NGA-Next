@@ -34,6 +34,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import com.nga.next.app.AppContainer
+import com.nga.next.data.UnameDecoder
 import com.nga.next.ui.checkin.CheckInScreen
 import com.nga.next.viewmodel.AccountViewModel
 
@@ -115,7 +116,7 @@ fun AccountScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                                     Text(
-                                        text = account.uname.ifBlank { "UID ${account.uid}" },
+                                        text = UnameDecoder.decode(account.uname).ifBlank { "UID ${account.uid}" },
                                         style = MaterialTheme.typography.titleSmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -133,10 +134,13 @@ fun AccountScreen(
                 }
             }
 
-            OutlinedButton(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { showCheckIn = true },
-            ) { Text("签到与任务") }
+            // 签到与任务必须有登录态（`check_in` 两接口都要 Cookie），游客态不出现这个入口
+            if (state.accounts.isNotEmpty()) {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showCheckIn = true },
+                ) { Text("签到与任务") }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

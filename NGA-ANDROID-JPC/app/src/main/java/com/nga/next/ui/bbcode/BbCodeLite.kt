@@ -113,12 +113,18 @@ object BbCodeLite {
     }
 
     /**
-     * 正文里会夹 HTML 实体，而且是**双层**的：实测楼内出现 `&amp;#160;`（服务端把 `&#160;`
-     * 又转义了一次）。连续解两轮就能同时吃掉 `&amp;#160;` → `&#160;` → 空格。
+     * 正文里会夹 HTML 实体，而且是**多层**的：实测楼内既有 `&amp;#160;`（服务端把 `&#160;`
+     * 又转义了一次），也有转义更深的 `&amp;amp;#10;`（真机 2026-12-15 在 12.2 讨论楼见到
+     * 界面上直接印出 `&#10;`）。固定解两轮不够，这里解到「不再变化」为止，上限 4 轮兜住死循环。
+     *
+     * 2026-12-15 起对外可见：**纯文本场景（列表标题、关注动态文案）也复用本函数**。
+     * 它只处理 HTML 实体（`&amp;` / `&#10;` / `&nbsp;` 等），不碰 BBCode 标签，
+     * 所以标题用它解一遍不会把 `[b]` 之类的标签解出来。
      */
-    private fun unescapeHtml(raw: String): String {
+    fun unescapeHtml(raw: String): String {
         var text = raw
-        repeat(2) {
+        repeat(4) {
+            val before = text
             text = text
                 .replace("&amp;", "&")
                 .replace("&lt;", "<")
@@ -129,6 +135,7 @@ object BbCodeLite {
             text = NUMERIC_ENTITY.replace(text) { m ->
                 m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
             }
+            if (text == before) return text
         }
         return text
     }

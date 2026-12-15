@@ -2,7 +2,9 @@ package com.nga.next.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nga.next.data.IpLocationLookup
 import com.nga.next.data.UserRepository
+import com.nga.webapi.api.AccountApi
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.OldName
 import com.nga.webapi.model.TopicListPage
@@ -27,6 +29,15 @@ data class UserListState(
     val error: String? = null,
 )
 
+/**
+ * IP 轨迹一条记录：属地文案 + 本次查询时间（unix 秒）。
+ *
+ * 旧 App 的轨迹来自本地 Room 历史表（每次翻正文都落一条）；本端 [IpLocationLookup]
+ * 目前只有内存快照、没有历史持久化，所以这里先按「本次查到的属地」出一条记录，
+ * 历史时间线待数据库表 / Store 改造后再补（见功能追踪表 B5.4）。
+ */
+data class IpLocationRecord(val location: String, val fetchedAt: Long)
+
 sealed interface UserUiState {
     data object Loading : UserUiState
     data class Ready(
@@ -34,20 +45,31 @@ sealed interface UserUiState {
         val oldNames: List<OldName> = emptyList(),
         val oldNamesFailed: Boolean = false,
         val list: UserListState = UserListState(),
+        /** 签名（`AccountApi.getSignature` 回的 BBCode 原文；null = 尚未读到，空串 = 未设置）。 */
+        val signature: String? = null,
+        /** IP 属地快照记录（按时间倒序展示，见 [IpLocationRecord] 说明）。 */
+        val ipRecords: List<IpLocationRecord> = emptyList(),
+        /** 本次资料请求取回时间（本地时钟，毫秒），底部「数据版本」用。 */
+        val dataVersion: Long = 0L,
     ) : UserUiState
 
     data class Error(val message: String, val needLogin: Boolean = false) : UserUiState
 }
 
 /**
- * 用户中心 VM（8.1–8.9/8.17）：
+ * 用户中心 VM（8.1–8.9/8.17 + B5.1 三页骨架）：
  * 概要与曾用名并行加载（曾用名只在 `usernameChanged != 0` 时请求，省 ucp 限流窗口）；
- * 内嵌列表显式翻页，tab 切换即加载。
+ * 内嵌列表显式翻页，tab 切换即加载；签名 / IP 轨迹作为概要之外的附加页各自独立加载，
+ * 失败不阻塞主体展示。
  */
 class UserViewModel(
     private val repo: UserRepository,
     /** 当前登录 uid（屏蔽写需要；null = 未登录）。 */
     private val selfUidProvider: () -> Long? = { null },
+    /** 签名读接口（B5.3）；未装配时签名页回落概要自带的 `sign` 字段。 */
+    private val accountApi: AccountApi? = null,
+    /** IP 属地查询入口（B5.4）；未装配时 IP 页给空态。 */
+    private val ipLocation: IpLocationLookup? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<UserUiState>(UserUiState.Loading)
@@ -68,9 +90,12 @@ class UserViewModel(
         viewModelScope.launch {
             runCatching { repo.info(uid) }
                 .onSuccess { user ->
-                    _uiState.value = UserUiState.Ready(user)
+                    // 数据版本取概要请求成功的本地时刻（旧 App 用服务端数据时间戳，本端无该字段，用本地时钟兜底）
+                    _uiState.value = UserUiState.Ready(user, dataVersion = System.currentTimeMillis())
                     loadList(uid, UserListTab.TOPICS)
                     if (user.usernameChanged != 0) loadOldNames(uid)
+                    loadSignature(uid)
+                    loadIpLocation(uid)
                 }
                 .onFailure { _uiState.value = it.toUserError() }
         }
@@ -103,6 +128,38 @@ class UserViewModel(
         // 8.11 最近主题整份返回、没有分页语义
         if (s.list.tab == UserListTab.RECENT) return
         loadList(loadedUid, s.list.tab, page)
+    }
+
+    /**
+     * 读签名（B5.3，`AccountApi.getSignature`）。
+     *
+     * 写入（2.4 / `setSignature`）不在本 VM：用户中心签名 tab 的「编辑签名」走
+     * `viewmodel\SignatureEditViewModel`（写入 + 回读 + 缓存延迟提示），本类只负责读与展示。
+     * 读失败时回落概要 `sign` 字段，避免签名页整片空白。
+     */
+    private fun loadSignature(uid: Long) {
+        val api = accountApi ?: return
+        viewModelScope.launch {
+            val raw = runCatching { api.getSignature(uid) }.getOrNull()
+            val cur = _uiState.value as? UserUiState.Ready ?: return@launch
+            val fallback = raw?.takeIf { it.isNotBlank() } ?: cur.user.sign
+            _uiState.value = cur.copy(signature = fallback)
+        }
+    }
+
+    /**
+     * 读 IP 属地快照（B5.4）。Store 内部命中缓存时不打网络请求；查不到 / 未装配 → 空记录。
+     */
+    private fun loadIpLocation(uid: Long) {
+        val lookup = ipLocation ?: return
+        viewModelScope.launch {
+            val location = runCatching { lookup.lookup(uid) }.getOrNull()
+            val cur = _uiState.value as? UserUiState.Ready ?: return@launch
+            val records = location?.takeIf { it.isNotBlank() }
+                ?.let { listOf(IpLocationRecord(it, System.currentTimeMillis() / 1000)) }
+                ?: emptyList()
+            _uiState.value = cur.copy(ipRecords = records)
+        }
     }
 
     private fun loadList(uid: Long, tab: UserListTab, page: Int = 1) {

@@ -2,7 +2,6 @@ package com.nga.next.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.nga.next.data.AutoCheckInResult
 import com.nga.next.data.AutoCheckInStore
 import com.nga.next.data.CheckInRepository
 import com.nga.webapi.core.NgaApiException
@@ -17,8 +16,8 @@ import kotlinx.coroutines.launch
 /**
  * 签到页状态（2.3 / 14.1 / 14.2 同页）。
  *
- * [autoCheckIn] / [autoMission] 是**当前账号**的开关值；[autoResults] 是打开页面时
- * 对「所有开启了自动签到」的账号跑出来的回执（一次性的，不持久化）。
+ * [autoCheckIn] / [autoMission] 是**当前账号**的开关值；[lastAutoReport] 是后台 Worker
+ * 上次执行的回执，页面只读展示——签到本身由后台任务跑，打开页面不再触发签到。
  */
 data class CheckInUiState(
     val loading: Boolean = true,
@@ -34,7 +33,8 @@ data class CheckInUiState(
     val busyMissionId: Long? = null,
     val autoCheckIn: Boolean = false,
     val autoMission: Boolean = false,
-    val autoResults: List<AutoCheckInResult> = emptyList(),
+    /** 后台 Worker 上次执行的回执（空串=后台还没跑过）。 */
+    val lastAutoReport: String = "",
 ) {
     /** 今天是否已经签过（`now_day == last_day`，见 `CheckInStatus.signedToday`）。 */
     val signedToday: Boolean get() = status?.signedToday == true
@@ -51,11 +51,16 @@ data class CheckInUiState(
  * 2. **先签到再查任务**：签到会推进任务计数，反过来会少做一次；
  * 3. 重复签到是 HTTP 200 + `error.0` 文案，不是异常状态码，所以按 [NgaApiException.ApiError]
  *    的 detail 展示，并顺手刷新状态（服务端可能已经算过今天）。
+ *
+ * 自动签到不在页面跑：本页只查状态 / 任务并回显后台回执，真正的签到由
+ * [com.nga.next.worker.AutoCheckInWorker] 在启动与每日定时执行。
  */
 class CheckInViewModel(
     private val repo: CheckInRepository,
     private val selfUid: () -> Long?,
     private val autoStore: AutoCheckInStore,
+    /** 打开自动签到后的回调：界面借此补排一次后台任务（Worker 的注册由 App 层接线）。 */
+    private val onAutoEnabled: () -> Unit = {},
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CheckInUiState())
@@ -67,11 +72,11 @@ class CheckInViewModel(
     private var busy = false
 
     init {
-        load(runAuto = true)
+        load()
     }
 
     /** 下拉/重试：重新拉状态与任务。 */
-    fun refresh() = load(runAuto = false)
+    fun refresh() = load()
 
     /**
      * 立即签到（2.3）。
@@ -90,12 +95,12 @@ class CheckInViewModel(
             runCatching { repo.checkIn() }
                 .onSuccess {
                     _message.value = it.message.ifBlank { "签到成功" }
-                    load(runAuto = false)
+                    load()
                 }
                 .onFailure {
                     _message.value = it.userMessage("签到失败")
                     // 已签到 / 别的业务错误都重载一次：服务端状态才是真值
-                    load(runAuto = false)
+                    load()
                 }
             _uiState.value = _uiState.value.copy(signing = false)
             busy = false
@@ -113,7 +118,7 @@ class CheckInViewModel(
                     _message.value = r.message.ifBlank {
                         if (r.completed) "任务已完成" else "服务端未确认完成，请稍后刷新"
                     }
-                    load(runAuto = false)
+                    load()
                 }
                 .onFailure { _message.value = it.userMessage("任务完成失败") }
             _uiState.value = _uiState.value.copy(busyMissionId = null)
@@ -126,6 +131,8 @@ class CheckInViewModel(
         val uid = selfUid() ?: return
         autoStore.setAutoCheckIn(uid, on)
         _uiState.value = _uiState.value.copy(autoCheckIn = on)
+        // 刚打开就补排一次后台任务；关闭不触发，避免空跑
+        if (on) onAutoEnabled()
     }
 
     /** 14.2：当前账号的「签到后顺手做任务」开关。 */
@@ -140,14 +147,32 @@ class CheckInViewModel(
     }
 
     /**
-     * 拉状态 + 任务。
+     * 只回读**本地**开关与后台回执，不发任何请求。
      *
-     * [runAuto] 只在首次进入时为 true：把「开启了自动签到的账号」各跑一次（14.2），
-     * 结果作为一次性回执放进 [CheckInUiState.autoResults]。
+     * 为什么需要：「我的」页把本 VM 提升在导航条目里，切走再回来时组合会重建、VM 不会，
+     * 页面于是还显示上次进入时的快照（自动签到开关是关的、也没有后台回执），
+     * 与设置页刚改完的真实值对不上。入场调一次本函数即可对齐；网络刷新仍由
+     * `init` / 下拉重试 / 手动签到触发，避免每次进页面都多打一遍 `get_stat`。
      */
-    private fun load(runAuto: Boolean) {
+    fun refreshLocalFlags() {
+        val uid = selfUid()
+        val loggedIn = uid != null && uid > 0
+        _uiState.value = _uiState.value.copy(
+            autoCheckIn = loggedIn && uid in autoStore.autoCheckInUids(),
+            autoMission = loggedIn && uid in autoStore.autoMissionUids(),
+            lastAutoReport = autoStore.lastReport(),
+        )
+    }
+
+    /**
+     * 拉状态 + 任务，并回读后台回执。
+     *
+     * 这里不触发任何签到写请求：自动流程归后台 Worker，本页只做状态展示与手动补签。
+     */
+    private fun load() {
         val uid = selfUid()
         val status = _uiState.value
+        val lastReport = autoStore.lastReport()
         if (uid == null || uid <= 0) {
             _uiState.value = status.copy(
                 loading = false,
@@ -155,6 +180,7 @@ class CheckInViewModel(
                 error = "签到需要登录账号",
                 autoCheckIn = false,
                 autoMission = false,
+                lastAutoReport = lastReport,
             )
             return
         }
@@ -165,12 +191,11 @@ class CheckInViewModel(
             error = null,
             autoCheckIn = uid in autoStore.autoCheckInUids(),
             autoMission = uid in autoStore.autoMissionUids(),
+            lastAutoReport = lastReport,
         )
 
         viewModelScope.launch {
-            val autoResults = if (runAuto) runAutoCheckIn() else _uiState.value.autoResults
             runCatching {
-                // 自动流程可能刚签过，先自动再查，拿到的就是最新状态
                 val overview = repo.status()
                 overview to repo.missions()
             }
@@ -181,7 +206,7 @@ class CheckInViewModel(
                         wallet = overview.wallet,
                         quips = overview.messages,
                         missions = missions,
-                        autoResults = autoResults,
+                        lastAutoReport = lastReport,
                     )
                 }
                 .onFailure {
@@ -189,27 +214,9 @@ class CheckInViewModel(
                         loading = false,
                         needLogin = it is NgaApiException.NotLoggedIn,
                         error = it.userMessage("签到信息加载失败"),
-                        autoResults = autoResults,
+                        lastAutoReport = lastReport,
                     )
                 }
         }
-    }
-
-    /**
-     * 对所有开启了自动签到的账号各跑一次（先签到、再做任务）。
-     *
-     * 串行跑：这些是写请求，服务端对同一 IP 的并发写不友好；失败只记录不影响其它账号。
-     */
-    private suspend fun runAutoCheckIn(): List<AutoCheckInResult> {
-        val uids = autoStore.autoCheckInUids()
-        if (uids.isEmpty()) return emptyList()
-        val missionUids = autoStore.autoMissionUids()
-        val out = mutableListOf<AutoCheckInResult>()
-        for (uid in uids) {
-            val result = runCatching { repo.autoFor(uid, doMissions = uid in missionUids) }
-                .getOrElse { AutoCheckInResult(uid, false, 0, it.userMessage("自动签到失败"), failed = true) }
-            out += result
-        }
-        return out
     }
 }

@@ -29,7 +29,7 @@ import org.junit.Test
  * 钉住的口径：
  * - 今日已签只认 `now_day == last_day`（`AccountApi.md` §1）；
  * - 写操作后必须重载（签到推进任务计数，`MissionApi.md` §5）；
- * - 自动签到对所有开启的账号各跑一次，且只在进入页面时跑。
+ * - 自动签到由后台 Worker 跑：进页面不调用 `autoFor`，页面只回显 store 里的回执。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CheckInViewModelTest {
@@ -125,46 +125,41 @@ class CheckInViewModelTest {
     }
 
     @Test
-    fun `自动签到 对所有开启的账号各跑一次`() = runTest(main.dispatcher) {
+    fun `进页面不触发后台签到 不调用 autoFor`() = runTest(main.dispatcher) {
         store.checkIn = mutableSetOf(993945, 39841854)
-        store.mission = mutableSetOf(39841854)
-        repo.onAuto = { uid, doMissions -> AutoCheckInResult(uid, signed = true, missionsDone = if (doMissions) 2 else 0, message = "签到成功") }
 
-        val vm = CheckInViewModel(repo, selfUid = { 993945 }, autoStore = store)
-        advanceUntilIdle()
-
-        assertEquals(setOf(993945L to false, 39841854L to true), repo.autoCalls.toSet())
-        assertEquals(2, vm.uiState.value.autoResults.size)
-        assertTrue(vm.uiState.value.autoResults.all { it.signed })
-    }
-
-    @Test
-    fun `没开自动签到时 不进自动流程`() = runTest(main.dispatcher) {
         val vm = CheckInViewModel(repo, selfUid = { 993945 }, autoStore = store)
         advanceUntilIdle()
 
         assertTrue(repo.autoCalls.isEmpty())
-        assertTrue(vm.uiState.value.autoResults.isEmpty())
     }
 
     @Test
-    fun `自动流程失败 只记录该账号错误`() = runTest(main.dispatcher) {
-        store.checkIn = mutableSetOf(993945, 2)
-        repo.onAuto = { uid, _ ->
-            if (uid == 2L) {
-                AutoCheckInResult(uid, false, 0, "本地没有该账号的完整登录态", failed = true)
-            } else {
-                AutoCheckInResult(uid, signed = false, missionsDone = 0, message = "今天已签到")
-            }
-        }
+    fun `回执来自 store 并展示在状态里`() = runTest(main.dispatcher) {
+        store.report = "12-15 08:12 后台自动签到：UID 993945 已签到"
 
         val vm = CheckInViewModel(repo, selfUid = { 993945 }, autoStore = store)
         advanceUntilIdle()
 
-        val results = vm.uiState.value.autoResults
-        assertEquals(2, results.size)
-        assertEquals(1, results.count { it.failed })
-        assertEquals("今天已签到", results.first { !it.failed }.message)
+        assertEquals("12-15 08:12 后台自动签到：UID 993945 已签到", vm.uiState.value.lastAutoReport)
+    }
+
+    @Test
+    fun `打开自动签到回调一次 关闭不回调`() = runTest(main.dispatcher) {
+        var enabledCalls = 0
+        val vm = CheckInViewModel(
+            repo,
+            selfUid = { 993945 },
+            autoStore = store,
+            onAutoEnabled = { enabledCalls++ },
+        )
+        advanceUntilIdle()
+
+        vm.setAutoCheckIn(true)
+        assertEquals(1, enabledCalls)
+
+        vm.setAutoCheckIn(false)
+        assertEquals(1, enabledCalls)
     }
 
     @Test
@@ -290,6 +285,8 @@ private class FakeAutoCheckInStore(
     var mission: MutableSet<Long> = mutableSetOf(),
 ) : AutoCheckInStore {
 
+    var report: String = ""
+
     override fun autoCheckInUids(): Set<Long> = checkIn.toSet()
 
     override fun autoMissionUids(): Set<Long> = mission.toSet()
@@ -300,5 +297,11 @@ private class FakeAutoCheckInStore(
 
     override fun setAutoMission(uid: Long, on: Boolean) {
         if (on) mission += uid else mission -= uid
+    }
+
+    override fun lastReport(): String = report
+
+    override fun setLastReport(report: String) {
+        this.report = report
     }
 }

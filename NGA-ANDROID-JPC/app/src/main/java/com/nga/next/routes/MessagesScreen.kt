@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -25,12 +27,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,84 +59,109 @@ import com.nga.next.viewmodel.MessageListViewModel
 import com.nga.next.viewmodel.MessageThreadUiState
 import com.nga.next.viewmodel.MessageThreadViewModel
 import com.nga.webapi.api.MessageApi
+import com.nga.webapi.api.SearchApi
 import com.nga.webapi.model.MessageThread
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * /messages（9.5–9.8 / 2.6）：私信会话列表 + 阅读页 + 黑名单管理，**单入口自包含导航**——
- * 三级视图用内部状态切换（BackHandler 逐级返回），只占一条路由，
- * HomeScreen 挂载时与 UserScreen 模式一致（VM 工厂自建，AppContainer 无新字段）。
+ * /messages（9.5–9.8 / 2.6）：对齐 nga-kot `PrivateMessageActivity`——
+ * 外层 **TabRow 两页：会话列表 / 黑名单**（ViewPager2 的 Compose 对应），选中页 rememberSaveable。
  *
- * - 列表（9.5）：last_modify 倒序；「下一页空 = 到底」；新建入口（9.6，每日 1 对话配额）+ 黑名单入口（9.8）；
+ * - 会话阅读仍是本屏内部视图（点会话进入，BackHandler 逐级退回两页容器）；
+ *   黑名单从「列表里的二级入口」提升为同级 tab，不再是列表内跳转；
+ * - [initialMid] > 0 时绕过 tab 直达阅读页（9.4 从私信类提醒跳转）；
+ * - 列表（9.5）：last_modify 倒序；「下一页空 = 到底」；新建入口（9.6，每日 1 对话配额）；
  * - 阅读：消息时间正序；回复框（9.6，系统会话禁用）；「⋯」菜单退出会话/删除会话（9.7，
  *   del_topic 普通账号报「权限不够」透传）；
  * - 黑名单（9.8 / 2.6）：全量列表 + UID/用户名加入（用户名经 9.4 反查）+ 移出。
+ *
+ * VM 工厂在本屏自建（AppContainer 无新字段），HomeScreen 挂载时与 UserScreen 模式一致。
  */
 @Composable
 fun MessagesScreen(
     container: AppContainer,
     onBack: () -> Unit,
+    /** 9.4：从「私信类提醒」直达某条会话；0 表示只进两页容器。 */
+    initialMid: Long = 0L,
 ) {
-    var viewCode by rememberSaveable { mutableStateOf(VIEW_LIST) }
-    var currentMid by rememberSaveable { mutableStateOf(0L) }
-    BackHandler(enabled = viewCode != VIEW_LIST) { viewCode = VIEW_LIST }
+    // 阅读页是覆盖在 tab 容器之上的内部视图；其余情况停留在两页容器
+    var viewCode by rememberSaveable { mutableStateOf(if (initialMid > 0) VIEW_THREAD else VIEW_PAGER) }
+    var currentMid by rememberSaveable { mutableStateOf(initialMid) }
+    BackHandler(enabled = viewCode == VIEW_THREAD) { viewCode = VIEW_PAGER }
 
     when (viewCode) {
         VIEW_THREAD -> MessageThreadContent(
             container = container,
             mid = currentMid,
             selfUid = container.accountRepository.cachedUid,
-            onBackToList = { viewCode = VIEW_LIST },
+            onBackToList = { viewCode = VIEW_PAGER },
         )
 
-        VIEW_BLACKLIST -> MessageBlacklistContent(
-            container = container,
-            onBackToList = { viewCode = VIEW_LIST },
-        )
-
-        else -> MessageListContent(
+        else -> MessagesTabsContent(
             container = container,
             onBack = onBack,
             onOpenThread = {
                 currentMid = it
                 viewCode = VIEW_THREAD
             },
-            onOpenBlacklist = { viewCode = VIEW_BLACKLIST },
         )
     }
 }
 
-private const val VIEW_LIST = "list"
+private const val VIEW_PAGER = "pager"
 private const val VIEW_THREAD = "thread"
-private const val VIEW_BLACKLIST = "blacklist"
 
-// ---------- 列表（9.5 + 9.6 新建 + 9.8 入口） ----------
+// ---------- 两页容器：会话列表 / 黑名单（对齐基准 TabLayout + ViewPager2） ----------
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MessageListContent(
+private fun MessagesTabsContent(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenThread: (Long) -> Unit,
-    onOpenBlacklist: () -> Unit,
 ) {
-    val vm: MessageListViewModel = viewModel(key = "messages") {
+    // 两个页面各自的 VM 提升到容器层：切 tab / 翻页不重建，状态各自保留
+    val listVm: MessageListViewModel = viewModel(key = "messages") {
         MessageListViewModel(DefaultMessageRepository(MessageApi(container.ngaClient)))
     }
-    val state by vm.uiState.collectAsStateWithLifecycle()
-    val message by vm.message.collectAsStateWithLifecycle()
+    val blacklistVm: MessageBlacklistViewModel = viewModel(key = "message-blacklist") {
+        MessageBlacklistViewModel(
+            repo = DefaultMessageRepository(MessageApi(container.ngaClient)),
+            resolveUidByUsername = { name ->
+                DefaultSearchRepository(SearchApi(container.ngaClient))
+                    .resolveUidByUsername(name)
+            },
+        )
+    }
+    val listMessage by listVm.message.collectAsStateWithLifecycle()
+    val blacklistMessage by blacklistVm.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val listState = rememberLazyListState()
-    var createOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(message) {
-        message?.let {
+    LaunchedEffect(listMessage, blacklistMessage) {
+        listMessage?.let {
             snackbar.showSnackbar(it)
-            vm.consumeMessage()
+            listVm.consumeMessage()
+        }
+        blacklistMessage?.let {
+            snackbar.showSnackbar(it)
+            blacklistVm.consumeMessage()
         }
     }
+
+    val tabTitles = listOf("会话", "黑名单")
+    // 选中页 rememberSaveable：页面重建 / 旋转后不丢当前 tab（与基准 ViewPager2 状态一致）
+    val selectedTab = rememberSaveable { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabTitles.size })
+
+    // TabRow 点击 ↔ 滑动翻页双向同步（沿用 UserScreen 既有写法）
+    LaunchedEffect(pagerState.currentPage) { selectedTab.intValue = pagerState.currentPage }
+    LaunchedEffect(selectedTab.intValue) {
+        if (pagerState.currentPage != selectedTab.intValue) pagerState.scrollToPage(selectedTab.intValue)
+    }
+
+    var createOpen by remember { mutableStateOf(false) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -140,45 +170,25 @@ private fun MessageListContent(
                 title = { Text("私信") },
                 navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
                 actions = {
-                    TextButton(onClick = onOpenBlacklist) { Text("黑名单") }
+                    // 对齐基准 private_message_list.xml：新建会话入口挂在活动级工具栏
                     TextButton(onClick = { createOpen = true }) { Text("新建") }
                 },
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
-            when (val s = state) {
-                MessageListUiState.Loading -> Column(
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) { CircularProgressIndicator() }
-
-                is MessageListUiState.Error -> Text(
-                    text = if (s.needLogin) "${s.message}（请先登录）" else s.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (s.needLogin) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                )
-
-                is MessageListUiState.Loaded -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    if (s.threads.isEmpty()) {
-                        item { EmptyHint("还没有私信会话") }
-                    }
-                    items(s.threads, key = { it.mid }) { thread ->
-                        ThreadRow(thread = thread, onClick = { onOpenThread(thread.mid) })
-                        HorizontalDivider()
-                    }
-                    if (s.threads.isNotEmpty()) item {
-                        PagerRow(
-                            label = "第 ${s.page} 页",
-                            hasPrev = s.hasPrev,
-                            hasNext = true, // 服务端不回总页数，下一页空即到底（点了会提示）
-                            nextText = if (s.loadingMore) "加载中…" else "下一页",
-                            onPrev = { vm.gotoPage(s.page - 1) },
-                            onNext = { vm.nextPage() },
-                        )
-                    }
+        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            TabRow(selectedTabIndex = selectedTab.intValue) {
+                tabTitles.forEachIndexed { index, title ->
+                    Tab(
+                        selected = selectedTab.intValue == index,
+                        onClick = { selectedTab.intValue = index },
+                        text = { Text(title, maxLines = 1) },
+                    )
                 }
+            }
+            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                if (page == 0) MessageListBody(vm = listVm, onOpenThread = onOpenThread)
+                else MessageBlacklistBody(vm = blacklistVm)
             }
         }
     }
@@ -186,8 +196,55 @@ private fun MessageListContent(
     if (createOpen) {
         NewMessageDialog(onDismiss = { createOpen = false }, onSend = { sub, content, to ->
             createOpen = false
-            vm.create(sub, content, to)
+            listVm.create(sub, content, to)
         })
+    }
+}
+
+// ---------- 会话列表（9.5 + 9.6 新建） ----------
+
+@Composable
+private fun MessageListBody(
+    vm: MessageListViewModel,
+    onOpenThread: (Long) -> Unit,
+) {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        when (val s = state) {
+            MessageListUiState.Loading -> Column(
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) { CircularProgressIndicator() }
+
+            is MessageListUiState.Error -> Text(
+                text = if (s.needLogin) "${s.message}（请先登录）" else s.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (s.needLogin) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+            )
+
+            is MessageListUiState.Loaded -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                if (s.threads.isEmpty()) {
+                    item { EmptyHint("还没有私信会话") }
+                }
+                items(s.threads, key = { it.mid }) { thread ->
+                    ThreadRow(thread = thread, onClick = { onOpenThread(thread.mid) })
+                    HorizontalDivider()
+                }
+                if (s.threads.isNotEmpty()) item {
+                    PagerRow(
+                        label = "第 ${s.page} 页",
+                        hasPrev = s.hasPrev,
+                        hasNext = true, // 服务端不回总页数，下一页空即到底（点了会提示）
+                        nextText = if (s.loadingMore) "加载中…" else "下一页",
+                        onPrev = { vm.gotoPage(s.page - 1) },
+                        onNext = { vm.nextPage() },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -448,106 +505,74 @@ private fun PagerRow(label: String, hasPrev: Boolean, hasNext: Boolean, nextText
     }
 }
 
-// ---------- 黑名单（9.8 / 2.6） ----------
+// ---------- 黑名单（9.8 / 2.6，tab 第二页） ----------
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MessageBlacklistContent(
-    container: AppContainer,
-    onBackToList: () -> Unit,
-) {
-    val vm: MessageBlacklistViewModel = viewModel(key = "message-blacklist") {
-        MessageBlacklistViewModel(
-            repo = DefaultMessageRepository(MessageApi(container.ngaClient)),
-            resolveUidByUsername = { name ->
-                DefaultSearchRepository(com.nga.webapi.api.SearchApi(container.ngaClient))
-                    .resolveUidByUsername(name)
-            },
-        )
-    }
+private fun MessageBlacklistBody(vm: MessageBlacklistViewModel) {
     val state by vm.uiState.collectAsStateWithLifecycle()
-    val message by vm.message.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
     var input by remember { mutableStateOf("") }
 
-    LaunchedEffect(message) {
-        message?.let {
-            snackbar.showSnackbar(it)
-            vm.consumeMessage()
-        }
-    }
-
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = { Text("私信黑名单") },
-                navigationIcon = { TextButton(onClick = onBackToList) { Text("返回") } },
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { Text("UID 或用户名") },
+                modifier = Modifier.weight(1f),
             )
-        },
-    ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    label = { Text("UID 或用户名") },
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(
-                    enabled = input.isNotBlank(),
-                    onClick = {
-                        vm.add(input)
-                        input = ""
-                    },
-                ) { Text("加入") }
-            }
+            OutlinedButton(
+                enabled = input.isNotBlank(),
+                onClick = {
+                    vm.add(input)
+                    input = ""
+                },
+            ) { Text("加入") }
+        }
 
-            when (val s = state) {
-                MessageBlacklistUiState.Loading -> Column(
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) { CircularProgressIndicator() }
+        when (val s = state) {
+            MessageBlacklistUiState.Loading -> Column(
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) { CircularProgressIndicator() }
 
-                is MessageBlacklistUiState.Error -> Text(
-                    text = if (s.needLogin) "${s.message}（请先登录）" else s.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (s.needLogin) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                )
+            is MessageBlacklistUiState.Error -> Text(
+                text = if (s.needLogin) "${s.message}（请先登录）" else s.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (s.needLogin) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+            )
 
-                is MessageBlacklistUiState.Loaded -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    if (s.users.isEmpty()) {
-                        item { EmptyHint("黑名单为空（§7：无黑名单时服务端返回空对象，不是错误）") }
-                    }
-                    items(s.users, key = { it.uid }) { u ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = u.username.ifBlank { "UID ${u.uid}" },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    text = "UID ${u.uid}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            TextButton(onClick = { vm.remove(u.uid) }) {
-                                Text("移出", color = MaterialTheme.colorScheme.error)
-                            }
+            is MessageBlacklistUiState.Loaded -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                if (s.users.isEmpty()) {
+                    item { EmptyHint("黑名单为空（§7：无黑名单时服务端返回空对象，不是错误）") }
+                }
+                items(s.users, key = { it.uid }) { u ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = u.username.ifBlank { "UID ${u.uid}" },
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "UID ${u.uid}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        HorizontalDivider()
+                        TextButton(onClick = { vm.remove(u.uid) }) {
+                            Text("移出", color = MaterialTheme.colorScheme.error)
+                        }
                     }
+                    HorizontalDivider()
                 }
             }
         }

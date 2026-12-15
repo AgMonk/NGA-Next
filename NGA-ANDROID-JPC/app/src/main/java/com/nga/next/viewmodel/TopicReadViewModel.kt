@@ -121,11 +121,7 @@ data class TopicReadUiState(
 
     fun groupNameOf(user: NgaUser?): String? = userMeta.groupNameOf(user)
 
-    fun reputationOf(user: NgaUser?): Int? = userMeta.reputationOf(user)
-
     fun medalsOf(user: NgaUser?): List<MedalInfo> = userMeta.medalsOf(user)
-
-    fun levelNameOf(value: Int): String? = userMeta.levelNameOf(value)
 }
 
 /**

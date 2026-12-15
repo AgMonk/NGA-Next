@@ -52,6 +52,20 @@ data class TopicListUiState(
     val hasNext: Boolean get() = page > 0 && rawRows > 0 && !loading
 
     val title: String get() = forumName ?: "版面 $fid"
+
+    /**
+     * 页码 chip / 跳页弹窗的总页上界（对齐旧 App 右下角 `float_button_pager` 的 `当前页/总页`）。
+     *
+     * 服务端**不给可翻页总数**（见 [hasNext] 注释），这里沿用旧 App 口径按
+     * `ceil(totalRows / rowsPage)` 估算：**只用于 chip 展示和跳页夹值**，不能用它判断末页；
+     * 是否还有下一页仍以 [hasNext]（`rawRows > 0`）为准。
+     */
+    val totalPages: Int
+        get() {
+            if (rowsPage <= 0 || totalRows <= 0) return page.coerceAtLeast(1)
+            val estimate = (totalRows + rowsPage - 1) / rowsPage
+            return estimate.coerceAtLeast(page.coerceAtLeast(1))
+        }
 }
 
 /**
@@ -91,9 +105,17 @@ class TopicListViewModel(
     private val _uiState = MutableStateFlow(TopicListUiState())
     val uiState: StateFlow<TopicListUiState> = _uiState.asStateFlow()
 
-    /** 首次进入 / 切版面用。 */
-    fun open(fid: Long, stid: Long? = null) {
-        _uiState.value = TopicListUiState(fid = fid, loading = true)
+    /** 首次进入 / 切版面用。
+     *
+     * [fallbackTitle] 是入口格上的显示名：合集（`stid` 有值、`fid` 为 0）拿不到版面名，
+     * 不传就会在顶栏显示「版面 0」（2026-12-15 真机踩到）。
+     */
+    fun open(fid: Long, stid: Long? = null, fallbackTitle: String? = null) {
+        _uiState.value = TopicListUiState(
+            fid = fid,
+            forumName = fallbackTitle,
+            loading = true,
+        )
         load(page = 1, stid = stid)
     }
 

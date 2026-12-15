@@ -23,6 +23,7 @@ import com.nga.next.database.NgaDatabase
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.network.NgaClients
 import com.nga.next.ui.webview.BbsCodeWebViewPool
+import com.nga.next.worker.AutoCheckInWorker
 import com.nga.next.worker.CacheCleanupWorker
 import com.nga.webapi.api.AccountApi
 import com.tencent.mmkv.MMKV
@@ -147,6 +148,11 @@ class NgaApp : Application(), SingletonImageLoader.Factory {
         MMKV.initialize(this)
         container = AppContainer(this)
         CacheCleanupWorker.enqueue(this)
+        // 14.2 自动签到：改成**后台**执行，不再依赖用户打开「我的 → 签到」页。
+        // 启动先补一次（当天没签就签，已签是幂等的状态查询），再挂一条 24h 周期兜底；
+        // 两条都要求联网，且在 `AutoCheckInStore` 里没开自动签到的账号集合为空时直接退出。
+        AutoCheckInWorker.enqueueOnStart(this)
+        AutoCheckInWorker.enqueueDaily(this)
         // 预热 BBCode 引擎设置（首次读取触发 MMKV 文件加载，避免主线程偶发 IO）
         SettingsStore.bbcodeEngine
     }
