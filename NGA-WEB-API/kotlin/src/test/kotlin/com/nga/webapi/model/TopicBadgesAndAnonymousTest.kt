@@ -1,0 +1,110 @@
+/*
+ * 4.11 列表状态角标 / 4.12 匿名作者 / 行内收藏星 的模型层单测。
+ * 位义与算法对齐 web-vite `typeBadges` / `anonymous.ts`（见 TopicListApi.md §补充）。
+ */
+
+package com.nga.webapi.model
+
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TopicBadgesAndAnonymousTest {
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+
+    // ---------- 4.12 匿名名换算 ----------
+
+    @Test
+    fun `anonymous name from hex`() {
+        // 算法逐字移植 web-vite anonymous.ts；同 hex 必须得到同一个名字
+        val hex = "#anony_d336230eb421f412160655e58c448a62"
+        val name = anonymousNameOf(hex)
+        assertTrue("换算结果应为中文匿名名：$name", !name.isNullOrEmpty() && name != hex)
+        assertEquals("匿名名固定 6 个字", 6, name!!.length)
+        // 同 hex 再算一次结果一致
+        assertEquals(name, anonymousNameOf(hex))
+    }
+
+    @Test
+    fun `non anonymous passthrough`() {
+        assertEquals("某用户", anonymousNameOf("某用户"))
+        assertEquals(null, anonymousNameOf(null))
+    }
+
+    @Test
+    fun `anonymous row survives decode`() {
+        // 实测形态：author/authorid 都是 #anony_<hex> 字符串，authorid 按 Long 解会整行丢
+        val raw = """{"tid":48071901,"fid":-7,"subject":"测试","author":"#anony_d336230eb421f412160655e58c448a62",""" +
+            """"authorid":"#anony_d336230eb421f412160655e58c448a62","type":0}"""
+        val row = json.decodeFromString(TopicSummary.serializer(), raw)
+        assertTrue(row.isAnonymous)
+        // 换算成功时显示中文名；换不出才兜底「匿名」（displayAuthor == anonymousNameOf）
+        assertEquals(anonymousNameOf(row.author), row.displayAuthor)
+        assertTrue(row.authorUid == null)
+    }
+
+    @Test
+    fun `normal row keeps numeric authorid`() {
+        val raw = """{"tid":1,"author":"某人","authorid":12345,"type":0}"""
+        val row = json.decodeFromString(TopicSummary.serializer(), raw)
+        assertFalse(row.isAnonymous)
+        assertEquals("某人", row.displayAuthor)
+        assertEquals(12345L, row.authorUid)
+    }
+
+    @Test
+    fun `display name equals computed anonymous name`() {
+        val hex = "#anony_d336230eb421f412160655e58c448a62"
+        val row = json.decodeFromString(
+            TopicSummary.serializer(),
+            """{"tid":2,"author":"$hex","authorid":"$hex"}""",
+        )
+        assertEquals(anonymousNameOf(hex), row.displayAuthor)
+    }
+
+    // ---------- 4.11 状态角标 ----------
+
+    @Test
+    fun `locked and digest badges`() {
+        // type 位 10 = 锁定；digest > 0 = 精华
+        val row = TopicSummary(type = 1 shl 10, digest = 2)
+        val labels = row.statusBadges.map { it.label }
+        assertTrue("锁定" in labels)
+        assertTrue("精华" in labels)
+        assertEquals("warn", row.statusBadges.first { it.label == "锁定" }.kind)
+    }
+
+    @Test
+    fun `verifying dedups across both bits`() {
+        // 位 9 与 14 都是「审核」，同现时去重只留一条
+        val row = TopicSummary(type = (1 shl 9) or (1 shl 14))
+        assertEquals(1, row.statusBadges.count { it.label == "审核" })
+    }
+
+    @Test
+    fun `entry row detection`() {
+        assertTrue(TopicSummary(type = 1 shl 15).isEntryRow)
+        assertTrue(TopicSummary(type = 1 shl 21).isEntryRow)
+        assertFalse(TopicSummary(type = 1 shl 10).isEntryRow)
+        // 合集入口行有角标
+        assertTrue(TopicSummary(type = 1 shl 15).statusBadges.any { it.key == "isset" })
+    }
+
+    @Test
+    fun `plain row has no badges`() {
+        assertTrue(TopicSummary(type = 0).statusBadges.isEmpty())
+    }
+
+    // ---------- 行内收藏星 ----------
+
+    @Test
+    fun `fav marker in tpcurl`() {
+        val favored = TopicSummary(tpcurl = "/read.php?tid=123&fav=:F0e5d321")
+        val plain = TopicSummary(tpcurl = "/read.php?tid=456")
+        assertTrue(favored.isFavored)
+        assertFalse(plain.isFavored)
+    }
+}

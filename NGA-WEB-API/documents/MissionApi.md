@@ -162,6 +162,28 @@ curl -sS \
 
 ---
 
+## 6. `[实现]` App（NGA-ANDROID-JPC）落点与解析口径（2026-12-15）
+
+对齐本文与 `AccountApi.md` §1–§2 的实现，**没有新增契约**，只补两条「解析时必须知道的形态」：
+
+- **API 层**：`NGA-WEB-API/kotlin/api/MissionApi.kt`（`list` / `check`，均固定 `__output=11`）；
+  `model/Mission.kt` 的 `MissionInfo` **不把数字键拆成具名字段**——`raw_detail` / `raw_stat` 保持
+  原始 `JsonElement`，用语义访问器读（`doneThisCycle` = `raw_stat[6] == 1`、`actionable` 先看 `6`、
+  缺 `6` 时退回 `raw_stat[4] < raw_stat[7]`）。理由：只实测到签到任务（`id=30`）的键集合，
+  硬编码反序列化器会在别的任务缺键时整条丢。
+- **空串归一必须开 `coerceInputValues`**：`Envelope.parse` 走 `LooseJson`，会把**值位的 `""`
+  归一成 `null`**（§9.50 副作用），而任务体实测 `info` / `detail` 就是 `""`。不开这个开关，
+  整条任务会因为 `null` 进不了 `String` 而被静默丢弃（本轮单测先红后修）。
+- **解码档位**：`list` / `check` 用 `UTF8_STRICT_THEN_GB18030`（严格 UTF-8 优先）——这两个端点
+  是 UTF-8 JSON，但 nuke.php 的 charset 声明不稳定（同站 `set_block_word` 就是 GBK 直出）。
+- **App 落点**：`data/CheckInRepository.kt`（接口 + 默认实现，`autoFor(uid, doMissions)` 串起
+  「查状态 → 未签就签 → 做任务」）、`viewmodel/CheckInViewModel.kt`、`ui/checkin/CheckInScreen.kt`
+  （状态卡 + 每日文案 + 任务列表 + 按账号自动开关），入口在账号页「签到与任务」。
+  14.2 的「按账号」不是切号：`AccountRepository.headerOf(uid)` + `NgaClients.apiWithCookie(header)`
+  现造一对 API，避免改全局登录态。
+
+---
+
 ## 待确认项
 
 1. ~~用户侧 `mission` 模块在官方 JS 中完全未出现；`list`/`check` 的 `__lib`、`__act`、`available=1`、`event/type/mid` 均仅有 `[次要]` Kotlin 证据。~~ **已实测确认**（2026-12-10，§5）：`list` 与 `checkin_count_add` 均按 Kotlin 形态可用，`event=1&type=1` 就是「签到任务」组合；2026-12-07 的组合为空实为「没有可做任务」而非组合错误。

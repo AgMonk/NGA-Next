@@ -1,0 +1,89 @@
+package com.nga.next.ui.bbcode
+
+import java.net.URI
+
+/**
+ * 站内链接识别（16.8）：把 `bbs.nga.cn/read.php?tid=…` 这类地址还原成可路由的目标。
+ *
+ * 为什么要有这一层：正文里的链接几乎都是**站内绝对地址**——`[url]`、裸链接、引用块里的
+ * `read.php?pid=` 都算。如果统一丢给外部浏览器，用户会在浏览器和 App 之间来回跳。
+ * 这里只做**纯解析**（不碰 Compose、不碰路由表），解析结果交给宿主决定怎么跳；
+ * 解析不出来就返回 null，按外链处理。
+ *
+ * 覆盖范围（实测最常出现在正文里的四种）：
+ * - `read.php?tid=N` / `read.php?tid=N&pid=P` / `read.php?pid=P`（老帖只带 pid）
+ * - `thread.php?fid=N`（版面）
+ * - `nuke.php?func=ucp&uid=N`、`nuke.php?__lib=ucp&uid=N`、`space.php?uid=N`（用户）
+ *
+ * 域名白名单按后缀匹配：`bbs.nga.cn` / `nga.178.com` / `bbs.ngacn.cc` 等都算站内。
+ * 形态判定只看第一个路径段，**不解析 fragment**（`#pidAnchor` 之类忽略）。
+ */
+sealed interface NgaRoute {
+    /** 主题：带 pid 表示要定位到某楼（`tid` 可能为空——老帖 `read.php?pid=` 不带 tid）。 */
+    data class Topic(val tid: Long, val pid: Long? = null) : NgaRoute
+
+    /** 只有 pid（`read.php?pid=` 且没有 tid）：交给宿主按当前主题尝试定位。 */
+    data class Floor(val pid: Long) : NgaRoute
+
+    /** 版面。 */
+    data class Forum(val fid: Long) : NgaRoute
+
+    /** 用户中心。 */
+    data class User(val uid: Long) : NgaRoute
+}
+
+object NgaUrlRoutes {
+
+    /** 站内域名后缀（含 178 系与历史域名；`img*.nga.cn` 是图床，不在此列）。 */
+    private val INTERNAL_HOSTS = listOf(
+        "bbs.nga.cn", "nga.178.com", "bbs.ngacn.cc", "ngacn.cc", "bbs.nga.178.com",
+        "nga.donews.com", "bbs.nga.donews.com", "ngabbs.com", "bbs.ngabbs.com",
+    )
+
+    /** 正文里可能出现的短链域名（`b23.tv` 之类）不算站内，交给宿主。 */
+    fun parse(url: String?): NgaRoute? {
+        val raw = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        if (!isInternalHost(host)) return null
+
+        val path = uri.path.orEmpty().substringAfterLast('/').lowercase()
+        val query = parseQuery(uri.rawQuery)
+
+        return when (path) {
+            "read.php" -> {
+                val tid = query["tid"]?.toLongOrNull()?.takeIf { it > 0 }
+                val pid = query["pid"]?.toLongOrNull()?.takeIf { it > 0 }
+                when {
+                    tid != null -> NgaRoute.Topic(tid, pid)
+                    pid != null -> NgaRoute.Floor(pid)
+                    else -> null
+                }
+            }
+            "thread.php" -> query["fid"]?.toLongOrNull()?.takeIf { it > 0 }?.let { NgaRoute.Forum(it) }
+            "nuke.php" -> {
+                val isUserCenter = query["func"].equals("ucp", true) || query["__lib"].equals("ucp", true)
+                if (!isUserCenter) return null
+                query["uid"]?.toLongOrNull()?.takeIf { it != 0L }?.let { NgaRoute.User(kotlin.math.abs(it)) }
+            }
+            "space.php" -> query["uid"]?.toLongOrNull()?.takeIf { it != 0L }
+                ?.let { NgaRoute.User(kotlin.math.abs(it)) }
+            else -> null
+        }
+    }
+
+    private fun isInternalHost(host: String): Boolean = INTERNAL_HOSTS.any { host == it || host.endsWith(".$it") }
+
+    /** `a=1&b=2` → map（键名小写；同名取第一个）。 */
+    private fun parseQuery(rawQuery: String?): Map<String, String> {
+        if (rawQuery.isNullOrBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (pair in rawQuery.split('&')) {
+            if (pair.isBlank()) continue
+            val key = pair.substringBefore('=').lowercase()
+            if (key.isEmpty() || out.containsKey(key)) continue
+            out[key] = pair.substringAfter('=', "")
+        }
+        return out
+    }
+}

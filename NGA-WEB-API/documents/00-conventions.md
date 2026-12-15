@@ -1244,8 +1244,11 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
   - 官方都是「默认折叠 + 点击查看」的分块；`alterinfo` 的 `L`/`A` 段是另一条线索（记录挂在**楼层自身**），可据此判断「本楼被处罚」而不依赖内容里有没有 `[lessernuke]`。
 - **撤销的配对规则**（实测 `/topic/26639977` 2 楼：`\t[L2 0 0 0 0 不友善内容]\t[U0 0 0 UB105]`）：`U` 段**不携带被撤销记录的标识**——`[U0 0 0 UB105]` 的三个数值位都是 0，`data[3]` 是撤销事由代号（官方仅在等于 `UM` 时判「解除禁言」，见 `read.js:1416`），Kotlin `CanceledLog` 也只存 remark。因此只能按**出现顺序**配对：每条 `U` 撤销它之前**最近一条尚未撤销**的处罚/扣分记录（LIFO），一次只抵消一条；多条处罚多次撤销时各撤各的。撤销后记录仍展示（官方也是记录只增不改），但**不再参与楼层高亮**。
 - web-vite 实现：`api/topicRead.ts: parseAlterInfo()`（返回 `lastEdit` + `logs`，`ReplyItem.alterLogs`，内部 `applyCancellations()` 做上述 LIFO 配对并给记录打 `canceled`）、`penaltyLevelOf()`（`L` → 2「本楼被处罚」、`A` 段为负 → 1「本楼被扣分」、其余 0；**跳过 `canceled`**）、`TopicReplyItem.vue`（操作记录渲染在**楼中楼评论上方**，✗ 红 / ✓ 绿 / ↺ 灰；被撤销那行置灰划线 + 绿字「（已撤销）」）。
-- **楼层高亮约定**（web-vite）：`penalty-2` 实心红徽章 + 左侧 4px 红竖条 + 红底（`.07`）；`penalty-1` 同结构但橙色；主题级的 `punished`（`post_misc_var["16"]`）只留 `sienna` 描边弱徽章 + 极淡底色（`.045`），确保「本楼被处罚」明显强于「主题内被处罚」。
+- **楼层高亮约定**（web-vite）：`penalty-2` 实心红徽章 + 左侧 4px 红竖条 + 红底（`.07`）；`penalty-1` 同结构但橙色；主题级的 `punished`（`post_misc_var["16"]`）只留 `sienna` 描边弱徽章 + 极淡底色（`.045`），确保「本楼被处罚」明显强于「主题内被处罚」。**Android 端（`NGA-ANDROID-JPC` 的 `ui/floor/PenaltyHighlight.kt`）按同一口径实现**：等级 2 红（`#D32F2F`）/ 1 橙（`#D9822B`），整层淡色底（主色 7% 透明）+ 左侧 4dp 实心竖条 + 头部徽标「本楼被处罚 / 本楼被扣分」；被 `U` 段撤销的记录不参与判定，撤销后自动取消高亮。主题级弱提示（`post_misc_var["16"]`，两形态：数字 uid / 逗号分隔串）**尚未接入**。
 - 实测：`/topic/35183539` 主楼 `alterinfo` = `\t[L6 0 0 300 20 不合适的内容]\t[A-300 0 0 45684785 要点脸吧]`，页面渲染为「✗ 处罚 禁言 6 天 · 扣除声望 300 · 扣除威望 2 · 理由：不合适的内容」「✗ 扣分 -300 声望 · 理由：要点脸吧」；6 楼 `[E1674808860 0 0]` 只显示「编辑于 2023-01-27 16:41:00」。
+- **两段的威望单位不同（2026-12-15 核对官方 JS + Kotlin 语义 + web-vite）**：`L` 段的威望服务端按 **×10** 给（`[L… 20 …]` = 2 威望，落地 **÷10**）；`A` 段的威望**直接给真实值**，**不换算**——官方 `read.js:1433` 原样输出 `$2[1]`，web-vite `parseAlterInfo` 同样不换算。两段不可套用同一换算（此前按统一 ÷10 实现是错的，已改）。
+- **官方 `loadAlterInfo` 的 `L` 段把第 3 个数值位当「范围标志」**（`read.js:1396-1400`：`$2[1]==='00'`→「在同声望版面中」、`$2[2]!='0'`→「在主题中」、`$2[1]!='0'`→「在版面中」），与上表「金钱G」**口径冲突**：实测样本该位恒为 0，两者暂不可区分。本仓库按 Kotlin 语义记为**金钱**（×10000 换算铜币），官方那三个范围前缀**暂不实现**；等出现该位非 0 的样本再定归属。
+- **记录徽标与配色（web-vite 口径，Android 端已对齐）**：处罚 `✗` 红、取消处罚 `↺` 灰、加分 `✓` 绿、扣分 `✗` 红、评分 `✓` 绿、未识别 `·` 灰；徽标文案「处罚 / 取消处罚 / 加分 / 扣分 / 评分 / 操作」。数值片段：处罚为「版面 N」「禁言 N 天」「扣除声望 N」「扣除威望 N」「扣除 N G」（金钱按铜币 ÷10000 还原成 G），评分为「+N 声望」「+N 威望」「+N G」，理由统一前缀「理由：」；**分段之间用「·」分隔**（web-vite 是 `.alter-seg + .alter-seg::before` 的 CSS 分隔，不出现在第一个片段前）。
 
 ### 9.36 表情只认 `[s:…]`：未知 `[]` 不可被短别名吞成表情（`[实测]` 2026-12-10，`/topic/48071974`）
 
@@ -1395,6 +1398,17 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 4. **写响应取纯 JSON**：与 `topic_recommend` 同款，`raw=3` 不带 `__output` 会回 HTML 框架页，显式 `__output=11` 才是纯 JSON（成功 `{"data":["操作成功 用力刷新查看结果"]}`）。**统计不会在响应里回传**，客户端须重新 `read.php` 取数。
 5. **结算不做**：`voteSettle` 官方只在「已截止 + `__GP.admincheck`」显示，Old God 组亦「权限不够」（§9.14），客户端不提供入口，仅在 `done` 时展示胜出项。
 6. **帖子礼物字段**：Kotlin `ReplyInfo`/`PostMiscVar` 的 `@JsonAlias("14")` + `GiftDeserializer` → 回复对象根部与主楼 `post_misc_var` 均可能出现 `"14"`，值为 **道具 sub_type → 数量** 的对象（也兼容 `[{id,count}]`）；HTML 降级形态是 `postArg.proc` 的 **第 16 个字符串实参 `atItem`**（`id,count,id,count…`，官方 `atItems._CREATE` 字符串分支）。图标统一 `ngabbs/nga_classic/items/5_<id>.png`（1/2 号为 `.gif`），名称取官方 `atItems._INFO` 表。⚠️ **尚未取得含礼物的 `read.php` 快照**（本机到 `bbs.nga.cn` 网络不通），字段名以 Kotlin 映射为准，首次联网时应补一次只读核对。
+7. **投票解析以官方 `read.js` 为准，与 web-vite 有三处差异**（2026-12-14，Android 落地时逐行核对 `NGA-OFFICIAL-JS/data/read.js` 的 `commonui.vote` / `voteFormat` / `voteFormatGroup` / `voteDefault` / `voteBet`）：
+   - **分组标记判定 = 选项文本以 `===` 开头**（官方 `x[k].til.substr(0,3)==='==='`，是**前缀**不是全等），且**只有 `tid > 38056407` 才切组**；老主题（`tid <= 38056407`）里该标记项是**普通选项**（照常渲染并计入本组票数）。web-vite 一律丢弃该标记项 → 与官方不一致，本项目按官方实现。
+   - **选项 id 0 恒跳过**（官方 `if((k|0)==0) continue`），web-vite 未跳过。
+   - **已截止判定是 `now > end`**（官方 `atv = !x.end || now <= x.end`）：边界秒仍算「未截止」；web-vite 的 `now >= end` 早一秒判结束。
+8. **官方投票块的展示口径**（`voteFormatGroup` / `voteDefault` / `voteBet`）：
+   - **占比是组内占比**（`voteNum / 本组票数和`），不是全局占比；全主题票数另算（`sums.voteSum`）。
+   - **百分比文案是截断**：`commonui.votePercentString` = `((x/y*1000)|0)/10` → 2/3 显示 `66.6%`（不是四舍五入的 `66.7%`）。
+   - **进度条宽度 = 百分比 × 倍率**，`mul = (mostrate < 0.75) ? (0.75 / mostrate) : 1`（`mostrate` = 本组最高项占比）——本组最高项至少占 75% 宽。⚠️ 官方对投注额那份的 `scoMost` 赋值写错了（`scoMost = scoMost` 恒等，最高项算不出来），客户端按票数同口径修正。
+   - **胜出标记只有投注块有**（`voteBet` 里 `x.done.indexOf(','+k+',')` 命中就标「胜出」），`voteDefault`（普通投票）**不标**；本 App 按看板 5.10「含结算态胜出项」对所有类型都标。
+   - **`done` 是逗号分隔的多项列表**：官方先 `x.done = ',' + x.done + ','` 再用 `indexOf(','+k+',')` 匹配（等价于按逗号切分后比对）。旧 Kotlin 实现只按单值解析，会漏标多胜出。
+9. **Kotlin/Android 落地**：`NGA-WEB-API/kotlin/.../model/Vote.kt` 的 `VoteParser` 按上述官方口径实现（`VoteParserTest` 覆盖），`TopicPage.vote` 由 `__T.post_misc_var.vote` 解析、兜底主楼 `__R[0].vote`；HTML 降级形态取 `postArg.setDefault[8]`。App 侧 `ui/vote/VoteBlock.kt` 为**只读**展示（提交投票与结算都不做：结算是版务能力，§9.14「权限不够」）。
 
 ### 9.45 `read.php` 末页请求的 JSON 截断与 HTML `__PAGE` 的单引号值（`[实测]` 2026-12-10，tid=37938704，22.6 万回复/11306 页）
 
@@ -1571,3 +1585,18 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 5. **诊断**：失败文案带 `len=/head=/tail=`，能一眼区分「截断」与「打到了不返 JSON 的节点」。
 6. **HTML 降级页同样可能被截断**：页面里没有 `postArg` / `__CURRENT_TID` 就当残缺包处理（Android 侧直接抛 ParseError），不要拿半个页面当「这页没楼」。
 7. **Android 端实现坑**：静态 `Regex` 里 `\{([^}]*)}` 在 JVM 能编，**Android ICU 直接抛 `PatternSyntaxException`**（类初始化即崩）。花括号两侧都要转义，新增正则按设备口径验一遍。
+
+### 9.59 作者列的「注册时间」与「签名」（`[权威]` 官方 JS + web-vite 口径，2026-12-15)
+
+- **`__U[uid].regdate`（unix 秒）**：官方 `commonui.dispUserInfo` 的 `basic()`（`read.js:2194-2201`）按 `__GP.admincheck` **二选一**——**非**管理认证用户看「注册: YY-MM-DD」（`regdate.substr(2,8)`，悬停 tip 给完整注册时间 + 最后登陆时间），管理认证用户看「发帖: N」（>9999 换 `numeric` 样式）。即**官方普通用户在楼层里看不到发帖数**。
+  Android 端沿用旧 App 的「发帖 N」（7.2，<100 标红），并按 web-vite 口径**另加**「注册时长」：**不足 3 个月（90 天）才显示**，粗粒度描述「今天 / N 天 / N 个月」（web-vite `TopicReplyItem.vue` 的 `registerText`：不足 1 天 → 「今天」，不足 30 天 → 「N 天」，否则 `floor(N/30)` 「个月」；`days < 0 || days >= 90` 不显示）。
+- **`__U[uid].signature`（BBCode 原文）**：官方 `commonui.postDispSign`（`read.js:1001-1060`）把签名渲染成楼层正文下方的独立容器 `postsignC`：**默认折叠**成一个「点击显示签名」按钮（双击标题也能展开），展开后 `maxHeight = 600px` 截断，超高再给「签名高度超过」按钮；签名 BBCode 用 `opt:128` + `isSig:true` 渲染；作者被 buff **113** 禁用签名时按钮显示「签名被禁用」。
+  web-vite 改成「设置开关 `showSignature`（**默认关**）+ 直接展开」，位置仍是正文下方、**虚线分隔**（`.sig-sep`），非「只看」视角、非匿名楼层才显示。
+  Android 端（7.9）按 web-vite：`SettingsStore.showSignature`（MMKV，默认关）+ 设置页「显示作者签名」开关；签名用轻量渲染器 `BbCodeLite`（图片/表情出占位，不走正文那套图片管线）。
+
+### 9.60 不可见楼层的 `lou` 槽位语义（`[实测]` 2026-12-15，tid=48045991 第 3 页，Android 客户端直连）
+
+1. **看不见的楼层整行不返回，但槽位保留**：实测 `read.php?tid=48045991&page=3&__output=8` 的 `__R` 只有 **19 行**，`lou` 为 `40..54` 与 `56..59`——**中间缺 55**；同页 `__R__ROWS_PAGE=20`、`__ROWS=1706`（总行数随时间涨，与 2026-12-10 记录的 1399 不是同一个值）。即**楼层号是固定槽位**：审核中 / 审核不通过 / 隐藏 / 已删的楼层不返回行，但槽位仍在，服务端总分页也按槽位算。
+2. **本页槽位区间 = `[(page-1)*rowsPage, min(page*rowsPage-1, rows-1)]`**：第 3 页 → `40..59`（20 格），缺的 55 补占位即可。**`__ROWS` 含主楼**（主楼 `lou=0`，占第 0 格）——2026-12-10 实测的「`__ROWS=1399` 恰为最大 lou（1398）+1」与此一致。
+3. **只在无筛选时成立**：只看作者 / 只看楼主的分页是**过滤后的偏移**，与 lou 槽位不对应，硬套会凭空造出占位（web-vite `TopicReadView.vue` 的 `floorSlots` 同样只在非筛选视角补占位）。
+4. **客户端实现**：契约层 `com.nga.webapi.model.floorSlots(posts, slotRange)` + `floorSlotRange(page, rowsPage, totalRows)`（`TopicPage.floorSlots()` 是便捷方法）；App 层 `ui/floor/FloorSlots.kt` 的 `uiFloorSlots(..., isFiltered)` 与 `ui/floor/HiddenFloor.kt` 占位块（左侧 3dp 竖条 + 45° 斜纹 + 「该楼层当前不可见，可能状态为： 审核中、审核不通过、隐藏」，对齐 web-vite `.floor-hidden`）。回归样本 `nga/read-48045991-p3.json`（GB18030 整包解码后存 UTF-8），用例 `TopicReadHiddenFloorTest` + `FloorSlotTest`。

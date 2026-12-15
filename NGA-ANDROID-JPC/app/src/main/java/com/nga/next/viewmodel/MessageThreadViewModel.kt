@@ -1,0 +1,159 @@
+package com.nga.next.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.nga.next.data.MessageRepository
+import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.model.MessageEntry
+import com.nga.webapi.model.MessageUserCard
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+sealed interface MessageThreadUiState {
+    data object Loading : MessageThreadUiState
+
+    /** 阅读页：`nextPage` 空串 = 到底（实测形态）；系统会话禁用回复。 */
+    data class Loaded(
+        val page: Int,
+        val messages: List<MessageEntry>,
+        val users: Map<String, MessageUserCard>,
+        val isSystemSession: Boolean,
+        val nextPage: String,
+        val hasPrev: Boolean,
+    ) : MessageThreadUiState
+
+    data class Error(val message: String, val needLogin: Boolean = false) : MessageThreadUiState
+}
+
+/**
+ * 会话阅读 VM（9.5 阅读 + 9.6 回复 + 9.7 退出/删除）：
+ * - 回复成功后刷新当前页（新消息按 last_modify 让会话回顶，但页内 messages 以时间正序为准）；
+ * - 「退出会话」= `leave_topic(luid=自己)`（普通账号可用）；「删除会话」= `del_topic`
+ *   （普通账号实测「权限不够」，报错透传不吞）；
+ * - 成功退出/删除通过 [onLeft] 回调宿主（返回列表）。
+ */
+class MessageThreadViewModel(
+    private val repo: MessageRepository,
+    private val mid: Long,
+    private val selfUidProvider: () -> Long?,
+    private val onLeft: () -> Unit,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow<MessageThreadUiState>(MessageThreadUiState.Loading)
+    val uiState: StateFlow<MessageThreadUiState> = _uiState.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private var busy: Boolean = false
+
+    init {
+        load(1)
+    }
+
+    fun gotoPage(page: Int) {
+        if (page < 1) return
+        load(page)
+    }
+
+    fun nextPage() {
+        val cur = _uiState.value as? MessageThreadUiState.Loaded ?: return
+        val next = cur.nextPage.toIntOrNull()
+        if (next == null || next < 1) {
+            _message.value = "已经到底了"
+            return
+        }
+        load(next)
+    }
+
+    /** 回复私信（9.6）：成功后刷新当前页读回自己的消息（reply 闭环口径）。 */
+    fun reply(content: String) {
+        if (busy) return
+        val c = content.trim()
+        if (c.isEmpty()) {
+            _message.value = "回复内容不能为空"
+            return
+        }
+        val cur = _uiState.value as? MessageThreadUiState.Loaded ?: return
+        if (cur.isSystemSession) {
+            // 系统会话服务端不接受回复（§9.23 实测），入口已禁用这里兜底
+            _message.value = "系统会话不支持回复"
+            return
+        }
+        busy = true
+        viewModelScope.launch {
+            runCatching { repo.reply(mid, c) }
+                .onSuccess {
+                    _message.value = it.ifBlank { "操作成功" }
+                    load(cur.page)
+                }
+                .onFailure { _message.value = it.userMessage() }
+            busy = false
+        }
+    }
+
+    /** 退出会话（9.7 主路径）：普通账号可用；成功回调宿主返回列表。 */
+    fun leave() {
+        if (busy) return
+        val uid = selfUidProvider()
+        if (uid == null || uid <= 0) {
+            _message.value = "请先登录"
+            return
+        }
+        busy = true
+        viewModelScope.launch {
+            runCatching { repo.leaveThread(mid, uid) }
+                .onSuccess {
+                    _message.value = "已退出会话"
+                    onLeft()
+                }
+                .onFailure { _message.value = it.userMessage() }
+            busy = false
+        }
+    }
+
+    /** 删除会话（9.7）：普通账号服务端返回「权限不够」，透传提示。 */
+    fun delete() {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            runCatching { repo.deleteThread(mid) }
+                .onSuccess {
+                    _message.value = "已删除会话"
+                    onLeft()
+                }
+                .onFailure { _message.value = it.userMessage() }
+            busy = false
+        }
+    }
+
+    fun consumeMessage() {
+        _message.value = null
+    }
+
+    private fun load(page: Int) {
+        _uiState.value = MessageThreadUiState.Loading
+        viewModelScope.launch {
+            runCatching {
+                val d = repo.read(mid, page)
+                MessageThreadUiState.Loaded(
+                    page = page,
+                    messages = d.messages,
+                    users = d.users,
+                    isSystemSession = d.isSystemSession,
+                    nextPage = d.nextPage,
+                    hasPrev = page > 1,
+                )
+            }
+                .onSuccess { _uiState.value = it }
+                .onFailure { _uiState.value = it.toThreadError() }
+        }
+    }
+
+    private fun Throwable.toThreadError(): MessageThreadUiState.Error = when (this) {
+        is NgaApiException.NotLoggedIn -> MessageThreadUiState.Error(detail ?: "未登录", needLogin = true)
+        else -> MessageThreadUiState.Error(userMessage())
+    }
+}

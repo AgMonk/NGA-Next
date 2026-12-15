@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!--
+  BBCode WebView 引擎（渲染层 B）壳页。
+  Kotlin 侧 BbsCodeWebView.load() 用占位符替换注入：
+    %THEME%  → "dark" 或 ""（根节点主题类）
+    %CONTENT%→ renderBbsCodeHtml(nodes) 的 body 片段
+  baseUrl 是 https://bbs.nga.cn，正文里的相对路径已由 App 侧归一成绝对地址。
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=3">
+<link rel="stylesheet" href="bbscode.css">
+</head>
+<body>
+<div id="content" class="bbs-render %THEME%">
+%CONTENT%
+</div>
+<script src="bbscode.js"></script>
+</body>
+</html>

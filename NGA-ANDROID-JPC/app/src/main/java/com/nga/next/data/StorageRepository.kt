@@ -1,0 +1,159 @@
+package com.nga.next.data
+
+import android.content.Context
+import com.nga.next.database.AccountDao
+import java.io.File
+
+/**
+ * 存储占用统计与清理（设置页「缓存占用 / 清空缓存」）。
+ *
+ * 分四块统计，因为它们的失效语义完全不同（D7 / D14 / D22）：
+ *
+ * | 分区 | 位置 | 清空后影响 |
+ * |---|---|---|
+ * | 通用缓存 `cache_entry` | Room 主库 | 版面索引/版面信息等 12h 级别的缓存，下个页面重取即可 |
+ * | 正文缓存 `topic_read_cache` | Room 主库 | 2 分钟 TTL 的正文页，重开主题重取 |
+ * | 图片缓存 | `cacheDir/image_cache`（Coil DiskCache） | 缩略图/配图全部回源重下 |
+ * | 主库文件本身 | `databases/nga-next.db`（含 -wal / -shm） | 只用于显示「数据库占多少」，**不在清理范围** |
+ *
+ * **不清的东西**：`account` 表（登录态，清了要重新登录）、后续的 IP 轨迹与
+ * 匿名识破结果（D15/D17 都是用户数据，不是缓存）。
+ */
+class StorageRepository(
+    private val context: Context,
+    private val cacheRepository: CacheRepository,
+    private val topicReadCache: TopicReadCacheRepository,
+    private val accountDao: AccountDao,
+    /** Coil 磁盘缓存的清理入口（由 `NgaApp` 注入，避免 repo 层依赖 Coil 单例）。 */
+    private val clearImageCache: suspend () -> Unit,
+) {
+
+    /** 一份占用快照；单位都是字节。 */
+    data class Usage(
+        val cacheBytes: Long = 0,
+        val cacheCount: Int = 0,
+        val topicBytes: Long = 0,
+        val topicCount: Int = 0,
+        val imageBytes: Long = 0,
+        val databaseBytes: Long = 0,
+    ) {
+        /** 可清理部分（不含数据库文件本身，它清不掉）。 */
+        val clearableBytes: Long get() = cacheBytes + topicBytes + imageBytes
+    }
+
+    /**
+     * 一行「这张表/这个目录存了什么」。设置页按这行显示，顺便当**缓存清单**：
+     * 用户问「哪些数据参与 Room 缓存」时，答案就是这里列出来的东西（D7 / D14 / D19 / D22）。
+     */
+    data class StoreRow(
+        /** 展示名（中文，避免直接暴露表名给用户）。 */
+        val label: String,
+        /** 物理位置（表名或目录名，排障用）。 */
+        val location: String,
+        val rows: Int,
+        val bytes: Long,
+        /** 是否属于「清空缓存」的范围。`account` 不在范围内，清了要重新登录。 */
+        val clearable: Boolean,
+        /** 失效口径（TTL 说明），帮用户理解为什么有些数字会自己变小。 */
+        val ttlHint: String,
+    )
+
+    suspend fun usage(): Usage = Usage(
+        cacheBytes = cacheRepository.usedBytes(),
+        cacheCount = cacheRepository.count(),
+        topicBytes = topicReadCache.usedBytes(),
+        topicCount = topicReadCache.count(),
+        imageBytes = imageCacheBytes(),
+        databaseBytes = databaseBytes(),
+    )
+
+    /** 缓存清单（顺序即展示顺序）。 */
+    suspend fun stores(): List<StoreRow> {
+        val usage = usage()
+        return listOf(
+            StoreRow(
+                label = "通用缓存",
+                location = "cache_entry",
+                rows = usage.cacheCount,
+                bytes = usage.cacheBytes,
+                clearable = true,
+                ttlHint = "版面索引 12h，任务信息/签到状态次日 00:00 失效",
+            ),
+            StoreRow(
+                label = "正文缓存",
+                location = "topic_read_cache",
+                rows = usage.topicCount,
+                bytes = usage.topicBytes,
+                clearable = true,
+                ttlHint = "按页 2 分钟，发帖/回复后整贴失效",
+            ),
+            StoreRow(
+                label = "图片缓存",
+                location = IMAGE_DIR,
+                rows = 0,
+                bytes = usage.imageBytes,
+                clearable = true,
+                ttlHint = "Coil 磁盘缓存，上限 256 MB，超出按 LRU 淘汰",
+            ),
+            StoreRow(
+                label = "登录账号",
+                location = "account",
+                rows = accountDao.count(),
+                bytes = 0,
+                clearable = false,
+                ttlHint = "用户数据，不在清理范围（清掉要重新登录）",
+            ),
+        )
+    }
+
+    /** 清空可清理的三块；返回清理前的字节数，供设置页提示「已释放 X」。 */
+    suspend fun clearAll(): Long {
+        val before = usage().clearableBytes
+        cacheRepository.clearAll()
+        topicReadCache.clearAll()
+        clearImageCache()
+        return before
+    }
+
+    /** 图片缓存目录下所有数据文件的总大小（Coil 不在前台时也能算，不必等它初始化）。 */
+    private fun imageCacheBytes(): Long = dirBytes(File(context.cacheDir, IMAGE_DIR))
+
+    private fun databaseBytes(): Long {
+        val db = context.getDatabasePath(DB_NAME)
+        return listOf(db, File(db.path + "-wal"), File(db.path + "-shm"))
+            .filter { it.exists() }
+            .sumOf { it.length() }
+    }
+
+    /**
+     * 目录占用。**跳过 `journal`**：Coil 的磁盘缓存把索引写在这个文件里，
+     * `diskCache.clear()` 之后它仍在（还会写 30 多字节），算进来会让「已清空」显示成 31 B。
+     */
+    private fun dirBytes(dir: File): Long {
+        if (!dir.exists()) return 0
+        return dir.walkTopDown()
+            .filter { it.isFile && it.name != "journal" }
+            .sumOf { it.length() }
+    }
+
+    companion object {
+        /** 与 `NgaApp.newImageLoader` 的 `DiskCache` 目录保持一致。 */
+        const val IMAGE_DIR = "image_cache"
+
+        /** 与 `NgaDatabase` 的库名保持一致。 */
+        const val DB_NAME = "nga-next.db"
+    }
+}
+
+/** 字节数 → 人类可读（设置页只用这一种格式）。 */
+fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val units = arrayOf("B", "KB", "MB", "GB")
+    var value = bytes.toDouble()
+    var index = 0
+    while (value >= 1024 && index < units.lastIndex) {
+        value /= 1024
+        index++
+    }
+    return if (index == 0) "${bytes} B" else String.format(java.util.Locale.US, "%.1f %s", value, units[index])
+}

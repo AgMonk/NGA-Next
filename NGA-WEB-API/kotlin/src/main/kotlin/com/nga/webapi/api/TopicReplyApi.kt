@@ -1,0 +1,148 @@
+package com.nga.webapi.api
+
+import com.nga.webapi.core.DecodeMode
+import com.nga.webapi.core.Envelope
+import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.core.NgaClient
+import com.nga.webapi.core.requireOk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * 快速回复 / 引用 / 评论贴条（7.18，`PostApi.md` #1/#2 + `00-conventions.md` §9.43）。
+ *
+ * 契约要点（均为实测）：
+ * - **prepare 不能带 `step`**：`step=2` 落在 query 会被当成提交（`2048:内容过短或过长`）；
+ *   `action/fid/tid/pid/comment` 放 **body**、`__output=8&__inchst=UTF8` 放 query，返回纯 JSON（GBK 字节）；
+ * - **`content` 预填是服务端行为**：`reply`+pid → `[b]Reply to …[/b]` 脚手架；`quote`+pid → 完整
+ *   `[quote]…[/quote]` 块（**不稳定契约**：曾观测到空串，客户端「有就用、无则不拼」）；`comment` 为空；
+ * - **sendPost 不能走 `requireOk`**：成功响应里 `error.0` 也可能有值（`:发贴完毕 …`），
+ *   成功判定统一看 `data.__MESSAGE[0] == ""`（失败为非空码）；`__MESSAGE[1]` 是提示文案、
+ *   `__MESSAGE[6]` 是跳转链接（回复场景 `…page=e#pid<PID>Anchor`，从中解析新 pid）；
+ * - **发言间隔对 prepare 同样生效**（`39:你在N秒后方可发言`，约 30~45s），失败文案原样透出；
+ * - 贴条（comment=1）正文上限 420 字符（web-vite 同口径，客户端预校验放 UI 层）。
+ */
+class TopicReplyApi(private val client: NgaClient) {
+
+    /** 发帖动作（本 API 只覆盖快速回复三态；新主题/编辑走完整 PostApi）。 */
+    enum class QuickAction(val value: String) {
+        REPLY("reply"),
+        QUOTE("quote"),
+        COMMENT("comment"),
+    }
+
+    /** prepare 的结果：`content` 是服务端预填（可能为空），UI 拿它当初始正文。 */
+    data class PreparedReply(
+        val action: String,
+        /** 服务端预填正文（quote 的引用块 / reply 的脚手架）；空串=自己拼。 */
+        val content: String,
+        /** 官方不渲染的计费说明（贴条回复 1 银币 等），SPA 自行展示。 */
+        val costInfo: String,
+        /** 官方红字（warning）。 */
+        val warning: String,
+    )
+
+    /** sendPost 结果；`success=false` 时 [message] 是服务端原文（如 39: 发言间隔）。 */
+    data class SendResult(
+        val success: Boolean,
+        val message: String,
+        /** 回复场景解析出的新楼层 pid（`#pid<PID>Anchor`）；解析不到为 null。 */
+        val newPid: Long?,
+    )
+
+    /** prepare（7.18 弹窗打开时调用；签名与发帖间隔失败原样上抛）。 */
+    suspend fun prepare(
+        action: QuickAction,
+        fid: Long,
+        tid: Long,
+        pid: Long,
+        comment: Boolean = false,
+    ): PreparedReply = withContext(Dispatchers.IO) {
+        val query = buildMap {
+            put("__output", "8")
+            put("__inchst", "UTF8")
+        }
+        val body = buildMap {
+            put("action", action.value)
+            put("fid", fid.toString())
+            put("tid", tid.toString())
+            put("pid", pid.toString())
+            if (comment) put("comment", "1")
+            put("__output", "8")
+        }
+        val raw = client.postRaw("/post.php", query, body, DecodeMode.GB18030)
+        val env = Envelope.parse(raw).requireOk(raw)
+        val data = env.element as? JsonObject ?: throw NgaApiException.ParseError("prepare data：$raw")
+        PreparedReply(
+            action = action.value,
+            content = data.str("content") ?: "",
+            costInfo = data.str("cost_info") ?: "",
+            warning = data.str("warning") ?: "",
+        )
+    }
+
+    /** sendPost（7.18 提交）。失败（含发言间隔/内容过短）返回 `success=false` + 服务端文案。 */
+    suspend fun send(
+        action: QuickAction,
+        fid: Long,
+        tid: Long,
+        pid: Long,
+        comment: Boolean = false,
+        content: String,
+    ): SendResult = withContext(Dispatchers.IO) {
+        val query = buildMap {
+            put("action", action.value)
+            put("fid", fid.toString())
+            put("tid", tid.toString())
+            if (pid > 0) put("pid", pid.toString())
+            if (comment) put("comment", "1")
+            put("step", "2")
+            put("__output", "8")
+        }
+        val body = buildMap {
+            put("post_content", content)
+            put("nojump", "1")
+            put("lite", "htmljs")
+            put("__inchst", "UTF8")
+        }
+        val raw = client.postRaw("/post.php", query, body, DecodeMode.GB18030)
+        // 不能 requireOk：成功响应里 error.0 也可能有值（`:发贴完毕 …`）
+        val env = Envelope.parse(raw)
+        // Envelope.parse 已剥 data 信封：element = data 内容（__MESSAGE 在顶层，dump 实测）
+        val messageBlock = (env.element as? JsonObject)?.obj("__MESSAGE")
+        val message0 = messageBlock?.str("0")
+        val text = messageBlock?.str("1") ?: ""
+        val jump = messageBlock?.str("6")
+
+        val success = message0.isNullOrEmpty()
+        if (!success && text.isBlank()) {
+            // __MESSAGE[0] 非空且没有可读文案：透出原始错误（error.0 / __MESSAGE.0）
+            throw NgaApiException.ApiError(
+                httpCode = null,
+                code = null,
+                detail = (env.element as? JsonObject)?.obj("error")?.str("0") ?: message0,
+            )
+        }
+        SendResult(
+            success = success,
+            message = text.ifBlank { message0 ?: "" },
+            newPid = jump?.let { Regex("""#pid(\d+)Anchor""").find(it)?.groupValues?.get(1)?.toLongOrNull() },
+        )
+    }
+
+    private companion object {
+        private fun JsonObject.str(key: String): String? {
+            val p = this[key] as? JsonPrimitive ?: return null
+            // §5.3 空串归一：Envelope 把 `:""` 改写成 JSON null，JsonNull.content 是 "null" 字符串
+            if (p is kotlinx.serialization.json.JsonNull) return null
+            if (p.isString && p.content.isBlank()) return null
+            return p.content
+        }
+
+        private fun JsonObject.obj(key: String): JsonObject? =
+            this[key] as? JsonObject
+    }
+}

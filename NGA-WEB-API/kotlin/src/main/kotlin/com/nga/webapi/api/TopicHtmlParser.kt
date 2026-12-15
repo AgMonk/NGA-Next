@@ -1,0 +1,272 @@
+package com.nga.webapi.api
+
+import com.nga.webapi.core.LooseJson
+import com.nga.webapi.model.NgaUser
+import com.nga.webapi.model.TopicHeader
+import com.nga.webapi.model.TopicPage
+import com.nga.webapi.model.TopicPost
+import com.nga.webapi.model.TopicUserMeta
+import com.nga.webapi.model.VoteParser
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.Entities
+
+/**
+ * `read.php` 的 **HTML 形态**解析（无 `__output`），是 JSON 形态的截断降级通道。
+ *
+ * 为什么需要：服务端**概率性**返回被截断的 JSON（实测 26788 B 全量 / 17859 B 半个包，
+ * 与 `Accept-Encoding` 无关，压缩开着也会偶发），JSON 解不出来只能整页报错。
+ * web-vite 的适配机制是「形态类失败 → 降级成无 `__output` 的 HTML 页自己解析」
+ * （`NGA-WEB-VITE/src/api/topicRead.ts` 的 `requestTopic` / `parseTopicHtml`），
+ * 这里按同一口径实现，字段取舍以本 App 的 [TopicPage] 为准。
+ *
+ * 页面里的三个脚本块是全部信息来源（实测 2026-12-14）：
+ * - `postArg.setDefault(fid,stid,tid,authorid,…,type,回复数,…)`：主题级参数；
+ * - `__PAGE = {0:'/read.php?tid=…',1:总页数,2:当前页,3:每页}`：分页；
+ * - `userInfo.setAll({…})`：楼层作者表 + `__GROUPS` / `__MEDALS` / `__REPUTATIONS`，
+ *   形状与 JSON 形态的 `__U` 一模一样，所以直接复用 [TopicUserTables]。
+ *
+ * 楼层正文取 `#postcontent<lou>` 的 innerHTML：内容是 **BBCode 源码 + `<br/>` 换行**，
+ * 与 JSON 形态的 `content` 语义相同，去标签、`<br>`→`\n`、实体解码后交给同一个 BBCode 渲染器。
+ *
+ * 已知降级差异（HTML 页没有对应数据，调用方不要当 bug）：
+ * - 没有 `__T.locked` / `__GLOBAL._ATTACH_BASE_VIEW`（`attachBase` 为 null，由 UI 兜底）；
+ * - 没有 `__T.topic_misc`（合集 id）、`authorid` 之外的帖子状态位；
+ * - `__F.custom_level` 换成页面里的 `__CUSTOM_LEVEL`（同格式，已兼容）。
+ */
+internal object TopicHtmlParser {
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+
+    /**
+     * `__PAGE = {0:'/read.php?tid=…',1:3,2:1,3:20}` 是 JS 字面量，值带单引号，不能直接 JSON.parse。
+     *
+     * ⚠️ 花括号必须两侧都转义：`([^}]*)}` 在 JVM 上能编，**Android 的 ICU 正则直接抛
+     * `PatternSyntaxException`**（实测装机后 `<clinit>` 崩溃）——API 模块的静态 Regex 都会走到设备上，
+     * 写的时候按 Android 口径校验。
+     */
+    private val PAGE_RE = Regex("""__PAGE\s*=\s*\{([^}]*)\}""")
+    private val PAGE_NUM_RE = Regex("""(?:^|[,{\s])['"]?(\d)['"]?\s*:\s*(-?\d+)""")
+    private val CUSTOM_LEVEL_RE = Regex("""__CUSTOM_LEVEL\s*=\s*(\[.*?])\s*;""", RegexOption.DOT_MATCHES_ALL)
+
+    /** `commonui.postArg.proc( … )` / `commonui.postArg.setDefault( … )` 的参数串。 */
+    private const val MARK_PROC = "commonui.postArg.proc"
+    private const val MARK_SET_DEFAULT = "commonui.postArg.setDefault"
+    private const val MARK_SET_ALL = "commonui.userInfo.setAll"
+
+    fun parse(html: String, tid: Long, pageHint: String?, filterAuthorId: Long? = null): TopicPage {
+        val doc = Jsoup.parse(html)
+
+        val setDefault = splitArgs(balancedArgs(html, MARK_SET_DEFAULT).orEmpty())
+        val fid = setDefault.getOrNull(0)?.toLongOrNull() ?: 0L
+        val topicId = setDefault.getOrNull(2)?.toLongOrNull()?.takeIf { it > 0 } ?: tid
+        val authorId = setDefault.getOrNull(3)?.toLongOrNull() ?: 0L
+        val typeBits = setDefault.getOrNull(10)?.toIntOrNull() ?: 0
+        val allReplies = setDefault.getOrNull(11)?.toIntOrNull() ?: 0
+
+        val pageRaw = PAGE_RE.find(doc.html())?.groupValues?.get(1)
+        var totalPages = 1
+        var curPage = pageHint?.toIntOrNull() ?: 1
+        var rowsPage = 20
+        if (pageRaw != null) {
+            val nums = PAGE_NUM_RE.findAll(pageRaw).associate { it.groupValues[1] to it.groupValues[2].toInt() }
+            totalPages = nums["1"] ?: 1
+            curPage = nums["2"] ?: curPage
+            rowsPage = nums["3"] ?: 20
+        }
+
+        val userTable = parseSetAll(html)
+        val users: Map<Long, NgaUser> = TopicUserTables.users(userTable)
+        val groups = TopicUserTables.groups(userTable?.get("__GROUPS"))
+        val medals = TopicUserTables.medals(userTable?.get("__MEDALS"))
+        val reputation = TopicUserTables.reputation(userTable?.get("__REPUTATIONS"))
+        val customLevels = TopicUserTables.customLevels(CUSTOM_LEVEL_RE.find(html)?.groupValues?.get(1))
+
+        val posts = parsePosts(doc, topicId, fid)
+        val maxLou = posts.lastOrNull()?.lou ?: 0
+        // HTML 页没有 `__ROWS`：单页视图用 setDefault[11]+1（全帖楼层数）；
+        // 多页视图取「末页起点 + 本页最大楼层」，保证页码不缩水（作者筛选视图下更保守）。
+        val totalRows = when {
+            // 作者筛选视图：`setDefault[11]` 是全帖回复数，不能直接用，按页数还原下限
+            filterAuthorId != null && totalPages > 1 -> maxOf((totalPages - 1) * rowsPage + 1, maxLou + 1)
+            allReplies > 0 -> allReplies + 1
+            totalPages > 1 -> maxOf((totalPages - 1) * rowsPage + 1, maxLou + 1)
+            else -> maxOf(maxLou + 1, posts.size)
+        }
+
+        val title = doc.getElementById("currentTopicName")?.text()?.trim().orEmpty()
+        val author = users[authorId]
+        val header = TopicHeader(
+            tid = topicId,
+            fid = fid,
+            subject = title,
+            author = author?.username.orEmpty(),
+            authorid = authorId,
+            replies = (totalRows - 1).coerceAtLeast(0),
+            type = typeBits,
+            postdate = posts.firstOrNull()?.postdate ?: 0L,
+        )
+
+        return TopicPage(
+            header = header,
+            posts = posts,
+            users = users,
+            totalRows = totalRows,
+            page = curPage,
+            rowsPage = rowsPage,
+            forumName = doc.getElementById("currentForumName")?.text()?.trim()?.takeIf { it.isNotEmpty() },
+            // HTML 页不给附件基址：留 null，由 UI 按 img.nga.cn/attachments 兜底
+            attachBase = null,
+            userMeta = TopicUserMeta(
+                groups = groups,
+                medals = medals,
+                reputationKind = reputation?.kind,
+                reputationName = reputation?.name,
+                reputationValues = reputation?.values.orEmpty(),
+                customLevels = customLevels,
+            ),
+            // 投票 / 投注（5.10）：HTML 降级形态里投票是 postArg.setDefault 的第 9 个实参（下标 8），
+            // 与 JSON 形态的 __T.post_misc_var.vote 是同一份数据（§9.44 第 1 条）。
+            vote = VoteParser.parse(unquote(setDefault.getOrNull(8)), topicId),
+        )
+    }
+
+    /**
+     * 逐楼解析：每个 `table.forumbox.postbox` 后面紧跟一段 `<script>`，
+     * 里面的 `postArg.proc(…)` 参数与官方 `arg` 表一致（去掉 `$(…)` DOM 实参后的下标）：
+     * `0=lou, 3=pid, 4=type, 6=authorid, 7=postTime, 8="recommend,score,score2", 12=fromClient`。
+     */
+    private fun parsePosts(doc: Document, topicId: Long, fid: Long): List<TopicPost> {
+        val out = ArrayList<TopicPost>(doc.getElementsByClass("postbox").size)
+        doc.getElementsByClass("postbox").forEach { box ->
+            val script = box.nextElementSibling()?.takeIf { it.tagName() == "script" }?.data() ?: return@forEach
+            val args = splitArgs(balancedArgs(script, MARK_PROC).orEmpty())
+                .filterNot { it.startsWith("$") }
+            if (args.size < 5) return@forEach
+            val lou = num(args.getOrNull(0))?.toInt() ?: return@forEach
+            val rec = args.getOrNull(8)?.split(',')
+            out += TopicPost(
+                pid = num(args.getOrNull(3)) ?: 0L,
+                fid = fid,
+                tid = topicId,
+                authorid = num(args.getOrNull(6)) ?: 0L,
+                type = num(args.getOrNull(4))?.toInt() ?: 0,
+                recommend = rec?.getOrNull(0)?.trim()?.toIntOrNull() ?: 0,
+                score = rec?.getOrNull(1)?.trim()?.toIntOrNull() ?: 0,
+                score2 = rec?.getOrNull(2)?.trim()?.toIntOrNull() ?: 0,
+                postdate = num(args.getOrNull(7)) ?: 0L,
+                subject = doc.getElementById("postsubject$lou")?.text()?.trim().orEmpty(),
+                content = contentOf(doc.getElementById("postcontent$lou")),
+                lou = lou,
+                fromClient = unquote(args.getOrNull(12)).orEmpty(),
+            )
+        }
+        return out.sortedBy { it.lou }
+    }
+
+    /** `#postcontent<lou>` 的 innerHTML → BBCode 源码：`<br>`→`\n`、块级标签补换行、实体两遍解码。 */
+    private fun contentOf(el: Element?): String {
+        if (el == null) return ""
+        var s = el.html()
+        s = s.replace(Regex("(?i)<br\\s*/?>"), "\n")
+        s = s.replace(Regex("(?i)</(div|p|li|tr|table|blockquote)\\s*>"), "\n")
+        s = s.replace(Regex("<[^>]*>"), "")
+        // 服务端会把正文里的 `&` 转义成 `&amp;`，BBCode 源码里常常是 `&amp;amp;`（两遍）
+        s = Entities.unescape(Entities.unescape(s))
+        return s.trim()
+    }
+
+    /** `userInfo.setAll({…})`：括号平衡提取（签名里有 `);` 序列，朴素正则会被截断）。 */
+    private fun parseSetAll(html: String): JsonObject? {
+        val raw = balancedArgs(html, MARK_SET_ALL)?.takeIf { it.isNotBlank() } ?: return null
+        val normalized = runCatching { LooseJson.normalize(raw) }.getOrNull() ?: return null
+        return runCatching { json.parseToJsonElement(normalized) as? JsonObject }.getOrNull()
+    }
+
+    /* ==================== JS 实参解析 ==================== */
+
+    /**
+     * 从 `marker( … )` 里取出括号内的参数串（引号感知 + 括号深度平衡）。
+     *
+     * `marker` 不带 `(`，本函数自己跳到第一个 `(`；遇到字符串外的 `;` 说明这不是一次调用，
+     * 直接放弃（避免一路吸到页面末尾）。
+     */
+    internal fun balancedArgs(src: String, marker: String): String? {
+        val mark = src.indexOf(marker)
+        if (mark < 0) return null
+        var i = mark + marker.length
+        while (i < src.length && src[i] != '(') {
+            if (src[i] == ';' || src[i] == '<') return null
+            i++
+        }
+        if (i >= src.length) return null
+        val sb = StringBuilder(256)
+        var depth = 0
+        var quote = '\u0000'
+        while (i < src.length) {
+            val c = src[i]
+            if (quote != '\u0000') {
+                if (c == quote) quote = '\u0000'
+                sb.append(c)
+            } else {
+                when (c) {
+                    '\'', '"' -> { quote = c; sb.append(c) }
+                    '(' -> { depth++; if (depth > 1) sb.append(c) }
+                    ')' -> {
+                        depth--
+                        if (depth == 0) return sb.toString()
+                        sb.append(c)
+                    }
+                    else -> sb.append(c)
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    /** 按顶层逗号切参数，引号内与括号/方括号内的逗号不切（`"0,44,0"`、`$('postcontent0')`）。 */
+    internal fun splitArgs(src: String): List<String> {
+        if (src.isBlank()) return emptyList()
+        val out = ArrayList<String>(24)
+        val sb = StringBuilder()
+        var depth = 0
+        var quote = '\u0000'
+        for (c in src) {
+            when {
+                quote != '\u0000' -> {
+                    sb.append(c)
+                    if (c == quote) quote = '\u0000'
+                }
+                c == '\'' || c == '"' -> { quote = c; sb.append(c) }
+                c == '(' || c == '[' || c == '{' -> { depth++; sb.append(c) }
+                c == ')' || c == ']' || c == '}' -> { depth--; sb.append(c) }
+                c == ',' && depth == 0 -> { out += sb.toString().trim(); sb.setLength(0) }
+                else -> sb.append(c)
+            }
+        }
+        if (sb.isNotBlank()) out += sb.toString().trim()
+        return out
+    }
+
+    /** JS 实参里的数字：可能是裸数字 `0`，也可能被引号包成字符串 `'67072949'`（实测作者 uid 就是这种）。 */
+    private fun num(raw: String?): Long? = unquote(raw)?.toLongOrNull()
+
+    /** JS 单/双引号字符串字面量 → 原值；`null` / 空串返回 null。 */
+    private fun unquote(raw: String?): String? {
+        val s = raw?.trim() ?: return null
+        if (s.isEmpty() || s == "null") return null
+        return if (s.length >= 2 && (s.first() == '\'' || s.first() == '"') && s.last() == s.first()) {
+            s.substring(1, s.length - 1).trim().ifEmpty { null }
+        } else {
+            s
+        }
+    }
+}
+
+private fun splitArgs(src: String) = TopicHtmlParser.splitArgs(src)
+private fun balancedArgs(src: String, marker: String) = TopicHtmlParser.balancedArgs(src, marker)

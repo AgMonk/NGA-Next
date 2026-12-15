@@ -1,0 +1,75 @@
+package com.nga.next.data
+
+import com.nga.webapi.api.MessageApi
+import com.nga.webapi.model.MessageBlockedUser
+import com.nga.webapi.model.MessageThread
+import com.nga.webapi.model.MessageThreadDetail
+import com.nga.webapi.model.MessageThreadPage
+
+/** 私信（9.5–9.8 / 2.6）仓库：会话列表/阅读 + 新建/回复 + 退出/删除 + 黑名单管理。抽接口为了 VM 状态机可测。 */
+interface MessageRepository {
+
+    /** 会话列表：`last_modify` 倒序已由 API 层排好。 */
+    suspend fun list(page: Int = 1): MessageThreadPage
+
+    /** 阅读会话：`nextPage` 空串 = 到底。 */
+    suspend fun read(mid: Long, page: Int = 1): MessageThreadDetail
+
+    /** 新建私信（`to` 逗号分隔 UID/用户名；普通账号每日 1 个新对话配额）。 */
+    suspend fun new(subject: String, content: String, to: String): String
+
+    /** 回复私信（成功后由调用方刷新阅读页）。 */
+    suspend fun reply(mid: Long, content: String): String
+
+    /** 退出会话（`luid=自己`；宽松语义，§9.13）。 */
+    suspend fun leaveThread(mid: Long, selfUid: Long): String
+
+    /** 删除会话（普通账号实测一律「权限不够」，报错透传）。 */
+    suspend fun deleteThread(mid: Long): String
+
+    /** 黑名单列表（9.8：§7–§9 实测闭环）。 */
+    suspend fun blockList(): List<MessageBlockedUser>
+
+    /** 加入黑名单（UID，可批量）。 */
+    suspend fun blockAdd(uids: List<Long>): String
+
+    /** 移出黑名单。 */
+    suspend fun blockRemove(uids: List<Long>): String
+}
+
+class DefaultMessageRepository(private val api: MessageApi) : MessageRepository {
+
+    override suspend fun list(page: Int) = api.list(page)
+
+    override suspend fun read(mid: Long, page: Int) = api.read(mid, page)
+
+    override suspend fun new(subject: String, content: String, to: String): String =
+        api.new(subject, content, to)
+
+    override suspend fun reply(mid: Long, content: String): String = api.reply(mid, content)
+
+    override suspend fun leaveThread(mid: Long, selfUid: Long): String =
+        api.removeParticipant(mid, selfUid)
+
+    override suspend fun deleteThread(mid: Long): String = api.deleteThread(listOf(mid))
+
+    override suspend fun blockList(): List<MessageBlockedUser> = api.blockList()
+
+    override suspend fun blockAdd(uids: List<Long>): String = api.blockAdd(uids)
+
+    override suspend fun blockRemove(uids: List<Long>): String = api.blockRemove(uids)
+}
+
+/** 阅读页需要把「发送者 uid → 用户名」解析出来；列表项/消息条目的参与者表兜底。 */
+fun MessageThreadDetail.usernameOf(uid: Long): String =
+    users[uid.toString()]?.username
+        ?: users.values.firstOrNull { it.uid == uid }?.username
+        ?: ""
+
+/** 会话行的展示标题（列表项参与者表兜底）。 */
+fun MessageThread.displayTitle(): String = subject.ifBlank {
+    participants.joinToString("、") { it.username }.ifBlank { "会话 $mid" }
+}
+
+/** 会话行是否系统会话（发起人 from=0；阅读页里还有 userInfo 卡片可确认）。 */
+fun MessageThread.isSystemThread(): Boolean = from <= 0

@@ -587,7 +587,16 @@ seed = (seed × 9301 + 49297) mod 233280
 | 规范名 | `crypt` |
 | 内部 | **不递归解析** |
 
-渲染时默认隐藏，用户需输入密码才能查看。
+标签内部是**客户端密文**，不是明文：用户输入密码后由客户端解密还原（官方
+`bbscode.js:666-674` 与 `4424-4500` 的 `ubbcode.crypt` / `ubbcode.decrypt`）。
+
+- 算法：RC4，密钥就是密码的字符码（KSA + PRGA 标准实现，见 `BbsCodeCrypt.rc4`）；
+- 密文编码：发帖侧 `crypt.c()` 把 `escape()` 出的 `%uXXXX` 换成 4 个符号（`~!#|^()=]`;,:{}`
+  ↔ `0-f`），`%XX` 保持原样；解密侧先反解这两类转义再 RC4；
+- 密码错时解出来的是不可打印码元，客户端据此判「密码错误」，不做其它猜测。
+
+Kotlin 实现：`NGA-BBSCODE-TO-JSON/kotlin` 的 `BbsCodeCrypt`（`BbsCodeCryptTest` 用 RC4 标准
+向量与自造密文双向验证）；Android 端 `[crypt]` 渲染为密码输入框，解开后按 BBCode 重新解析。
 
 ### `[h]...[/h]` 小标题
 
@@ -604,9 +613,22 @@ seed = (seed × 9301 + 49297) mod 233280
 | 项 | 说明 |
 |----|------|
 | 规范名 | `lessernuke` |
-| 参数 | 无 |
+| 参数 | 级别（1/2/3，官方写在**标签名里**） |
 
-内容默认折叠隐藏（灰色遮罩 + "查看" 按钮），点击后展开。
+内容默认折叠隐藏（灰色遮罩 + 「点击查看」），点击后展开。级别决定提示文案与配色
+（官方 `bbscode.js:1389-1415` 的 `lesserNuke`）：
+
+| 写法 | 文案 | 配色 |
+|------|------|------|
+| `[lessernuke]` / `[lessernuke1]` | 用户因此帖中的发言被处罚 | crimson |
+| `[lessernuke2]` | 用户在主题中被处罚 | sienna |
+| `[lessernuke3]` | 被锁定账号发布的内容无法查看 | crimson |
+
+> ⚠️ **Kotlin 解析层的偏差（有意为之）**：官方把级别写在标签名里，而我们的标签表按
+> 「名字 + 参数」切分，`[lessernuke2]` 会因为 `[/lessernuke2]` 对不上名字而整块退化成
+> 纯文本。所以 `preprocessNukeLevels` 在解析前把 `[lessernukeN]` / `[/lessernukeN]` 归一成
+> `[lessernuke=N]` / `[/lessernuke]`，级别随之落进 `params["value"]`。web-vite 侧没有这一步
+> （它只渲染 `<div>` 不问级别），属已登记的客户端差异。
 
 ### `[urlreplace=规则]...[/urlreplace]` URL 替换规则
 

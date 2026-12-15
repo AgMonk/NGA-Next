@@ -91,6 +91,14 @@ curl -sS \
 
 `[实测]` 要点：①`__R` 是**数字键对象**（键 `"0"`），不是数组——静态推导示例需按此修正，Kotlin `ReplyListBody` 的数字键别名与实测吻合；②`alterinfo` 等字段值可能含**未转义制表符**（D3），JSON.parse 前必须转义；③响应顶层含 `encode:"GBK"` 字段（静态推导未记录）；④`postdate` 为格式化字符串、`postdatetimestamp` 为 unix 时间戳；⑤**计数字段语义**（Kotlin `ReplyInfo.kt:106-127`）：`score`=**赞数**（agreeCount）、`score_2`=**踩数**（disagreeCount，疑似仅版主可见）、`recommend`=**推荐分**（recommendScore，**不是赞数**，实测不随赞踩变化）；⑥附件登记后 `__R[0]` 出现 `attachs` 字段（对象：`attachurl/size/type/subid/url_utf8_org_name/dscp/path/name/ext/thumb/hash`）。
 
+**`attachs` 的客户端归一（`[实测]` 2026-12-14，Kotlin `model/Attachment.kt`）**：
+
+- **三形态**：缺失 / `null` / **空对象 `{}`**（没挂附件时的常态）都当空列表；数字键对象按数值键排序；数组原序。
+- **标量类型不稳**：`size`、`type`、`subid` 实测有**数字与字符串两种给法**，强类型反序列化会为这一点整条丢掉，所以按文本取值再转换（`size` 单位是 **KB**）。
+- **地址双键**：有的响应给 `url`、有的给 `attachurl`（`prepare.attachs` 同形），取值顺序 `url` → `attachurl`；两者都是**相对路径**，基址与正文 `[img]` 一致（`__GLOBAL._ATTACH_BASE_VIEW` + `attachments/`，见上方附件基址实测）。
+- **原始文件名是混合编码**：`url_utf8_org_name` 里 `%XX` 是**字节**、未编码部分是普通字符，逐段拼字节后按 UTF-8 解（`%E6%88%AA%E5%9B%BE.png` → `截图.png`），**不能**整串 `URLDecoder`；`name` 是落盘名，仅用于删除附件（`PostApi.md` §4）。
+- **图片判定**：`type == "0"` 即图片；否则看 `ext`（缺省取路径扩展名）是否属于 `jpg/jpeg/png/gif/webp/bmp`（大小写不敏感）。
+
 错误：按 0.1 节处理；本接口官方侧仅见页面链接，未见专用错误码。
 
 **web-vite 用法与降级（`[实测]` 2026-12-10）**：`[pid]` 旁的「+」用它做「回复速览」，参数只带 `pid`（**不带 `to=1`**，`to=1` 只回 location，见 §7）。实测 `pid=890367100` 回 `__R__ROWS=1`、`__T.subject`/`__F`/`__U` 齐全，可直接渲染作者名与正文；该形态 `lou` 为相对值（恒 0），不可当楼层号。**截断降级**：`read.php` 偶发固定字节截断（`00-conventions.md` 9.5）会发生在同一 `pid` 上，JSON 解析失败时回落到 §2 的 HTML 形态（`read.php?pid=<PID>`，`text/html; charset=GBK`）——该页实测**不止一条**楼层（是包含该楼的那一页），客户端用与主题详情相同的 HTML 解析后**按 pid 挑楼层**；降级页若同样截断、挑不到该 pid，须报「响应被截断/重试」而不是「回复不存在」（客户端实现：`api/topicRead.ts: fetchReplyByPid / fetchReplyFromHtml`）。
@@ -485,6 +493,13 @@ curl -sS -X POST \
 
 **客户端实现（web-vite `api/topicRead.ts` `submitVote`）**：`__output=11` 取纯 JSON（同 agree，`raw=3` 不带 `__output` 会回 HTML 框架页）；**响应不回传统计**，投完须重读主题刷新。结算 `voteSettle` 仅「已截止 + admincheck」可用，客户端不提供入口。
 
+**Kotlin/Android 落地（2026-12-14，5.10）**：`NGA-WEB-API/kotlin/.../model/Vote.kt` 新增 `VoteParser` / `VoteData` / `VoteOption`，`TopicPage.vote` 已接入：
+- JSON 通道取 `__T.post_misc_var.vote`，**兜底**主楼 `__R[0].vote`（同一份字符串，page 级都会下发）；
+- HTML 降级通道取 `commonui.postArg.setDefault(...)` 的**第 9 个实参（下标 8）**；
+- `done` 按**逗号分隔的胜出 id 列表**解析（旧 Kotlin 实现只按单值，已按列表处理）；
+- 分组标记按**官方口径**：选项文本**以 `===` 开头**（`substr(0,3)`，前缀非全等），且只有 `tid > 38056407` 才切组；老主题里该标记项是**普通选项**（详见 `00-conventions.md` §9.44 第 7 条）；
+- 结算（`voteSettle`）是版务能力，客户端不提供入口，仅在 `done` 时展示胜出项。
+
 错误：`doRequestIfErr`，`read.js:2740`。
 
 ---
@@ -847,3 +862,44 @@ web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代�
 6. **正文照旧是 BBCode 原文**（`<br/>` 换行），常以 `[b]Reply to [tid=…]Topic[/tid] Post by [uid=…]…[/b]` 开头——渲染时按行内样式处理即可，不必当引用块。
 7. **客户端实现**（`NGA-ANDROID-JPC`）：`TopicPost.comments` / `hotReplies` 用 `TopicPostListSerializer`（对象按键数值排序、单条解析失败只丢那一条），`commentToId` 单列；楼层底部默认折叠成「热评 N · 展开」「楼中楼 N · 展开」，展开后每行「用户名 + 时间 + 正文（`BbCodeLite`）」。
 8. **缓存**：`TopicPage` 直接序列化，楼中楼跟着 `topic_read_cache` 一起进出（`TopicReadRealResponseTest` 有往返用例），老缓存缺字段走默认空列表，不会解析失败。
+
+## 20. 楼层操作记录与最后编辑（`alterinfo`）
+
+`__R[n].alterinfo`（楼中楼子项同构，见 §19）是**用制表符/换行分隔的若干段**，每段形如 `[<类型><空格分隔的数据>]`；不带方括号的 `edit …` 是旧编辑记录，官方单独拼在前面、**不计入操作记录**（`[权威]` `read.js:1372-1384`）。分段格式与字段语义见 `00-conventions.md` §9.35（含实测样本 `[L6 0 0 300 20 不合适的内容]`、`[A-300 0 0 45684785 要点脸吧]`、`[U0 0 0 UB105]`）。
+
+| 类型 | 格式 | 语义 | 来源 |
+|---|---|---|---|
+| `E` 编辑 | `[E<时间戳> <uid> <用户名>]` | 最后编辑；**不计入操作记录**，单独展示「修改于 …」；多次出现取最后一条 | `[次要]` Kotlin `EditRecord`；`[次要]` web-vite `parseAlterInfo` |
+| `L` 处罚 | `[L<禁言天数> <版面fid> <金钱G> <扣除声望> <扣除威望×10> <理由>]` | fid=0 表示不限版面；金钱服务端单位 G（×10000 换算铜币）；声望/威望取负 | 同上 |
+| `A` 评分 | `[A<声望±> <威望> <金钱G> <操作人uid> <理由>]` | 声望正负决定加分/扣分；**威望按原值**（不 ×10 换算，与 `L` 段不同）；`data[3]` 是操作人 uid | 同上 |
+| `U` 取消处罚 | `[U<声望> <威望×10> <金钱> <备注>]` | 数值段口径各实现不一致，只展示备注；备注 `UM` 官方判「解除禁言」 | `[权威]` `read.js:1415-1416` |
+| 其他 | `[X…]` | 未识别类型，保留原文 | — |
+
+**撤销配对（LIFO）**：`U` 段不携带被撤销记录的标识（实测 `[U0 0 0 UB105]` 三个数值位都是 0），只能按出现顺序配对——每条 `U` 撤销它之前**最近一条尚未撤销**的处罚/负向扣分记录，一次只抵消一条。撤销后记录**仍展示**（官方记录只增不改），但不再参与楼层高亮。
+
+**官方渲染的两处坑**（详见 `00-conventions.md` §9.35）：① 官方 `A` 段渲染的字段与服务端**错位**，不要照搬；② 官方 `L` 段把第 3 个数值位当「范围标志」拼前缀，与「金钱G」口径冲突，实测该位恒 0，暂按 Kotlin 语义记为金钱。
+
+**客户端实现**（`NGA-ANDROID-JPC`）：契约层 `com.nga.webapi.model.AlterInfoParser`（纯函数；`AlterInfo` = `lastEdit` + `logs`；`penaltyLevelOf()` 给楼层高亮等级），UI 层 `ui/floor/AlterLogBlock.kt` 渲染在**楼中楼上方**（与官方/web-vite 同位），文案分段以「·」分隔。
+
+**7.13 楼层高亮**（Android 端 `ui/floor/PenaltyHighlight.kt`）：等级 **2 = 本楼被处罚**（`L` 段，红色 `#D32F2F`）、**1 = 本楼被扣分**（`A` 段为负，橙色 `#D9822B`）、0 = 无；表现 = 整层淡色底（主色 7% 透明度）+ 左侧 **4dp 实心竖条** + 楼层头部徽标「本楼被处罚 / 本楼被扣分」（白字实心底色），与 web-vite 的 `.reply-item.penalty-2 / .penalty-1` 同构。**被 `U` 段撤销的记录不参与判定**，所以「处罚后撤销」的楼层自动取消高亮。主题级的「主题内被处罚」弱提示需要 `post_misc_var["16"]`（两种形态：数字 uid / 逗号分隔串），**本次未接入**。
+
+---
+
+## 21. 作者列的注册时间与签名
+
+`__U[uid].regdate`（unix 秒）与 `__U[uid].signature`（BBCode 原文）都在 §18 的 `__U` 键全集里；**展示口径**（官方 `basic()` 的 admincheck 二选一、官方签名的折叠/高度上限、web-vite 的「不足 3 个月才显示」与「设置开关」）见 `00-conventions.md` §9.59。
+
+**客户端实现**（`NGA-ANDROID-JPC`）：7.8 注册时长 = `ui/floor/RegisterDuration.kt` 的 `registerDurationText(regdate, now)`（纯函数，90 天阈值 / 「今天 · N 天 · N 个月」），渲染在作者列 IP 属地旁；7.9 签名 = `ui/floor/FloorSignature.kt`（虚线分隔 + `BbCodeLite` 渲染），显示与否由 `SettingsStore.showSignature`（MMKV，默认关）与设置页「显示作者签名」开关控制，改动**下次进入正文页生效**（页内不热切）。
+
+---
+
+## 22. 不可见楼层的槽位与占位（5.20）
+
+审核中 / 审核不通过 / 隐藏 / 已删的楼层**整行不返回**，但 `lou` 槽位保留——实测与口径见 `00-conventions.md` §9.60（样本 `tid=48045991` 第 3 页：19 行、`lou` 40..59 缺 55、`__R__ROWS_PAGE=20`、`__ROWS=1706`）。客户端要按本页槽位区间 `[(page-1)*rowsPage, min(page*rowsPage-1, rows-1)]` 补占位，避免楼层号「跳号」。
+
+**回归样本**：`nga/read-48045991-p3.json`（2026-12-15 登录态直连抓，GB18030 整包解码后存 UTF-8）。
+
+**客户端实现**（`NGA-ANDROID-JPC`）：
+- 契约层 `com.nga.webapi.model.floorSlots(posts, slotRange)` / `floorSlotRange(page, rowsPage, totalRows)`，`TopicPage.floorSlots()` 是便捷方法；
+- App 层 `ui/floor/FloorSlots.kt` 的 `uiFloorSlots(..., isFiltered)`：**筛选视角不补占位**（分页是过滤后的偏移）；`ui/floor/HiddenFloor.kt` 是占位块（左侧 3dp 竖条 + 45° 斜纹 + 「该楼层当前不可见，可能状态为： 审核中、审核不通过、隐藏」，对齐 web-vite `.floor-hidden`）；
+- 楼层跳转改按**槽位下标**滚动（并补上投票块占的那个 item 偏移），所以跳到不可见楼层会停在占位块上。

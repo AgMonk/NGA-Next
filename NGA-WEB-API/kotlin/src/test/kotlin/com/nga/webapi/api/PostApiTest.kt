@@ -1,0 +1,292 @@
+/*
+ * PostApi 单测（12.1/12.2/12.5，PostApi.md §1/§2/§5 + 9.15 K1/K3 + 9.14 发帖信封）：
+ * prepareNew 请求形态与字段解析、topicKeys 数字键对象/字符串条目/失败静默降级、
+ * sendNew 成功（新 tid 在 __MESSAGE[2]）/发言间隔失败（39:）/无 __MESSAGE 的 error 透传。
+ */
+
+package com.nga.webapi.api
+
+import com.nga.webapi.core.FakeNgaServer
+import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.core.NgaClient
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class PostApiTest {
+
+    private lateinit var server: FakeNgaServer
+    private lateinit var api: PostApi
+
+    @Before
+    fun setUp() {
+        server = FakeNgaServer().start()
+        api = PostApi(NgaClient(NgaClient.defaultClient(), server.baseUrl.toHttpUrl()))
+    }
+
+    @After
+    fun tearDown() = server.stop()
+
+    /** K1 实测形态：new 的 prepare 与 reply 同构（无 content/subject 预填）。 */
+    private fun prepareFixture() = """
+        {"data":{
+          "action":"new","__T":{"topic_misc_var":"","authorid":""},"pid":"","fid":-993945,
+          "auth":"abc123check","if_moderator":0,
+          "cost_info":"匿名主题50银币 匿名回复1银币 贴条回复1银币 投票10银币 版主免费 付费会员免费(每月限量)",
+          "tid":0,"__CU":{"uid":39841854},
+          "__F":{"bit_data":"","fid":-993945,"name":"松下村塾"},
+          "attach_url":"https://img8.nga.cn/attach.php"
+        },"encode":"gbk","time":1}
+    """.trimIndent()
+
+    @Test
+    fun `prepare new parses auth cost info and forum name`() = runBlocking {
+        server.respond(prepareFixture())
+
+        val p = api.prepareNew(fid = -993945)
+
+        val req = server.last!!
+        assertEquals("POST", req.method)
+        assertEquals("/post.php", req.path)
+        assertTrue(req.query, req.query.contains("action=new"))
+        assertTrue(req.query, req.query.contains("fid=-993945"))
+        assertTrue(req.query, req.query.contains("__output=8"))
+        assertTrue(req.query, req.query.contains("__inchst=UTF8"))
+
+        assertEquals(-993945L, p.fid)
+        assertEquals("abc123check", p.auth)
+        assertTrue(p.costInfo.contains("匿名主题50银币"))
+        assertEquals("松下村塾", p.forumName)
+        assertEquals("https://img8.nga.cn/attach.php", p.attachUrl)
+    }
+
+    @Test
+    fun `topic keys parse rows and degrade silently on failure`() = runBlocking {
+        // K3 实测：data["0"] 数字键对象，条目 {0:分类名,1:灰底,2:bit}
+        server.respond(
+            """
+            {"data":{"0":{
+              "0":{"0":"[同人创作]","1":1,"2":4097,"3":1,"4":2},
+              "1":{"0":"[攻略]","1":0,"2":0},
+              "2":"[闲聊]"
+            }},"time":1}
+            """.trimIndent(),
+        )
+        val keys = api.topicKeys(fid = 650)
+        val req = server.last!!
+        assertEquals("GET", req.method)
+        assertEquals("/nuke.php", req.path)
+        assertTrue(req.query, req.query.contains("__lib=topic_key"))
+        assertTrue(req.query, req.query.contains("__act=get"))
+        assertTrue(req.query, req.query.contains("__output=8"))
+        assertTrue(req.query, req.query.contains("fid=650"))
+        assertTrue(req.query.contains("time=")) // 防缓存小时桶
+
+        assertEquals(3, keys.size)
+        assertEquals("[同人创作]", keys[0].name)
+        assertTrue(keys[0].gray)
+        assertEquals(4097L, keys[0].bit)
+        assertEquals("[攻略]", keys[1].name)
+        assertTrue(!keys[1].gray)
+        assertEquals("[闲聊]", keys[2].name) // 字符串条目兜底
+
+        // 版面没开分类/无权限：error 响应 → 静默空列表（可选增强不阻塞发帖）
+        server.respond("""{"error":{"0":"权限不够"},"time":1}""")
+        assertTrue(api.topicKeys(fid = 650).isEmpty())
+    }
+
+    @Test
+    fun `send new parses message envelope with new tid at slot 2`() = runBlocking {
+        // 9.14 成功形态：__MESSAGE[0] 空、[1] 文案、[2] 新 tid；__output=8 是 GBK 直出，用 respond 模拟
+        server.respond(
+            """
+            {"error":{"0":":发贴完毕 ..."},"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090099,"3":200}},"time":1}
+            """.trimIndent(),
+        )
+        val r = api.sendNew(fid = -993945, subject = "[闲聊]测试主题", content = "测试正文")
+        val req = server.last!!
+        assertTrue(req.query, req.query.contains("action=new"))
+        assertTrue(req.query, req.query.contains("fid=-993945"))
+        assertTrue(req.query, req.query.contains("step=2"))
+        assertTrue(req.query, req.query.contains("__output=8"))
+        assertEquals("[闲聊]测试主题", req.form["post_subject"])
+        assertEquals("测试正文", req.form["post_content"])
+        assertEquals("1", req.form["nojump"])
+        assertEquals("htmljs", req.form["lite"])
+        assertEquals("UTF8", req.form["__inchst"])
+
+        assertTrue(r.success)
+        assertEquals(48090099L, r.newTid)
+        assertTrue(r.message.contains("发贴完毕"))
+    }
+
+    @Test
+    fun `send new rate limit returns success false with server text`() = runBlocking {
+        // 9.14：{"__MESSAGE":{"0":39,"1":"你在214秒后方可发布主题","3":200}}
+        server.respond(
+            """{"data":{"__MESSAGE":{"0":39,"1":"你在214秒后方可发布主题","3":200}},"time":1}""",
+        )
+        val r = api.sendNew(fid = -993945, subject = "标题", content = "正文")
+        assertTrue(!r.success)
+        assertEquals("你在214秒后方可发布主题", r.message)
+        assertNull(r.newTid)
+    }
+
+    @Test
+    fun `send new error without message surfaces original text`() = runBlocking {
+        server.respond("""{"error":{"0":"权限不够"},"time":1}""")
+        val err = runCatching { api.sendNew(fid = 650, subject = "标题", content = "正文") }.exceptionOrNull()
+        assertTrue(err is NgaApiException.ApiError)
+        assertTrue(err!!.message?.contains("权限不够") == true)
+    }
+
+    // ---------- 编辑（12.3） ----------
+
+    @Test
+    fun `prepare modify parses prefilled content and append timeout form`() = runBlocking {
+        // 正常编辑：content/subject 预填原文（PostApi.md §1 modify 额外字段）
+        server.respond(
+            """
+            {"data":{
+              "action":"modify","fid":-993945,"tid":44276715,"pid":835170143,
+              "subject":"原标题","content":"原正文（含尾部空格） ","auth":"mcheck","if_moderator":0,
+              "cost_info":"","attachs":"","type":0,"post_type":0
+            },"time":1}
+            """.trimIndent(),
+        )
+        val p = api.prepareModify(tid = 44276715, pid = 835170143)
+        assertTrue(server.last!!.query.contains("action=modify"))
+        assertTrue(server.last!!.query.contains("tid=44276715"))
+        assertTrue(server.last!!.query.contains("pid=835170143"))
+        assertEquals(-993945L, p.fid)
+        assertEquals("原标题", p.subject)
+        assertTrue(p.content.startsWith("原正文"))
+        assertNull(p.modifyAppend)
+
+        // 超时楼：modify_append=1、content 空、content_org 带原文（§实测补充 2026-12-10）
+        server.respond(
+            """
+            {"data":{
+              "action":"modify","fid":-547859,"tid":37938704,"pid":869127456,
+              "subject":"超时楼标题","content":"","content_org":"原文 BBCode","modify_append":1,
+              "auth":"mcheck2","attachs":"tab 分隔附件串"
+            },"time":1}
+            """.trimIndent(),
+        )
+        val timeout = api.prepareModify(tid = 37938704, pid = 869127456)
+        assertEquals(1, timeout.modifyAppend)
+        assertEquals("", timeout.content)
+        assertEquals("原文 BBCode", timeout.contentOrg)
+    }
+
+    @Test
+    fun `send modify posts append mode and parses new pid from jump link`() = runBlocking {
+        // 成功：__MESSAGE[6] 是 modify 跳转链接（…&pid=<PID>&to=1）
+        server.respond(
+            """
+            {"data":{"__MESSAGE":{"0":"","1":"编辑完毕 ...","6":"/read.php?tid=44276715&_ff=-993945&pid=835170143&to=1","3":200}},"time":1}
+            """.trimIndent(),
+        )
+        val r = api.sendModify(
+            tid = 44276715, pid = 835170143, fid = -993945,
+            subject = "原标题", content = "追加内容", appendMode = 1,
+        )
+        val req = server.last!!
+        assertTrue(req.query.contains("action=modify"))
+        assertTrue(req.query.contains("tid=44276715"))
+        assertTrue(req.query.contains("pid=835170143"))
+        assertTrue(req.query.contains("fid=-993945"))
+        assertTrue(req.query.contains("step=2"))
+        assertEquals("追加内容", req.form["post_content"])
+        assertEquals("1", req.form["modify_append"])
+        assertTrue(r.success)
+        assertEquals(835170143L, r.newPid)
+
+        // 正常编辑不带 modify_append
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"编辑完毕 ..."}},"time":1}""")
+        api.sendModify(tid = 44276715, pid = 835170143, fid = -993945, subject = "标题", content = "改后正文", appendMode = null)
+        assertTrue(server.last!!.form.get("modify_append") == null)
+    }
+
+    // ---------- 附件（12.4） ----------
+
+    @Test
+    fun `upload parses single-quoted js literal with window prefix`() = runBlocking {
+        // §3/实测补充 2026-12-10：响应带前缀、键无引号、值单引号、~~ 空值
+        server.respond(
+            """
+            window.script_muti_get_var_store={data:{attachments:'fid~-993945~watermark~~aid~-laxlQ71-kv7a~ext~jpg~url_utf8_org_name~attach-test.png~path~mon_202612/10~url_dscp~~size~3386~name~-laxlQ71-kv7aK3ToS6o-4g.jpg~tmp_file~/data/www/img.nga.cn/temp_attachments/a.jpg.tmp~w~240~h~160~tmp_shoot_size~3386~isimg~1~thumb~24',attachments_check:'chk123',url:'mon_202612/10/-laxlQ71-kv7aK3ToS6o-4g.jpg',isImg:'1',thumb:'24',isVideo:'0'}}
+            """.trimIndent(),
+        )
+        val up = api.uploadAttachment(
+            attachUrl = "${server.baseUrl}/attach.php", // FakeServer 同域；真实环境是 prepare 给的 img8 域
+            auth = "abc123check",
+            fid = -993945,
+            fileName = "attach test.png",
+            bytes = ByteArray(8),
+            contentType = "image/png",
+        )
+        val req = server.last!!
+        assertEquals("POST", req.method)
+        assertTrue(req.contentType!!.startsWith("multipart/form-data"))
+        assertTrue(req.body, req.body.contains("name=\"func\""))
+        assertTrue(req.body, req.body.contains("name=\"auth\""))
+        assertTrue(req.body, req.body.contains("abc123check"))
+        assertTrue(req.body, req.body.contains("name=\"attachment_file1_url_utf8_name\""))
+        assertTrue(req.body, req.body.contains("attach%20test.png")) // rawurlencode：空格 %20
+
+        // 解析断言
+        assertEquals("-laxlQ71-kv7aK3ToS6o-4g.jpg", up.name) // name 落盘全名
+        assertEquals("-laxlQ71-kv7a", up.aid)
+        assertEquals("jpg", up.ext)
+        assertEquals(3386L, up.size)
+        assertEquals("mon_202612/10/-laxlQ71-kv7aK3ToS6o-4g.jpg", up.url)
+        assertTrue(up.isImg)
+        assertEquals("24", up.thumb)
+        assertEquals("chk123", up.attachmentsCheck)
+        assertTrue(up.attachmentsRaw.startsWith("fid~-993945~watermark~~aid~"))
+    }
+
+    @Test
+    fun `delete attachment posts name as aid with output 3`() = runBlocking {
+        server.respond("""{"data":{"0":"操作成功 图片附件将从服务器删除"},"time":1}""")
+        val msg = api.deleteAttachment(name = "-laxlQ60-bffsKwT1kShi-b9.jpg", tid = 47928797, pid = 0)
+        assertTrue(msg.contains("操作成功"))
+        val req = server.last!!
+        assertTrue(req.query.contains("__lib=del_attach"))
+        assertTrue(req.query.contains("__act=del_attach"))
+        assertTrue(req.query.contains("__output=3"))
+        // aid 必须是 name 全名（短 aid 报「无指定附件」，§4 实测）
+        assertEquals("-laxlQ60-bffsKwT1kShi-b9.jpg", req.form["aid"])
+        assertEquals("47928797", req.form["tid"])
+        assertEquals("0", req.form["pid"])
+    }
+
+    @Test
+    fun `parse existing attachments filters tombstone rows`() {
+        val attachs = com.nga.webapi.core.Envelope.parse(
+            """
+            {"data":{"0":{"attachurl":"mon_202612/10/alive.jpg","name":"alive.jpg","ext":"jpg","size":100,"type":"img"},
+             "1":{"attachurl":"mon_202612/10/dead.jp_","name":"dead.jpg","ext":"jpg","size":100,"type":"img"},
+             "2":"脏行"},"time":1}
+            """.trimIndent(),
+        ).element
+        val list = api.parseExistingAttachments(attachs)
+        assertEquals(1, list.size)
+        assertEquals("alive.jpg", list[0].name)
+        assertTrue(list[0].isImg)
+    }
+
+    @Test
+    fun `send new carries attachments when provided`() = runBlocking {
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090100}},"time":1}""")
+        api.sendNew(fid = -993945, subject = "标题", content = "正文", attachmentsRaw = "fid~-993945~name~a.jpg", checkRaw = "chk")
+        assertEquals("fid~-993945~name~a.jpg", server.last!!.form["attachments"])
+        assertEquals("chk", server.last!!.form["attachments_check"])
+    }
+}

@@ -1,0 +1,186 @@
+package com.nga.next.app
+
+import android.app.Application
+import android.content.Context
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import com.nga.next.data.AccountRepository
+import com.nga.next.data.AutoCheckInStore
+import com.nga.next.data.CacheRepository
+import com.nga.next.data.CheckInRepository
+import com.nga.next.data.DefaultCheckInRepository
+import com.nga.next.data.DefaultFavoriteRepository
+import com.nga.next.data.FavoriteRepository
+import com.nga.next.data.ForumIndexRepository
+import com.nga.next.data.MmkvAutoCheckInStore
+import com.nga.next.data.StorageRepository
+import com.nga.next.data.TopicReadCacheRepository
+import com.nga.next.database.NgaDatabase
+import com.nga.next.mmkv.SettingsStore
+import com.nga.next.network.NgaClients
+import com.nga.next.ui.webview.BbsCodeWebViewPool
+import com.nga.next.worker.CacheCleanupWorker
+import com.nga.webapi.api.AccountApi
+import com.tencent.mmkv.MMKV
+import com.nga.webapi.api.FavoriteApi
+import com.nga.webapi.api.ForumApi
+import com.nga.webapi.api.ForumIndexApi
+import com.nga.webapi.api.MissionApi
+import com.nga.webapi.api.TopicListApi
+import com.nga.webapi.api.TopicReadApi
+import com.nga.webapi.core.NgaClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okio.Path.Companion.toPath
+
+/**
+ * 应用级容器（沿用 GF2 的轻量方式，不引 Hilt/Koin，见 开发计划 §4.1）。
+ * 依赖图很扁：一个数据库 + 几个 Repository + 两套客户端，后续按需加 lazy 字段。
+ */
+class AppContainer(context: Context) {
+    /** 与进程同生命周期的作用域；不要往里丢 UI 任务。 */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val database: NgaDatabase by lazy { NgaDatabase.create(context) }
+    val cacheRepository: CacheRepository by lazy { CacheRepository(database.cacheEntryDao()) }
+
+    /** 正文按页缓存（独立表，键含 view_mode / anon_key / uid，见 D22）。 */
+    val topicReadCache: TopicReadCacheRepository by lazy {
+        TopicReadCacheRepository(database.topicReadCacheDao())
+    }
+
+    /**
+     * Cookie 由账号层注入：拦截器**同步**读缓存头，账号切换后自动跟随
+     * （见 [AccountRepository] 的 `observeActive` 订阅）。
+     */
+    val accountRepository: AccountRepository by lazy {
+        AccountRepository(database.accountDao(), appScope)
+    }
+
+    /** 四个场景的 OkHttp（大写 SNI / IP 池 / 302 拦截 / 超时档）。 */
+    val clients: NgaClients by lazy {
+        NgaClients(cookieHeader = { accountRepository.cachedHeader })
+    }
+
+    /** API 模块的薄客户端：复用 App 装配好的网络底座，模块本身不依赖 Android。 */
+    val ngaClient: NgaClient by lazy {
+        NgaClient(client = clients.api, baseUrl = API_BASE.toHttpUrl())
+    }
+
+    val accountApi: AccountApi by lazy { AccountApi(ngaClient) }
+
+    /** 任务（14.1）：签到任务列表与完成回执。 */
+    val missionApi: MissionApi by lazy { MissionApi(ngaClient) }
+
+    /**
+     * 指定账号的 API 对（14.2 多账号自动签到/任务）。
+     *
+     * Cookie 按 uid 从库里取（[AccountRepository.headerOf]），**不切号**——
+     * 切号会改全局登录态，用户正在浏览的页面会跟着变账号。
+     * 库里没有该账号（被登出/删了）时返回 null，调用方按「该账号跳过」处理。
+     */
+    suspend fun apisForAccount(uid: Long): Pair<AccountApi, MissionApi>? {
+        val header = accountRepository.headerOf(uid) ?: return null
+        val client = NgaClient(client = clients.apiWithCookie(header), baseUrl = API_BASE.toHttpUrl())
+        return AccountApi(client) to MissionApi(client)
+    }
+
+    /** 签到与任务（2.3 / 14.1 / 14.2）：当前账号用上面那对单例，其余账号现造。 */
+    val checkInRepository: CheckInRepository by lazy {
+        DefaultCheckInRepository(accountApi, missionApi) { uid -> apisForAccount(uid) }
+    }
+
+    /** 14.2 的「按账号」自动开关（MMKV）。 */
+    val autoCheckInStore: AutoCheckInStore by lazy { MmkvAutoCheckInStore() }
+
+    /** 版面读接口（搜索/收藏/管理）与主题列表、主题正文，共用同一个客户端实例。 */
+    val forumApi: ForumApi by lazy { ForumApi(ngaClient) }
+    val topicListApi: TopicListApi by lazy { TopicListApi(ngaClient) }
+    val topicReadApi: TopicReadApi by lazy { TopicReadApi(ngaClient) }
+
+    /** 收藏（10.1–10.9）：夹列表/夹内分页 + 写操作（add/del/modify/del_folder）。 */
+    val favoriteApi: FavoriteApi by lazy { FavoriteApi(ngaClient) }
+    val favoriteRepository: FavoriteRepository by lazy { DefaultFavoriteRepository(favoriteApi) }
+
+    /** 首页版面索引（D21）：走 `nuke.php?__lib=nga_index`，结果在 `cache_entry` 里放 12h。 */
+    val forumIndexApi: ForumIndexApi by lazy { ForumIndexApi(ngaClient) }
+    val forumIndexRepository: ForumIndexRepository by lazy {
+        ForumIndexRepository(forumIndexApi, cacheRepository)
+    }
+
+    /** 设置页的占用统计 / 清空缓存（`clearImageCache` 由 Application 层塞进来，避免 repo 依赖 Coil 单例）。 */
+    val storageRepository: StorageRepository by lazy {
+        StorageRepository(
+            context = context.applicationContext,
+            cacheRepository = cacheRepository,
+            topicReadCache = topicReadCache,
+            accountDao = database.accountDao(),
+            clearImageCache = {
+                // Coil 的 DiskCache 是它自己的目录，必须让它自己清（不然索引还指着一堆死文件）
+                SingletonImageLoader.get(context).diskCache?.clear()
+            },
+        )
+    }
+
+    /** BBCode WebView 引擎的实例池（上限 8，LRU 复用；见 ui/webview/）。 */
+    val webViewPool: BbsCodeWebViewPool by lazy { BbsCodeWebViewPool(context.applicationContext) }
+
+    private companion object {
+        /** 论坛主站地址；多账号客户端（14.2）也要用它，别在两处各写一份。 */
+        const val API_BASE = "https://bbs.nga.cn"
+    }
+}
+
+class NgaApp : Application(), SingletonImageLoader.Factory {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        // MMKV 必须先于任何 SettingsStore 读取（开屏首帧就读引擎设置）
+        MMKV.initialize(this)
+        container = AppContainer(this)
+        CacheCleanupWorker.enqueue(this)
+        // 预热 BBCode 引擎设置（首次读取触发 MMKV 文件加载，避免主线程偶发 IO）
+        SettingsStore.bbcodeEngine
+    }
+
+    /**
+     * Coil 单例（`SingletonImageLoader.Factory` 是 Coil3 的官方扩展点）。
+     *
+     * 三个必须自己配的点：
+     * 1. **网络层要复用 [NgaClients.image]**：图床需要 `User-Agent: NGA_WP_JW` 与大写 SNI，
+     *    默认 OkHttp 直接 403/握手失败；
+     * 2. **磁盘缓存单独目录**：方便设置页「清空图片缓存」按目录整体删；
+     * 3. **不跟随 Cookie**：`NgaClients` 只对 `.php` 附 Cookie，图片请求因此天然不带登录态。
+     */
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components {
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = { container.clients.image },
+                    ),
+                )
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    // Coil3 的 directory 要 okio.Path：由 java.io.File 显式转一次
+                    .directory(cacheDir.resolve("image_cache").absolutePath.toPath())
+                    .maxSizeBytes(IMAGE_DISK_CACHE_BYTES)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
+
+    private companion object {
+        /** 图片磁盘缓存上限：256 MB（正文配图会长期复用，太小会反复回源）。 */
+        const val IMAGE_DISK_CACHE_BYTES = 256L * 1024 * 1024
+    }
+}

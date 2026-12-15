@@ -1,0 +1,71 @@
+/*
+ * 16.8 站内链接改写：`bbs.nga.cn/read.php?tid=…` 这类地址 → 站内路由。
+ *
+ * 纯解析、无 Compose，跳转决策留给宿主（TopicReadScreen 的 openAnyUrl）。
+ */
+
+package com.nga.next.ui.bbcode
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class NgaUrlRoutesTest {
+
+    @Test
+    fun `主题链接 带不带 pid 都能认出`() {
+        assertEquals(NgaRoute.Topic(48077781), NgaUrlRoutes.parse("https://bbs.nga.cn/read.php?tid=48077781"))
+        assertEquals(
+            NgaRoute.Topic(48077781, 12345),
+            NgaUrlRoutes.parse("https://bbs.nga.cn/read.php?tid=48077781&pid=12345#pidAnchor"),
+        )
+        // 参数顺序无关
+        assertEquals(
+            NgaRoute.Topic(48077781, 12345),
+            NgaUrlRoutes.parse("https://bbs.nga.cn/read.php?pid=12345&tid=48077781"),
+        )
+    }
+
+    @Test
+    fun `只有 pid 的老帖链接`() {
+        assertEquals(NgaRoute.Floor(12345), NgaUrlRoutes.parse("https://bbs.nga.cn/read.php?pid=12345"))
+    }
+
+    @Test
+    fun `版面 用户 链接`() {
+        assertEquals(NgaRoute.Forum(7), NgaUrlRoutes.parse("https://bbs.nga.cn/thread.php?fid=7"))
+        assertEquals(
+            NgaRoute.User(38941176),
+            NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?func=ucp&uid=38941176"),
+        )
+        assertEquals(
+            NgaRoute.User(42),
+            NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?__lib=ucp&uid=42&other=1"),
+        )
+        assertEquals(NgaRoute.User(9), NgaUrlRoutes.parse("https://bbs.nga.cn/space.php?uid=9"))
+    }
+
+    @Test
+    fun `历史域名与子域名算站内`() {
+        assertEquals(NgaRoute.Topic(1), NgaUrlRoutes.parse("http://nga.178.com/read.php?tid=1"))
+        assertEquals(NgaRoute.Topic(1), NgaUrlRoutes.parse("https://bbs.ngacn.cc/read.php?tid=1"))
+        assertEquals(NgaRoute.Topic(1), NgaUrlRoutes.parse("https://bbs.nga.cn/read.php?tid=1"))
+    }
+
+    @Test
+    fun `站外地址与不可路由形态返回 null`() {
+        assertNull(NgaUrlRoutes.parse("https://example.com/read.php?tid=1"))
+        assertNull(NgaUrlRoutes.parse("https://img.nga.cn/attachments/a.jpg"))
+        assertNull(NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?__lib=login"))
+        assertNull(NgaUrlRoutes.parse("https://bbs.nga.cn/thread.php?stid=123"))
+        assertNull(NgaUrlRoutes.parse(""))
+        assertNull(NgaUrlRoutes.parse(null))
+        assertNull(NgaUrlRoutes.parse("不是链接"))
+    }
+
+    @Test
+    fun `uid 为负数时取绝对值 零给 null`() {
+        assertEquals(NgaRoute.User(7), NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?func=ucp&uid=-7"))
+        assertNull(NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?func=ucp&uid=0"))
+    }
+}

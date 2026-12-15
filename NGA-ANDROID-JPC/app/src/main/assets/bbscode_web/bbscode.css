@@ -1,0 +1,183 @@
+/* BBCode WebView 引擎样式。
+ * 配色语义对齐 web-vite BbsCodeRender（引用框/折叠/处罚块/版头），主题用 CSS 变量切换。 */
+
+:root {
+  --fg: #24313f;
+  --fg-muted: #78909c;
+  --link: #2d7cb2;
+  --quote-bg: rgba(0, 0, 0, 0.055);
+  --quote-edge: rgba(0, 0, 0, 0.18);
+  --code-bg: rgba(0, 0, 0, 0.06);
+  --fill-light: rgba(0, 0, 0, 0.045);
+  --border: rgba(0, 0, 0, 0.14);
+  --nuke-bg: rgba(160, 82, 45, 0.14);
+}
+
+html.dark, .dark {
+  --fg: #cfd8dc;
+  --fg-muted: #90a4ae;
+  --link: #80c0c0;
+  --quote-bg: rgba(255, 255, 255, 0.06);
+  --quote-edge: rgba(255, 255, 255, 0.22);
+  --code-bg: rgba(255, 255, 255, 0.08);
+  --fill-light: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.16);
+  --nuke-bg: rgba(160, 82, 45, 0.28);
+}
+
+body {
+  margin: 0;
+  background: transparent;
+  word-break: break-word;
+}
+
+.bbs-render {
+  color: var(--fg);
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: break-word;
+}
+
+/* 表情：行内 1.35em 见方，与引擎 A（Compose 行内占位）视觉一致 */
+.bbs-render .bb-smile {
+  display: inline-block;
+  width: 1.35em;
+  height: 1.35em;
+  vertical-align: text-bottom;
+}
+
+/* 正文图片：按宽铺满、圆角、限高（对齐引擎 A 的 520dp 上限口径） */
+.bbs-render .bb-img {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  border-radius: 4px;
+  margin: 4px 0;
+}
+
+.bbs-render .bb-muted { color: var(--fg-muted); }
+.bbs-render .bb-at { color: var(--link); font-weight: bold; }
+
+.bbs-render .bb-link {
+  color: var(--link);
+  text-decoration: none;
+}
+
+/* 引用框 */
+.bbs-render .bb-quote {
+  margin: 6px 0;
+  padding: 6px 10px;
+  background: var(--quote-bg);
+  border-left: 3px solid var(--quote-edge);
+  border-radius: 4px;
+}
+.bbs-render .bb-quote-from {
+  font-size: 12px;
+  color: var(--fg-muted);
+  margin-bottom: 2px;
+}
+
+/* 媒体（6.9）：视频/音频就地播，iframe 内嵌（引擎 B 专用） */
+.bbs-render .bb-video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  margin: 6px 0;
+  background: #000;
+  border-radius: 4px;
+}
+.bbs-render .bb-audio {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+}
+.bbs-render .bb-iframe {
+  display: block;
+  width: 100%;
+  height: 240px;
+  margin: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--fill-light);
+}
+.bbs-render .bb-media { display: inline-block; padding: 2px 0; }
+
+/* 相册（[album]）：封面 + 标题/张数。点击「查看全部」目前在原生引擎实现，
+   WebView 引擎只保证信息完整（封面限幅 400px，与官方一致）。 */
+.bbs-render .bb-album {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.bbs-render .bb-album-cover {
+  display: block;
+  width: 100%;
+  max-width: 400px;
+  max-height: 400px;
+  margin: 0 auto;
+  object-fit: contain;
+}
+.bbs-render .bb-album-meta {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.bbs-render .bb-album-title { color: var(--link); }
+
+/* 折叠（[collapse]/[randomblock]/[lessernuke] 统一 details/summary） */.bbs-render details.bb-collapse, .bbs-render details.bb-nuke {
+  margin: 6px 0;
+  border-radius: 4px;
+  padding: 4px 10px;
+}
+.bbs-render details.bb-collapse { background: var(--fill-light); }
+.bbs-render details.bb-nuke { background: var(--nuke-bg); }
+/* 处罚级别配色与官方 lesserNuke 一致：1/3 级 crimson，2 级 sienna */
+.bbs-render details.bb-nuke > summary { color: #b23c3c; }
+.bbs-render details.bb-nuke .crimson { color: #b23c3c; }
+.bbs-render details.bb-nuke .sienna { color: #a0522d; }
+.bbs-render details.bb-nuke .bb-nuke-more { color: var(--link); }
+.bbs-render summary { cursor: pointer; color: var(--link); }
+.bbs-render summary:active { opacity: 0.7; }
+
+/* 代码块 */
+.bbs-render .bb-code {
+  background: var(--code-bg);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-family: Menlo, Consolas, monospace;
+  overflow-x: auto;
+  margin: 6px 0;
+  white-space: pre;
+}
+
+/* 列表 */
+.bbs-render ul, .bbs-render ol { margin: 4px 0; padding-left: 1.6em; }
+
+/* 表格：官方语义——边框、单元格内边距、合并单元格直接映射 HTML 属性 */
+.bbs-render .bb-table {
+  border-collapse: collapse;
+  margin: 6px 0;
+  max-width: 100%;
+  table-layout: fixed;
+}
+.bbs-render .bb-table td, .bbs-render .bb-table th {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  vertical-align: middle;
+  overflow-wrap: break-word;
+}
+.bbs-render .bb-table img { max-width: 100%; }
+
+/* 版头（[fixsize]/[style]）：官方 parseFix 的三层结构，样式在节点 style 里，这里只补交互底座 */
+.bbs-render .bb-fixblk { max-width: 100%; }
+.bbs-render .bb-fixblk-box { width: max-content; min-width: 100%; }
+.bbs-render .bb-fixblk img, .bbs-render .bb-style img { display: block; max-width: 100%; vertical-align: top; }
+
+/* 内部链接点击态 */
+.bbs-render .nga-int:active { opacity: 0.6; }
