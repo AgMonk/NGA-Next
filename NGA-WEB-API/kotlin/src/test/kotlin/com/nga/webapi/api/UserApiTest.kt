@@ -253,6 +253,53 @@ class UserApiTest {
         assertTrue(api.recentTopics(uid = 25020670).isEmpty())
     }
 
+    /**
+     * 声望明细两种容器形态（`AccountApi.md` §12 实测 2026-12-15）：
+     * `__output=8` 是数字键对象、`__output=11`（我们实际用的）是数组 of 三元组。
+     * 只按对象解析会让 o11 读到空列表，所以两条都要钉住。
+     */
+    @Test
+    fun `reputation parses array-of-triples from output 11`() {
+        val u = Json { ignoreUnknownKeys = true; coerceInputValues = true }.decodeFromString(
+            com.nga.webapi.model.UserDetail.serializer(),
+            """
+            {"uid":39841854,"username":"自己","reputation":[
+              ["N币",269,"用于N币商店兑换,作货币使用"],
+              ["格里芬G.K",240,"少女前线版面的声望"],
+              ["少前2：追放",45]
+            ]}
+            """.trimIndent(),
+        )
+        assertEquals(3, u.reputations.size)
+        assertEquals("N币", u.reputations[0].name)
+        assertEquals(269L, u.reputations[0].value)
+        assertEquals("用于N币商店兑换,作货币使用", u.reputations[0].description)
+        assertEquals("少前2：追放", u.reputations[2].name)
+        assertNull("没有第三段就是没有备注", u.reputations[2].description)
+    }
+
+    @Test
+    fun `reputation parses object-of-objects from output 8`() {
+        val u = Json { ignoreUnknownKeys = true; coerceInputValues = true }.decodeFromString(
+            com.nga.webapi.model.UserDetail.serializer(),
+            """{"uid":1,"username":"x","reputation":{"0":{"0":"少前2：追放","1":45,"2":"版面声望"}}}""",
+        )
+        assertEquals(1, u.reputations.size)
+        assertEquals("少前2：追放", u.reputations[0].name)
+        assertEquals(45L, u.reputations[0].value)
+        assertEquals("版面声望", u.reputations[0].description)
+    }
+
+    @Test
+    fun `reputation absent means empty list`() {
+        // 他人 ucp get 根本不返回该键（同上文档 §12），这里必须退化成空列表而不是抛异常
+        val u = Json { ignoreUnknownKeys = true; coerceInputValues = true }.decodeFromString(
+            com.nga.webapi.model.UserDetail.serializer(),
+            """{"uid":66040506,"username":"他人","rvrc":11}""",
+        )
+        assertTrue(u.reputations.isEmpty())
+    }
+
     @Test
     fun `user detail deserializes minimal object`() {
         // 缺字段容错（老缓存/服务端裁剪场景）

@@ -19,6 +19,7 @@
 | 8 | 获取个人验证码 `getPersonalChecksum` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 9 | 获取个人版面背景列表 `getUcpBgList` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 10 | 设置个人版面背景 `setUcpBg` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 11 | 网页登录表单页（WebView 登录入口） | GET | `/nuke.php?__lib=login&__act=account&login` | `[实测]`（旧 App `LoginActivity`） | 页面而非 JSON 接口；见 §11 |
 
 ---
 
@@ -351,6 +352,102 @@ curl -sS -X POST \
 ```
 **响应结构示意（静态推导，未实测；不代表成功）**：官方 JS 未读取 `data` 字段（`ucp.js:793-800`），成功结构未确认。
 **错误**：按 `lib.js:367-399`；无专门分支。
+
+---
+
+## 11. 网页登录入口（WebView 登录表单页）`[实测]`（Android 客户端回灌，2026-12-15）
+
+**来源**：`[实测]` 旧 App `nga-kot/app/src/main/java/com/gin/kotlin/no_gay_alliance/activity/LoginActivity.kt:120`（`LOGIN_URL`），即「客户端在 WebView 里打开哪个页面完成网页登录」这一事实。**不是** JSON 接口：本页是官方登录表单，凭它拿到 Cookie 三元组，之后才进入各 JSON 接口。
+
+| 项 | 实测 | 说明 |
+|---|---|---|
+| 登录页地址 | `GET https://bbs.nga.cn/nuke.php?__lib=login&__act=account&login` | 真正的登录表单页；**用站点首页 `https://bbs.nga.cn/` 打不开登录入口**（游客首页没有登录表单，用户找不到入口） |
+| 登录成功信号 | 登录成功后页面执行 `confirm(...)` JS 弹窗 | 旧 App 在 `onJsConfirm` 里读 Cookie；无 WebChromeClient 时弹窗被自动丢弃，但页尾 `onPageFinished` 仍能读到 Cookie |
+| 登录结果 | `bbs.nga.cn` 域下 `ngaPassportUid` / `ngaPassportUrlencodedUname` / `ngaPassportCid` 三元组 | 判登录只看这三项（`00-conventions.md` §9.26）；`getCookie` 返回的是**未解码**串，`ngaPassportUrlencodedUname` 需要时自行 URL 解码 |
+| 会话残留 | 进入登录页前需清一次 Cookie | 不清的话上一次会话的 Cookie 会被服务端认成已登录，拿不到新账号的 cid（旧 App 在 `onPageStarted` 里 `removeAllCookies`） |
+
+**请求示例（浏览器/WebView 直接打开）**：
+```bash
+curl -sS -c /tmp/nga.cookies 'https://bbs.nga.cn/nuke.php?__lib=login&__act=account&login'
+```
+
+**客户端实现要点**：用系统 WebView 打开该地址（需 `javaScriptEnabled` + `domStorageEnabled`），只在 `bbs.nga.cn` 域读 Cookie，只把三个 `ngaPassport*` 交给账号层；不要自己去拼登录表单 POST（验证码与安全校验在页面里）。Android 落地见 `NGA-ANDROID-JPC/.../ui/account/LoginWebView.kt`，web-vite 侧等价能力是「粘贴 Cookie」导入。
+
+**页面结构（2026-12-15 真机实测）**：该地址返回的是**外壳页**（约 1.7 KB，`<body style="...background:gray">`），真正的表单在 `document.write` 出来的 `<iframe id="iff" src="/nuke/account_copy.html?login">` 内，由 JS 渲染（空 `#main` → 约 4 s 内填充）。外壳用 `body{height:100%}` + `iframe{height:99.5%}` 的百分比链撑高，**这条链在 Android WebView 里算出 `0px`**，于是整屏只剩外壳的灰底——这就是「登录页灰屏」的根因，与 JS 是否启用无关（`__client=7428`，`#main` 已有 9.7 KB 内容，只是被 0 高度的 iframe 裁掉）。客户端必须在 `onPageFinished` 后显式给 iframe 设像素高度（`LoginWebView.kt` 的 `FIT_IFRAME_JS`，并在 600 ms 后补一次），不要依赖页面自身的百分比布局。
+
+**UA 影响首屏（实测）**：表单页按 UA 计算 `__client`，普通浏览器 UA 只置 bit4，`__doAction('login')` 走 `_qrLoginUI()`（扫码 +「使用密码登录」按钮）；只有 UA 含 `Nga_Official/x.y.z` 才置 bit1|8 进 App 版式。旧 App `LoginActivity` 未改 UA，故二维码优先是基准行为，本项目保持一致。
+
+---
+
+## 12. ucp 的 `reputation` 字段：自己 vs 他人（`[实测]` 2026-12-15）
+
+**请求形态**：`GET /nuke.php?__lib=ucp&__act=get&uid=<UID>&__output=11&__inchst=UTF8`（`UserApi.info` 路径；Cookie 三元组 + `User-Agent: NGA_WP_JW` + `Referer: https://bbs.nga.cn/`）。实测账号 uid `39841854`；他人样本：`66040506`（`Woody__chen`，read.php 中本版 `-7` 值 45）、`67355180`（没人会记得的，`-7` 值 -300）、`1544801`（八云 紫）。
+
+**自己（uid 39841854）响应片段**（`__output=11`，UTF-8）：
+
+```json
+"reputation":[["N币",269,"用于N币商店兑换,作货币使用"],["格里芬G.K",240,"少女前线版面的声望"],["少前2：追放",45,"少前2：追放版面的声望"]]
+```
+
+- 形态是 **JSON 数组 of 三元组**：每项 `[0:声望名, 1:数值, 2:描述]`；值为普通整数，**无 `***` / 脱敏占位**。
+
+**他人响应片段**（三个 uid 同形态，节选 `66040506`）：
+
+```json
+{"uid":66040506,"username":"Woody__chen",...,"rvrc":11,"posts":3860,"_admin":0,"_super":0,"_greater":0,"_lesser":0}
+```
+
+- 响应里**没有 `reputation` 键**：不是空对象 `{}`、不是空串 `""`，也不是 `***`/0；`rvrc`（威望）、`fame` 等字段仍在，但声望明细不下发。`67355180`、`1544801` 两个他人响应同样无 `reputation` 键；另用 `__output=8` 复测 `66040506`、`1544801`，仍无该键。
+
+**响应形态随 `__output` 变化（自测，self o8）**：
+
+```json
+"reputation":{"0":{"0":"N币","1":269,"2":"…"},"1":{"0":"格里芬G.K","1":240,"2":"…"},"2":{"0":"少前2：追放","1":45,"2":"…"}}
+```
+
+- `__output=8`：**对象 of 对象**（外层下标 `0/1/2`，内层再用 `0→名 / 1→值 / 2→描述`）；`__output=11`：**数组 of 数组**。两种形态的字段语义一致，只是容器不同。
+
+**判定**：
+
+1. **ucp get 对他人不返回 `reputation` 声望明细**。可依赖推论：**客户端看他人时 `UserDetail.reputations`（同 `NgaUser.reputations` 口径）恒为空**。他人声望明细需从 `read.php` 的 `__U[uid].reputation` 串（`种类_值` 逗号串）取，见 `TopicReadApi.md` §18.5。
+2. **未观察到他人把声望值脱敏成 `***`**——该键对他人根本不下发；本次未登录（guest）视角在本版被 403 拦截（见 `TopicReadApi.md` §18.5 卡点），脱敏分支未复现。`***` 是否在其它受限状态下出现，本次无快照佐证。
+3. **解析口径核对**（`UserDetail.kt:64-74`，`0→name / 1→value / 2→description`）：
+   - 他人：无 `reputation` 对象，口径不生效，`reputations` 为空——与上述推论一致。
+   - 自己：`__output=8` 是对象-of-对象，与口径一致；**`__output=11` 是数组-of-数组**，现有 `reputation as? JsonObject` 会把数组 cast 成 null，o11 路径读不到 self 声望明细。字段语义 `0/1/2` 与官方三元组一致；本次只回灌契约事实，未改 `.kt`。
+
+**金钱字段观察（`[实测]` 2026-12-15）**：
+
+同一批 `__output=11` 响应，核对 `money`、`money_gold`、`money_silver`、`money_copper`、`gold`、`silver`、`copper` 及响应内所有键：
+
+- **自己（uid 39841854）**：
+
+```json
+"posts":81729,"money":82619,"fame":18,"rvrc":18
+```
+
+- **他人（uid 63848616 `达芬奇莉莉`）**：
+
+```json
+{"uid":63848616,"username":"达芬奇莉莉",...,"money":0,"fame":10,"rvrc":10,"posts":10461}
+```
+
+- **他人（uid 66040506 `Woody__chen`）**：
+
+```json
+{"uid":66040506,"username":"Woody__chen",...,"money":0,"fame":11,"rvrc":11,"posts":3860}
+```
+
+判定：
+
+1. **服务端只下发单一金钱字段 `money`（铜币总额）**；`money_gold / money_silver / money_copper / gold / silver / copper` 等金银铜拆分键在**自己和他人响应里都不存在**（双方同一形态，非他人独有缺键）。金/银/铜展示由客户端按 `money` 换算（`UserDetail.kt:86-88`：金=`money/10000`、银=`money/100%100`、铜=`money%100`）；自测 `money=82619` → 8 金币 26 银币 19 铜币，与真机显示一致。
+2. **对他人：`money` 键仍下发，但值为 `0`（有键值 0）**；自己 `money` 非 0。他人金钱行整行省略属正常：`money=0` → 换算出的金/银/铜全 0 → 客户端整行省略，**不是解析丢字段**（解析链路与自己完全一致）。
+3. **边界**：本批两个他人样本都无财富记录，无法区分「本来就是 0」与「服务端对他人把财富抹成 0」；未取到已知富有他人的响应快照，该分支不下定论。guest 视角被 403 拦截，亦无受限视角对照。
+
+**卡点与边界**：
+
+- PC 直连 `bbs.nga.cn` TLS 握手被重置，走边缘节点 `124.225.186.221`（`curl --resolve bbs.nga.cn:443:<IP>`）取到响应；其余边缘 IP 握手被 RST。
+- guest 视角被 403 拦截，脱敏 `***` 分支未复现；「`***` 为服务端脱敏」的判断缺脱敏态响应快照佐证。
+- `__output=11` 与 `__output=8` 的 `reputation` 容器形态差异（数组 vs 对象）仅在 self 样本上核对；他人样本两种形态均缺键，未观察到差异。
 
 ---
 
