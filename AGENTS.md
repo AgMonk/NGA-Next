@@ -45,14 +45,15 @@
 - 若需要修改的文件**与本会话工作有关**（且可能同时被其他会话改动），修改前先重新读取最新内容，基于最新版本做增量修改，**注意不要相互覆盖**。
 - **提交 commit 时，只提交本会话修改的内容**：逐文件 `git add` 本会话实际改动的文件，**禁止** `git add .` / `git add -A` / `git commit -a` 等会把无关改动一并带入的命令。
 
-### Android 客户端（`NGA-ANDROID-JPC`）的并行开发
+### Android 客户端（`NGA-ANDROID-JPC`）的开发与验收
 
-该模块采用 **git worktree 文件隔离**，多个 Agent 各有独立工作区：
+**单工作区**，不再做多 worktree 隔离：
 
-- 接入方式见 **`NGA-ANDROID-JPC/AGENTS.md`**，一句话概括：`cd NGA-ANDROID-JPC; pwsh tools/worktree.ps1 join <你的名字>`，之后只在自己的 `worktrees/NGA-Next-<name>` 里干活。
-- 仓库根永远是 `main`（只装文档），Android 源码在**本地分支 `android/base`**，不推送；各 Agent 分支为 `agent/<name>`。
-- 任务状态与归属统一走 `NGA-ANDROID-JPC/tools/board.ps1`，**不要用编辑器改 `功能追踪表.md` 的状态/负责两列**。
-- 模拟器只有一台，是独占资源：`tools/worktree.ps1 device-acquire/release` 租约制，编译不占用、adb 操作必须占用。
+- 直接在仓库根开发，Android 源码在**本地分支 `android/base`**，**不 push 到远程**（`main` 只承载文档与上游代码）。
+- 任务由主会话下派、子智能体开发、主会话真机验收，完整流程见 **`SKILLS/主会话派活与验收.md`**。同一文件同一时刻只有一个执行方在改。
+- 任务状态直接编辑 `功能追踪表.md`（`状态`/`负责` 两列由主会话维护即可）。旧的 `tools/board.ps1` 看板与 `tools/worktree.ps1` 的 create/sync/merge/device-acquire 机制**已停用**，模块内的 `NGA-ANDROID-JPC/AGENTS.md` 已同步改写。
+- 设备**真机优先**，没有真机才起模拟器（细节见 `NGA-ANDROID-JPC/AGENTS.md` §2）；装包用 `adb install -r` 保留登录态，验收期间不重装清数据。
+- 每轮改动先过 `:app:compileDebugKotlin` 与 `:app:testDebugUnitTest`（新增逻辑带用例），再把「待目视路径」写进交接说明。
 
 ## Commit Message 格式
 
