@@ -527,6 +527,10 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             width == "auto" -> " style=\"width:auto\""
             else -> " style=\"width:" + num(width.toFloatOrNull() ?: 100f) + "%\""
         }
+        // 6.4 / R8 表格口径：宽表不压缩、整表可横向滑动。
+        // 表格外面包一层 `bb-table-wrap`（CSS `overflow-x:auto`），表格本身按内容宽度排版
+        // （`width:max-content; min-width:100%`），列多时超出视口就横滑，不把字挤成竖排。
+        sb.append("""<div class="bb-table-wrap">""")
         sb.append("""<table class="bb-table"""").append(tableStyle).append(">")
         var sawTr = false
         for (child in tag.children) {
@@ -541,6 +545,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         }
         if (!sawTr) sb.append(childrenInline(tag))
         sb.append("</table>")
+        sb.append("</div>")
     }
 
     private fun renderTd(cell: TagNode, th: Boolean) {

@@ -191,22 +191,8 @@ fun htmlEscape(text: String): String = buildString(text.length) {
     for (ch in text) append(HTML_ESCAPE_MAP[ch] ?: ch)
 }
 
-/** HTML 解码（`&lt; &gt; &quot; &amp;` + 十进制/十六进制实体）。 */
-fun htmlUnescape(text: String): String {
-    if (text.indexOf('&') < 0) return text
-    return text
-        .replace(Regex("""&(lt|gt|quot|amp);""")) { m ->
-            when (m.groupValues[1]) {
-                "lt" -> "<"; "gt" -> ">"; "quot" -> "\""; else -> "&"
-            }
-        }
-        .replace(Regex("""&#(\d+);""")) { m ->
-            m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
-        }
-        .replace(Regex("""&#x([0-9a-fA-F]+);""")) { m ->
-            m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
-        }
-}
+/** HTML 解码：统一委托给 [decodeHtmlEntities]（命名 / 十进制 / 十六进制 / nbsp，只解一层）。 */
+fun htmlUnescape(text: String): String = decodeHtmlEntities(text)
 
 /** 表情归一：`[s:1]` → `[smile=1]`，`[s:ac:goodjob]` → `[smile=ac:goodjob]`。 */
 fun preprocessSmiles(text: String): String {
