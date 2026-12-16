@@ -5,6 +5,8 @@ import com.nga.webapi.core.Envelope
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import com.nga.webapi.core.requireOk
+import com.nga.webapi.model.AttachItem
+import com.nga.webapi.model.AttachListSerializer
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -67,6 +69,11 @@ class PostApi(private val client: NgaClient) {
         val newTid: Long?,
     )
 
+    private companion object {
+        /** `post_opt` 位：同步动态并通知我（`_OPT_REPLY_FOLLOW_PUSH`，官方 `post.js:56`）。 */
+        const val OPT_REPLY_FOLLOW_PUSH = 8192
+    }
+
     /**
      * 编辑准备（12.3，`action=modify`）：正常编辑时 [content]/[subject] 是原文预填；
      * **超时楼（服务端裁决）** [modifyAppend] 非 null（1=末尾/2=开头）、[content] 为空串
@@ -97,6 +104,52 @@ class PostApi(private val client: NgaClient) {
         val message: String,
         val newPid: Long?,
     )
+
+    /** 回复/引用提交结果；`success=false` 时 [message] 是服务端原文（如 39: 发言间隔）。 */
+    data class SendReplyResult(
+        val success: Boolean,
+        val message: String,
+        /** 回复场景解析出的新楼层 pid（`#pid<PID>Anchor`）；解析不到为 null。 */
+        val newPid: Long?,
+    )
+
+    /**
+     * 发帖 / 回复选项（接口层自有模型，不依赖 App 层枚举）。对应 web-vite `SendPostParams`
+     * 的开关子集（`NGA-WEB-VITE/src/api/post.ts`）。
+     *
+     * 作用域（官方 `post.js` 表单分支，PostApi.md §2）：
+     * - [hidden] 仅新主题 / 编辑有意义，回复不下发；取值 `1`=仅版主可见；
+     * - [anonymous] 编辑态（modify）禁用，丢弃不下发；
+     * - [replyOnce] 仅新主题（「每个用户只可回复一次」），回复 / 引用丢弃；
+     * - [followPush] 仅回复 / 引用（「同步动态并通知我」），并入 `post_opt` 位，新主题丢弃。
+     */
+    data class PostOptions(
+        val hidden: Boolean = false,
+        val anonymous: Boolean = false,
+        val replyOnce: Boolean = false,
+        val followPush: Boolean = false,
+    ) {
+        companion object {
+            /** 全关（既有调用点不传选项时的默认形态）。 */
+            val NONE = PostOptions()
+        }
+    }
+
+    /**
+     * 把 [PostOptions] 折算成 `post_opt` 位掩码；没有需要下发的位时返回 null（调用方不发
+     * `post_opt` 字段）。
+     *
+     * [isNewTopic]=true 新主题；false 回复 / 引用。`followPush`（同步动态）只在回复 / 引用生效，
+     * 新主题即使置位也丢弃（官方 `post.js:1936-1937` 仅 REPLY/QUOTE 建该 checkbox）。
+     *
+     * 位值：`_OPT_REPLY_FOLLOW_PUSH = 8192`（官方 `post.js:56`；旧 App `PostOption.OPT_REPLY_FOLLOW_PUSH`）。
+     * 投票可见性位（2048/4096）属于投票创建，不在本模型内。
+     */
+    fun postOptValue(options: PostOptions, isNewTopic: Boolean): Int? {
+        var opt = 0
+        if (!isNewTopic && options.followPush) opt = opt or OPT_REPLY_FOLLOW_PUSH
+        return opt.takeIf { it != 0 }
+    }
 
     /** prepare（12.3：编辑器打开时调用；超时/无权限/未登录失败原样上抛）。 */
     suspend fun prepareModify(tid: Long, pid: Long): PreparedModify = withContext(Dispatchers.IO) {
@@ -135,6 +188,7 @@ class PostApi(private val client: NgaClient) {
         appendMode: Int?,
         attachmentsRaw: String? = null,
         checkRaw: String? = null,
+        options: PostOptions? = null,
     ): SendModifyResult = withContext(Dispatchers.IO) {
         val form = buildMap {
             put("post_subject", subject)
@@ -145,6 +199,8 @@ class PostApi(private val client: NgaClient) {
             attachmentsRaw?.let { put("attachments", it) }
             checkRaw?.let { put("attachments_check", it) }
             appendMode?.let { put("modify_append", it.toString()) }
+            // 编辑态：匿名 / 回复仅一次 / 同步动态均丢弃（官方编辑表单无这些勾选）
+            putOptions(options, isNewTopic = false, isModify = true)
             put("__inchst", "UTF8")
         }
         val raw = client.postRaw(
@@ -282,6 +338,37 @@ class PostApi(private val client: NgaClient) {
     }
 
     /**
+     * 最近附件（12.6，`get_recent_attach`，`PostApi.md` §6）：本主题内当前账号最近上传的图片，
+     * 回复 / 引用 / 编辑表单里懒加载这一行，点缩略图按尺寸插入正文。
+     *
+     * `POST /nuke.php?__lib=attachment&__act=get_recent_attach&__output=3`，`tid` 放 body。
+     * 响应是**两层数字键对象**：外层信封 `data["0"]` 才是附件表，表内再以 `"0"/"1"…` 为键；
+     * 无附件时该表为 `{}`（不是数组、不是 null）。单项字段与 `attachs` 同族，复用 [AttachItem]，
+     * 缺 `url` 的坏行跳过、不抛异常。
+     *
+     * 失败（未登录 / 版面无权 / 接口变更）静默返回空列表——辅助信息，不阻塞发帖（与 web-vite 同口径）。
+     */
+    suspend fun recentAttach(tid: Long): List<AttachItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = client.postRaw(
+                "/nuke.php",
+                params = mapOf(
+                    "__lib" to "attachment",
+                    "__act" to "get_recent_attach",
+                    "__output" to "3",
+                    "__inchst" to "UTF8",
+                ),
+                form = mapOf("tid" to tid.toString()),
+                decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
+            )
+            val env = Envelope.parse(raw).requireOk(raw)
+            // 两层数字键对象：`data["0"]` 是附件表；个别端点直接把表挂在 data 上，兜底取 data 自身。
+            val inner = env.objectAt(0) ?: env.data
+            AttachListSerializer.parse(inner)
+        }.getOrNull().orEmpty()
+    }
+
+    /**
      * 解析编辑页已有附件（modify prepare 的 `attachs`，数字键对象）。
      * **删除成功的行是「墓碑」而不是消失**：`attachurl` 扩展名末字符被替换成 `_`
      * （`.jpg`→`.jp_`）——必须过滤，否则编辑界面列出点不开的幽灵附件（§实测补充 2026-12-10 夜 3）。
@@ -378,6 +465,10 @@ class PostApi(private val client: NgaClient) {
      * 发新主题（12.2）。`subject` 由调用方拼好分类前缀（本层不做拼接）；
      * `attachmentsRaw`/`checkRaw` 非空时原样回传（12.4 上传响应）。
      * 失败（发言间隔 39:/内容 2048:）返回 `success=false` + 服务端原文。
+     *
+     * [options] 可选发帖开关；默认 null 等价全关，既有调用点无需改动。新主题生效：
+     * [PostOptions.hidden] / [PostOptions.anonymous] / [PostOptions.replyOnce]；
+     * [PostOptions.followPush] 仅回复生效，新主题丢弃。
      */
     suspend fun sendNew(
         fid: Long,
@@ -385,6 +476,7 @@ class PostApi(private val client: NgaClient) {
         content: String,
         attachmentsRaw: String? = null,
         checkRaw: String? = null,
+        options: PostOptions? = null,
     ): SendNewResult =
         withContext(Dispatchers.IO) {
             val raw = client.postRaw(
@@ -402,6 +494,7 @@ class PostApi(private val client: NgaClient) {
                     put("lite", "htmljs")
                     attachmentsRaw?.let { put("attachments", it) }
                     checkRaw?.let { put("attachments_check", it) }
+                    putOptions(options, isNewTopic = true, isModify = false)
                     put("__inchst", "UTF8")
                 },
                 decode = DecodeMode.GB18030,
@@ -437,6 +530,80 @@ class PostApi(private val client: NgaClient) {
                 newTid = messageBlock?.str("2")?.toLongOrNull(),
             )
         }
+
+    /**
+     * 提交回复（12.2，`action=reply`）。成功判定同 [sendNew]：`data.__MESSAGE[0]` 为空 = 成功，
+     * `[1]` 文案、`[6]` 跳转链接（`#pid<PID>Anchor`）解析新 pid。
+     *
+     * [options] 可选回复开关；默认 null 等价全关。回复生效：[PostOptions.anonymous] /
+     * [PostOptions.followPush]（`post_opt` 位）；[PostOptions.hidden] /
+     * [PostOptions.replyOnce] 仅新主题，回复丢弃。[comment] 贴条（comment=1）。
+     */
+    suspend fun sendReply(
+        fid: Long,
+        tid: Long,
+        pid: Long,
+        content: String,
+        comment: Boolean = false,
+        options: PostOptions? = null,
+    ): SendReplyResult = withContext(Dispatchers.IO) {
+        val query = buildMap {
+            put("action", "reply")
+            put("fid", fid.toString())
+            put("tid", tid.toString())
+            if (pid > 0) put("pid", pid.toString())
+            if (comment) put("comment", "1")
+            put("step", "2")
+            put("__output", "8")
+        }
+        val body = buildMap {
+            put("post_content", content)
+            put("nojump", "1")
+            put("lite", "htmljs")
+            putOptions(options, isNewTopic = false, isModify = false)
+            put("__inchst", "UTF8")
+        }
+        val raw = client.postRaw("/post.php", query, body, DecodeMode.GB18030)
+        val env = Envelope.parse(raw)
+        val messageBlock = (env.element as? JsonObject)?.obj("__MESSAGE")
+        val message0 = messageBlock?.str("0")
+        val text = messageBlock?.str("1") ?: ""
+        val jump = messageBlock?.str("6")
+
+        val success = message0.isNullOrEmpty()
+        if (!success && text.isBlank()) {
+            throw NgaApiException.ApiError(
+                httpCode = null,
+                code = null,
+                detail = (env.element as? JsonObject)?.obj("error")?.str("0") ?: message0,
+            )
+        }
+        SendReplyResult(
+            success = success,
+            message = text.ifBlank { message0 ?: "" },
+            newPid = jump?.let { Regex("""#pid(\d+)Anchor""").find(it)?.groupValues?.get(1)?.toLongOrNull() },
+        )
+    }
+
+    /**
+     * 按作用域把 [options] 折进表单；[isNewTopic] / [isModify] 控制各开关是否生效。
+     * 全关 / null 时不写任何选项字段。
+     */
+    private fun MutableMap<String, String>.putOptions(
+        options: PostOptions?,
+        isNewTopic: Boolean,
+        isModify: Boolean,
+    ) {
+        options ?: return
+        // 隐藏：仅新主题 / 编辑有意义，回复不下发
+        if (options.hidden && (isNewTopic || isModify)) put("hidden", "1")
+        // 匿名：编辑态官方禁用（`post.js:1923` 的 `mode!=__MODIFY` 分支），丢弃不下发
+        if (options.anonymous && !isModify) put("anony", "1")
+        // 回复仅一次：仅新主题
+        if (options.replyOnce && isNewTopic) put("reply_once", "1")
+        // 同步动态：`post_opt` 位，仅回复 / 引用；编辑态也不发
+        if (!isModify) postOptValue(options, isNewTopic)?.let { put("post_opt", it.toString()) }
+    }
 
     private fun JsonObject.intAt(key: String): Int? =
         (this[key] as? JsonPrimitive)?.content?.toIntOrNull()

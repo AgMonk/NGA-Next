@@ -2,7 +2,11 @@ package com.nga.webapi.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * 主题头（`read.php?__output=8` 的 `data.__T`，字段见 `TopicReadApi.md` §5）。
@@ -86,7 +90,21 @@ data class TopicPost(
     @SerialName("attachs")
     @Serializable(with = AttachListSerializer::class)
     val attachs: List<AttachItem> = emptyList(),
-)
+    /**
+     * 楼层礼物（帖子道具）原始值：回复对象根部 `"14"`，值是 **道具 sub_type → 数量** 的对象，
+     * 也兼容 `[{id,count}]` 数组与 `"id,count,…"` 成对字符串（HTML 降级形态）。
+     * 留默认值 null，保证老缓存与 `encodeDefaults=true` 序列化不炸；归一结果见 [gifts]。
+     */
+    @SerialName("14") val giftRaw: JsonElement? = null,
+    /**
+     * 主楼 `post_misc_var` 数字键对象；礼物取其 `"14"` 键（回复对象根部 `"14"` 优先，兜底用这里）。
+     */
+    @SerialName("post_misc_var") val postMiscVar: JsonElement? = null,
+) {
+    /** 归一后的礼物列表（解析失败 / 无礼物时为空，容错口径见 [GiftCatalog.parse]）。 */
+    val gifts: List<PostGift>
+        get() = PostGift.parse(giftRaw ?: (postMiscVar as? JsonObject)?.get("14"))
+}
 
 /**
  * 徽章（`__U.__MEDALS`：子类型 id → `[icon, 名称, 描述, id]`）。
@@ -268,4 +286,121 @@ data class TopicPage(
 
     /** 本页槽位区间（含端点），用于补「不可见楼层」（见 [floorSlotRange]）。 */
     fun slotRange(): IntRange = floorSlotRange(page, rowsPage, totalRows)
+}
+
+/**
+ * 楼层收到的礼物（帖子道具，JSON 根部 `"14"` / HTML `atItem` 实参）。
+ *
+ * 名称与图标目录逐字抄自官方 `read.js` `commonui.atItems._INFO`，与 web-vite
+ * `api/topicRead.ts` 的 `GIFT_INFO` / `giftInfoOf` 同源；表外 id 由 [GiftCatalog] 兜底。
+ */
+data class PostGift(
+    val id: Int,
+    val count: Int,
+) {
+    /** 道具名（表外 id 兜底「道具 <id>」）。 */
+    val name: String get() = GiftCatalog.nameOf(id)
+
+    /** 图标文件名（表外 id 兜底 `5_<id>.png`）。 */
+    val iconFile: String get() = GiftCatalog.iconOf(id)
+
+    companion object {
+        /** 归一解析：三种原始形态 → 礼物列表；任何异常都返回空列表，绝不抛出。 */
+        fun parse(raw: JsonElement?): List<PostGift> = GiftCatalog.parse(raw)
+    }
+}
+
+/**
+ * 礼物目录与归一解析。
+ *
+ * 容错口径（对齐 web-vite `parseGifts`，实测契约见 `TopicReadApi.md` 礼物条目）：
+ * - `id <= 0` 丢弃；`count` 非法或 < 1 按 1；
+ * - 同一 id 重复出现时**数量累加**；结果按数量**降序**（稳定排序）；
+ * - 空值 / 全非法 / 任何解析异常 → 空列表：解析失败只隐藏，绝不报错。
+ */
+object GiftCatalog {
+
+    /** 官方 `atItems._INFO`：id → 名称 / 图标文件名（19 条全量抄录；1/2 是 `.gif`，其余 `.png`）。 */
+    private val INFO: Map<Int, Pair<String, String>> = mapOf(
+        1 to ("坚硬法杖" to "5_1.gif"),
+        2 to ("锥形巨剑" to "5_2.gif"),
+        10 to ("便当" to "5_10.png"),
+        11 to ("查水表" to "5_11.png"),
+        12 to ("肥皂" to "5_12.png"),
+        13 to ("给跪" to "5_13.png"),
+        14 to ("求交往" to "5_14.png"),
+        15 to ("张嘴吃药" to "5_15.png"),
+        16 to ("祝福" to "5_16.png"),
+        17 to ("祖传DNA" to "5_17.png"),
+        18 to ("RIOT" to "5_18.png"),
+        19 to ("西山居" to "5_19.png"),
+        20 to ("红包" to "5_20.png"),
+        21 to ("高亮主题" to "5_21.png"),
+        23 to ("浪" to "5_23.png"),
+        24 to ("联盟" to "5_24.png"),
+        25 to ("部落" to "5_25.png"),
+        26 to ("播放视频/JS沙盒" to "5_26.png"),
+        28 to ("嵌入JS" to "5_28.png"),
+    )
+
+    /** 道具名；表外 id 兜底「道具 <id>」。 */
+    fun nameOf(id: Int): String = INFO[id]?.first ?: "道具 $id"
+
+    /** 图标文件名；表外 id 兜底 `5_<id>.png`（服务端可能新增道具）。 */
+    fun iconOf(id: Int): String = INFO[id]?.second ?: "5_$id.png"
+
+    /**
+     * 三种原始形态统一归一：
+     * - 对象：`{"10":3,"17":1}`（sub_type → 数量，值可能是数字或字符串）；
+     * - 数组：`[{"id":10,"count":3}]`；
+     * - 字符串：`"10,3,17,1"`（`id,count` 成对，HTML 降级 `atItem`）。
+     */
+    fun parse(raw: JsonElement?): List<PostGift> = runCatching {
+        val pairs = LinkedHashMap<Int, Int>()
+        fun push(id: Int, count: Int) {
+            if (id > 0) pairs[id] = pairs[id]?.plus(count) ?: count
+        }
+
+        when (raw) {
+            is JsonObject -> raw.forEach { (key, value) ->
+                val id = key.toIntOrNull() ?: return@forEach
+                push(id, countOf(value))
+            }
+
+            is JsonArray -> raw.forEach { item ->
+                val o = item as? JsonObject ?: return@forEach
+                val id = o["id"]?.let { numberOf(it) } ?: return@forEach
+                push(id, o["count"]?.let { countOf(it) } ?: 1)
+            }
+
+            is JsonPrimitive -> {
+                val text = raw.content.trim()
+                if (text.isEmpty()) return@runCatching emptyList<PostGift>()
+                // 与 TS 口径一致：非数字位置记 null，成对解析；id 非法跳过，count 非法按 1
+                val nums = text.split(',').map { it.trim().toIntOrNull() }
+                var i = 0
+                while (i + 1 < nums.size) {
+                    val id = nums[i]
+                    if (id != null && id > 0) {
+                        val c = nums[i + 1]
+                        push(id, if (c != null && c >= 1) c else 1)
+                    }
+                    i += 2
+                }
+            }
+
+            null -> Unit
+        }
+
+        pairs.map { (id, count) -> PostGift(id, count) }
+            .sortedByDescending { it.count }
+    }.getOrDefault(emptyList())
+
+    /** 从原始值取整数：数字键对象的值可能是裸数字，也可能被引号包成字符串；非法返回 null。 */
+    private fun numberOf(el: JsonElement): Int? = runCatching {
+        el.jsonPrimitive.content.trim().toIntOrNull()
+    }.getOrNull()
+
+    /** 数量取值：非法或 < 1 按 1。 */
+    private fun countOf(el: JsonElement): Int = numberOf(el)?.takeIf { it >= 1 } ?: 1
 }

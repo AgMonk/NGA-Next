@@ -4,10 +4,12 @@ import com.nga.webapi.core.FakeNgaServer
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import com.nga.webapi.model.TopicMisc
+import com.nga.webapi.model.privilegePageOf
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -265,5 +267,219 @@ class TopicListApiTest {
         assertEquals(0L, TopicMisc.stid("abc"))
         // 老形态：16777216 = 1 shl 24 → 合集 id 1
         assertEquals(1L, TopicMisc.stid("16777216"))
+    }
+
+    /**
+     * `__F.sub_forums` 数组形态（`__output=11`）：`[id, name, "", mirrorId, bit]`，
+     * 顺序保持服务端给的顺序；缺字段 / 非法行（id 解不出）整行跳过，不抛异常。
+     */
+    @Test
+    fun `sub_forums 数组形态按位序解析 非法行跳过`() = runBlocking {
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"测试版面","sub_forums":[
+            [510567,"综合讨论","",0,0],
+            [47206901,"[股市]技术分析","",510567,16],
+            ["bad","无 id 行","",0,0]
+        ]}}}""".trimIndent(),
+        )
+
+        val page = api.forumList(fid = 7)
+
+        assertEquals(2, page.subForums.size)
+        assertEquals(510567L, page.subForums[0].id)
+        assertEquals("综合讨论", page.subForums[0].name)
+        assertEquals(0L, page.subForums[0].mirrorId)
+        assertEquals(0, page.subForums[0].bit)
+        assertFalse(page.subForums[0].isCollection)
+
+        assertEquals(47206901L, page.subForums[1].id)
+        assertEquals("[股市]技术分析", page.subForums[1].name)
+        assertEquals(510567L, page.subForums[1].mirrorId)
+        assertEquals(16, page.subForums[1].bit)
+        assertTrue(page.subForums[1].isCollection)
+    }
+
+    /**
+     * `__F.sub_forums` 数字键对象形态（`__output=8`）：
+     * `{"0":id,"1":name,"2":"","3":mirrorId,"4":bit}`，与数组形态同口径归一。
+     */
+    @Test
+    fun `sub_forums 数字键对象形态也能解析`() = runBlocking {
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"测试版面","sub_forums":{
+            "0":{"0":510567,"1":"综合讨论","2":"","3":0,"4":0},
+            "1":{"0":47206901,"1":"[股市]技术分析","2":"","3":510567,"4":16}
+        }}}}""".trimIndent(),
+        )
+
+        val page = api.forumList(fid = 7)
+
+        assertEquals(2, page.subForums.size)
+        assertEquals(510567L, page.subForums[0].id)
+        assertEquals("综合讨论", page.subForums[0].name)
+        assertEquals(47206901L, page.subForums[1].id)
+        assertTrue(page.subForums[1].isCollection)
+    }
+
+    @Test
+    fun `sub_forums 缺失时为空列表且不崩`() = runBlocking {
+        server.respondJson(fixture())
+        val page = api.forumList(fid = -7)
+        assertTrue(page.subForums.isEmpty())
+    }
+
+    /**
+     * 合集视图面包屑（§4.2）：`__F.fid`/`__F.name` 是**父版面**，合集名在
+     * `__F.set_topic_subject`；坑——不能拿 `__F.name` 当合集名。
+     */
+    @Test
+    fun `合集视图 父版面取 __F 的 fid 与 name 合集名取 set_topic_subject`() = runBlocking {
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{
+            "fid":541,"name":"游戏专版/合集","set_topic_subject":"独立游戏","set_topic_tid":35925536
+        }}}""".trimIndent(),
+        )
+
+        val page = api.collectionList(stid = 35925536)
+
+        assertEquals(541L, page.forumFid)
+        assertEquals("游戏专版/合集", page.forumName)
+        assertEquals("独立游戏", page.collectionName)
+    }
+
+    /**
+     * 普通版面视图：`set_topic_subject` 缺失、或等于版面名时，都不当成合集（§4.2 客户端要点）。
+     */
+    @Test
+    fun `普通版面视图 set_topic_subject 缺失或等于版面名 不当合集`() = runBlocking {
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"网事杂谈"}}}""".trimIndent(),
+        )
+        assertNull(api.forumList(fid = 114).collectionName)
+
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"网事杂谈","set_topic_subject":"网事杂谈"}}}""".trimIndent(),
+        )
+        assertNull(api.forumList(fid = 114).collectionName)
+    }
+
+    /**
+     * 权限页（§7）：`GET /nuke.php?__lib=view_privilege&__act=view&fid=<fid>&__output=11&__inchst=UTF8`，
+     * `data` 是 HTML 字符串数组；分段标题是 `h4.til`，链接标签剥掉、`<br>` 转换行。
+     */
+    @Test
+    fun `viewPrivilege data 为 HTML 字符串数组时解析分段`() = runBlocking {
+        server.respondJson(
+            """{"data":["<h4 class=til>版面层级</h4><a href='/nuke.php?func=ucp&uid=553117'>月弧</a><br>副版主","<h4 class=til>满足以下条件可以访问</h4>登录用户"],"time":1700002000}""",
+        )
+
+        val page = api.viewPrivilege(fid = 7)
+
+        val req = server.last!!
+        assertEquals("/nuke.php", req.path)
+        assertTrue(req.query, req.query.contains("fid=7"))
+        assertTrue(req.query, req.query.contains("__lib=view_privilege"))
+        assertTrue(req.query, req.query.contains("__act=view"))
+        assertTrue(req.query, req.query.contains("__output=11"))
+        assertTrue(req.query, req.query.contains("__inchst=UTF8"))
+
+        assertFalse(page.isEmpty)
+        assertEquals(listOf("版面层级", "满足以下条件可以访问"), page.sections.map { it.title })
+        assertTrue(page.sections[0].body.contains("月弧"))
+        assertFalse("链接标签应剥掉", page.sections[0].body.contains("<a"))
+        assertTrue(page.sections[0].body.contains("\n"))
+        assertTrue(page.sections[1].body.contains("登录用户"))
+    }
+
+    @Test
+    fun `viewPrivilege data 为单字符串形态也能解析`() = runBlocking {
+        server.respondJson("""{"data":"<h4 class=til>版面层级</h4>公开版面"}""")
+
+        val page = api.viewPrivilege(fid = 7)
+
+        assertEquals(1, page.sections.size)
+        assertEquals("版面层级", page.sections[0].title)
+        assertTrue(page.sections[0].body.contains("公开版面"))
+    }
+
+    @Test
+    fun `viewPrivilege data 缺失时返回空页不抛`() = runBlocking {
+        server.respondJson("""{"time":1700002000}""")
+
+        val page = api.viewPrivilege(fid = 7)
+
+        assertTrue(page.isEmpty)
+        assertTrue(page.sections.isEmpty())
+    }
+
+    /**
+     * `privilegePageOf` 纯函数：按 `h4` 分段、去标签、`<br>`→换行、实体两遍解码。
+     * 样本形状照实测（§7）：`h4.til` 标题 + 版主链接 + 条件说明。
+     */
+    @Test
+    fun `privilegePageOf 按 h4 分段 去标签 br 换行 实体两遍解码`() {
+        val html = listOf(
+            "<h4 class=til>版面层级</h4>上级：<a href='/nuke.php?func=ucp&uid=1'>版主</a><br>副版主",
+            "<h4 class=til>可以发布主题</h4>标题含 &amp;lt;脚本&amp;gt; 与 &amp;#39;引号",
+        )
+
+        val page = privilegePageOf(html)
+
+        assertEquals(2, page.sections.size)
+        assertEquals("版面层级", page.sections[0].title)
+        assertTrue(page.sections[0].body.contains("版主"))
+        assertTrue("br 应转成换行", page.sections[0].body.contains("\n"))
+        assertFalse(page.sections[0].body.contains("<a"))
+
+        // 两遍解码：&amp;lt; → &lt; → <；&amp;#39; → &#39; → '
+        assertTrue(page.sections[1].body.contains("<脚本>"))
+        assertTrue(page.sections[1].body.contains("'引号"))
+    }
+
+    @Test
+    fun `privilegePageOf 没有 h4 时整段作为一节 标题版面权限`() {
+        val page = privilegePageOf(listOf("纯文本权限说明<br>第二行"))
+
+        assertEquals(1, page.sections.size)
+        assertEquals("版面权限", page.sections[0].title)
+        assertTrue(page.sections[0].body.contains("纯文本权限说明"))
+        assertTrue(page.sections[0].body.contains("\n"))
+    }
+
+    @Test
+    fun `privilegePageOf 空片段列表返回空页`() {
+        assertTrue(privilegePageOf(emptyList()).isEmpty)
+    }
+
+    /**
+     * 版头主题（`__F.topped_topic`，TopicListApi.md §4.4）：列表接口只给 tid、不给标题正文，
+     * 标题/主楼要再发一次 `read.php?tid=<它>`；属版面级配置，翻页不变。
+     */
+    @Test
+    fun `topped_topic 解析为版头 tid`() = runBlocking {
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"网事杂谈","topped_topic":3593852}}}""",
+        )
+        val page = api.forumList(fid = -7)
+        assertEquals(3593852L, page.forumHeaderTid)
+    }
+
+    /** `topped_topic` 为 0 / 缺失 / 非数字一律归一为 null，不抛异常。 */
+    @Test
+    fun `topped_topic 为 0 缺失或非数字 归一为 null`() = runBlocking {
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"网事杂谈","topped_topic":0}}}""",
+        )
+        assertNull(api.forumList(fid = -7).forumHeaderTid)
+
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"网事杂谈"}}}""",
+        )
+        assertNull(api.forumList(fid = -7).forumHeaderTid)
+
+        server.respondJson(
+            """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"网事杂谈","topped_topic":"abc"}}}""",
+        )
+        assertNull(api.forumList(fid = -7).forumHeaderTid)
     }
 }

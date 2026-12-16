@@ -263,6 +263,36 @@ f.herf = (f[4]&16) ? "/thread.php?stid="+f[0] : commonui.domainSelect(f[0])+"/th
 > 实现见 `NGA-WEB-VITE/src/views/TopicListView.vue`。注意 indexForums 合集条目的 `fid`
 > 可能不同（如 stid=39827852 的条目 `fid=-7`），面包屑父级应以本接口的 `__F.fid` 为准。
 
+### 4.3 列表行里的「合集入口行」：`tid` 就是合集号（`[实测]` 2026-12-15）
+
+版面列表（`thread.php?fid=&__output=11`）里会混进**合集入口行**，其 `tid` 不是主题 id 而是**合集号**：
+
+| 字段 | 实测值（`[股市]技术分析`，出现在 `fid=-7` 列表） | 语义 |
+|---|---|---|
+| `tid` | `47206901` | **合集号**（`thread.php?stid=47206901` 可打开） |
+| `type` | `33792` | 位 15（`0x8000`）+ 位 13（`0x2000`）都置位，与普通主题行不同 |
+| `topic_misc` | 空 | 无主题状态位 |
+| `parent` | `{"0":510567,"2":"杂谈"}` | 所属版面 fid / 名称 |
+
+验证：`thread.php?stid=47206901&__output=11` → `__F.name=杂谈`、`__F.fid=510567`、`__F.set_topic_subject=[股市]技术分析`（即 §4.2 的合集形态）。
+
+> **客户端要点**（App `routes/TopicListScreen.kt#topicEntryTargetOf`）：行内出现 `stid` 时进合集（`stid` 优先，缺 `stid` 时用 `tid`）；
+> 只有 `parent[0]`/`parent[2]`、没有 `stid` 的跨版引用行退回进「所属版面」，不要假装能进合集。
+> 合集视图（`stid != null`）下「版面权限」入口暂不开放：此时 `__F.fid` 是父版面、语义不唯一。
+
+### 4.4 版头主题：`__F.topped_topic`（`[次要]` Kotlin 接入，web-vite `TopicListView.vue:218-295`）
+
+版面列表（`thread.php?fid=&__output=11`）的 `__F.topped_topic` 是**版头主题**（置顶横幅帖）的 tid：
+
+| 字段 | 类型 | 语义 | 归一规则 |
+|---|---|---|---|
+| `__F.topped_topic` | integer / long（字符串或数字都可能给） | 版头主题 tid；列表接口**只给 tid、不给标题正文** | `0` / 缺失 / 非数字 → `null`；Kotlin `TopicListPage.forumHeaderTid: Long?`（默认 `null`） |
+
+> **客户端要点**：
+> - 标题 / 主楼内容调用方要再发一次 `read.php?tid=<forumHeaderTid>` 取主楼，列表行数据里没有它的标题正文。
+> - 属**版面级配置**：翻页、切排序都不变；web-vite 对其做了内存缓存，只有工具条「刷新」才重新拉取。
+> - Kotlin：`TopicListApi` 解析 `__F.topped_topic` 填入 `TopicListPage.forumHeaderTid`；非法 / 缺失一律 `null`，不抛异常。
+
 ---
 
 ## 5. `colSearch` — 搜索合集主题
@@ -361,6 +391,14 @@ curl -sS \
 **客户端实现要点（NGA-WEB-VITE）**：权限页 HTML 需在渲染前把用户中心链接的 href **改写为站内路由** `/user/:uid`（而非仅在点击时拦截），这样「复制链接地址 / 在新标签页打开 / 右键→在新标签页打开」拿到的也是站内地址。实现见 `NGA-WEB-VITE/src/utils/userLinks.ts`（`rewriteUserCenterLinks`）与 `src/components/PrivilegeDialog.vue`。
 
 **错误**：错误形态实测：**fid 不存在时返回 HTTP 404**（非 200），响应体为 `{"error":["56:版面ID<fid>不存在",null,null],"data":{"__MESSAGE":[56,"56:版面ID<fid>不存在",null,404]},"time":<ts>}`；`__output=8` 同为 404（响应为 GBK 字节直出，`error` 为对象形态 `{"0":"56:版面ID<fid>不存在",...}`）。**缺 `fid` 参数时为 HTTP 200**，响应体 `{"error":["参数错误"],"time":<ts>}`（`__output=8` 同为 200，`error` 为对象形态 `{"0":"参数错误"}`）。⚠️ 见 `00-conventions.md` 9.25.3 与 `implementation-differences.md` 的 T6：既有文档曾记「HTTP 200」，实测为 404，客户端不可依赖状态码区分「参数错误」与「版面不存在」——两种情形的错误文案都在响应体的 `error[0]` / `error.0` 里。
+
+**Kotlin 实现（2026-12-15）**：`TopicListApi.viewPrivilege(fid)` → `DecodeMode.UTF8` + `Envelope.parse(raw).requireOk(raw)`，返回 `PrivilegePage`：
+
+- `data` 三种形态都吃：`JsonArray<JsonString>`（拼接所有片段）、单个 `JsonPrimitive` 字符串、**缺失**（→ 空页，不抛）。
+- 分段：`h4.til` 切节；无 `h4` 时整段作一节，标题固定「版面权限」；只含空标题 + 空正文的占位节丢弃。
+- 文本归一：去标签、`<br>` 换行、HTML 实体**两遍**解码（先解成数字实体再解成字符）。
+- **`fid` 可以是负数**（游戏版：`少前2：追放` `-195362`、`汽车俱乐部` `-343809`），判「无效 fid」只能写 `fid == 0`；`56:` 这类 2 位业务码在 App 侧 `ErrorText.stripServerCode()` 也要能剥掉（正则 `\d{1,4}`）。
+
 ## 8. 搜索用户发布的主题 `[权威]`（Kotlin 无对应方法）
 
 - 官方 JS：搜索分支 `au` 生成 `/thread.php?__inchst=UTF8&author=<encodeURIComponent(k.value)>`；`commonSpec.js:1205-1211`。

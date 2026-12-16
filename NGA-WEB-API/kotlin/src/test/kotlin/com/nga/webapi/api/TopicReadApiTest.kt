@@ -1,13 +1,17 @@
 package com.nga.webapi.api
 
 import com.nga.webapi.core.FakeNgaServer
+import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.nio.charset.Charset
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -53,6 +57,28 @@ class TopicReadApiTest {
           },
           "__F":{"custom_level":0,"name":"测试版面"},
           "__R__ROWS":2,"__R__ROWS_PAGE":20,"__ROWS":1399,"__PAGE":3
+        },"encode":"GBK","time":1700002000}
+    """.trimIndent()
+
+    /**
+     * `lite=js` 包裹形态样本（§13）：信封被 `window.script_muti_get_var_store=` 包着，
+     * `data` 与 `__output=8` 同构；`__F.custom_level` 是字符串里的裸键字面量。
+     */
+    private fun liteFixture() = """
+        window.script_muti_get_var_store={"data":{
+          "__T":{"tid":48045991,"fid":-7,"subject":"快速浏览","author":"某人","authorid":123,
+                 "replies":1398,"locked":0,"recommend":0,"postdate":1700000000,
+                 "lastpost":1700001000,"lastposter":"另一个人","digest":0},
+          "__R":{
+            "0":{"pid":0,"fid":-7,"tid":48045991,"authorid":123,"type":0,"content":"正文","lou":0},
+            "1":{"pid":890503131,"fid":-7,"tid":48045991,"authorid":456,"type":0,"content":"回复内容","lou":56}
+          },
+          "__U":{
+            "123":{"uid":123,"username":"某人","avatar":"","credit":10},
+            "456":{"uid":456,"username":"另一人","avatar":"","credit":0}
+          },
+          "__F":{"custom_level":"[{r:100,n:\"临时盒饭\"},{r:500,n:\"跑龙套\"}]","name":"测试版面"},
+          "__R__ROWS":2,"__R__ROWS_PAGE":20,"__ROWS":1399,"__PAGE":1
         },"encode":"GBK","time":1700002000}
     """.trimIndent()
 
@@ -134,6 +160,179 @@ class TopicReadApiTest {
             "不应出现替换字符，实际 ${page.posts.first().content}",
             !page.posts.first().content.contains('\uFFFD'),
         )
+    }
+
+    /**
+     * 只看匿名楼层视图（`TopicReadApi.md` §17；`00-conventions.md` §9.47）：
+     * `pid` 只是入口锚点，请求须带 `pid=<匿名楼 pid>&opt=512`，`page` 照常透传。
+     */
+    @Test
+    fun `只看匿名 传 anonymPid 时带 pid 与 opt 且 page 透传`() = runBlocking {
+        server.respondJson(readFixture())
+        api.readTopic(tid = 37938704, page = "2", anonymPid = 890503131)
+
+        val q = server.last!!.query
+        assertTrue(q, q.contains("tid=37938704"))
+        assertTrue(q, q.contains("page=2"))
+        assertTrue(q, q.contains("pid=890503131"))
+        assertTrue(q, q.contains("opt=512"))
+    }
+
+    /** 不传 `anonymPid` 时请求 URL 与旧形态逐字节等价：不能带 `pid` 与 `opt`。 */
+    @Test
+    fun `不传 anonymPid 时 query 不带 pid 与 opt`() = runBlocking {
+        server.respondJson(readFixture())
+        api.readTopic(tid = 1, page = "1", authorId = 123)
+
+        val q = server.last!!.query
+        assertFalse(q, q.contains("pid="))
+        assertFalse(q, q.contains("opt="))
+        assertTrue(q, q.contains("authorid=123"))
+    }
+
+    /** `anonymPid <= 0` 视同不传，不拼 `pid` / `opt`。 */
+    @Test
+    fun `anonymPid 小于等于零视同不传`() = runBlocking {
+        server.respondJson(readFixture())
+        api.readTopic(tid = 1, page = "1", anonymPid = 0)
+        var q = server.last!!.query
+        assertFalse(q, q.contains("pid="))
+        assertFalse(q, q.contains("opt="))
+
+        server.respondJson(readFixture())
+        api.readTopic(tid = 1, page = "1", anonymPid = -1)
+        q = server.last!!.query
+        assertFalse(q, q.contains("pid="))
+        assertFalse(q, q.contains("opt="))
+    }
+
+    /**
+     * 楼层定位（§7）：`pidAnchor > 0` 时拼 `pid=<pid>&to=1`。`to=1` 是 302 定位——
+     * 本层不跟随，调用方捕获 Redirect 拿到 page 后再按 page 正常读一次。
+     */
+    @Test
+    fun `pidAnchor 带锚点时拼 pid 与 to=1`() = runBlocking {
+        server.respondJson(readFixture())
+        api.readTopic(tid = 48045991, page = "3", pidAnchor = 890503131)
+
+        val q = server.last!!.query
+        assertTrue(q, q.contains("tid=48045991"))
+        assertTrue(q, q.contains("pid=890503131"))
+        assertTrue(q, q.contains("to=1"))
+    }
+
+    /** 不传 `pidAnchor`：URL 不带 `pid` 与 `to=1`（既有正常列表形态）。 */
+    @Test
+    fun `不传 pidAnchor 时 query 不带 pid 与 to`() = runBlocking {
+        server.respondJson(readFixture())
+        api.readTopic(tid = 1, page = "1")
+
+        val q = server.last!!.query
+        assertFalse(q, q.contains("pid="))
+        assertFalse(q, q.contains("to=1"))
+    }
+
+    /** `pidAnchor` 为 0 / 负数视同不传：不拼 `pid`、不拼 `to`。 */
+    @Test
+    fun `pidAnchor 小于等于零视同不传`() = runBlocking {
+        server.respondJson(readFixture())
+        api.readTopic(tid = 1, page = "1", pidAnchor = 0)
+        var q = server.last!!.query
+        assertFalse(q, q.contains("pid="))
+        assertFalse(q, q.contains("to=1"))
+
+        server.respondJson(readFixture())
+        api.readTopic(tid = 1, page = "1", pidAnchor = -1)
+        q = server.last!!.query
+        assertFalse(q, q.contains("pid="))
+        assertFalse(q, q.contains("to=1"))
+    }
+
+    /**
+     * 筛选视图里 `lou` 不连续（隐藏/审核楼层整行不返回）：`posts` 按原顺序返回，
+     * `totalRows` 取筛选视图 `__ROWS`，不是全帖数（这里 `__T.replies=226223`，兜底会得 226224）。
+     */
+    @Test
+    fun `只看匿名视图 lou 跳号按原顺序返回 总数取 ROWS`() = runBlocking {
+        val sample = """
+            {"data":{
+              "__T":{"tid":37938704,"fid":-7,"subject":"匿名楼跳号","author":"某匿名","authorid":-1,
+                     "replies":226223,"locked":0,"recommend":0,"postdate":1700000000,
+                     "lastpost":1700001000,"lastposter":"另一个匿名","digest":0},
+              "__R":{
+                "0":{"pid":890500001,"authorid":-1,"content":"匿名楼三","lou":3},
+                "1":{"pid":890500007,"authorid":-2,"content":"匿名楼七","lou":7}
+              },
+              "__U":{"-1":{"uid":-1,"username":"#anony_aaa"},"-2":{"uid":-2,"username":"#anony_bbb"}},
+              "__R__ROWS":19,"__R__ROWS_PAGE":20,"__ROWS":163,"__PAGE":1
+            },"encode":"GBK","time":1700002000}
+        """.trimIndent()
+        server.respondJson(sample)
+
+        val page = api.readTopic(tid = 37938704, anonymPid = 890503131)
+
+        assertEquals(listOf(3, 7), page.posts.map { it.lou })
+        assertEquals("匿名楼三", page.posts[0].content)
+        assertEquals("匿名楼七", page.posts[1].content)
+        assertEquals(163, page.totalRows)
+    }
+
+    @Test
+    fun `lite 包裹响应 解出 T R U 三张表`() {
+        val root = api.parseLitePayload(liteFixture())
+        val data = root["data"] as? JsonObject ?: error("data 应为对象")
+        assertTrue(data.containsKey("__T"))
+        assertTrue(data.containsKey("__R"))
+        assertTrue(data.containsKey("__U"))
+    }
+
+    @Test
+    fun `lite 通道 custom_level 裸键字面量进 customLevels`() = runBlocking {
+        server.respondJson(liteFixture())
+        val page = api.readTopicLite(tid = 48045991, pid = 890503131, opt = 2)
+
+        assertEquals(2, page.userMeta.customLevels.size)
+        // customLevels 按 rank 降序，500 档在前
+        assertEquals(500, page.userMeta.customLevels.first().rank)
+        assertEquals("跑龙套", page.userMeta.customLevels.first().name)
+        assertEquals("测试版面", page.forumName)
+    }
+
+    @Test
+    fun `lite 缺少包裹前缀 按解析失败抛错`() {
+        assertThrows(NgaApiException.ParseError::class.java) {
+            api.parseLitePayload("""{"data":{"__T":{}},"time":1}""")
+        }
+    }
+
+    @Test
+    fun `lite 包裹后是数组或字符串 按解析失败抛错`() {
+        assertThrows(NgaApiException.ParseError::class.java) {
+            api.parseLitePayload("window.script_muti_get_var_store=[1,2,3]")
+        }
+        assertThrows(NgaApiException.ParseError::class.java) {
+            api.parseLitePayload("window.script_muti_get_var_store=\"hello\"")
+        }
+    }
+
+    @Test
+    fun `lite 空响应 按解析失败抛错`() {
+        assertThrows(NgaApiException.ParseError::class.java) { api.parseLitePayload("") }
+        assertThrows(NgaApiException.ParseError::class.java) { api.parseLitePayload("   ") }
+    }
+
+    @Test
+    fun `lite 请求 query 带 lite js 不传 output`() = runBlocking {
+        server.respondJson(liteFixture())
+        api.readTopicLite(tid = 48045991, pid = 890503131, opt = 2, page = "3")
+
+        val q = server.last!!.query
+        assertTrue(q, q.contains("lite=js"))
+        assertTrue(q, q.contains("tid=48045991"))
+        assertTrue(q, q.contains("pid=890503131"))
+        assertTrue(q, q.contains("opt=2"))
+        assertTrue(q, q.contains("page=3"))
+        assertFalse(q, q.contains("__output"))
     }
 }
 

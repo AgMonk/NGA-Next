@@ -2,6 +2,7 @@ package com.nga.webapi.api
 
 import com.nga.webapi.core.DecodeMode
 import com.nga.webapi.core.Envelope
+import com.nga.webapi.core.LooseJson
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import com.nga.webapi.core.requireOk
@@ -25,6 +26,14 @@ import kotlinx.serialization.json.jsonPrimitive
  * 主题正文（`TopicReadApi.md` §5）。
  *
  * 请求形态：`GET /read.php?tid=&page=&authorid=&__output=8&__inchst=UTF8`。
+ *
+ * **只看匿名楼层视图**（`TopicReadApi.md` §17；`00-conventions.md` §9.47）：传 [anonymPid]
+ * 时请求带 `pid=<匿名楼 pid>&opt=512`，与 `authorid` 视图**互斥使用**（调用方不会同时给）。
+ * - `pid` 只是**入口锚点**：服务端返回主题内**全部匿名楼层**，按 `__R__ROWS_PAGE` 分页，
+ *   `page` 照常生效；它不按匿名身份过滤；
+ * - 该视图的 `__ROWS` 是**筛选后的总行数**，不是全帖总数；`lou` 仍是主题内绝对楼层号，
+ *   不重新编号；
+ * - 仅传 `opt=512` 不带 `pid` 无效，故 [anonymPid] 为 `null` 或 `<= 0` 时视同不传。
  *
  * **编码例外**：`read.php` 的 `__output=8` **不是 UTF-8**，实测响应头
  * `Content-Type: text/javascript; charset=GBK`，且带不带 `__inchst=UTF8` 都一样
@@ -59,24 +68,34 @@ class TopicReadApi(private val client: NgaClient) {
     /**
      * @param page 页码字符串，`"1"` 起步；`"e"` = 最后一页（实测有效）
      * @param authorId 只看该用户（`authorid`），筛选视角下分页是**过滤后的偏移**，不按 lou 槽位
+     * @param anonymPid 只看匿名楼层视图的入口锚点（某匿名楼的 `pid`）；`null` 或 `<= 0` 不进入该视图，
+     *   与 [authorId] 互斥使用
+     * @param pidAnchor 楼层定位锚点（某楼 `pid`）；非 null 且 `> 0` 时请求带 `pid=<pid>&to=1`。
+     *   **`to=1` 是 302 定位**：服务端回 `Location: read.php?tid=…&page=N#pid<PID>`，本层**不跟随**
+     *   （`followRedirects=false`，由 app 的 `RedirectInterceptor` 抛 `Redirect(location, page, pid)`）。
+     *   正确用法：调用方捕获重定向拿到 `page` 后，再按该 page 正常读一次；**不能拿定位 URL 里自带的
+     *   `page` 当准**（那是生成链接时的页码快照，楼层增删后即失效，见 `TopicReadApi.md` §7、
+     *   `00-conventions.md` §9.31）。与 [anonymPid] 互斥；`null` / `0` / 负数视同不传。
      */
     suspend fun readTopic(
         tid: Long,
         page: String = "1",
         authorId: Long? = null,
+        anonymPid: Long? = null,
+        pidAnchor: Long? = null,
     ): TopicPage {
         var lastJsonError: NgaApiException.ParseError? = null
         repeat(JSON_ATTEMPTS) { attempt ->
             if (attempt > 0) delay(RETRY_DELAY_MS)
             try {
-                return readTopicJson(tid, page, authorId)
+                return readTopicJson(tid, page, authorId, anonymPid, pidAnchor)
             } catch (e: NgaApiException.ParseError) {
                 lastJsonError = e
             }
         }
 
         val html = try {
-            readTopicHtml(tid, page, authorId)
+            readTopicHtml(tid, page, authorId, anonymPid, pidAnchor)
         } catch (e: NgaApiException.ParseError) {
             throw NgaApiException.ParseError(
                 "read.php JSON 截断（重试 $JSON_ATTEMPTS 次）且 HTML 降级失败：" +
@@ -134,6 +153,43 @@ class TopicReadApi(private val client: NgaClient) {
             )
         }
         return html
+    }
+
+    /**
+     * 5.15 快速浏览（`lite=js`，`TopicReadApi.md` §13）：
+     * `GET /read.php?lite=js&tid=<TID>&pid=<PID>&opt=<OPT>&page=<PAGE>&__inchst=UTF8`。
+     *
+     * 与 [readTopic] 的 `__output=8` 通道**数据结构同构**（`__R`/`__U`/`__T`/`__ROWS`/
+     * `__F.custom_level` 同款产出），差别只在信封：官方**不传 `__output`**，响应体被
+     * `window.script_muti_get_var_store=` 包裹（D2 形态，剥壳见 [parseLitePayload]）。
+     * 编码同为 GBK 系，沿用 UTF-8 严格优先 → GB18030 回退。
+     *
+     * - [pid] 官方恒拼 `pid=<pid 或 0>`，仅作回复定位锚点；
+     * - [opt] 是调用方 bit 标志（官方拼 `((more?16:0)|(pid?0:2))`），位含义未确认，不传则不拼；
+     * - [page] 官方 JS 未拼该参数，这里留作可选页码透传，不传或空白则不拼。
+     *
+     * 本通道不做 HTML 降级：`lite=js` 本身就是轻量 JS 形态；截断 / 解析失败按
+     * [NgaApiException.ParseError] 上抛，与既有 JSON 通道的失败口径一致。
+     */
+    suspend fun readTopicLite(
+        tid: Long,
+        pid: Long = 0L,
+        opt: Int? = null,
+        page: String? = null,
+    ): TopicPage {
+        val params = buildMap {
+            // `lite=js` 是这个通道的**唯一标识**：不传就退化成普通 `read.php`，拿不到 script 包裹。
+            put("lite", "js")
+            put("tid", tid.toString())
+            put("pid", pid.toString())
+            opt?.let { put("opt", it.toString()) }
+            if (!page.isNullOrBlank()) put("page", page)
+            put("__inchst", "UTF8")
+        }
+        val raw = client.getRaw(PATH, params, DecodeMode.UTF8_STRICT_THEN_GB18030)
+        val env = Envelope.of(parseLitePayload(raw)).requireOk(raw)
+        val data = env.data ?: throw NgaApiException.ParseError("lite=js data")
+        return parsePageData(data, tid, page)
     }
 
     /**
@@ -246,11 +302,25 @@ class TopicReadApi(private val client: NgaClient) {
     }
 
     /** JSON 形态（`__output=8`）：正常通道。 */
-    private suspend fun readTopicJson(tid: Long, page: String, authorId: Long?): TopicPage {
+    private suspend fun readTopicJson(
+        tid: Long,
+        page: String,
+        authorId: Long?,
+        anonymPid: Long?,
+        pidAnchor: Long?,
+    ): TopicPage {
         val params = buildMap {
             put("tid", tid.toString())
             put("page", page)
             authorId?.let { put("authorid", it.toString()) }
+            if (anonymPid != null && anonymPid > 0) {
+                put("pid", anonymPid.toString())
+                put("opt", "512")
+            } else if (pidAnchor != null && pidAnchor > 0) {
+                // `to=1` 楼层定位（302）：本层不跟随，见 [readTopic] 的 pidAnchor 注释。
+                put("pid", pidAnchor.toString())
+                put("to", "1")
+            }
             put("__output", "8")
             put("__inchst", "UTF8")
         }
@@ -259,15 +329,52 @@ class TopicReadApi(private val client: NgaClient) {
     }
 
     /**
+     * `lite=js` 响应剥壳 + 解析（纯函数，供单测直接喂样本字符串）。
+     *
+     * 与 [Envelope.parse] 的差别：本通道**强制**要求 `window.script_muti_get_var_store=` 前缀——
+     * 裸 JSON / 数组 / 字符串 / 空响应一律按 [NgaApiException.ParseError] 抛出，与既有解析失败路径一致；
+     * 剥壳后的裸键补引号、空串归一仍复用 [LooseJson]，不另写一套。
+     *
+     * @return 剥壳后的信封根对象（含 `data` / `error` / `time`），业务层再走 [Envelope.of] + [requireOk]
+     */
+    internal fun parseLitePayload(raw: String): JsonObject {
+        if (raw.isBlank()) {
+            throw NgaApiException.ParseError("lite=js 响应为空")
+        }
+        val trimmed = raw.trim()
+        val marker = "window.script_muti_get_var_store="
+        val idx = trimmed.indexOf(marker)
+        if (idx < 0) {
+            throw NgaApiException.ParseError("lite=js 缺少 script_muti_get_var_store 包裹前缀")
+        }
+        val body = trimmed.substring(idx + marker.length).trim().removeSuffix(";").trim()
+        val normalized = LooseJson.normalize(body)
+        val root = try {
+            json.parseToJsonElement(normalized)
+        } catch (e: Exception) {
+            throw NgaApiException.ParseError("lite=js 包裹后不是合法 JSON：${e.message}", e)
+        }
+        if (root !is JsonObject) {
+            throw NgaApiException.ParseError("lite=js 包裹后不是 JSON 对象（${root::class.simpleName}）")
+        }
+        return root
+    }
+
+    /**
      * `__output=8` 的 JSON 页 → [TopicPage]。
      *
      * `readTopic`（tid+page）、`readReplyByPid`（pid）、`editVersion`（view_edit_bakup）
-     * 三者的楼层/用户/主题头结构**完全同构**，所以解析只留这一份。
+     * 三者的楼层/用户/主题头结构**完全同构**，所以解析只留这一份；信封剥壳后的数据解析见
+     * [parsePageData]，`lite=js` 通道（[readTopicLite]）也复用它。
      */
     private fun parsePage(raw: String, tid: Long, pageHint: String?): TopicPage {
         val env = Envelope.parse(raw).requireOk(raw)
         val data = env.data ?: throw NgaApiException.ParseError("read data")
+        return parsePageData(data, tid, pageHint)
+    }
 
+    /** 信封剥壳后的 `data` 对象 → [TopicPage]（`__output=8` 与 `lite=js` 两条通道共用）。 */
+    private fun parsePageData(data: JsonObject, tid: Long, pageHint: String?): TopicPage {
         val header = data["__T"]?.takeIf { it is JsonObject }?.let { el ->
             runCatching { json.decodeFromJsonElement(TopicHeader.serializer(), el) }.getOrNull()
         }
@@ -359,11 +466,24 @@ class TopicReadApi(private val client: NgaClient) {
      * 所以统一 GB18030 解码。页面里没有 `postArg` / `__PAGE` 说明拿到的也是半个包，
      * 按解析失败处理，不要拿残页当「这页没楼」。
      */
-    private suspend fun readTopicHtml(tid: Long, page: String, authorId: Long?): TopicPage {
+    private suspend fun readTopicHtml(
+        tid: Long,
+        page: String,
+        authorId: Long?,
+        anonymPid: Long?,
+        pidAnchor: Long?,
+    ): TopicPage {
         val params = buildMap {
             put("tid", tid.toString())
             put("page", page)
             authorId?.let { put("authorid", it.toString()) }
+            if (anonymPid != null && anonymPid > 0) {
+                put("pid", anonymPid.toString())
+                put("opt", "512")
+            } else if (pidAnchor != null && pidAnchor > 0) {
+                put("pid", pidAnchor.toString())
+                put("to", "1")
+            }
             put("__inchst", "UTF8")
         }
         val raw = client.getRaw(PATH, params, DecodeMode.GB18030)

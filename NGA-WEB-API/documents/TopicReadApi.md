@@ -199,16 +199,18 @@ curl -sS \
 
 ## 5. `readTopic` — 查询主题回复列表
 
-- Kotlin：`@GET(read.php)`、`__output=8`、`tid` 必填、`page`/`authorid` 可选；`TopicReadApi.kt:89-95`。
+- Kotlin：`@GET(read.php)`、`__output=8`、`tid` 必填、`page`/`authorid`/`pidAnchor` 可选；`TopicReadApi.kt#readTopic`。
 - 官方 JS：`/read.php?tid=<TID>`、`&page=<PAGE>`、`&authorid=<UID>`；`common.js:4415`、`common.js:4751-4753`、`read.js:3094`。`common.js:4415` 还出现 `opt`，Kotlin 未覆盖。
-- 结论：路径与 `tid`/`page`/`authorid` `[权威]`；`__output=8` `[次要]`；`page='e'` 仅 Kotlin 注释 `[次要]` / `[待确认]`。
+- 结论：路径与 `tid`/`page`/`authorid` `[权威]`；`__output=8` `[次要]`；`page='e'` 仅 Kotlin 注释 `[次要]` / `[待确认]`；`pidAnchor`（`pid`+`to=1` 定位）`[次要]` 接入、定位语义 `[权威]`（见 §7）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
 | `tid` | integer / long | 是 | query | 主题 ID | — | 主题主 ID | `[权威]` `read.js:1579`、`common.js:4751` | 静态推导 |
-| `page` | integer / string | 否 | query | 数字；Kotlin 注释称可为 `e` | 页 | `e` 表示最新一页仅 Kotlin 注释 | `[权威]` `common.js:4753`；`[次要]` `TopicReadApi.kt:85,93`；`[实测]` | 数字形式已确认；**`e` 已实测有效** |
-| `authorid` | integer / long | 否 | query | 用户 ID | — | “只看 TA” / 只看作者 | `[权威]` `read.js:3094`；`[次要]` `TopicReadApi.kt:94`；`[实测]` | **已实测**：过滤生效 |
-| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方页面链接未显式带该值 | `[次要]` `TopicReadApi.kt:90`；`[实测]` | **已实测**：`__output=8` 有效 |
+| `page` | integer / string | 否 | query | 数字；Kotlin 注释称可为 `e` | 页 | `e` 表示最新一页仅 Kotlin 注释 | `[权威]` `common.js:4753`；`[次要]` `TopicReadApi.kt`；`[实测]` | 数字形式已确认；**`e` 已实测有效** |
+| `authorid` | integer / long | 否 | query | 用户 ID | — | “只看 TA” / 只看作者 | `[权威]` `read.js:3094`；`[次要]` `TopicReadApi.kt`；`[实测]` | **已实测**：过滤生效 |
+| `pid`（`pidAnchor`） | integer / long | 否 | query | 目标楼层 pid；`> 0` 才生效 | — | 楼层定位锚点：`pidAnchor != null && > 0` 时拼 `pid=<pid>&to=1`；`null`/`0`/负数视同不传。与匿名视图锚点 `anonymPid` 互斥 | `[权威]` `common.js:3714`、`read.js:2884`；`[次要]` `TopicReadApi.kt#readTopic` | 定位语义见 §7 |
+| `to` | string | 否 | query | `1` | — | 仅在 `pidAnchor > 0` 时随 `pid` 一起拼出；**302 定位标记**，本层不跟随 | `[权威]` `common.js:3714`；`[次要]` `TopicReadApi.kt` | 见 §7 |
+| `__output` | string | 否 | query | Kotlin 固定 `8` | — | 官方页面链接未显式带该值 | `[次要]` `TopicReadApi.kt`；`[实测]` | **已实测**：`__output=8` 有效 |
 
 请求示例（静态推导）：
 
@@ -216,7 +218,14 @@ curl -sS \
 curl -sS \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
   'https://bbs.nga.cn/read.php?tid=<TID>&page=<PAGE>&authorid=<AUTHOR_UID>&__output=8&__inchst=UTF8'
+# 楼层定位（可选）：附加 &pid=<PID>&to=1 —— 302 定位，语义见 §7
 ```
+
+> **`pidAnchor` 的正确用法（302 定位，`[次要]` 接入 / `[权威]` 语义）**：`to=1` 是 302 定位，服务端回
+> `Location: read.php?tid=…&page=N#pid<PID>`；本层**不做跟随**（`followRedirects=false`，由 app 的
+> `RedirectInterceptor` 抛 `Redirect(location, page, pid)`）。正确调用方式：调用方捕获重定向拿到 `page`
+> 后，再按该 `page` 正常读一次；**不能拿定位 URL 里自带的 `page` 当准**——那是生成链接时的页码快照，
+> 楼层增删后即失效（详见 §7 与 `00-conventions.md` §9.31）。
 
 响应示例（**`[实测]` 2026-12-07，`__output=8` 形态**；Content-Type `text/javascript; charset=GBK`）：
 
@@ -559,7 +568,7 @@ curl -sS -X POST \
 
 ---
 
-## 13. 快速浏览主题/回复（`lite=js`）`[权威]`（Kotlin 无对应方法）
+## 13. 快速浏览主题/回复（`lite=js`）`[权威]`（Kotlin 已接入：`TopicReadApi.readTopicLite`）
 
 - 官方 JS：`ubbcode.fastViewPost` 用 `__NUKE.doRequest({u:'/read.php?lite=js&tid='+tid+'&pid='+(pid?pid:0)+(opt?'&opt='+opt:'')})`；`bbscode.js:3211-3217`。字符串 URL 走 GET 风格脚本加载（`lib.js:1184-1189`）。
 - Kotlin `TopicReadApi.kt` 无 `lite` 参数对应方法。
@@ -583,6 +592,13 @@ curl -sS \
 响应示例（**`[实测]` 2026-12-07**）：`lite=js&tid=<TID>&pid=0` 返回 200（Content-Type `text/javascript; charset=GBK`），响应体为 `window.script_muti_get_var_store={...}` 包裹的 JSON（D2 形态），`data` 结构与 `__output=8` 完全一致（含 `__R`/`__U`/`__T`/`__R__ROWS=20` 等）——`lite=js` 与 `__output=8` 输出结构等价、信封不同（script 包裹）。`opt` 参数未复测。
 
 错误：`doRequestIfErr`，`bbscode.js:3215`。
+
+> **Kotlin 实现**（2026-12-15，只读）：`TopicReadApi.readTopicLite(tid, pid = 0, opt = null, page = null): TopicPage`。
+> 请求不带 `__output`，`pid` 恒拼（缺省 `0`，对齐官方 `pid?pid:0`），解码 `UTF8_STRICT_THEN_GB18030`；
+> 剥壳走 core 已有的 `LooseJson.stripWrapper` / `normalize`（`window.script_muti_get_var_store=` 前缀），
+> 之后与 `__output=8` **共用同一套 `parsePageData`**，所以 `__R`/`__U`/`__T`/`__ROWS`/`__F.custom_level` 产物完全一致。
+> 差异：lite 通道**不重试、不降级 HTML**，解不开直接 `ParseError`（快速浏览是一次性旁路查询，不需要重试兜底）。
+> 纯函数 `parseLitePayload(raw): JsonObject` 可单独测（空响应 / 无前缀 / 包裹后非对象 三种失败）。
 
 ---
 
@@ -697,7 +713,7 @@ curl -sS -X POST \
 
 ---
 
-## 17. 只看匿名楼层 `pid + opt=512` `[实测]`（Kotlin 无对应方法）
+## 17. 只看匿名楼层 `pid + opt=512` `[实测]`（Kotlin 已接入：`TopicReadApi.readTopic(anonymPid=)`）
 
 - 官方 JS：楼层操作菜单 23「只看作者」在**匿名楼**（`a.type & 262144`）把链接换成
   `/read.php?tid=<TID>&pid=<PID>&opt=512`；`read.js:3094-3107`。`opt` 的 512 位即 bbscode.js 的
@@ -746,6 +762,8 @@ page=2 → __ROWS=163、__R__ROWS=20、lou=[20..39]、authorid=-1..-20
    **换算取位规则**（与 `ts-nga-local/src/network/utils/AnonymousUtils.ts` 一致）：指针从前缀末尾下标（`#anony_` 长度 7 → 下标 6 的 `_`）起步，共 6 位、每位指针前进 2；**第 1、4 位只取 1 个 hex 字符**查天干地支表（`甲乙丙丁…戌亥`，21 字），**第 2、3、5、6 位取 2 个 hex 字符**查姓氏表（255 字）。实测锚点：`#anony_d336230eb421f412160655e58c448a62` → `卯卢莫甲沙夏`（`fid=-7` 的 `tid=48071901`，列表 `__T.author` 与详情 `__U` 得到同一个名字）。常见错误：把指针当递增不漏，或第 1/4 位也取 2 字符（会得到 `卢莫辰沙夏` 之类的错名）。
 
 错误：同 §5（`error.0` 官方文案）。
+
+> **Kotlin 接入口**（2026-12-15）：`TopicReadApi.readTopic(tid, page, authorId, anonymPid)`，仅 `anonymPid > 0` 时拼 `pid`+`opt=512`；`authorId` 与 `anonymPid` 互斥，同时给会被服务端按 `authorid` 处理，故调用侧必须把 `authorId` 置 null（App 的 `TopicReadFilter.ANON` 与 `cacheAuthorId=0` 已如此约定）。
 
 ---
 
@@ -973,3 +991,42 @@ web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代�
 - 契约层 `com.nga.webapi.model.floorSlots(posts, slotRange)` / `floorSlotRange(page, rowsPage, totalRows)`，`TopicPage.floorSlots()` 是便捷方法；
 - App 层 `ui/floor/FloorSlots.kt` 的 `uiFloorSlots(..., isFiltered)`：**筛选视角不补占位**（分页是过滤后的偏移）；`ui/floor/HiddenFloor.kt` 是占位块（左侧 3dp 竖条 + 45° 斜纹 + 「该楼层当前不可见，可能状态为： 审核中、审核不通过、隐藏」，对齐 web-vite `.floor-hidden`）；
 - 楼层跳转改按**槽位下标**滚动（并补上投票块占的那个 item 偏移），所以跳到不可见楼层会停在占位块上。
+
+---
+
+## 23. 楼层礼物 `14` / `atItem` `[实测 + 权威]`（Kotlin：`TopicPost.gifts`）
+
+`[权威]` 官方 JS + `[实测]` 2026-12-15（`__output=11` 直连）：
+
+| 名称 | 类型 | 位置 | 说明 |
+|---|---|---|---|
+| `14` | object | `__R[n]`；主楼另见 `__T.post_misc_var["14"]` | `道具 sub_type（字符串整数） → 数量`，如 `{"0":"1","6":"2"}`；无礼物时 `{}` 或缺失 |
+| `post_misc_var["14"]` | object | `__T` | page 级下发，与 `__R[0]["14"]` 同值 |
+
+- **图标基址**：`/static/res/ngabbs/nga_classic/items/5_<sub_type>.png`；`sub_type` 为 `1`、`2` 时是 `.gif`。
+- **名称表**：官方 `atItems._INFO` 共 19 条，按 `sub_type → 名称` 直查（App 侧 `GiftCatalog`）。
+- **HTML 降级形态**（§6）：礼物串在 `commonui.postArg.proc(<参数串>)` 的**去 `$()` 实参后 0-based 下标 15**（原始下标 22），形态 `sub_type,count` 逗号成对、`;` 分隔，如 `0,1;6,2`。
+- **渲染口径**（App `ui/floor/FloorGifts.kt`）：一行最多前 5 个图标；数量为 `1` 时**只显示图标、不显示「×1」**（对齐 web-vite `TopicReplyItem.vue` 的 `g.count > 1`），`≥2` 显示 `×count`。
+- **赠送**（写操作，App 本轮未接）：走「更多 → 道具」的 `buy_and_use`，见 `ItemApi.md`。
+
+---
+
+## 24. 反查「这楼为什么不可见」（5.21）`[权威 + 实测]`（Kotlin：`ReplyDiagnosisApi`）
+
+读不到某层楼（`read.php?pid=` 取不到该楼 / `[pid]` 速览空白）时，客户端只知道「看不到」。想知道原因，
+对目标楼发一次 **`action=reply` 的只读 prepare**（`post.php`，只预填正文、不提交），失败信封里就带服务端原文。
+
+| 步骤 | 请求 | 取什么 |
+|---|---|---|
+| ① 定位 | `read.php?pid=<PID>&__output=11&__inchst=UTF8` | `__T.tid` / `__T.fid`（**该楼不可见时 `__T` 仍返回**，`__R` 为空）；`tid=0` 表示整帖已删 |
+| ② 诊断 | `POST post.php?__output=8&__inchst=UTF8`，body `action=reply&fid=&tid=&pid=&__output=8` | 失败时 `error[0]` / `__MESSAGE[0]` 形如 `58:此回复被锁定` |
+
+口径（对齐 `NGA-WEB-VITE/src/api/replyDiagnosis.ts`）：
+
+1. **不能用 `action=modify` 诊断**：它先校验归属，非作者一律回 `23:只有作者或版主可以修改内容`，真实原因被盖住。`quote` 与 `reply` 等价。
+2. **过滤「我方状态」**：`39`（`你在N秒后方可发言`，发言冷却）、`2048`（参数/未登录）、`1`（未登录）都不是「这楼为什么看不见」→ 结论作废，UI 回退通用提示。
+3. **prepare 成功 = 该楼可回复**，说明它本身可见（只是没渲染/翻页没到位）→ 同样不产出结论。
+4. 403 信封里可能带 `view_privilege…?id=<fid>` 链接，客户端可据此提示「查看所需权限」。⚠️ `Envelope` 剥 HTML 后该链接**可能已不在文本里**，所以这条只作兜底，不作主路径。
+5. **每次只在失败路径问一次并按 `pid` 记住**，不要每次渲染都请求（prepare 会计入发言冷却的检查）。
+
+App 侧：`viewmodel/TopicReadViewModel`（`peekReply` 失败/取不到楼时调 `explain`，结果缓存在 `invisibleReasons`）→ `ui/floor/FloorPeekDialog`（有原因时显示「这楼为什么看不到 / 服务端：58:此回复被锁定 / 该楼已被锁定…」）；占位块（5.20）没有 pid，不做诊断。

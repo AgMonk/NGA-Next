@@ -31,7 +31,16 @@ class TopicReplyApi(private val client: NgaClient) {
     enum class QuickAction(val value: String) {
         REPLY("reply"),
         QUOTE("quote"),
-        COMMENT("comment"),
+
+        /**
+         * 贴条（楼中楼评论）。
+         *
+         * **不是 `action=comment`**：实测 `action=comment` 一律回 `2048:未指定操作`（2026-12-15
+         * 对 `tid=48111382` 直连复现）。官方 `commonui.comment` 走的是
+         * `action=reply&comment=1`（`common.js:178740`、web-vite `CommentDialog.vue:102`），
+         * 服务端靠 `comment=1` 区分贴条，与「回复」共用 `action=reply`。
+         */
+        COMMENT("reply"),
     }
 
     /** prepare 的结果：`content` 是服务端预填（可能为空），UI 拿它当初始正文。 */
@@ -92,6 +101,7 @@ class TopicReplyApi(private val client: NgaClient) {
         pid: Long,
         comment: Boolean = false,
         content: String,
+        options: PostApi.PostOptions? = null,
     ): SendResult = withContext(Dispatchers.IO) {
         val query = buildMap {
             put("action", action.value)
@@ -106,6 +116,11 @@ class TopicReplyApi(private val client: NgaClient) {
             put("post_content", content)
             put("nojump", "1")
             put("lite", "htmljs")
+            // 回复作用域：匿名可下发；同步动态并入 post_opt 位；隐藏 / 单贴回复仅新主题，回复丢弃
+            options?.let { opt ->
+                if (opt.anonymous) put("anony", "1")
+                if (!comment && opt.followPush) put("post_opt", OPT_REPLY_FOLLOW_PUSH.toString())
+            }
             put("__inchst", "UTF8")
         }
         val raw = client.postRaw("/post.php", query, body, DecodeMode.GB18030)
@@ -134,6 +149,9 @@ class TopicReplyApi(private val client: NgaClient) {
     }
 
     private companion object {
+        /** `post_opt` 位：同步动态并通知我（与 [PostApi] 同口径，`_OPT_REPLY_FOLLOW_PUSH = 8192`）。 */
+        const val OPT_REPLY_FOLLOW_PUSH = 8192
+
         private fun JsonObject.str(key: String): String? {
             val p = this[key] as? JsonPrimitive ?: return null
             // §5.3 空串归一：Envelope 把 `:""` 改写成 JSON null，JsonNull.content 是 "null" 字符串

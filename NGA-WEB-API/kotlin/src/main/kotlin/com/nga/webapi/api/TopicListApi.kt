@@ -5,10 +5,16 @@ import com.nga.webapi.core.Envelope
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import com.nga.webapi.core.requireOk
+import com.nga.webapi.model.PrivilegePage
 import com.nga.webapi.model.TopicListPage
 import com.nga.webapi.model.TopicSummary
+import com.nga.webapi.model.parseSubForums
+import com.nga.webapi.model.privilegePageOf
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -60,8 +66,10 @@ class TopicListApi(private val client: NgaClient) {
      * 合集主题列表（`thread.php?stid=`）。
      *
      * 合集**只能**用 `stid=` 定位：`fid=t<stid>` 报「2048:参数错误 (fid)」、`fid=<stid>` 报
-     * 「56:版面ID不存在」（`00-conventions.md` §9.23.1）。实测 `stid=47206901` 返回 37 项、
-     * `__F.name` 是合集名。
+     * 「56:版面ID不存在」（`00-conventions.md` §9.23.1）。
+     *
+     * 面包屑口径（§4.2）：合集视图 `__F.fid`/`__F.name` 是**父版面**，合集名在
+     * `__F.set_topic_subject`——**不能**拿 `__F.name` 当合集名。
      */
     suspend fun collectionList(
         stid: Long,
@@ -118,6 +126,35 @@ class TopicListApi(private val client: NgaClient) {
         return parsePage(request(params), page)
     }
 
+    /**
+     * 版面权限页（`TopicListApi.md` §7）。
+     *
+     * 契约：
+     * - `GET /nuke.php?__lib=view_privilege&__act=view&fid=<fid>&__output=11&__inchst=UTF8`，
+     *   路径与参数来自官方 `__API.viewFPg`（`common.js:171-172`）；
+     * - 解码用 **UTF-8**（`__output=1/8` 才是 GBK，别用）；
+     * - `data` 是 HTML 字符串数组，也兼容单字符串形态；**data 缺失 → 空页，不抛**；
+     * - 网络与业务错误原样抛 [NgaApiException]，由 UI 兜文案。错误形态：fid 不存在是 HTTP 404 +
+     *   `error[0]="56:版面ID<fid>不存在"`；缺 fid 是 200 + `error[0]="参数错误"`。
+     */
+    suspend fun viewPrivilege(fid: Long): PrivilegePage {
+        val params = buildMap {
+            put("fid", fid.toString())
+            put("__lib", "view_privilege")
+            put("__act", "view")
+            put("__output", "11")
+            put("__inchst", "UTF8")
+        }
+        val raw = client.getRaw(PRIVILEGE_PATH, params, DecodeMode.UTF8)
+        val env = Envelope.parse(raw).requireOk(raw)
+        val segments: List<String> = when (val el = env.element) {
+            is JsonArray -> el.mapNotNull { (it as? JsonPrimitive)?.takeIf { v -> v !is JsonNull }?.content }
+            is JsonPrimitive -> listOf(el.content).takeIf { el !is JsonNull }.orEmpty()
+            else -> emptyList()
+        }
+        return privilegePageOf(segments)
+    }
+
     private suspend fun request(extra: Map<String, String>): String {
         val params = buildMap {
             putAll(extra)
@@ -146,6 +183,11 @@ class TopicListApi(private val client: NgaClient) {
         // 会抛 `Element class JsonArray is not a JsonObject`，把整页结果变成一条看不懂的错误。
         val forum = data["__F"] as? JsonObject
         val cu = data["__CU"] as? JsonObject
+
+        // 面包屑（§4.2）：合集视图 `__F.fid`/`__F.name` 是父版面，合集名在 `__F.set_topic_subject`。
+        // 坑——不能拿 `__F.name` 当合集名；普通版面视图该字段缺失或等于版面名时不当合集。
+        val forumName = forum?.get("name")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+        val setTopicSubject = forum?.get("set_topic_subject")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
         return TopicListPage(
             items = items,
             totalRows = data["__ROWS"]?.jsonPrimitive?.content?.toIntOrNull() ?: items.size,
@@ -154,13 +196,22 @@ class TopicListApi(private val client: NgaClient) {
                 ?: items.size,
             page = page,
             rawRowCount = rawItems.size,
-            forumName = forum?.get("name")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+            forumName = forumName,
             currentUid = cu?.get("uid")?.jsonPrimitive?.content?.toLongOrNull(),
+            forumFid = forum?.get("fid")?.jsonPrimitive?.content?.toLongOrNull(),
+            collectionName = setTopicSubject?.takeIf { it != forumName },
+            subForums = parseSubForums(forum?.get("sub_forums")),
+            // 版头主题 tid：0 / 缺失 / 非数字一律 null（版面级配置，翻页不变）。
+            forumHeaderTid = forum?.get("topped_topic")?.jsonPrimitive?.content?.toLongOrNull()
+                ?.takeIf { it != 0L },
         )
     }
 
     private companion object {
         const val PATH = "/thread.php"
+
+        /** 权限页端点（`view_privilege`）。 */
+        const val PRIVILEGE_PATH = "/nuke.php"
 
         /** 合集精华区 `content` 位组合：`32`（仅精华）| `4`（标题），官方固定 `36`。 */
         const val CONTENT_DIGEST = "36"

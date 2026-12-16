@@ -10,6 +10,7 @@ import com.nga.webapi.model.VoteParser
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -138,7 +139,8 @@ internal object TopicHtmlParser {
     /**
      * 逐楼解析：每个 `table.forumbox.postbox` 后面紧跟一段 `<script>`，
      * 里面的 `postArg.proc(…)` 参数与官方 `arg` 表一致（去掉 `$(…)` DOM 实参后的下标）：
-     * `0=lou, 3=pid, 4=type, 6=authorid, 7=postTime, 8="recommend,score,score2", 12=fromClient`。
+     * `0=lou, 3=pid, 4=type, 6=authorid, 7=postTime, 8="recommend,score,score2", 12=fromClient,
+     * 15=atItem`（礼物 `id,count,…` 成对串，对应 JSON 形态根部 `"14"`）。
      */
     private fun parsePosts(doc: Document, topicId: Long, fid: Long): List<TopicPost> {
         val out = ArrayList<TopicPost>(doc.getElementsByClass("postbox").size)
@@ -163,6 +165,10 @@ internal object TopicHtmlParser {
                 content = contentOf(doc.getElementById("postcontent$lou")),
                 lou = lou,
                 fromClient = unquote(args.getOrNull(12)).orEmpty(),
+                // 礼物（帖子道具）：atItem 成对串（`id,count,id,count…`），字符串形态交给
+                // PostGift.parse 归一；缺实参留 null，按无礼物处理。
+                giftRaw = args.getOrNull(15)?.let { unquote(it) }?.takeIf { it.isNotEmpty() }
+                    ?.let { JsonPrimitive(it) },
             )
         }
         return out.sortedBy { it.lou }

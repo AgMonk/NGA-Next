@@ -1600,3 +1600,20 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 2. **本页槽位区间 = `[(page-1)*rowsPage, min(page*rowsPage-1, rows-1)]`**：第 3 页 → `40..59`（20 格），缺的 55 补占位即可。**`__ROWS` 含主楼**（主楼 `lou=0`，占第 0 格）——2026-12-10 实测的「`__ROWS=1399` 恰为最大 lou（1398）+1」与此一致。
 3. **只在无筛选时成立**：只看作者 / 只看楼主的分页是**过滤后的偏移**，与 lou 槽位不对应，硬套会凭空造出占位（web-vite `TopicReadView.vue` 的 `floorSlots` 同样只在非筛选视角补占位）。
 4. **客户端实现**：契约层 `com.nga.webapi.model.floorSlots(posts, slotRange)` + `floorSlotRange(page, rowsPage, totalRows)`（`TopicPage.floorSlots()` 是便捷方法）；App 层 `ui/floor/FloorSlots.kt` 的 `uiFloorSlots(..., isFiltered)` 与 `ui/floor/HiddenFloor.kt` 占位块（左侧 3dp 竖条 + 45° 斜纹 + 「该楼层当前不可见，可能状态为： 审核中、审核不通过、隐藏」，对齐 web-vite `.floor-hidden`）。回归样本 `nga/read-48045991-p3.json`（GB18030 整包解码后存 UTF-8），用例 `TopicReadHiddenFloorTest` + `FloorSlotTest`。
+### 9.61 分享 / 复制片段的 BBCode 口径（`[权威]` 官方 APP 行为 + web-vite 源码，2026-12-15）
+
+客户端每个「页面级 / 楼层级」分享入口都要同时给「复制 BBCode」与「复制官方链接（+ 系统分享）」，五处的形态**不统一**，按下列口径拼：
+
+| 位置 | BBCode | 官方链接 |
+|---|---|---|
+| 版面主题列表（fid 视图） | `[url=https://bbs.nga.cn/thread.php?fid=<fid>]<版面名>[/url]` | `thread.php?fid=<fid>` |
+| 合集主题列表（stid 视图） | `[url=https://bbs.nga.cn/thread.php?stid=<stid>]<合集名>[/url]` | `thread.php?stid=<stid>` |
+| 用户中心 | `[uid=<uid>]<用户名>[/uid]` | `nuke.php?func=ucp&uid=<uid>` |
+| 主题（正文页页面级） | `[tid=<tid>]<主题标题>[/tid]` | `read.php?tid=<tid>` |
+| 楼层（楼层 ⋯ 菜单） | `[pid=<pid>]回复[/pid] [b]Re:<主题标题>[/b]`；**pid 缺失**（楼中楼 / 审核中楼层）用 `[uid=<authorid>]回复[/uid]` 兜底 | `read.php?tid=<tid>&page=<page>&pid=<pid>`；pid / page 缺省时对应参数不出现，两者都缺退化成 `read.php?tid=<tid>` |
+
+1. **版面 / 合集只能用 `[url=…]名称[/url]`，不能用 `[fid=]` / `[stid=]` 这类 id 标签**：官方 APP 与官方 BBCode 解析器**不支持** id 标签形式引用版面/合集（`[fid=]` 只在极旧的客户端里有残迹），粘出来在站内/官方客户端里都不会变成可点入口。以后不要再按 id 标签拼版面/合集代码。
+2. **主题 / 用户 / 楼层反过来只能用 id 标签**：`[tid=]` / `[uid=]` / `[pid=]` 是官方解析器原生支持的引用形态（与 `read.php` 的 `__R[i].subject`、通知里的 `summary` 一致），不要退回 `[url=…]标题[/url]`——那样粘贴后丢了「可点引用」语义。
+3. **对齐来源**：用户中心 `[uid=…]<用户名>[/uid]` 对齐 web-vite `UserCenterView.vue:193`；主题 `[tid=…]<标题>[/tid]` 对齐 `TopicReadView.vue:546`；楼层 `[pid=…]Reply[/pid]` 与引用头 `[pid=<pid>,<tid>,<page>]` 同族（只取第一段 pid 即合法）。
+4. **名称兜底**：标题/用户名/版面名为空时分别退化成 `主题 <tid>` / `UID:<uid>` / `版面 <fid>` / `合集 <stid>`，不要输出空标签。
+5. **Android 落点**：全部收敛在 `NGA-ANDROID-JPC/app/src/main/java/com/nga/next/ui/common/ShareLinks.kt`（纯函数 + `ShareLinksTest` 覆盖形态断言），页面只调它，禁止各页自拼字符串。

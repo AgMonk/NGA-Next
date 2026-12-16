@@ -7,8 +7,11 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Base64
 
@@ -172,6 +175,22 @@ data class TopicSummary(
         get() = hitPid?.takeIf { it > 0 }?.let { "${tid}_$it" } ?: tid.toString()
 }
 
+/**
+ * 子版面条目（`__F.sub_forums`，契约见 `TopicListApi.md` §4.2 / §7、`00-conventions.md` §9.18.3）。
+ *
+ * `bit` 位语义（Kotlin `ForumStatus`，与 web-vite 对齐）：1=联合版面、2=用户可选、4/128/512=合并显示中、
+ * 256/1024=已屏蔽、**16=合集**、32=版面镜像；[mirrorId] 是镜像版面 id（位 32 时有效）。
+ */
+data class SubForum(
+    val id: Long,
+    val name: String,
+    val mirrorId: Long = 0,
+    val bit: Int = 0,
+) {
+    /** 位 16：合集入口——点击应走 `stid` 通道，不能当普通版面跳转。 */
+    val isCollection: Boolean get() = bit and 16 != 0
+}
+
 /** 一页主题列表。`totalRows` 是版面总主题数，`rowsPage` 是本页声明容量（可能因屏蔽少于它）。 */
 data class TopicListPage(
     val items: List<TopicSummary>,
@@ -190,6 +209,26 @@ data class TopicListPage(
     val forumName: String? = null,
     /** 游客访问公开版面时 `__CU` 不出现，这里就是 null。 */
     val currentUid: Long? = null,
+    /**
+     * 父版面 id（`__F.fid`）。合集视图里它是**合集所在的父版面**，不是合集 id；
+     * 普通版面视图可能不带 `fid`，这时为 null。
+     */
+    val forumFid: Long? = null,
+    /**
+     * 合集名（`__F.set_topic_subject`）。**坑**：合集视图的 `__F.name` 是父版面名，
+     * 不能拿它当合集名（`TopicListApi.md` §4.2）；普通版面视图该字段缺失或等于版面名时为 null。
+     */
+    val collectionName: String? = null,
+    /** `__F.sub_forums` 子版面 / 合集入口列表，顺序同服务端；无字段时为空。 */
+    val subForums: List<SubForum> = emptyList(),
+    /**
+     * 版头主题 tid（`__F.topped_topic`）。列表接口**只给 tid、不给标题正文**——调用方还要再发
+     * 一次 `read.php?tid=<它>` 取主楼。值为 `0` / 缺失 / 非数字时为 null。
+     *
+     * 属**版面级配置**：翻页、切排序都不变（web-vite `TopicListView` 对其做了内存缓存，
+     * 只有工具条「刷新」才重新拉取）。
+     */
+    val forumHeaderTid: Long? = null,
 ) {
     val isEmpty: Boolean get() = items.isEmpty()
 }
@@ -247,7 +286,47 @@ object TopicMisc {
     }
 }
 
-/** `topic_misc_var` 这类数字键对象取值。 */
-internal fun JsonElement?.longAt(key: Int): Long? = (this as? JsonObject)
-    ?.get(key.toString())
-    ?.let { runCatching { it.jsonPrimitive.content.toLongOrNull() }.getOrNull() }
+/**
+ * 数字键对象 / 数组按索引取值（`topic_misc_var`、`sub_forums` 行都用得到）。
+ * `JsonNull` 与非数字都按 null 处理，不抛异常。
+ */
+internal fun JsonElement?.longAt(key: Int): Long? = when (this) {
+    is JsonObject -> get(key.toString())
+    is JsonArray -> getOrNull(key)
+    else -> null
+}?.let { runCatching { it.jsonPrimitive.content.toLongOrNull() }.getOrNull() }
+
+/** 数字键对象 / 数组按索引取原始字符串；`null` / `JsonNull` 返回 null。 */
+internal fun JsonElement?.textAt(key: Int): String? = when (this) {
+    is JsonObject -> get(key.toString())
+    is JsonArray -> getOrNull(key)
+    else -> null
+}?.let { (it as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content }
+
+/**
+ * `__F.sub_forums` 子版面列表归一（契约见 `TopicListApi.md` §4.2 / §7）。
+ *
+ * 两种形态都要能读，顺序保持服务端给的顺序：
+ * - `__output=11`：数组 `[id, name, "", mirrorId, bit]`；
+ * - `__output=8`：数字键对象 `{"0":id,"1":name,"2":"","3":mirrorId,"4":bit}`。
+ *
+ * 缺字段 / 非法行（id 解不出、名为空）整行跳过，不抛异常。
+ */
+internal fun parseSubForums(el: JsonElement?): List<SubForum> {
+    val rows: List<JsonElement> = when (el) {
+        is JsonArray -> el
+        is JsonObject -> el.values.toList()
+        else -> return emptyList()
+    }
+    return rows.mapNotNull { row ->
+        val id = row.longAt(0) ?: return@mapNotNull null
+        val name = row.textAt(1)?.trim().orEmpty()
+        if (name.isEmpty()) return@mapNotNull null
+        SubForum(
+            id = id,
+            name = name,
+            mirrorId = row.longAt(3) ?: 0L,
+            bit = row.longAt(4)?.toInt() ?: 0,
+        )
+    }
+}

@@ -282,11 +282,229 @@ class PostApiTest {
         assertTrue(list[0].isImg)
     }
 
+    // ---------- 最近附件（12.6 get_recent_attach） ----------
+
+    @Test
+    fun `recent attach 两层数字键对象解析为附件列表`() = runBlocking {
+        server.respondJson(
+            """
+            {"data":{"0":{
+              "0":{"attachurl":"mon_202612/12/-laxlQ70-jcohZ14T3cSyu-yu.jpg","size":402,"type":"img","subid":0,
+                   "url_utf8_org_name":"148349094_p0.jpg","path":"mon_202612/12",
+                   "name":"-laxlQ70-jcohZ14T3cSyu-yu.jpg","ext":"jpg","thumb":120,"hash":""},
+              "1":{"attachurl":"mon_202612/12/file.zip","size":88,"type":"1","ext":"zip","name":"file.zip","thumb":0}
+            }},"time":1}
+            """.trimIndent(),
+        )
+        val list = api.recentAttach(tid = 48092128)
+
+        val req = server.last!!
+        assertEquals("POST", req.method)
+        assertEquals("/nuke.php", req.path)
+        assertTrue(req.query.contains("__lib=attachment"))
+        assertTrue(req.query.contains("__act=get_recent_attach"))
+        assertTrue(req.query.contains("__output=3"))
+        assertEquals("48092128", req.form["tid"])
+
+        assertEquals(2, list.size)
+        val img = list.first { it.isImage }
+        assertEquals("mon_202612/12/-laxlQ70-jcohZ14T3cSyu-yu.jpg", img.source)
+        assertEquals(402, img.size)
+        assertEquals("148349094_p0.jpg", img.urlUtf8OrgName)
+        assertEquals("jpg", img.ext)
+        val file = list.first { !it.isImage }
+        assertEquals("mon_202612/12/file.zip", file.source)
+        assertEquals("zip", file.ext)
+    }
+
+    /** 无附件：内层表是空对象 `{}`（不是数组、不是 null），归一为空列表。 */
+    @Test
+    fun `recent attach 空对象返回空列表`() = runBlocking {
+        server.respondJson("""{"data":{"0":{}},"time":1}""")
+        assertTrue(api.recentAttach(tid = 48092128).isEmpty())
+    }
+
+    /** 键乱序：数字键按数值排序；缺 url 的坏行跳过；size/type 数字与字符串两种给法都吃。 */
+    @Test
+    fun `recent attach 键乱序缺字段跳过坏行`() = runBlocking {
+        server.respondJson(
+            """
+            {"data":{"0":{
+              "2":{"attachurl":"mon_202612/12/c.png","size":12,"type":0,"ext":"png","name":"c.png"},
+              "1":{"name":"only-name.jpg"},
+              "0":{"attachurl":"mon_202612/12/d.jpg","size":"33","type":"img","ext":"jpg","name":"d.jpg"}
+            }},"time":1}
+            """.trimIndent(),
+        )
+        val list = api.recentAttach(tid = 1)
+        assertEquals(2, list.size)
+        assertEquals(
+            listOf("mon_202612/12/d.jpg", "mon_202612/12/c.png"),
+            list.map { it.source },
+        )
+        assertEquals(33, list[0].size)
+        assertEquals(12, list[1].size)
+    }
+
+    /** 未登录 / 无权 / 接口变更：静默降级为空列表，不阻塞发帖表单。 */
+    @Test
+    fun `recent attach 失败静默返回空列表`() = runBlocking {
+        server.respondStatus(403, """{"error":["1:未登录"]}""")
+        assertTrue(api.recentAttach(tid = 1).isEmpty())
+    }
+
     @Test
     fun `send new carries attachments when provided`() = runBlocking {
         server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090100}},"time":1}""")
         api.sendNew(fid = -993945, subject = "标题", content = "正文", attachmentsRaw = "fid~-993945~name~a.jpg", checkRaw = "chk")
         assertEquals("fid~-993945~name~a.jpg", server.last!!.form["attachments"])
         assertEquals("chk", server.last!!.form["attachments_check"])
+    }
+
+    // ---------- 发帖 / 回复选项（隐藏 / 匿名 / 回复仅一次 / 同步动态） ----------
+
+    /** 回复成功形态：`__MESSAGE[0]` 空、`[6]` 带 `#pid<pid>Anchor`。 */
+    private fun replyOkFixture() = """
+        {"error":{"0":":发贴完毕 ...","1":"","2":0},
+         "data":{"__MESSAGE":{
+           "0":"","1":"发贴完毕 ...","2":"","3":200,"4":"","5":0,
+           "6":"/read.php?tid=47523310&_ff=-993945&page=e#pid890700000Anchor"
+         }},"encode":"gbk","time":1700003000}
+    """.trimIndent()
+
+    /** 断言选项相关字段一个都没带。 */
+    private fun assertNoOptionFields(form: Map<String, String>) {
+        assertNull(form["hidden"])
+        assertNull(form["anony"])
+        assertNull(form["reply_once"])
+        assertNull(form["post_opt"])
+        assertNull(form["self_reply"])
+        assertNull(form["reply_anony"])
+    }
+
+    @Test
+    fun `send new without options posts no option fields`() = runBlocking {
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090101}},"time":1}""")
+        api.sendNew(fid = -993945, subject = "标题", content = "正文")
+        assertNoOptionFields(server.last!!.form)
+    }
+
+    @Test
+    fun `send new hidden only posts hidden 1`() = runBlocking {
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090102}},"time":1}""")
+        api.sendNew(
+            fid = -993945, subject = "标题", content = "正文",
+            options = PostApi.PostOptions(hidden = true),
+        )
+        val form = server.last!!.form
+        assertEquals("1", form["hidden"])
+        assertNull(form["anony"])
+        assertNull(form["reply_once"])
+        assertNull(form["post_opt"])
+    }
+
+    @Test
+    fun `send new anonymous only posts anony 1`() = runBlocking {
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090103}},"time":1}""")
+        api.sendNew(
+            fid = -993945, subject = "标题", content = "正文",
+            options = PostApi.PostOptions(anonymous = true),
+        )
+        val form = server.last!!.form
+        assertEquals("1", form["anony"])
+        assertNull(form["hidden"])
+        assertNull(form["reply_once"])
+        assertNull(form["post_opt"])
+    }
+
+    @Test
+    fun `reply once flag is sent only on new topic`() = runBlocking {
+        // 新主题：带 reply_once=1
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090104}},"time":1}""")
+        api.sendNew(
+            fid = -993945, subject = "标题", content = "正文",
+            options = PostApi.PostOptions(replyOnce = true),
+        )
+        assertEquals("1", server.last!!.form["reply_once"])
+
+        // 回复 / 引用：replyOnce 丢弃，不发 reply_once
+        server.respond(replyOkFixture())
+        api.sendReply(
+            fid = -993945, tid = 47523310, pid = 890141583, content = "回复正文",
+            options = PostApi.PostOptions(replyOnce = true),
+        )
+        assertNull(server.last!!.form["reply_once"])
+    }
+
+    @Test
+    fun `follow push flag is sent only on reply as post opt bit`() = runBlocking {
+        // 回复 / 引用：followPush 折成 post_opt=8192
+        server.respond(replyOkFixture())
+        api.sendReply(
+            fid = -993945, tid = 47523310, pid = 890141583, content = "回复正文",
+            options = PostApi.PostOptions(followPush = true),
+        )
+        assertEquals("8192", server.last!!.form["post_opt"])
+
+        // 新主题：followPush 丢弃，不发 post_opt
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090105}},"time":1}""")
+        api.sendNew(
+            fid = -993945, subject = "标题", content = "正文",
+            options = PostApi.PostOptions(followPush = true),
+        )
+        assertNull(server.last!!.form["post_opt"])
+    }
+
+    @Test
+    fun `post opt value is null when no follow push or on new topic`() {
+        // 全关 → null
+        assertNull(api.postOptValue(PostApi.PostOptions(), isNewTopic = false))
+        // 新主题即使置位 → null（followPush 仅回复生效）
+        assertNull(api.postOptValue(PostApi.PostOptions(followPush = true), isNewTopic = true))
+        // 回复置位 → 8192
+        assertEquals(8192, api.postOptValue(PostApi.PostOptions(followPush = true), isNewTopic = false))
+    }
+
+    @Test
+    fun `post opt value ignores other switches and keeps follow push bit`() {
+        // hidden / anonymous / replyOnce 都不进 post_opt
+        val mixed = PostApi.PostOptions(hidden = true, anonymous = true, replyOnce = true)
+        assertNull(api.postOptValue(mixed, isNewTopic = false))
+        // 位组合：当前仅 followPush 一位，OR 结果仍为 8192
+        val withPush = PostApi.PostOptions(hidden = true, anonymous = true, followPush = true)
+        assertEquals(8192, api.postOptValue(withPush, isNewTopic = false))
+    }
+
+    @Test
+    fun `anonymous is dropped on modify edit path`() = runBlocking {
+        server.respond(
+            """
+            {"data":{"__MESSAGE":{"0":"","1":"编辑完毕 ...","6":"/read.php?tid=44276715&_ff=-993945&pid=835170143&to=1","3":200}},"time":1}
+            """.trimIndent(),
+        )
+        api.sendModify(
+            tid = 44276715, pid = 835170143, fid = -993945,
+            subject = "原标题", content = "改后正文", appendMode = null,
+            options = PostApi.PostOptions(anonymous = true, replyOnce = true, followPush = true),
+        )
+        val form = server.last!!.form
+        // 编辑态匿名必须不生效；replyOnce / followPush 同样不发
+        assertNull(form["anony"])
+        assertNull(form["reply_once"])
+        assertNull(form["post_opt"])
+    }
+
+    @Test
+    fun `send reply anonymous posts anony 1 and omits hidden`() = runBlocking {
+        server.respond(replyOkFixture())
+        api.sendReply(
+            fid = -993945, tid = 47523310, pid = 890141583, content = "回复正文",
+            options = PostApi.PostOptions(anonymous = true, hidden = true),
+        )
+        val form = server.last!!.form
+        assertEquals("1", form["anony"])
+        // hidden 回复不下发
+        assertNull(form["hidden"])
+        assertNull(form["reply_once"])
     }
 }

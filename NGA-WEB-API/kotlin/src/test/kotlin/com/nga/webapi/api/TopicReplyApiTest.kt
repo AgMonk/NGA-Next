@@ -81,6 +81,30 @@ class TopicReplyApiTest {
         assertTrue(server.last!!.body, server.last!!.body.contains("comment=1"))
     }
 
+    @Test
+    fun `comment goes as action=reply not action=comment`() = runBlocking {
+        // 实测（2026-12-15）：action=comment 一律 2048:未指定操作；
+        // 官方 commonui.comment 走 action=reply&comment=1，服务端靠 comment=1 区分贴条。
+        server.respond(prepareFixture(""))
+        api.prepare(TopicReplyApi.QuickAction.COMMENT, fid = -993945, tid = 47523310, pid = 0, comment = true)
+        val body = server.last!!.body
+        assertTrue(body, body.contains("action=reply"))
+        assertFalse(body, body.contains("action=comment"))
+        assertTrue(body, body.contains("comment=1"))
+    }
+
+    @Test
+    fun `main floor comment sends pid=0 and comment flag`() = runBlocking {
+        // 主楼 pid=0 是**合法值**（服务端按主楼处理，实测回 4097「可花铜币评论」的 warning，不是错误）；
+        // 之前主楼评论按钮被 `pid > 0` 误禁，不是因为 pid=0 发不出去
+        server.respond(prepareFixture(""))
+        api.prepare(TopicReplyApi.QuickAction.COMMENT, fid = -993945, tid = 47523310, pid = 0, comment = true)
+        val body = server.last!!.body
+        assertTrue(body, body.contains("pid=0"))
+        assertTrue(body, body.contains("tid=47523310"))
+        assertTrue(body, body.contains("comment=1"))
+    }
+
     /** sendPost 实测形态（reply 成功）：error.0 有成功提示 + data.__MESSAGE[0] 为空 + [6] 带 Anchor 链接。 */
     private fun sendOkFixture() = """
         {"error":{"0":":发贴完毕 ...","1":"","2":0},
@@ -140,5 +164,41 @@ class TopicReplyApiTest {
         val result = api.send(TopicReplyApi.QuickAction.COMMENT, fid = -993945, tid = 47523310, pid = 890141583, comment = true, content = long)
         assertTrue(result.success)
         assertTrue(server.last!!.query, server.last!!.query.contains("comment=1"))
+    }
+
+    @Test
+    fun `send anonymous reply posts anony and omits hidden reply once`() = runBlocking {
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.REPLY, fid = -993945, tid = 47523310, pid = 890141583,
+            content = "回复内容",
+            options = PostApi.PostOptions(anonymous = true, hidden = true, replyOnce = true),
+        )
+        val form = server.last!!.form
+        assertEquals("1", form["anony"])
+        assertNull(form["hidden"])
+        assertNull(form["reply_once"])
+    }
+
+    @Test
+    fun `send reply follow push folds into post opt bit`() = runBlocking {
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.QUOTE, fid = -993945, tid = 47523310, pid = 890141583,
+            content = "[quote]…[/quote]",
+            options = PostApi.PostOptions(followPush = true),
+        )
+        assertEquals("8192", server.last!!.form["post_opt"])
+    }
+
+    @Test
+    fun `comment drops follow push post opt bit`() = runBlocking {
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.COMMENT, fid = -993945, tid = 47523310, pid = 890141583,
+            comment = true, content = "贴条内容",
+            options = PostApi.PostOptions(followPush = true),
+        )
+        assertNull(server.last!!.form["post_opt"])
     }
 }

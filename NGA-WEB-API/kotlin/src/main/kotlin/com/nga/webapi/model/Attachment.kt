@@ -162,3 +162,57 @@ object AttachListSerializer : KSerializer<List<AttachItem>> {
             ?.content
             ?.takeIf { it.isNotBlank() }
 }
+
+/**
+ * 附件插入正文用的纯函数（web-vite `PostForm.vue` 的 `existingAttachTarget` / `attachSizeOptions` /
+ * `insertAttachment` 同口径）：把落盘路径转成可直接贴进编辑器的相对路径 / BBCode 片段。
+ *
+ * 不做基址拼接——`./mon_x/…` 相对路径的基址由展示层按 `__GLOBAL._ATTACH_BASE_VIEW` 补
+ * （`00-conventions.md` §9.54 附注），本层只产出正文 BBCode 里原样使用的形态。
+ */
+object AttachSnippet {
+
+    /** 一个可选的缩略图尺寸后缀（官方下拉选项）。 */
+    data class AttachSuffix(
+        /** 直接拼在原图地址后的后缀，如 `.thumb_s.jpg`。 */
+        val suffix: String,
+        /** 官方下拉文案（尺寸档位）。 */
+        val label: String,
+    )
+
+    /**
+     * 相对路径归一：`mon_x/a.jpg` / `./mon_x/a.jpg` / `/mon_x/a.jpg` → `./mon_x/a.jpg`；
+     * 缺 `url`/`attachurl` 时退回 `path/name`（落盘路径拼接）。
+     */
+    fun relativeUrl(item: AttachItem): String {
+        val raw = item.source.ifBlank {
+            listOf(item.path, item.name).filter { it.isNotBlank() }.joinToString("/")
+        }
+        return "./" + raw.replace(Regex("^\\.?/"), "")
+    }
+
+    /**
+     * `thumb` bitmask → 可用缩略图后缀，按大图到小图排序。
+     * - 64 `.medium.jpg`（640x?）；32 或旧值 1 `.thumb.jpg`（320x240）；
+     *   16 或旧值 2 `.thumb_s.jpg`（130x97）；8 或旧值 3 `.thumb_ss.jpg`（60x45）；
+     * - `thumb` 为 0 / 空 / 非法 → 空列表（只有原图可用）。
+     */
+    fun thumbSuffixes(thumb: String?): List<AttachSuffix> {
+        val t = thumb?.trim()?.toIntOrNull() ?: return emptyList()
+        val out = mutableListOf<AttachSuffix>()
+        if (t and 64 != 0) out += AttachSuffix(".medium.jpg", "640x?")
+        if (t and 32 != 0 || t == 1) out += AttachSuffix(".thumb.jpg", "320x240")
+        if (t and 16 != 0 || t == 2) out += AttachSuffix(".thumb_s.jpg", "130x97")
+        if (t and 8 != 0 || t == 3) out += AttachSuffix(".thumb_ss.jpg", "60x45")
+        return out
+    }
+
+    /**
+     * 生成可直接插入正文的 BBCode：图片 `[img]…<suffix>[/img]`，非图片 `[attach]…[/attach]`；
+     * [suffix] 为空表示原图（对应下拉「完整大小」）。尺寸后缀只对图片追加，非图片忽略 [suffix]。
+     */
+    fun bbCode(item: AttachItem, suffix: String = ""): String {
+        val url = relativeUrl(item)
+        return if (item.isImage) "[img]$url${suffix}[/img]" else "[attach]$url[/attach]"
+    }
+}

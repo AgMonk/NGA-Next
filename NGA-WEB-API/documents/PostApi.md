@@ -13,7 +13,7 @@
 | 3 | 附件上传 `attachUpload` | POST | `<attach_url>`（`attach.php` 或准备响应 `attach_url`） | `[权威]` + `[次要]` | 已实测（9.5/9.6 节）；`__output=1` |
 | 4 | 附件删除 `attachDel` | POST | `/nuke.php` | `[权威]` + `[次要]` | JS 形态已实测（9.5/9.6 节）；Kotlin `func=delattach` 形态未测 |
 | 5 | 主题分类 `topicKey` | GET | `/nuke.php` 或缓存 JS | `[权威]` + `[次要]` | JS 用 `raw=1`，Kotlin 用 `__output=8` |
-| 6 | 最近附件 `getRecentAttach` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
+| 6 | 最近附件 `getRecentAttach` | POST | `/nuke.php` | `[权威]` + `[次要]` | `__output=3` |
 | 7 | PHP rawurlencode `phpRawurlencode` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=3` |
 | 8 | 发帖提示 `getPostHint` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=1` |
 | 9 | 发帖验证码 `perCheck` | POST | `/nuke.php` | `[待确认]`（JS 代码被注释） | 不作官方契约 |
@@ -260,11 +260,13 @@ curl -sS \
 
 ---
 
-## 6. 最近附件 `getRecentAttach` `[权威]`（Kotlin 未覆盖）
+## 6. 最近附件 `getRecentAttach` `[权威]` `[次要]`
 
-**来源**：`[权威]` `post.js:2261-2263`。
+**来源**：`[权威]` `post.js:2261-2263`；`[次要]` `PostApi.kt#recentAttach`。
 **请求**：`POST /nuke.php?__lib=attachment&__act=get_recent_attach&__output=3`，`tid` 由 `doRequest2` 放入 POST body（`common.js:55-68`）。
 **`__output`**：`[权威]` `3`。
+
+**Kotlin**：`suspend fun recentAttach(tid: Long): List<AttachItem>`（`PostApi.kt`；`tid` 放 body）。响应为**两层数字键对象**：外层信封 `data["0"]` 才是附件表；无附件时该表为 `{}` → 归一为空列表；缺 `url` 的坏行跳过、不抛异常。失败（未登录 / 版面无权 / 接口变更）**静默返回空列表**——辅助信息，不阻塞发帖表单（与 web-vite 同口径）。单项字段复用 `AttachItem`（与楼层 `attachs` 同族，不另造一套模型）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
@@ -281,7 +283,7 @@ curl -sS -X POST \
   'https://bbs.nga.cn/nuke.php?__lib=attachment&__act=get_recent_attach&__output=3' \
   --data-urlencode 'tid=<TID>'
 ```
-**响应结构示意（静态推导，未实测）**：JS 将每项交给 `ubbcode.attach.check(i, attachurl)`，并取 `type == 'img'` 的项展示（`post.js:2245-2257`）；具体字段集合待确认。Kotlin 无对应模型。
+**响应结构示意（静态推导，未实测）**：JS 将每项交给 `ubbcode.attach.check(i, attachurl)`，并取 `type == 'img'` 的项展示（`post.js:2245-2257`）；具体字段集合待确认。Kotlin 复用 `AttachListSerializer` / `AttachItem`（与楼层 `attachs` 同族，归一规则见 `TopicReadApi.md` §5 附件要点）。
 
 **`[实测]` 2026-12-12（只读，`tid=48092128`，走本机 `/api` 反代）**：
 
@@ -302,7 +304,16 @@ curl -sS -X POST \
   四种后缀都可用（`[实测]` 取 `.thumb_s.jpg` 返回 130x130 图片，浏览器可正常加载）。
 - 结论：可直接复用 `api/post.ts` 的 `parseExistingAttachments`（同形 + 已过滤删除墓碑行）。
 
-**错误**：按公共 `error` / 空 `data` 规则处理。
+**插入正文的纯函数（`model/Attachment.kt` `AttachSnippet`，web-vite `PostForm.vue` 的
+`existingAttachTarget` / `attachSizeOptions` / `insertAttachment` 同口径）**：
+
+| 成员 | 签名 | 说明 |
+|---|---|---|
+| `relativeUrl` | `fun relativeUrl(item: AttachItem): String` | 落盘路径归一为 `./mon_x/…`；缺 `url`/`attachurl` 时退回 `path/name` 拼接。**不做基址拼接**——`attachments/` 前缀由展示层按 `__GLOBAL._ATTACH_BASE_VIEW` 补（`TopicReadApi.md` §5 附件基址要点） |
+| `thumbSuffixes` | `fun thumbSuffixes(thumb: String?): List<AttachSuffix>` | bitmask → 可用缩略图后缀，大图在前：64 `.medium.jpg`、32（旧值 `1`）`.thumb.jpg`、16（旧值 `2`）`.thumb_s.jpg`、8（旧值 `3`）`.thumb_ss.jpg`；`0`/空/非法 → 空列表（只有原图） |
+| `bbCode` | `fun bbCode(item: AttachItem, suffix: String = ""): String` | 生成可直接插入正文的 BBCode：图片 `[img]…[/img]`，非图片 `[attach]…[/attach]`；`suffix` 为空取原图；尺寸后缀只对图片追加，非图片忽略 `suffix` |
+
+**错误**：按公共 `error` / 空 `data` 规则处理；Kotlin 侧失败静默返回空列表（见上方「Kotlin」段）。
 
 ---
 
@@ -593,3 +604,33 @@ HTTP 200 + 纯 `error.0`（无 `data`）。客户端要求：
 | 不要做的事 | 不要把它当网络错误重试；也不要据此禁用整个楼层菜单——普通主题同样走这条接口 |
 
 **附带**：`error.0` 的业务码前缀（`2048:`、`39:` 等）属日志信息，界面展示统一剥离（`00-conventions.md` §9.28 的同口径）。
+
+---
+
+## 发帖选项核准（2026-12-15，Android 客户端接线）
+
+四路来源交叉核准（`[权威]` 官方 `post.js`、`[次要]` web-vite `src/api/post.ts`、旧 App `PostParamBuilder.kt`/`PostActivity.kt`、本层 `PostApi.kt`）。字段名与取值：
+
+| 选项（语义） | body 字段 | 取值 | 作用域 | 来源 |
+| --- | --- | --- | --- | --- |
+| 隐藏 | `hidden` | 纯整数 `0`=不改变 / `1`=仅版主可见 / `2`=取消隐藏；客户端「开→`1`、关→不带」 | 新主题、编辑；**回复不发** | `[权威]` `post.js:1693,1909,3639`；`[次要]` `post.ts:437` |
+| 匿名 | `anony` | 真值归一 `1`；关→不发 | 新主题 / 回复 / 引用；**编辑（modify）禁用且丢弃** | `[权威]` `post.js:1706,1923,3296,3660`；`[次要]` `post.ts:442`、`PostActivity.kt:243` |
+| 回复仅一次 | `reply_once`（web-vite 口径）/ `tpic_misc_bit1` 位 `1073741824`（官方 JS + 旧 App 口径） | web-vite 发 `1`；官方与旧 App 把 `2^30` 位或进 `tpic_misc_bit1` | **仅新主题**；回复 / 引用 / 编辑丢弃 | `[次要]` `post.ts:439`；`[权威]` `post.js:50,1666,1927,3664`、`TopicStatus.kt:38` |
+| 同步动态 | `post_opt` 位 `8192`（`_OPT_REPLY_FOLLOW_PUSH`） | 无位时**整个字段不发** | **仅回复 / 引用**；新主题丢弃；官方还需 `userBit & 512` 权限位才显示勾选 | `[权威]` `post.js:56,1677,1936,3667`；`[次要]` `PostOption.kt:23`、`PostParamBuilder.kt:57` |
+
+**待实测分歧**：`reply_once` 只见于 web-vite；官方 JS/旧 App/本层都以 `tpic_misc_bit1=1073741824` 表达同一语义，web-vite 的 UI 也没接线该开关。客户端当前落 web-vite 口径 `reply_once=1`，**服务端认哪一个尚未联网实测**（只在 `fid=-993945` 旧笔试区做写操作实测，匿名开关会扣银币故不实发）。
+
+**范围外未纳入选项模型**：`self_reply`（仅自己/版主可回复，位 `256`，官方仅 NEW 建勾选）、`reply_anony`（回复匿名，仅 NEW + 版主权限）、投票可见性位 `2048/4096`（属投票创建，见「投票创建」节）。
+
+**客户端实现**：接口层 `PostApi.PostOptions(hidden, anonymous, replyOnce, followPush)` + 纯函数 `postOptValue(options, isNewTopic): Int?`（折算 `post_opt`，无位返回 `null` 表示不发该字段）；`sendNew` / `sendReply` / `sendModify` 均加尾随 `options: PostOptions? = null`，编辑态强制丢弃匿名 / 单贴回复 / 同步动态。
+
+## 最近附件（`get_recent_attach`）客户端差异（2026-12-15，Android 接线）
+
+`[权威]` 官方 `post.js:2221-2269` 只在 **回复 / 引用 / 编辑** 表单的附件区下方渲染「最近附件」行，**新主题表单不出现**（新主题尚无历史附件，服务端按 `tid` 取，而新主题还没有 `tid`）。Android 侧据此收窄：
+
+- 入口：仅 `EditScreen`（编辑楼层）与 `ReplyScreen`（回复/引用）显示；`PostScreen`（新主题）**不显示**，`AttachmentSection(recentEnabled = false)` 默认关，即使复用同一组件也不会误显示。
+- 位置差异：回复页放在**编辑器上方**而不是官方「附件区下方」。原因：`ReplyScreen` 走 `PostEditor` 独立链路，本身没有附件上传区；放到编辑器下方时会被软键盘/输入区挤到屏幕外（实测看不到入口）。语义不变，均为「打开附近附件列表 → 选尺寸 → 插到正文光标处」。
+- 数据口径：`POST /nuke.php?__lib=attachment&__act=get_recent_attach&__output=3`，`tid` 在 body；响应是两层数字键对象 `data["0"]["0"]`，无附件为 `{}`（映射为空列表），请求失败**静默**不打扰发帖表单（客户端仅在用户显式点「最近附件」/「重试」时发请求，不随页面进入自动拉取）。
+- 插入：图片按 12.13 五档尺寸（完整大小 / `.medium` 640 / `.thumb` 320×240 / `.thumb_s` 130×97 / `.thumb_ss` 60×45）拼 BBCode，非图片直插 `[attach]…[/attach]`；BBCode 由本层 `AttachSnippet.bbCode(item, suffix)` 生成，app 侧不自拼字符串。
+- 实测：`tid=48092128` 双层结构解析正常（2026-12-12）；`tid` 无附件时返回 `{}`（2026-12-15 真机）。
+

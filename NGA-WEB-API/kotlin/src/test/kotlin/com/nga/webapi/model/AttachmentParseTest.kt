@@ -86,4 +86,47 @@ class AttachmentParseTest {
         assertEquals("%ZZ.png", AttachItem.decodeOrgName("%ZZ.png"))
         assertEquals(null, AttachItem.decodeOrgName("   "))
     }
+
+    // ---------- 插入正文纯函数（AttachSnippet，web-vite PostForm 同口径） ----------
+
+    @Test
+    fun `相对路径归一与插入 BBCode 片段`() {
+        val img = AttachItem(
+            url = "./mon_202612/12/a.jpg", size = 10, type = "0", ext = "jpg",
+            name = "a.jpg", path = "mon_202612/12",
+        )
+        assertEquals("./mon_202612/12/a.jpg", AttachSnippet.relativeUrl(img))
+        assertEquals("[img]./mon_202612/12/a.jpg[/img]", AttachSnippet.bbCode(img))
+        assertEquals(
+            "[img]./mon_202612/12/a.jpg.thumb_s.jpg[/img]",
+            AttachSnippet.bbCode(img, ".thumb_s.jpg"),
+        )
+
+        val file = AttachItem(
+            attachUrl = "mon_202612/12/b.zip", size = 1, type = "1", ext = "zip", name = "b.zip",
+        )
+        assertEquals("./mon_202612/12/b.zip", AttachSnippet.relativeUrl(file))
+        assertEquals("[attach]./mon_202612/12/b.zip[/attach]", AttachSnippet.bbCode(file))
+
+        // 缺 url/attachurl 时退回 path/name 拼接
+        val fallback = AttachItem(name = "c.png", path = "mon_202612/12", ext = "png")
+        assertEquals("./mon_202612/12/c.png", AttachSnippet.relativeUrl(fallback))
+    }
+
+    @Test
+    fun `thumb bitmask 折成尺寸后缀 大图在前`() {
+        assertTrue(AttachSnippet.thumbSuffixes(null).isEmpty())
+        assertTrue(AttachSnippet.thumbSuffixes("0").isEmpty())
+        assertTrue(AttachSnippet.thumbSuffixes("abc").isEmpty())
+
+        // 120 = 64 + 32 + 16 + 8：四档全有，按大到小
+        assertEquals(
+            listOf(".medium.jpg", ".thumb.jpg", ".thumb_s.jpg", ".thumb_ss.jpg"),
+            AttachSnippet.thumbSuffixes("120").map { it.suffix },
+        )
+        // 旧值 1 / 2 / 3 分别对应 thumb / thumb_s / thumb_ss
+        assertEquals(".thumb.jpg", AttachSnippet.thumbSuffixes("1").single().suffix)
+        assertEquals(".thumb_s.jpg", AttachSnippet.thumbSuffixes("2").single().suffix)
+        assertEquals(".thumb_ss.jpg", AttachSnippet.thumbSuffixes("3").single().suffix)
+    }
 }
