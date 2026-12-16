@@ -43,7 +43,12 @@ class TopicReplyApi(private val client: NgaClient) {
         COMMENT("reply"),
     }
 
-    /** prepare 的结果：`content` 是服务端预填（可能为空），UI 拿它当初始正文。 */
+    /**
+     * prepare 的结果：`content` 是服务端预填（可能为空），UI 拿它当初始正文。
+     *
+     * [auth] / [attachUrl] / [existing] / [fid] 对齐旧 App `PostActivity` 的回复模式：
+     * 回复页同样挂附件面板（本次上传 / 已有附件），上传校验码与上传端点取自 prepare。
+     */
     data class PreparedReply(
         val action: String,
         /** 服务端预填正文（quote 的引用块 / reply 的脚手架）；空串=自己拼。 */
@@ -52,6 +57,16 @@ class TopicReplyApi(private val client: NgaClient) {
         val costInfo: String,
         /** 官方红字（warning）。 */
         val warning: String,
+        /** 版面 id（prepare 回包优先，缺失回退请求值）。 */
+        val fid: Long = 0L,
+        /** 上传校验码（附件上传用）。 */
+        val auth: String = "",
+        /** 附件上传端点（如 `https://img8.nga.cn/attach.php`）。 */
+        val attachUrl: String = "",
+        /** 已有附件（prepare 的 `attachs`，墓碑行已过滤）。 */
+        val existing: List<PostApi.ExistingAttachment> = emptyList(),
+        /** 服务端预填标题（reply 场景通常为空）。 */
+        val title: String = "",
     )
 
     /** sendPost 结果；`success=false` 时 [message] 是服务端原文（如 39: 发言间隔）。 */
@@ -84,12 +99,18 @@ class TopicReplyApi(private val client: NgaClient) {
         }
         val raw = client.postRaw("/post.php", query, body, DecodeMode.GB18030)
         val env = Envelope.parse(raw).requireOk(raw)
-        val data = env.element as? JsonObject ?: throw NgaApiException.ParseError("prepare data：$raw")
+        val d = env.element as? JsonObject ?: throw NgaApiException.ParseError("prepare data：$raw")
         PreparedReply(
             action = action.value,
-            content = data.str("content") ?: "",
-            costInfo = data.str("cost_info") ?: "",
-            warning = data.str("warning") ?: "",
+            content = d.str("content") ?: "",
+            costInfo = d.str("cost_info") ?: "",
+            warning = d.str("warning") ?: "",
+            fid = d.str("fid")?.toLongOrNull() ?: fid,
+            auth = d.str("auth") ?: "",
+            attachUrl = d.str("attach_url") ?: "",
+            existing = PostApi(client).parseExistingAttachments(d["attachs"]),
+            // 回复 prepare 通常不回 subject/title；两者都兼容，缺失为空串
+            title = d.str("title") ?: d.str("subject") ?: "",
         )
     }
 
@@ -102,6 +123,12 @@ class TopicReplyApi(private val client: NgaClient) {
         comment: Boolean = false,
         content: String,
         options: PostApi.PostOptions? = null,
+        /** 标题（reply 旧 App 同样带 `post_subject`）；空串不下发。 */
+        title: String = "",
+        /** 本轮上传的附件串（多附件 `\t` 拼接），原样回传；null 不下发。 */
+        attachmentsRaw: String? = null,
+        /** 附件校验串（`attachments_check`），与 [attachmentsRaw] 配对。 */
+        checkRaw: String? = null,
     ): SendResult = withContext(Dispatchers.IO) {
         val query = buildMap {
             put("action", action.value)
@@ -113,9 +140,12 @@ class TopicReplyApi(private val client: NgaClient) {
             put("__output", "8")
         }
         val body = buildMap {
+            if (title.isNotBlank()) put("post_subject", title)
             put("post_content", content)
             put("nojump", "1")
             put("lite", "htmljs")
+            attachmentsRaw?.let { put("attachments", it) }
+            checkRaw?.let { put("attachments_check", it) }
             // 回复作用域：匿名可下发；同步动态并入 post_opt 位；隐藏 / 单贴回复仅新主题，回复丢弃
             options?.let { opt ->
                 if (opt.anonymous) put("anony", "1")

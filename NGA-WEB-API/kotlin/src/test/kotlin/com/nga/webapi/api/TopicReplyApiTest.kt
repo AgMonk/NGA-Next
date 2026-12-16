@@ -202,4 +202,56 @@ class TopicReplyApiTest {
         )
         assertNull(server.last!!.form["post_opt"])
     }
+
+    @Test
+    fun `prepare parses attach credentials and existing attachments`() = runBlocking {
+        // 回复页附件面板：上传校验码 / 上传端点 / 已有附件（墓碑行过滤）取自 prepare
+        server.respond(
+            """
+            {"data":{
+              "action":"reply","pid":890141583,"fid":-993945,"tid":47523310,
+              "auth":"abc123","attach_url":"https://img8.nga.cn/attach.php",
+              "cost_info":"","warning":"","content":"",
+              "attachs":{"0":{"name":"a.jpg","attachurl":"mon_1/a.jpg","ext":"jpg","size":12,"type":"img"},
+                         "1":{"name":"b.jpg","attachurl":"mon_1/b.jp_","ext":"jpg","size":12,"type":"img"}},
+              "__F":{"name":"松下村塾"}
+            },"encode":"gbk","time":1700002000}
+            """.trimIndent(),
+        )
+
+        val prepared = api.prepare(TopicReplyApi.QuickAction.REPLY, fid = -993945, tid = 47523310, pid = 890141583)
+
+        assertEquals(-993945L, prepared.fid)
+        assertEquals("abc123", prepared.auth)
+        assertEquals("https://img8.nga.cn/attach.php", prepared.attachUrl)
+        assertEquals(listOf("a.jpg"), prepared.existing.map { it.name })
+        assertEquals("", prepared.title)
+    }
+
+    @Test
+    fun `send passes title and attachments when provided`() = runBlocking {
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.REPLY, fid = -993945, tid = 47523310, pid = 890141583,
+            content = "回复内容", title = "回复标题",
+            attachmentsRaw = "att1", checkRaw = "chk1",
+        )
+        val form = server.last!!.form
+        assertEquals("回复标题", form["post_subject"])
+        assertEquals("att1", form["attachments"])
+        assertEquals("chk1", form["attachments_check"])
+    }
+
+    @Test
+    fun `send omits blank title and null attachments`() = runBlocking {
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.REPLY, fid = -993945, tid = 47523310, pid = 890141583,
+            content = "回复内容", title = "  ",
+        )
+        val form = server.last!!.form
+        assertNull(form["post_subject"])
+        assertNull(form["attachments"])
+        assertNull(form["attachments_check"])
+    }
 }
