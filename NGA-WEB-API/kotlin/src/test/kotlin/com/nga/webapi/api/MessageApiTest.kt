@@ -169,6 +169,51 @@ class MessageApiTest {
     }
 
     @Test
+    fun `add participant posts mid and to form`() = runBlocking {
+        server.respondJson("""{"data":["操作成功"],"time":1}""")
+        val msg = api.addParticipant(mid = 5848173, to = "25020670,银之石")
+        assertEquals("操作成功", msg)
+        val req = server.last!!
+        assertEquals("POST", req.method)
+        assertTrue(req.query, req.query.contains("act=add"))
+        assertTrue(req.query, req.query.contains("raw=3"))
+        assertTrue(req.query, req.query.contains("__output=11"))
+        assertTrue(req.query, req.query.contains("__inchst=UTF8"))
+        assertEquals("5848173", req.form["mid"])
+        assertEquals("25020670,银之石", req.form["to"])
+    }
+
+    @Test
+    fun `read merges participants from user cards and message tabs excluding system`() = runBlocking {
+        server.respond(
+            """
+            {"data":{"0":{
+              "allmsgs":{
+                "0":{"id":1,"from":63137267,"time":1700000000,"subject":"标题","content":"你好","bit":1,
+                     "data":{"2":"39841854«T»左牵黄右擒苍«T»63137267«T»少前涩图bot"}},
+                "1":{"id":2,"from":39841854,"time":1700000500,"subject":"","content":"收到","bit":1,"data":{}}
+              },
+              "nextPage":"","subjectBit":1,
+              "userInfo":{
+                "0":{"uid":0,"username":"#SYSTEM#","groupid":-1,"memberid":39,"honor":"系统账号"},
+                "39841854":{"uid":39841854,"username":"左牵黄右擒苍"}
+              }
+            }},"time":1}
+            """.trimIndent().replace("«T»", TAB),
+        )
+
+        val detail = api.read(mid = 5848173)
+
+        val uids = detail.participants.map { it.uid }
+        // userInfo 卡片 + 首条消息参与者串合并；系统卡 uid=0 排除；按 uid 去重
+        assertTrue(uids.contains(39841854L))
+        assertTrue(uids.contains(63137267L))
+        assertFalse(uids.contains(0L))
+        assertEquals(2, detail.participants.size)
+        assertEquals("少前涩图bot", detail.participants.first { it.uid == 63137267L }.username)
+    }
+
+    @Test
     fun `leave topic and delete thread post correct ids`() = runBlocking {
         server.respondJson("""{"data":["操作成功"],"time":1}""")
         api.removeParticipant(mid = 5848173, luid = 39841854)

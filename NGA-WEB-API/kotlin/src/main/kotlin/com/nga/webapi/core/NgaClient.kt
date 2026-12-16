@@ -94,6 +94,32 @@ class NgaClient(
     }
 
     /**
+     * 发一个 GET 到**完整 URL**（图床动态地址，如 `https://img8.nga.cn/attach.php?...`），
+     * 不走 [baseUrl] 相对拼接。Header / Cookie 口径与 [baseRequest] 一致：`.php` 路径才带 Cookie。
+     */
+    suspend fun getUrlRaw(
+        url: String,
+        decode: DecodeMode = DecodeMode.GB18030,
+    ): String = withContext(Dispatchers.IO) {
+        val request = absoluteRequest(url).get().build()
+        execute(request, decode)
+    }
+
+    /**
+     * 发一个 `application/x-www-form-urlencoded` POST 到**完整 URL**（图床 `upload` / `uupload` 分支：
+     * 实测只认 urlencoded，multipart 报 error_code=6）。
+     */
+    suspend fun postUrlFormRaw(
+        url: String,
+        form: Map<String, String> = emptyMap(),
+        decode: DecodeMode = DecodeMode.GB18030,
+    ): String = withContext(Dispatchers.IO) {
+        val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
+        val request = absoluteRequest(url).post(body).build()
+        execute(request, decode)
+    }
+
+    /**
      * 发一个 multipart/form-data POST 到**完整 URL**（附件上传的 `attach_url` 是 prepare
      * 响应给的绝对地址，如 `https://img8.nga.cn/attach.php`，不走 baseUrl 拼接）。
      *
@@ -120,6 +146,17 @@ class NgaClient(
             .build()
         execute(request, decode)
     }
+
+    private fun absoluteRequest(url: String) =
+        Request.Builder()
+            .url(url.toHttpUrl())
+            .header("User-Agent", userAgent)
+            .header("Referer", "$baseUrl/")
+            .apply {
+                if (url.substringBefore('?').endsWith(".php")) {
+                    cookies.cookieHeader()?.let { header("Cookie", it) }
+                }
+            }
 
     private fun baseRequest(path: String, params: Map<String, String>) =
         Request.Builder()

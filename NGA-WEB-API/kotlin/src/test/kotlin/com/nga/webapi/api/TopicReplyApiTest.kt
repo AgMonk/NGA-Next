@@ -177,6 +177,7 @@ class TopicReplyApiTest {
         val form = server.last!!.form
         assertEquals("1", form["anony"])
         assertNull(form["hidden"])
+        assertNull(form["tpic_misc_bit1"])
         assertNull(form["reply_once"])
     }
 

@@ -8,6 +8,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -36,6 +37,33 @@ object FlexibleIdSerializer : KSerializer<String> {
     }
 }
 
+/**
+ * 行内文本字段兼容序列化：服务端偶发把 `subject` / `author` / `lastposter` 下发成非字符串，
+ * 对齐 `TopicListApi.md`（2026-12-16 实测：`thread.php?__output=8` 的 tid=48112659 行
+ * `author` 为数字 `2318020`；合集子主题行 `subject` 为布尔 `false`）。
+ *
+ * - 数字按字面量字符串读取（如 `2318020` → `"2318020"`），不会因类型不符整行 decode 失败；
+ * - 布尔 `false` 是合集子主题行的占位，归一成空串，由 [TopicSummary.displaySubject] 回退
+ *   `parent[2]`；真正加引号的字符串 `"false"` 仍原样保留；
+ * - null 归一成空串。
+ */
+object FlexibleTextSerializer : KSerializer<String> {
+    override val descriptor: SerialDescriptor = String.serializer().descriptor
+
+    override fun deserialize(decoder: Decoder): String {
+        val jsonDecoder = decoder as? JsonDecoder ?: return decoder.decodeString()
+        return when (val el = jsonDecoder.decodeJsonElement()) {
+            is JsonNull -> ""
+            is JsonPrimitive -> if (!el.isString && el.content == "false") "" else el.content
+            else -> ""
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: String) {
+        encoder.encodeString(value)
+    }
+}
+
 /** 列表状态角标（web-vite `typeBadges` 同源：Kotlin `ReplyStatus.kt` 的 type 位）。 */
 data class TypeBadge(
     val key: String,
@@ -55,14 +83,14 @@ data class TypeBadge(
 data class TopicSummary(
     val tid: Long = 0,
     val fid: Long = 0,
-    val subject: String = "",
-    val author: String = "",
+    @Serializable(with = FlexibleTextSerializer::class) val subject: String = "",
+    @Serializable(with = FlexibleTextSerializer::class) val author: String = "",
     @Serializable(with = FlexibleIdSerializer::class) val authorid: String = "0",
     val replies: Int = 0,
     val type: Int = 0,
     val postdate: Long = 0,
     val lastpost: Long = 0,
-    val lastposter: String = "",
+    @Serializable(with = FlexibleTextSerializer::class) val lastposter: String = "",
     val lastmodify: Long = 0,
     val recommend: Int = 0,
     val icon: Int = 0,
@@ -92,6 +120,13 @@ data class TopicSummary(
     /** 作者展示名：匿名换中文匿名名，普通行原样。 */
     val displayAuthor: String
         get() = authorDisplayName(author, authorid)
+
+    /**
+     * 列表展示标题：合集子主题行的 `subject` 可能为布尔 `false`（被 [FlexibleTextSerializer]
+     * 归一成空串），此时用合集名 `parent[2]` 回退（`TopicListApi.md` §行字段补充）。
+     */
+    val displaySubject: String
+        get() = subject.ifBlank { parentName ?: "" }
 
     /** 本主题是否已被收藏：`tpcurl` 带 `fav=:F<HASH>` 标记（FavorApi.md #1 实测）。 */
     val isFavored: Boolean
@@ -157,6 +192,12 @@ data class TopicSummary(
     val isDeniedRow: Boolean
         get() = denied == "1" || error.isNotBlank()
 
+    /**
+     * 估算总页数（长按「打开最后一页 / 选择页数」用）：楼层 = 主楼 1 + [replies]，
+     * 每页兜底 [READ_FALLBACK_ROWS_PAGE] 条。只用于长按直达 / 选页的上界，不代表服务端真实末页。
+     */
+    val estimatedPages: Int get() = estimateTopicPages(replies)
+
     /** 回复搜索命中的回复 pid（`hitReply.pid`）；非回复搜索行为 null。 */
     val hitPid: Long?
         get() = (hitReply as? JsonObject)?.get("pid")?.jsonPrimitive?.content?.toLongOrNull()
@@ -179,16 +220,47 @@ data class TopicSummary(
  * 子版面条目（`__F.sub_forums`，契约见 `TopicListApi.md` §4.2 / §7、`00-conventions.md` §9.18.3）。
  *
  * `bit` 位语义（Kotlin `ForumStatus`，与 web-vite 对齐）：1=联合版面、2=用户可选、4/128/512=合并显示中、
- * 256/1024=已屏蔽、**16=合集**、32=版面镜像；[mirrorId] 是镜像版面 id（位 32 时有效）。
+ * 256/1024=已屏蔽、**16=合集**、32=版面镜像；[mirrorId] 是镜像版面 id（位 32 时有效，也是屏蔽 / 合并操作的目标）。
+ *
+ * 对象形态下 key 前缀 `t` 表示合集（`t47206901`），与 bit 位 16 双保险判合集。
  */
 data class SubForum(
     val id: Long,
     val name: String,
     val mirrorId: Long = 0,
     val bit: Int = 0,
+    /** 对象 key 前缀 `t`：该条目是合集（web-vite `isSet`）。数组形态无 key，回落看位 16。 */
+    val isSet: Boolean = false,
+    /**
+     * 本地覆盖的合并显示状态（屏蔽 / 合并切换成功后由 VM 同步）；null 时按 [bit] 推断。
+     * 服务端无已屏蔽列表的有效读取契约（web-vite 注释：`blockSubForumList` 实测 500），
+     * 切换后的新状态先在本地记着，下次拉列表再由 bit 刷新。
+     */
+    val mergedOverride: Boolean? = null,
 ) {
-    /** 位 16：合集入口——点击应走 `stid` 通道，不能当普通版面跳转。 */
-    val isCollection: Boolean get() = bit and 16 != 0
+    /** 合集入口——点击应走 `stid` 通道，不能当普通版面跳转。 */
+    val isCollection: Boolean get() = isSet || bit and BIT_COLLECTION != 0
+
+    /** 当前是否合并显示中（web-vite `merged`：官方勾选框只看 bit 4；取消勾选后服务端置 256）。 */
+    val merged: Boolean get() = mergedOverride ?: (bit and BIT_MERGED != 0)
+
+    /**
+     * 是否可配置（web-vite `selectable`，官方 `common.js:5836`）：
+     * bit & 2，或 256+512 / 256+1024 同时置位。不可配置的子版面不挂屏蔽 / 合并开关。
+     */
+    val selectable: Boolean
+        get() = bit and BIT_SELECTABLE != 0 ||
+            (bit and (BIT_BLOCKED or BIT_MERGED_512)) == (BIT_BLOCKED or BIT_MERGED_512) ||
+            (bit and (BIT_BLOCKED or BIT_BLOCKED_1024)) == (BIT_BLOCKED or BIT_BLOCKED_1024)
+
+    private companion object {
+        const val BIT_SELECTABLE = 2
+        const val BIT_MERGED = 4
+        const val BIT_COLLECTION = 16
+        const val BIT_MERGED_512 = 512
+        const val BIT_BLOCKED = 256
+        const val BIT_BLOCKED_1024 = 1024
+    }
 }
 
 /** 一页主题列表。`totalRows` 是版面总主题数，`rowsPage` 是本页声明容量（可能因屏蔽少于它）。 */
@@ -313,12 +385,13 @@ internal fun JsonElement?.textAt(key: Int): String? = when (this) {
  * 缺字段 / 非法行（id 解不出、名为空）整行跳过，不抛异常。
  */
 internal fun parseSubForums(el: JsonElement?): List<SubForum> {
-    val rows: List<JsonElement> = when (el) {
-        is JsonArray -> el
-        is JsonObject -> el.values.toList()
+    // 对象形态：key 前缀 `t` = 合集（`t47206901`）；数组形态没有 key，合集回落看 bit 位 16。
+    val entries: List<Pair<String?, JsonElement>> = when (el) {
+        is JsonArray -> el.map { null to it }
+        is JsonObject -> el.map { (key, value) -> key to value }
         else -> return emptyList()
     }
-    return rows.mapNotNull { row ->
+    return entries.mapNotNull { (key, row) ->
         val id = row.longAt(0) ?: return@mapNotNull null
         val name = row.textAt(1)?.trim().orEmpty()
         if (name.isEmpty()) return@mapNotNull null
@@ -327,6 +400,22 @@ internal fun parseSubForums(el: JsonElement?): List<SubForum> {
             name = name,
             mirrorId = row.longAt(3) ?: 0L,
             bit = row.longAt(4)?.toInt() ?: 0,
+            isSet = key?.startsWith("t") == true,
         )
     }
+}
+
+/** 正文每页兜底条数（`read.php` `__R__ROWS_PAGE` 缺省时的口径，对齐 TopicReadApi / web-vite topicRead）。 */
+const val READ_FALLBACK_ROWS_PAGE: Int = 20
+
+/**
+ * 由回复数估算主题总页数（列表长按「打开最后一页 / 选择页数」用）。
+ *
+ * 口径对齐正文页：楼层 = 主楼 1 + [replies]（`__ROWS` 缺失时回落 `replies + 1`），
+ * 每页 [rowsPage]；至少 1 页。估算值只用于长按直达 / 选页的上界，不拿来判断真实末页。
+ */
+fun estimateTopicPages(replies: Int, rowsPage: Int = READ_FALLBACK_ROWS_PAGE): Int {
+    val floors = replies.coerceAtLeast(0) + 1
+    if (rowsPage <= 0) return 1
+    return ((floors + rowsPage - 1) / rowsPage).coerceAtLeast(1)
 }

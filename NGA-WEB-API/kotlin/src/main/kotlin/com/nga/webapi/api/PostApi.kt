@@ -72,6 +72,13 @@ class PostApi(private val client: NgaClient) {
     private companion object {
         /** `post_opt` 位：同步动态并通知我（`_OPT_REPLY_FOLLOW_PUSH`，官方 `post.js:56`）。 */
         const val OPT_REPLY_FOLLOW_PUSH = 8192
+
+        /**
+         * `tpic_misc_bit1` 位：回复仅一次 / 单贴回复（`2^30`，官方 `post.js:50,1666`、旧 App
+         * `TopicStatus.kt:38`、PostApi.md「回复仅一次」口径；2026-12-16 裁决废弃 `reply_once`）。
+         * 仅新主题发送。
+         */
+        const val TPIC_MISC_BIT1_REPLY_ONCE = 1073741824
     }
 
     /**
@@ -114,13 +121,30 @@ class PostApi(private val client: NgaClient) {
     )
 
     /**
+     * 回复准备（12.11 第三方表情包上传）：`action=reply` 的只读 prepare，保留附件上传链路
+     * 需要的 `auth` / `attach_url` / 版面 fid（普通 [TopicReplyApi.prepare] 只回预填正文）。
+     */
+    data class PreparedReplyAttach(
+        val fid: Long,
+        val tid: Long,
+        val pid: Long,
+        /** 上传校验码（附件上传用）。 */
+        val auth: String,
+        /** 附件上传端点（如 `https://img8.nga.cn/attach.php`）。 */
+        val attachUrl: String,
+        /** 服务端预填正文（reply 脚手架；表情包上传页不用，保留备查）。 */
+        val content: String,
+    )
+
+    /**
      * 发帖 / 回复选项（接口层自有模型，不依赖 App 层枚举）。对应 web-vite `SendPostParams`
      * 的开关子集（`NGA-WEB-VITE/src/api/post.ts`）。
      *
      * 作用域（官方 `post.js` 表单分支，PostApi.md §2）：
      * - [hidden] 仅新主题 / 编辑有意义，回复不下发；取值 `1`=仅版主可见；
      * - [anonymous] 编辑态（modify）禁用，丢弃不下发；
-     * - [replyOnce] 仅新主题（「每个用户只可回复一次」），回复 / 引用丢弃；
+     * - [replyOnce] 仅新主题（「每个用户只可回复一次」），折进 `tpic_misc_bit1` 位 `2^30`；
+     *   回复 / 引用 / 编辑丢弃（旧字段 `reply_once` 已废弃，不再发送）；
      * - [followPush] 仅回复 / 引用（「同步动态并通知我」），并入 `post_opt` 位，新主题丢弃。
      */
     data class PostOptions(
@@ -172,6 +196,36 @@ class PostApi(private val client: NgaClient) {
             existing = parseExistingAttachments(data["attachs"]),
             auth = data.str("auth") ?: "",
             attachUrl = data.str("attach_url") ?: "",
+        )
+    }
+
+    /**
+     * 回复准备（12.11 第三方表情包上传）：`action=reply` 只读 prepare，取附件上传所需的
+     * `auth` / `attach_url` / 版面 fid。契约同 [TopicReplyApi.prepare]：`step` 不出现在
+     * query，动作与 fid/tid/pid 放 body，`__output=8&__inchst=UTF8` 放 query。
+     */
+    suspend fun prepareReplyAttach(tid: Long, fid: Long, pid: Long): PreparedReplyAttach = withContext(Dispatchers.IO) {
+        val raw = client.postRaw(
+            "/post.php",
+            params = mapOf("__output" to "8", "__inchst" to "UTF8"),
+            form = mapOf(
+                "action" to "reply",
+                "fid" to fid.toString(),
+                "tid" to tid.toString(),
+                "pid" to pid.toString(),
+                "__output" to "8",
+            ),
+            decode = DecodeMode.GB18030,
+        )
+        val env = Envelope.parse(raw).requireOk(raw)
+        val data = env.element as? JsonObject ?: throw NgaApiException.ParseError("prepare reply data：${raw.take(120)}")
+        PreparedReplyAttach(
+            fid = data.str("fid")?.toLongOrNull() ?: fid,
+            tid = data.str("tid")?.toLongOrNull() ?: tid,
+            pid = data.str("pid")?.toLongOrNull() ?: pid,
+            auth = data.str("auth") ?: "",
+            attachUrl = data.str("attach_url") ?: "",
+            content = data.str("content") ?: "",
         )
     }
 
@@ -546,6 +600,10 @@ class PostApi(private val client: NgaClient) {
         content: String,
         comment: Boolean = false,
         options: PostOptions? = null,
+        /** 附件串（12.11 表情包上传：多附件 `\t` 拼接），原样回传；null 不下发。 */
+        attachmentsRaw: String? = null,
+        /** 附件校验串（`attachments_check`），与 [attachmentsRaw] 配对。 */
+        checkRaw: String? = null,
     ): SendReplyResult = withContext(Dispatchers.IO) {
         val query = buildMap {
             put("action", "reply")
@@ -560,6 +618,8 @@ class PostApi(private val client: NgaClient) {
             put("post_content", content)
             put("nojump", "1")
             put("lite", "htmljs")
+            attachmentsRaw?.let { put("attachments", it) }
+            checkRaw?.let { put("attachments_check", it) }
             putOptions(options, isNewTopic = false, isModify = false)
             put("__inchst", "UTF8")
         }
@@ -588,6 +648,8 @@ class PostApi(private val client: NgaClient) {
     /**
      * 按作用域把 [options] 折进表单；[isNewTopic] / [isModify] 控制各开关是否生效。
      * 全关 / null 时不写任何选项字段。
+     *
+     * 回复仅一次走 `tpic_misc_bit1=1073741824`（2026-12-16 PostApi.md 裁决对齐官方 JS 与旧 App）。
      */
     private fun MutableMap<String, String>.putOptions(
         options: PostOptions?,
@@ -599,8 +661,10 @@ class PostApi(private val client: NgaClient) {
         if (options.hidden && (isNewTopic || isModify)) put("hidden", "1")
         // 匿名：编辑态官方禁用（`post.js:1923` 的 `mode!=__MODIFY` 分支），丢弃不下发
         if (options.anonymous && !isModify) put("anony", "1")
-        // 回复仅一次：仅新主题
-        if (options.replyOnce && isNewTopic) put("reply_once", "1")
+        // 回复仅一次：官方/旧 App 口径，把 2^30 位写进 tpic_misc_bit1；仅新主题，旧字段 reply_once 不再发送
+        if (options.replyOnce && isNewTopic) {
+            put("tpic_misc_bit1", TPIC_MISC_BIT1_REPLY_ONCE.toString())
+        }
         // 同步动态：`post_opt` 位，仅回复 / 引用；编辑态也不发
         if (!isModify) postOptValue(options, isNewTopic)?.let { put("post_opt", it.toString()) }
     }

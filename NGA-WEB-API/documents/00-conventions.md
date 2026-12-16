@@ -1610,10 +1610,10 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 | 合集主题列表（stid 视图） | `[url=https://bbs.nga.cn/thread.php?stid=<stid>]<合集名>[/url]` | `thread.php?stid=<stid>` |
 | 用户中心 | `[uid=<uid>]<用户名>[/uid]` | `nuke.php?func=ucp&uid=<uid>` |
 | 主题（正文页页面级） | `[tid=<tid>]<主题标题>[/tid]` | `read.php?tid=<tid>` |
-| 楼层（楼层 ⋯ 菜单） | `[pid=<pid>]回复[/pid] [b]Re:<主题标题>[/b]`；**pid 缺失**（楼中楼 / 审核中楼层）用 `[uid=<authorid>]回复[/uid]` 兜底 | `read.php?tid=<tid>&page=<page>&pid=<pid>`；pid / page 缺省时对应参数不出现，两者都缺退化成 `read.php?tid=<tid>` |
+| 楼层（楼层 ⋯ 菜单） | `[pid=<pid>]<用户名> 在 <主题标题> 的回复 <pid>[/pid]`（可见楼层必有 `pid`，不存在回退形态） | `read.php?pid=<pid>`（或带 `to=1`） |
 
 1. **版面 / 合集只能用 `[url=…]名称[/url]`，不能用 `[fid=]` / `[stid=]` 这类 id 标签**：官方 APP 与官方 BBCode 解析器**不支持** id 标签形式引用版面/合集（`[fid=]` 只在极旧的客户端里有残迹），粘出来在站内/官方客户端里都不会变成可点入口。以后不要再按 id 标签拼版面/合集代码。
 2. **主题 / 用户 / 楼层反过来只能用 id 标签**：`[tid=]` / `[uid=]` / `[pid=]` 是官方解析器原生支持的引用形态（与 `read.php` 的 `__R[i].subject`、通知里的 `summary` 一致），不要退回 `[url=…]标题[/url]`——那样粘贴后丢了「可点引用」语义。
-3. **对齐来源**：用户中心 `[uid=…]<用户名>[/uid]` 对齐 web-vite `UserCenterView.vue:193`；主题 `[tid=…]<标题>[/tid]` 对齐 `TopicReadView.vue:546`；楼层 `[pid=…]Reply[/pid]` 与引用头 `[pid=<pid>,<tid>,<page>]` 同族（只取第一段 pid 即合法）。
+3. **对齐来源**：用户中心 `[uid=…]<用户名>[/uid]` 对齐 web-vite `UserCenterView.vue:193`；主题 `[tid=…]<标题>[/tid]` 对齐 `TopicReadView.vue:546`；楼层 `[pid=<pid>]<用户名> 在 <主题标题> 的回复 <pid>[/pid]` 对齐 `TopicReplyItem.vue`（与引用头 `[pid=<pid>,<tid>,<page>]` 同族，只取第一段 pid 即合法）。
 4. **名称兜底**：标题/用户名/版面名为空时分别退化成 `主题 <tid>` / `UID:<uid>` / `版面 <fid>` / `合集 <stid>`，不要输出空标签。
 5. **Android 落点**：全部收敛在 `NGA-ANDROID-JPC/app/src/main/java/com/nga/next/ui/common/ShareLinks.kt`（纯函数 + `ShareLinksTest` 覆盖形态断言），页面只调它，禁止各页自拼字符串。

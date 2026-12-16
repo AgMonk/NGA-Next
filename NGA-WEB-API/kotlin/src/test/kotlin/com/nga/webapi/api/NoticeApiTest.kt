@@ -10,6 +10,7 @@ package com.nga.webapi.api
 import com.nga.webapi.core.FakeNgaServer
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
+import com.nga.webapi.model.NoticeBit
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
@@ -161,5 +162,17 @@ class NoticeApiTest {
         server.respond("""{"error":{"0":"未登录"},"time":1}""")
         val err = runCatching { api.getAll() }.exceptionOrNull()
         assertTrue(err is NgaApiException.ApiError)
+    }
+
+    @Test
+    fun `parsed items retain server group bit after tab merge`() = runBlocking {
+        server.respond(inboxFixture())
+        val box = api.getAll()
+
+        // 分组键即 bit；10/11/12 虽并入回复栏，bit 仍为 MSG（「查看私信」按 bit 判）
+        assertEquals(NoticeBit.REPLY, box.reply[0].bit)
+        assertEquals(NoticeBit.MSG, box.reply[1].bit)
+        assertEquals(NoticeBit.MSG, box.message[0].bit)
+        assertEquals(NoticeBit.SYS, box.system[0].bit)
     }
 }

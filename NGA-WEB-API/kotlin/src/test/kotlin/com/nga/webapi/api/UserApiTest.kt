@@ -7,12 +7,14 @@
 package com.nga.webapi.api
 
 import com.nga.webapi.core.FakeNgaServer
+import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -165,6 +167,63 @@ class UserApiTest {
         val req = server.last!!
         assertTrue(req.query, req.query.contains("searchpost=1"))
         assertTrue(req.query, req.query.contains("authorid=666120"))
+        assertEquals(1, page.items.size)
+    }
+
+    /** 7.17 本版回复：`searchpost=1` 之外再带 `fid`，只查作者在当前版面内的回复。 */
+    @Test
+    fun `userReplies forum reply scopes fid`() = runBlocking {
+        server.respondJson("""
+            {"data":{"__ROWS":2,"__T":[
+              {"tid":2,"fid":7,"subject":"本版回复过的主题","author":"别人","authorid":777,"type":0,
+               "replies":5,"postdate":1700000000,"lastpost":1700001000,"digest":0,"tpcurl":""}
+            ],"__T__ROWS":1,"__F":[],"__CU":[]},"time":1}
+        """.trimIndent())
+
+        val page = api.userReplies(uid = 666120, fid = 7L)
+
+        val req = server.last!!
+        assertEquals("/thread.php", req.path)
+        assertTrue(req.query, req.query.contains("searchpost=1"))
+        assertTrue(req.query, req.query.contains("authorid=666120"))
+        assertTrue(req.query, req.query.contains("fid=7"))
+        assertEquals(1, page.items.size)
+        assertEquals("本版回复过的主题", page.items[0].subject)
+    }
+
+    /** 全站回复：不传 `fid` 参数（旧口径，避免给检索请求白挂一个版面限定）。 */
+    @Test
+    fun `userReplies without forum omits fid`() = runBlocking {
+        server.respondJson("""
+            {"data":{"__ROWS":2,"__T":[
+              {"tid":2,"fid":7,"subject":"回复过的主题","author":"别人","authorid":777,"type":0,
+               "replies":5,"postdate":1700000000,"lastpost":1700001000,"digest":0,"tpcurl":""}
+            ],"__T__ROWS":1,"__F":[],"__CU":[]},"time":1}
+        """.trimIndent())
+
+        api.userReplies(uid = 666120)
+
+        val req = server.last!!
+        assertFalse(req.query, req.query.contains("fid="))
+    }
+
+    /** 7.17 本版主题（复用同一检索口径）：主题检索带 `fid` 限定，不带 `searchpost`。 */
+    @Test
+    fun `userTopics forum topics scopes fid`() = runBlocking {
+        server.respondJson("""
+            {"data":{"__ROWS":8,"__T":[
+              {"tid":1,"fid":7,"subject":"本版主题","author":"测试用户","authorid":666120,"type":0,
+               "replies":1,"postdate":1700000000,"lastpost":1700001000,"digest":0,"tpcurl":""}
+            ],"__T__ROWS":1,"__F":[],"__CU":[]},"time":1}
+        """.trimIndent())
+
+        val page = api.userTopics(uid = 666120, fid = 7L)
+
+        val req = server.last!!
+        assertEquals("/thread.php", req.path)
+        assertTrue(req.query, req.query.contains("authorid=666120"))
+        assertTrue(req.query, req.query.contains("fid=7"))
+        assertFalse(req.query, req.query.contains("searchpost"))
         assertEquals(1, page.items.size)
     }
 
@@ -352,5 +411,265 @@ class UserApiTest {
 
         assertEquals("广西", api.ipLocation(39841854))
         assertEquals(2, server.requests)
+    }
+
+    // ---------- 用户备注（§10–12，成功结构未确认，解析按容错口径钉住） ----------
+
+    /** §10 数组形态：GET query 精确断言（不带 `__output`），rid 键兼容 `rid`/`id`、文本键兼容 `remark`/`content`。 */
+    @Test
+    fun `remarkGet parses array form and asserts query`() = runBlocking {
+        server.respondJson(
+            """
+            {"data":[
+              {"rid":101,"uid":666,"remark":"测试备注","pub":1,"time":1700000000},
+              {"id":102,"uid":666,"content":"第二条备注"}
+            ],"time":1}
+            """.trimIndent(),
+        )
+
+        val list = api.remarkGet(uid = 666)
+
+        val req = server.last!!
+        assertEquals("/nuke.php", req.path)
+        assertTrue(req.query, req.query.contains("__lib=user_remark"))
+        assertTrue(req.query, req.query.contains("__act=get"))
+        assertTrue(req.query, req.query.contains("raw=1"))
+        assertTrue(req.query, req.query.contains("uid=666"))
+        assertFalse(req.query, req.query.contains("__output"))
+
+        assertEquals(2, list.size)
+        assertEquals(101L, list[0].rid)
+        assertEquals(666L, list[0].uid)
+        assertEquals("测试备注", list[0].remark)
+        assertTrue(list[0].pub)
+        assertEquals(1700000000L, list[0].rawTime)
+        assertEquals(102L, list[1].rid)
+        assertEquals("第二条备注", list[1].remark)
+        assertFalse(list[1].pub)
+    }
+
+    /** §10 数字键对象形态（`{"0":{…},"1":{…}}`）：键名不限制为数字，文本键兼容 `text`。 */
+    @Test
+    fun `remarkGet parses numeric-keyed object form`() = runBlocking {
+        server.respondJson(
+            """
+            {"data":{
+              "0":{"rid":201,"uid":777,"remark":"键对象备注","pub":0},
+              "1":{"id":202,"uid":777,"text":"第二条"}
+            },"time":1}
+            """.trimIndent(),
+        )
+
+        val list = api.remarkGet(uid = 777)
+
+        assertEquals(2, list.size)
+        assertEquals(201L, list[0].rid)
+        assertEquals("键对象备注", list[0].remark)
+        assertFalse(list[0].pub)
+        assertEquals(202L, list[1].rid)
+        assertEquals("第二条", list[1].remark)
+    }
+
+    /** §10 空数组 / 空串 / HTML 字符串降级：空态返回空列表；整段字符串按一条 rid=0 不可删备注。 */
+    @Test
+    fun `remarkGet tolerates empty data and string payload`() = runBlocking {
+        server.respondJson("""{"data":[],"time":1}""")
+        assertTrue(api.remarkGet(uid = 1).isEmpty())
+
+        server.respondJson("""{"data":"","time":1}""")
+        assertTrue(api.remarkGet(uid = 1).isEmpty())
+
+        server.respondJson("""{"data":"<p>HTML 备注文本</p>","time":1}""")
+        val list = api.remarkGet(uid = 1)
+        assertEquals(1, list.size)
+        assertEquals(0L, list[0].rid)
+        assertEquals(1L, list[0].uid)
+        assertEquals("HTML 备注文本", list[0].remark)
+    }
+
+    /** §10 权限不够：抛 ApiError，detail 是可读文案（`error[0]="权限不够"`）。 */
+    @Test
+    fun `remarkGet permission denied throws readable ApiError`() = runBlocking {
+        server.respondJson("""{"error":{"0":"权限不够"}}""")
+
+        val e = runCatching { api.remarkGet(uid = 666) }.exceptionOrNull()
+        assertTrue(e is NgaApiException.ApiError)
+        val apiError = e as NgaApiException.ApiError
+        assertEquals("权限不够", apiError.detail)
+        assertTrue(e.message!!.isNotBlank())
+    }
+
+    /** §11 添加备注：form 字段 uid/remark/pub=1；中文与特殊字符按 UTF-8 编码后还原。 */
+    @Test
+    fun `remarkAdd posts form with pub 1 and utf-8 remark`() = runBlocking {
+        server.respondJson("""{"data":["备注已添加"],"time":1}""")
+
+        val msg = api.remarkAdd(uid = 666, remark = "备注&特殊字符=+ 空格", pub = true)
+
+        val req = server.last!!
+        assertEquals("POST", req.method)
+        assertEquals("666", req.form["uid"])
+        assertEquals("备注&特殊字符=+ 空格", req.form["remark"])
+        assertEquals("1", req.form["pub"])
+        assertEquals("备注已添加", msg)
+    }
+
+    /** §11 `pub=false`：表单 `pub` 传空串（JS `pub?1:''`），不传 `"0"`。 */
+    @Test
+    fun `remarkAdd pub false posts empty string`() = runBlocking {
+        server.respondJson("""{"data":["操作成功"],"time":1}""")
+
+        api.remarkAdd(uid = 666, remark = "匿名备注", pub = false)
+
+        val req = server.last!!
+        assertEquals("666", req.form["uid"])
+        assertEquals("匿名备注", req.form["remark"])
+        assertEquals("", req.form["pub"])
+    }
+
+    /** §11 回执缺 `data[0]`：不抛解析错，缺省「操作成功」。 */
+    @Test
+    fun `remarkAdd missing data zero falls back to success text`() = runBlocking {
+        server.respondJson("""{"data":{},"time":1}""")
+        assertEquals("操作成功", api.remarkAdd(uid = 666, remark = "备注"))
+    }
+
+    /** §12 删除备注：form 字段 uid/rid（JS 参数名 `id`，POST 字段 `rid`）。 */
+    @Test
+    fun `remarkDel posts form uid and rid`() = runBlocking {
+        server.respondJson("""{"data":["备注已删除"],"time":1}""")
+
+        val msg = api.remarkDel(uid = 666, rid = 101)
+
+        val req = server.last!!
+        assertEquals("POST", req.method)
+        assertEquals("666", req.form["uid"])
+        assertEquals("101", req.form["rid"])
+        assertEquals("备注已删除", msg)
+    }
+
+    /** §12 删除遇权限不够：同样抛可读 ApiError。 */
+    @Test
+    fun `remarkDel permission denied throws readable ApiError`() = runBlocking {
+        server.respondJson("""{"error":{"0":"权限不够"}}""")
+
+        val e = runCatching { api.remarkDel(uid = 666, rid = 101) }.exceptionOrNull()
+        assertTrue(e is NgaApiException.ApiError)
+        assertEquals("权限不够", (e as NgaApiException.ApiError).detail)
+    }
+
+    // ---------- 8.15 用户信息 HTML 模式（`func=ucp` + `__UCPUSER`） ----------
+
+    /**
+     * HTML 模式：`GET /nuke.php?func=ucp&uid=<UID>`（不传 `__output`，GB18030 整包解码），
+     * 从 `var __UCPUSER ={...};` 花括号配平抠出 JSON，字段口径与 `ucp get` 一致。
+     */
+    @Test
+    fun `infoHtml parses __UCPUSER fields and asserts query`() = runBlocking {
+        server.respond(
+            """
+            <html><head><script>
+            var __UCPUSER ={"uid":666120,"username":"某用户","group":"学徒","memberid":39,
+              "bit":0,"regdate":1500000000,"posts":1754,"money":82719,"rvrc":178,
+              "medal":"423,260","avatar":"mon_202601/abc.png|.a/def.png","sign":"[b]签名[/b]",
+              "ipLoc":"北京","usernameChanged":1,
+              "reputation":{"0":{"0":"午夜骷髅党","1":360}}};
+            var __OTHER ={"x":1};
+            </script><body>...</body></html>
+            """.trimIndent(),
+        )
+
+        val u = api.infoHtml(uid = 666120)
+
+        val req = server.last!!
+        assertEquals("/nuke.php", req.path)
+        assertTrue(req.query, req.query.contains("func=ucp"))
+        assertTrue(req.query, req.query.contains("uid=666120"))
+        // 不补 __output：该形态靠 HTML 判断
+        assertTrue(req.query, !req.query.contains("__output"))
+
+        assertEquals(666120L, u.uid)
+        assertEquals("某用户", u.username)
+        assertEquals("学徒", u.group)
+        assertEquals(39L, u.memberid)
+        assertEquals(1500000000L, u.regdate)
+        assertEquals(1754, u.posts)
+        // money 铜币换算（与 JSON 主路径同一口径）
+        assertEquals(8, u.moneyGold)
+        assertEquals(27, u.moneySilver)
+        assertEquals(19, u.moneyCopper)
+        assertEquals(17.8f, u.rvrc / 10f)
+        assertEquals(listOf(423L, 260L), u.medalIds)
+        assertEquals("[b]签名[/b]", u.sign)
+        assertEquals("北京", u.ipLoc)
+        assertEquals(1, u.usernameChanged)
+        assertEquals(1, u.reputations.size)
+        assertEquals("午夜骷髅党", u.reputations[0].name)
+        assertEquals(360L, u.reputations[0].value)
+    }
+
+    /** 签名里出现 `;` `}` 与转义引号：必须花括号配平，不能用 `.+;` 正则（§4 实测坑）。 */
+    @Test
+    fun `infoHtml tolerates sign with semicolon and brace`() = runBlocking {
+        server.respond(
+            """
+            <html><head><script>
+            var __UCPUSER ={"uid":65715782,"username":"括号用户","sign":"签名;带}括号\"引号\"",
+              "ipLoc":"浙江省","reputation":{"0":{"0":"声望A","1":12}}};
+            </script><body>...</body></html>
+            """.trimIndent(),
+        )
+
+        val u = api.infoHtml(uid = 65715782)
+
+        assertEquals(65715782L, u.uid)
+        assertEquals("签名;带}括号\"引号\"", u.sign)
+        assertEquals("浙江省", u.ipLoc)
+        assertEquals(1, u.reputations.size)
+        assertEquals("声望A", u.reputations[0].name)
+    }
+
+    /** 页面缺 `__UCPUSER`（异常页 / 游客化）：抛 ParseError，由上层回退。 */
+    @Test
+    fun `infoHtml missing __UCPUSER throws ParseError`() = runBlocking {
+        server.respond("<html><body>没有目标对象（游客化/异常页）</body></html>")
+
+        val e = runCatching { api.infoHtml(uid = 666120) }.exceptionOrNull()
+        assertTrue(e is NgaApiException.ParseError)
+        assertTrue(e!!.message!!.contains("__UCPUSER"))
+    }
+
+    /** 抠出的 JSON 不是对象 / 不可解析：ParseError，不静默返回空资料。 */
+    @Test
+    fun `infoHtml rejects malformed json`() = runBlocking {
+        server.respond("var __UCPUSER ={oops not json;")
+
+        val e = runCatching { api.infoHtml(uid = 666120) }.exceptionOrNull()
+        assertTrue(e is NgaApiException.ParseError)
+    }
+
+    /** 载荷里 uid=0（用户不存在 / 匿名化占位）：与 JSON 主路径同口径抛 ParseError。 */
+    @Test
+    fun `infoHtml rejects uid zero in payload`() = runBlocking {
+        server.respond("var __UCPUSER ={\"uid\":0,\"username\":\"UID666120\"};")
+
+        val e = runCatching { api.infoHtml(uid = 666120) }.exceptionOrNull()
+        assertTrue(e is NgaApiException.ParseError)
+    }
+
+    /** HTML 形态缺键（他人视角的 reputation / more_info 等）：走模型默认值，不抛解析错。 */
+    @Test
+    fun `infoHtml falls back to model defaults on missing keys`() = runBlocking {
+        server.respond("var __UCPUSER ={\"uid\":777,\"username\":\"简版用户\",\"sign\":\"\"};")
+
+        val u = api.infoHtml(uid = 777)
+
+        assertEquals(777L, u.uid)
+        assertEquals("简版用户", u.username)
+        assertEquals(0, u.posts)
+        assertEquals(0, u.money)
+        assertTrue(u.reputations.isEmpty())
+        assertTrue(u.medalIds.isEmpty())
+        assertEquals("", u.ipLoc)
     }
 }

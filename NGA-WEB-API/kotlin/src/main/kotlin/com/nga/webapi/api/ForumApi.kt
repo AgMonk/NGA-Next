@@ -102,6 +102,49 @@ class ForumApi(private val client: NgaClient) {
     suspend fun favorSync(): String = writeFavor(action = "sync")
 
     /**
+     * 屏蔽子版面（取消合并显示；开关从「合并」切到「屏蔽」时调用）。
+     *
+     * 契约（web-vite `blockSubForumAdd`，forum.ts §子版面）：
+     * `POST nuke.php?__lib=user_option&__act=set&raw=3&add=<mirrorId>&__output=11`，
+     * body：`fid=<主版面>&type=1&info=add_to_block_tids`。
+     * 服务端语义是「屏蔽列表」：add = 屏蔽（不显示），del = 取消屏蔽（合并显示）。
+     *
+     * @return 服务端文案（如「操作成功 请刷新页面」）
+     */
+    suspend fun blockSubForumAdd(fid: Long, mirrorId: Long): String =
+        setBlockSubForum(action = "add", fid = fid, mirrorId = mirrorId)
+
+    /** 移除子版面屏蔽（恢复合并显示；开关从「屏蔽」切到「合并」时调用）。 */
+    suspend fun blockSubForumDel(fid: Long, mirrorId: Long): String =
+        setBlockSubForum(action = "del", fid = fid, mirrorId = mirrorId)
+
+    private suspend fun setBlockSubForum(
+        action: String,
+        fid: Long,
+        mirrorId: Long,
+    ): String {
+        val raw = client.postRaw(
+            path = NUKE_PATH,
+            params = mapOf(
+                "__lib" to "user_option",
+                "__act" to "set",
+                "raw" to "3",
+                action to mirrorId.toString(),
+                "__output" to "11",
+            ),
+            form = mapOf(
+                "fid" to fid.toString(),
+                "type" to "1",
+                "info" to "add_to_block_tids",
+            ),
+            decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
+        )
+        val env = Envelope.parse(raw).requireOk(raw)
+        // 成功回执是 `data:["操作成功 请刷新页面"]`；拿不到文案就当作已受理
+        return env.textAt(0) ?: "操作成功"
+    }
+
+    /**
      * 版面管理信息（`POST /nuke.php?__lib=modify_forum&__act=get_modify_info`，`fid` 与
      * `__output=3` 放 body）。返回原始 `data` 对象：该接口字段多且随权限变化，先不建模。
      */

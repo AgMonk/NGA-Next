@@ -4,8 +4,10 @@ import com.nga.webapi.core.FakeNgaServer
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import com.nga.webapi.model.TopicMisc
+import com.nga.webapi.model.TopicSummary
 import com.nga.webapi.model.privilegePageOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -481,5 +483,59 @@ class TopicListApiTest {
             """{"data":{"__ROWS":0,"__T":[],"__F":{"name":"网事杂谈","topped_topic":"abc"}}}""",
         )
         assertNull(api.forumList(fid = -7).forumHeaderTid)
+    }
+
+    /**
+     * TopicListApi.md 2026-12-16 实测：`thread.php?__output=8` 的 tid=48112659 行 `author`
+     * 偶发为数字 `2318020`。行内文本字段（`subject` / `author` / `lastposter`）非字符串时
+     * 也须按字符串读取，不能丢行或中断整张列表。
+     */
+    @Test
+    fun `行内文本字段偶发数字时按字符串解析且不丢行`() = runBlocking {
+        server.respondJson(
+            """{"data":{"__ROWS":1,"__T":[{"tid":48112659,"fid":-195362,"subject":48112659,"author":2318020,"authorid":2318020,"lastposter":2318020,"replies":1,"postdate":1700000000,"lastpost":1700000100}],"__F":{"name":"测试版面"}}}""",
+        )
+        val page = api.forumList(fid = -195362)
+        assertEquals(1, page.items.size)
+        val row = page.items.single()
+        assertEquals(48112659L, row.tid)
+        assertEquals("48112659", row.subject)
+        assertEquals("2318020", row.author)
+        assertEquals("2318020", row.lastposter)
+        assertEquals(2318020L, row.authorUid)
+    }
+
+    /** 合集子主题行 `subject` 为布尔 `false`：归一成空串，展示标题回退 `parent[2]` 合集名。 */
+    @Test
+    fun `合集子主题行 subject 为布尔 false 时回退 parent 合集名`() = runBlocking {
+        server.respondJson(
+            """{"data":{"__ROWS":1,"__T":[{"tid":48073300,"fid":-7,"subject":false,"author":"某人","authorid":123,"lastposter":"别人","replies":2,"parent":{"0":510567,"2":"[股市]技术分析"}}],"__F":{"name":"测试版面"}}}""",
+        )
+        val row = api.forumList(fid = -7).items.single()
+        assertEquals("", row.subject)
+        assertEquals("[股市]技术分析", row.parentName)
+        assertEquals("[股市]技术分析", row.displaySubject)
+    }
+
+    /** `FlexibleTextSerializer` 不依赖 lenient：严格 Json 下也能吃数字 / 布尔 false，并保留字符串 `"false"`。 */
+    @Test
+    fun `非 lenient 解码也兼容数字与布尔 false 文本字段`() {
+        val strict = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+        val row = strict.decodeFromString(
+            TopicSummary.serializer(),
+            """{"tid":1,"fid":2,"subject":false,"author":2318020,"authorid":2318020,"lastposter":123,"parent":{"0":5,"2":"合集名"}}""",
+        )
+        assertEquals("", row.subject)
+        assertEquals("合集名", row.displaySubject)
+        assertEquals("2318020", row.author)
+        assertEquals("123", row.lastposter)
+
+        // 真正加引号的字符串 "false" 仍是合法标题，不能被当成占位吞掉
+        val quoted = strict.decodeFromString(
+            TopicSummary.serializer(),
+            """{"tid":2,"fid":2,"subject":"false"}""",
+        )
+        assertEquals("false", quoted.subject)
+        assertEquals("false", quoted.displaySubject)
     }
 }

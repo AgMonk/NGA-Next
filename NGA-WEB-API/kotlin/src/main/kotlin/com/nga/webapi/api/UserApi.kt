@@ -10,6 +10,8 @@ import com.nga.webapi.model.OldName
 import com.nga.webapi.model.TopicListPage
 import com.nga.webapi.model.TopicSummary
 import com.nga.webapi.model.UserDetail
+import com.nga.webapi.model.UserRemark
+import com.nga.webapi.model.UserRemarkParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -30,7 +32,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * - 曾用名 `ucp oldname&__output=11` 返回 `[[{time,username}]]` 两层数组，
  *   未改名用户返回空数组不报错；`usernameChanged == 0` 时**不要**发这个请求
  *   （省一次 ucp 限流窗口）；
- * - 用户主题/回复列表是 `thread.php?authorid=`（+`searchpost=1`），结构与 TopicListApi #1 同构。
+ * - 用户主题/回复列表是 `thread.php?authorid=`（+`searchpost=1`，可再带 `fid=` 限定版面），
+ *   结构与 TopicListApi #1 同构。
  */
 class UserApi(private val client: NgaClient) {
 
@@ -60,6 +63,35 @@ class UserApi(private val client: NgaClient) {
         val detail = runCatching { json.decodeFromString(UserDetail.serializer(), user.toString()) }
             .getOrNull() ?: throw NgaApiException.ParseError("UserDetail 解析失败：$raw")
         if (detail.uid == 0L) throw NgaApiException.ParseError("用户不存在（uid=0）：$raw")
+        detail
+    }
+
+    /**
+     * 8.15 用户信息 **HTML 模式**（`UserApi.md` §4 实测）：`GET /nuke.php?func=ucp&uid=<UID>`，
+     * **不传 `__output`**（该形态靠 HTML 判断，补上反而可能拿 JSON 信封）；整包按 GB18030 解码，
+     * 用花括号配平从 `var __UCPUSER ={...};` 抠出 JSON，再反序列化为 [UserDetail]。
+     *
+     * 字段口径与 `ucp get` 一致；HTML 形态缺的键（他人视角的 `reputation` / `more_info` 等）
+     * 走模型默认值，不抛解析错。页面缺 `__UCPUSER`（异常页 / 游客化）→ [NgaApiException.ParseError]，
+     * 由上层（仓库 JSON 主路径失败时）回退。
+     *
+     * 与 [ipLocation] 同源：该端点**不受** `ucp get` 8 次/90s 限流（§4 实测 30 次无间隔连发全 200），
+     * 代价是响应约 12KB（JSON 形态 952B）。
+     */
+    suspend fun infoHtml(uid: Long): UserDetail = withContext(Dispatchers.IO) {
+        if (uid <= 0L) throw NgaApiException.ParseError("uid 非法（$uid）")
+        val html = client.getRaw(
+            PATH,
+            params = mapOf("func" to "ucp", "uid" to uid.toString()),
+            decode = DecodeMode.GB18030,
+        )
+        val rawJson = UcpUserHtml.extract(html)
+            ?: throw NgaApiException.ParseError("HTML 缺 __UCPUSER")
+        val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() as? JsonObject
+            ?: throw NgaApiException.ParseError("__UCPUSER 不是 JSON：$rawJson")
+        val detail = runCatching { json.decodeFromString(UserDetail.serializer(), root.toString()) }
+            .getOrNull() ?: throw NgaApiException.ParseError("HTML UserDetail 解析失败：$rawJson")
+        if (detail.uid == 0L) throw NgaApiException.ParseError("用户不存在（uid=0）：$rawJson")
         detail
     }
 
@@ -118,13 +150,32 @@ class UserApi(private val client: NgaClient) {
             }
     }
 
-    /** 用户发布的主题（8.9）：`thread.php?authorid=<UID>`。 */
-    suspend fun userTopics(uid: Long, page: Int = 1): TopicListPage =
-        listPage(mapOf("authorid" to uid.toString(), "page" to page.toString()))
+    /**
+     * 用户发布的主题（8.9）：`thread.php?authorid=<UID>[&fid=<FID>]`。
+     *
+     * [fid] 非空且 >0 时限定当前版面（7.17「本版主题」复用此口径）；省略 = 全站发言。
+     * 契约依据：web-vite `api/topicList.ts#fetchAuthorTopics`（`authorid&fid&searchpost` 组合）、
+     * nga-kot `TopicListArgument`（`fid` 查询参数解析）。
+     */
+    suspend fun userTopics(uid: Long, page: Int = 1, fid: Long? = null): TopicListPage =
+        listPage(authorParams(uid, page, fid, searchReply = false))
 
-    /** 用户回复过的主题（8.17）：`thread.php?searchpost=1&authorid=<UID>`。 */
-    suspend fun userReplies(uid: Long, page: Int = 1): TopicListPage =
-        listPage(mapOf("searchpost" to "1", "authorid" to uid.toString(), "page" to page.toString()))
+    /**
+     * 用户回复过的主题（8.17）：`thread.php?searchpost=1&authorid=<UID>[&fid=<FID>]`。
+     *
+     * [fid] 非空且 >0 时即 7.17「本版回复」：只查该作者在当前版面内的回复；省略 = 全站回复。
+     */
+    suspend fun userReplies(uid: Long, page: Int = 1, fid: Long? = null): TopicListPage =
+        listPage(authorParams(uid, page, fid, searchReply = true))
+
+    /** 作者检索查询参数拼装：`searchpost` 仅回复检索带；`fid` 只在有效版面号时附带。 */
+    private fun authorParams(uid: Long, page: Int, fid: Long?, searchReply: Boolean): Map<String, String> =
+        buildMap {
+            if (searchReply) put("searchpost", "1")
+            put("authorid", uid.toString())
+            put("page", page.toString())
+            if (fid != null && fid > 0) put("fid", fid.toString())
+        }
 
     /**
      * 最近主题（8.11）：`nuke.php?__lib=load_topic&__act=load_topic_by_uid&uid=<UID>&__output=11`。
@@ -206,6 +257,76 @@ class UserApi(private val client: NgaClient) {
             forumName = (data["__F"] as? JsonObject)?.get("name")?.jsonPrimitive?.content,
             currentUid = (data["__CU"] as? JsonObject)?.get("uid")?.jsonPrimitive?.content?.toLongOrNull(),
         )
+    }
+
+    // ---------- 用户备注（§10–12，版主/超管专属，成功结构未确认） ----------
+
+    /**
+     * §10 获取用户备注。
+     *
+     * GET `/nuke.php?__lib=user_remark&__act=get&raw=1&uid=<uid>`；**不带 `__output`**
+     * （契约 §10：`raw=1` 不视为 `__output` 口径）。权限不够回 `{"error":{"0":"权限不够"}}`
+     * → [NgaApiException.ApiError]，由上层按「不可用」降级。
+     *
+     * 成功响应结构未实测：解析走 [UserRemarkParser] 的多形态容错口径（数组/数字键对象/单对象/
+     * 字符串 HTML 文本）；字符集按 UTF-8 严格优先、失败回退 GB18030（§9.50 读侧策略），
+     * 合流真机闭环后再收紧。
+     */
+    suspend fun remarkGet(uid: Long): List<UserRemark> = withContext(Dispatchers.IO) {
+        val raw = client.getRaw(
+            PATH,
+            params = mapOf(
+                "__lib" to "user_remark",
+                "__act" to "get",
+                "raw" to "1",
+                "uid" to uid.toString(),
+            ),
+            decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
+        )
+        val env = Envelope.parse(raw).requireOk(raw)
+        UserRemarkParser.parseElement(env.element, uid)
+    }
+
+    /**
+     * §11 添加用户备注。POST `/nuke.php`，表单 `__lib=user_remark&__act=add&uid&remark&pub`；
+     * `pub` 真值传 `1`，否则传空串（JS 用 `pub?1:''`，契约 §11）。
+     * 回执取 `data[0]` 文案，缺省「操作成功」；权限不足同样抛 [NgaApiException.ApiError]。
+     */
+    suspend fun remarkAdd(uid: Long, remark: String, pub: Boolean = false): String =
+        withContext(Dispatchers.IO) {
+            val raw = client.postRaw(
+                PATH,
+                form = mapOf(
+                    "__lib" to "user_remark",
+                    "__act" to "add",
+                    "uid" to uid.toString(),
+                    "remark" to remark,
+                    "pub" to if (pub) "1" else "",
+                ),
+                decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
+            )
+            val env = Envelope.parse(raw).requireOk(raw)
+            env.textAt(0)?.takeIf { it.isNotBlank() } ?: "操作成功"
+        }
+
+    /**
+     * §12 删除用户备注。POST `/nuke.php`，表单 `__lib=user_remark&__act=del&uid&rid`
+     * （JS 参数名为 `id`，POST 字段 `rid` 是文档给的 curl 形态，契约 §12）。
+     * 回执口径同 [remarkAdd]。
+     */
+    suspend fun remarkDel(uid: Long, rid: Long): String = withContext(Dispatchers.IO) {
+        val raw = client.postRaw(
+            PATH,
+            form = mapOf(
+                "__lib" to "user_remark",
+                "__act" to "del",
+                "uid" to uid.toString(),
+                "rid" to rid.toString(),
+            ),
+            decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
+        )
+        val env = Envelope.parse(raw).requireOk(raw)
+        env.textAt(0)?.takeIf { it.isNotBlank() } ?: "操作成功"
     }
 
     private companion object {

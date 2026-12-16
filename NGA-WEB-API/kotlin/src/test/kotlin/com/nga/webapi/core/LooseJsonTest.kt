@@ -23,6 +23,15 @@ class LooseJsonTest {
     }
 
     @Test
+    fun `剥掉 html 包裹的 script_muti_get_var_store`() {
+        val raw = """<html><head><meta http-equiv='Content-Type' content='text/html; charset=GBK'></head><body><script>window.script_muti_get_var_store={"data":{"0":"x","1":"cs","2":"https://img8.nga.cn/attach.php?checksum=cs&opt="},"time":1}</script></body></html>"""
+        assertEquals(
+            """{"data":{"0":"x","1":"cs","2":"https://img8.nga.cn/attach.php?checksum=cs&opt="},"time":1}""",
+            LooseJson.stripWrapper(raw),
+        )
+    }
+
+    @Test
     fun `裸对象不被误剥`() {
         val raw = """{"error":0,"data":{}}"""
         assertEquals(raw, LooseJson.stripWrapper(raw))

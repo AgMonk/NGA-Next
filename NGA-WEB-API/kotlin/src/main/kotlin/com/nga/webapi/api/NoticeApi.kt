@@ -64,7 +64,8 @@ class NoticeApi(private val client: NgaClient) {
                 else -> continue
             }
             for (item in entries) {
-                val notice = item.toNotice() ?: continue
+                // 分组键即 bit（0=回复 / 1=私信 / 2=系统）；条目上保留 bit，避免 tab 归并后丢失
+                val notice = item.toNotice(bit = groupKey.toInt()) ?: continue
                 // 官方 tab 归并（notification.js:238）：私信组中的 10/11/12 并入回复栏
                 val bucket = when (groupKey) {
                     "0" -> reply
@@ -125,7 +126,7 @@ class NoticeApi(private val client: NgaClient) {
 // ---------- 解析细节（文件顶层私有） ----------
 
 /** 条目：数字键取字段；type 缺失/非法的行丢弃（服务端有 `0:""` 形态的脏行）。 */
-private fun JsonObject.toNotice(): NoticeItem? {
+private fun JsonObject.toNotice(bit: Int): NoticeItem? {
     val type = longAt(0)?.toInt() ?: return null
     if (type <= 0) return null
     return NoticeItem(
@@ -142,5 +143,6 @@ private fun JsonObject.toNotice(): NoticeItem? {
         floor = longAt(10) ?: 0L,
         reason = strAt(11),
         category = strAt(13),
+        bit = bit,
     )
 }

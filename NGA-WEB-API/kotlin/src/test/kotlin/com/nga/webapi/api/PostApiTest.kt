@@ -376,7 +376,7 @@ class PostApiTest {
     private fun assertNoOptionFields(form: Map<String, String>) {
         assertNull(form["hidden"])
         assertNull(form["anony"])
-        assertNull(form["reply_once"])
+        assertNull(form["tpic_misc_bit1"])
         assertNull(form["post_opt"])
         assertNull(form["self_reply"])
         assertNull(form["reply_anony"])
@@ -399,7 +399,7 @@ class PostApiTest {
         val form = server.last!!.form
         assertEquals("1", form["hidden"])
         assertNull(form["anony"])
-        assertNull(form["reply_once"])
+        assertNull(form["tpic_misc_bit1"])
         assertNull(form["post_opt"])
     }
 
@@ -413,27 +413,31 @@ class PostApiTest {
         val form = server.last!!.form
         assertEquals("1", form["anony"])
         assertNull(form["hidden"])
-        assertNull(form["reply_once"])
+        assertNull(form["tpic_misc_bit1"])
         assertNull(form["post_opt"])
     }
 
     @Test
-    fun `reply once flag is sent only on new topic`() = runBlocking {
-        // 新主题：带 reply_once=1
+    fun `reply once flag folds into tpic misc bit1 only on new topic`() = runBlocking {
+        // 新主题：replyOnce 折进 tpic_misc_bit1 位 2^30，不发已废弃的 reply_once
         server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090104}},"time":1}""")
         api.sendNew(
             fid = -993945, subject = "标题", content = "正文",
             options = PostApi.PostOptions(replyOnce = true),
         )
-        assertEquals("1", server.last!!.form["reply_once"])
+        val newForm = server.last!!.form
+        assertEquals("1073741824", newForm["tpic_misc_bit1"])
+        assertNull(newForm["reply_once"])
 
-        // 回复 / 引用：replyOnce 丢弃，不发 reply_once
+        // 回复 / 引用：replyOnce 丢弃，不发 tpic_misc_bit1 / reply_once
         server.respond(replyOkFixture())
         api.sendReply(
             fid = -993945, tid = 47523310, pid = 890141583, content = "回复正文",
             options = PostApi.PostOptions(replyOnce = true),
         )
-        assertNull(server.last!!.form["reply_once"])
+        val replyForm = server.last!!.form
+        assertNull(replyForm["tpic_misc_bit1"])
+        assertNull(replyForm["reply_once"])
     }
 
     @Test
@@ -490,6 +494,7 @@ class PostApiTest {
         val form = server.last!!.form
         // 编辑态匿名必须不生效；replyOnce / followPush 同样不发
         assertNull(form["anony"])
+        assertNull(form["tpic_misc_bit1"])
         assertNull(form["reply_once"])
         assertNull(form["post_opt"])
     }
@@ -505,6 +510,59 @@ class PostApiTest {
         assertEquals("1", form["anony"])
         // hidden 回复不下发
         assertNull(form["hidden"])
-        assertNull(form["reply_once"])
+        assertNull(form["tpic_misc_bit1"])
+    }
+
+    // ---------- 12.11 第三方表情包上传：reply prepare 附件链路 ----------
+
+    @Test
+    fun `prepare reply attach parses auth attach url fid and keeps body params`() = runBlocking {
+        server.respond(
+            """
+            {"data":{
+              "action":"reply","fid":-993945,"tid":48092128,"pid":0,
+              "auth":"repauth123","attach_url":"https://img8.nga.cn/attach.php",
+              "content":""
+            },"time":1}
+            """.trimIndent(),
+        )
+        val p = api.prepareReplyAttach(tid = 48092128, fid = -993945, pid = 0L)
+        val req = server.last!!
+        assertEquals("POST", req.method)
+        assertEquals("/post.php", req.path)
+        assertTrue(req.query.contains("__output=8"))
+        assertEquals("reply", req.form["action"])
+        assertEquals("-993945", req.form["fid"])
+        assertEquals("48092128", req.form["tid"])
+        // prepare 不能带 step=2（会被当成提交，§实测补充 2026-12-10 1）
+        assertTrue(!req.query.contains("step=2"))
+
+        assertEquals(-993945L, p.fid)
+        assertEquals(48092128L, p.tid)
+        assertEquals("repauth123", p.auth)
+        assertEquals("https://img8.nga.cn/attach.php", p.attachUrl)
+    }
+
+    @Test
+    fun `send reply carries attachments and check when provided`() = runBlocking {
+        server.respond(replyOkFixture())
+        api.sendReply(
+            fid = -993945,
+            tid = 47523310,
+            pid = 0L,
+            content = "[code]{\"name\":\"大肥鱼\"}[/code]",
+            attachmentsRaw = "fid~-993945~name~a.jpg",
+            checkRaw = "chk123",
+        )
+        assertEquals("fid~-993945~name~a.jpg", server.last!!.form["attachments"])
+        assertEquals("chk123", server.last!!.form["attachments_check"])
+    }
+
+    @Test
+    fun `send reply without attachments omits attach fields`() = runBlocking {
+        server.respond(replyOkFixture())
+        api.sendReply(fid = -993945, tid = 47523310, pid = 0L, content = "正文")
+        assertNull(server.last!!.form["attachments"])
+        assertNull(server.last!!.form["attachments_check"])
     }
 }

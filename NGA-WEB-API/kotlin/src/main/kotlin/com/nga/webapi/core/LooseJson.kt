@@ -23,14 +23,22 @@ object LooseJson {
      * 支持：`window.__DATA = {...};`、`foo({...})`、`foo = {...}` 以及裸 `{...}`。
      */
     fun stripWrapper(raw: String): String {
-        val trimmed = raw.trim().removeSuffix(";").trim()
+        // 实测 `set_avatar get&edit=1` / `set_sign get_edit` 会把
+        // `<script>window.script_muti_get_var_store={...}</script>` 整段包在 `<html>` 里；
+        // 先切到 marker 之后，再走既有的首 `{`/末 `}` 截取。
+        val marker = "window.script_muti_get_var_store="
+        val markerAt = raw.indexOf(marker)
+        val body = if (markerAt >= 0) raw.substring(markerAt + marker.length) else raw
+        val trimmed = body.trim().removeSuffix(";").trim()
         val start = trimmed.indexOfFirst { it == '{' || it == '[' }
-        if (start <= 0) return trimmed
+        if (start < 0) return trimmed
+        val end = trimmed.lastIndexOfAny(charArrayOf('}', ']'))
+        if (end < start) return trimmed
+        if (markerAt >= 0) return trimmed.substring(start, end + 1)
+        if (start == 0) return trimmed
         val head = trimmed.substring(0, start)
         // 只有「像函数调用 / 赋值」的头部才剥；否则原样返回，避免吃掉正文
         if (!WRAPPER_PREFIX.matches(head.trim().ifEmpty { "x" }) && head.isNotBlank()) return trimmed
-        val end = trimmed.lastIndexOfAny(charArrayOf('}', ']'))
-        if (end < start) return trimmed
         return trimmed.substring(start, end + 1)
     }
 

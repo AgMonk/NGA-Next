@@ -128,6 +128,28 @@ class FavoriteApiTest {
         assertEquals("帐号权限不足", page.items[1].error)
         assertFalse(page.items[1].isFavored)
     }
+    /**
+     * 回归：`type=3`（公开 + 默认）是两位组合掩码，解析后按位判公开/默认，
+     * 不能按 `type == 1` 把公开的默认夹误判成私密（FavorApi 9.2 实测）。
+     */
+    @Test
+    fun `folderList parses public-plus-default combined type`() = runBlocking {
+        server.respondJson("""
+            {"data":[[
+              {"id":246567,"type":3,"name":"公开且默认","bytes":1024,"length":9,"default":1}
+            ],0],"time":1700002000}
+        """.trimIndent())
+
+        val page = api.folderList(page = 1)
+
+        val folder = page.folders.single()
+        assertEquals(246567L, folder.id)
+        assertEquals(9, folder.length)
+        assertTrue(folder.isPublic)
+        assertTrue(folder.isDefault)
+        assertEquals(3, folder.optValue)
+    }
+
     // ---- 写操作（FavorApi.md #3/#5/#7/#8）----
 
     /** `__output=11` 的真实成功形态：`data` 是**数组**，文案在 `data[0]`。 */

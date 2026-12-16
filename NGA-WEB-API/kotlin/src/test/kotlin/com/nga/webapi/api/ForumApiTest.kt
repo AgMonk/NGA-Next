@@ -133,8 +133,33 @@ class ForumApiTest {
     }
 
     @Test
-    fun `搜索被限流时抛限流异常`() = runBlocking {
-        server.respondStatus(503, "<html>busy</html>", "text/html")
+    fun `子版面屏蔽与取消屏蔽 请求形态对齐 web-vite`() = runBlocking {
+        server.respondJson("""{"data":["操作成功 请刷新页面"],"time":1}""")
+
+        // add = 屏蔽（取消合并显示）
+        val addMsg = api.blockSubForumAdd(fid = 7, mirrorId = 12700430)
+        assertEquals("操作成功 请刷新页面", addMsg)
+        var req = server.last!!
+        assertEquals("POST", req.method)
+        assertEquals("/nuke.php", req.path)
+        assertTrue(req.query, req.query.contains("__lib=user_option"))
+        assertTrue(req.query, req.query.contains("__act=set"))
+        assertTrue(req.query, req.query.contains("raw=3"))
+        assertTrue(req.query, req.query.contains("add=12700430"))
+        assertTrue(req.query, req.query.contains("__output=11"))
+        assertEquals("7", req.form["fid"])
+        assertEquals("1", req.form["type"])
+        assertEquals("add_to_block_tids", req.form["info"])
+
+        // del = 取消屏蔽（恢复合并显示）
+        api.blockSubForumDel(fid = 7, mirrorId = 12700430)
+        req = server.last!!
+        assertTrue(req.query, req.query.contains("del=12700430"))
+        assertEquals("7", req.form["fid"])
+    }
+
+    @Test
+    fun `搜索被限流时抛限流异常`() = runBlocking {        server.respondStatus(503, "<html>busy</html>", "text/html")
         var thrown: Throwable? = null
         try {
             api.search("少前")

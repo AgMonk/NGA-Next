@@ -71,4 +71,22 @@ data class MessageThreadDetail(
         get() = users.values.any {
             it.uid <= 0 || it.username.trim() == "#SYSTEM#" || it.honor?.trim() == "系统账号"
         }
+
+    /**
+     * 会话参与用户（阅读页展示/移除列表用）：先取 `userInfo` 卡片（排除 uid<=0 与 `#SYSTEM#`
+     * 系统卡），再用首条消息 `data["2"]` 参与者串补齐；按 uid 去重，保持原顺序。
+     * （§9.13 补充事实 2：参与者以 userInfo / 列表 all_user 为准，不逐条读 `data["2"]`。）
+     */
+    val participants: List<MessageParticipant>
+        get() {
+            val out = mutableListOf<MessageParticipant>()
+            val seen = mutableSetOf<Long>()
+            users.values
+                .filter { it.uid > 0 && it.username.trim() != "#SYSTEM#" }
+                .forEach { card -> if (seen.add(card.uid)) out += MessageParticipant(card.uid, card.username) }
+            messages.flatMap { it.participants }.forEach { p ->
+                if (p.uid > 0 && seen.add(p.uid)) out += p
+            }
+            return out
+        }
 }
