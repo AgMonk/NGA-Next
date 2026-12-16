@@ -83,10 +83,13 @@ function bbUser(uid: number, name: string): string {
   return `[uid=${uid}]${name}[/uid]`
 }
 
-/** BBCode 版面链接：合集用 `[stid=]`，普通/个人版面（含负 fid）用 `[fid=]` */
+/**
+ * BBCode 版面链接：官方解析器不支持 `[fid=]` / `[stid=]` id 标签，
+ * 只能用 `[url=…]名称[/url]`（NGA-WEB-API 00-conventions §9.61）；合集走 `stid=`。
+ */
 function bbForum(fid: number, stid: number | undefined, name: string): string {
-  if (stid) return `[stid=${stid}]${name}[/stid]`
-  if (fid) return `[fid=${fid}]${name}[/fid]`
+  if (stid) return `[url=${forumUrl(fid, stid)}]${name || `合集 ${stid}`}[/url]`
+  if (fid) return `[url=${forumUrl(fid)}]${name || `版面 ${fid}`}[/url]`
   return name
 }
 

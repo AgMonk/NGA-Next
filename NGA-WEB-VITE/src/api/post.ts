@@ -118,7 +118,7 @@ export interface SendPostParams {
   hidden?: boolean
   /** 回复时同时给楼主发送提醒 */
   selfReply?: boolean
-  /** 回复后不再提醒（仅 `new`） */
+  /** 回复仅一次（官方 `tpic_misc_bit1` 位 1073741824，仅 `new`） */
   replyOnce?: boolean
   /** 编辑时追加而非覆盖：`1`=追加到末尾，`2`=追加到开头（官方 `post.js:1950-1953`） */
   modifyAppend?: number
@@ -436,7 +436,8 @@ export async function sendPost(p: SendPostParams): Promise<SendPostResult> {
     // 只有新主题/编辑表单有这个开关，其余动作固定 0，避免误改可见性。
     hidden: p.action === 'new' || p.action === 'modify' ? (p.hidden ? 1 : 2) : 0,
     self_reply: p.selfReply ? 1 : 0,
-    reply_once: p.replyOnce ? 1 : undefined,
+    // 回复仅一次：对齐官方 post.js / 旧 App，把 2^30 位或进 `tpic_misc_bit1`（仅新主题）
+    tpic_misc_bit1: p.action === 'new' && p.replyOnce ? 1073741824 : undefined,
     modify_append: p.modifyAppend ? p.modifyAppend : undefined,
     comment: p.comment ? 1 : undefined,
     anony: p.anony ? 1 : undefined,

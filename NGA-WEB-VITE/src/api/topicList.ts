@@ -57,6 +57,11 @@ export type OrderBy = 'postdatedesc' | 'lastpostdesc'
 /** 主题行文本字段反转义（返回新行，不改写入参） */
 export function decodeTopicRow(row: TopicRow): TopicRow {
   const out: TopicRow = { ...row }
+  // 服务端偶发把文本字段给成数字（实测 thread.php?__output=8、fid=-195362 的 `author` 为纯数字），
+  // 按模型声明的字符串先归一，避免下游对其调字符串方法（如屏蔽匹配 normalize）时抛错
+  if (typeof out.subject === 'number') out.subject = String(out.subject)
+  if (typeof out.author === 'number') out.author = String(out.author)
+  if (typeof out.lastposter === 'number') out.lastposter = String(out.lastposter)
   if (typeof out.subject === 'string') out.subject = decodeHtmlEntities(out.subject)
   if (typeof out.author === 'string') out.author = decodeHtmlEntities(out.author)
   if (typeof out.lastposter === 'string') out.lastposter = decodeHtmlEntities(out.lastposter)

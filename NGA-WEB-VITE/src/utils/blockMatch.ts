@@ -34,10 +34,16 @@ export interface CompiledRules {
 const ZERO_WIDTH = /[\u200b-\u200f\u2060\ufeff]/g
 const BBCODE_TAG = /\[[^\[\]]{0,200}\]/g
 
-/** 归一化：NFKC（全角转半角）+ 去零宽字符 + 空白压缩 + 小写 */
-export function normalizeText(input?: string | null): string {
+/**
+ * 归一化：NFKC（全角转半角）+ 去零宽字符 + 空白压缩 + 小写
+ *
+ * 入参按 unknown 兜底：服务端偶发把文本字段给成数字（实测 thread.php?__output=8
+ * 的 `__T[].author` 出现纯数字），直接 `.normalize` 会抛错把整张列表渲染打断。
+ */
+export function normalizeText(input?: unknown): string {
   if (!input) return ''
-  return input.normalize('NFKC').replace(ZERO_WIDTH, '').replace(/\s+/g, ' ').trim().toLowerCase()
+  const text = typeof input === 'string' ? input : String(input)
+  return text.normalize('NFKC').replace(ZERO_WIDTH, '').replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
 /**
@@ -46,9 +52,9 @@ export function normalizeText(input?: string | null): string {
  * 同时匹配原文与去标签文本是有意的：`[b]敏[/b]感` 这类插标签的写法在原文里没有连续
  * 的「敏感」，只看其一都会漏。
  */
-export function stripBbcode(text?: string | null): string {
+export function stripBbcode(text?: unknown): string {
   if (!text) return ''
-  return text.replace(BBCODE_TAG, '')
+  return (typeof text === 'string' ? text : String(text)).replace(BBCODE_TAG, '')
 }
 
 export function compileRules(keywords: string, users: string, enabled = true): CompiledRules {

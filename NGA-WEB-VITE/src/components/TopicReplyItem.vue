@@ -282,17 +282,12 @@ async function rate(value: 1 | -1) {
   }
 }
 
-/** 楼层分享：官方地址 + 论坛代码（ts-nga-local shareMenu / Kotlin ReplyInfo.getBbsCode 同款） */
-const shareUrl = computed(() =>
-  props.item.pid > 0
-    ? `https://bbs.nga.cn/read.php?pid=${props.item.pid}`
-    : `https://bbs.nga.cn/read.php?tid=${props.item.tid}`,
-)
-const shareCode = computed(() =>
-  props.item.pid > 0
-    ? `[pid=${props.item.pid}]${displayName.value} 回复 ${props.item.pid}[/pid]`
-    : `[tid=${props.item.tid}]${props.item.subject || props.detail.subject}[/tid]`,
-)
+/** 楼层分享：可见楼层必有 pid，不存在 pid 缺失的回退分支（NGA-WEB-API 00-conventions §9.61 同口径） */
+const shareUrl = computed(() => `https://bbs.nga.cn/read.php?pid=${props.item.pid}`)
+const shareCode = computed(() => {
+  const title = props.item.subject || props.detail.subject
+  return `[pid=${props.item.pid}]${displayName.value} 在 ${title} 的回复 ${props.item.pid}[/pid]`
+})
 
 /* ===== 楼中楼评论 / 热评子项 ===== */
 
