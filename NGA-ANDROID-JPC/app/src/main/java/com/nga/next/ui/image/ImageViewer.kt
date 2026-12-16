@@ -7,8 +7,11 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -195,10 +198,15 @@ fun ImageViewerDialog(
 }
 
 /**
- * 单张图：双指缩放（0.8–4×）+ 拖动 + 双击 1×/2.5× 切换。
+ * 单张图：双指缩放（0.8–4×）+ 放大后拖动 + 双击 1×/2.5× 切换。
  *
  * 缩放用 `graphicsLayer` 而不是改内容尺寸，翻页时不会因为尺寸变化重排；
  * `offset` 只在放大后才允许拖动，避免 1× 时把图拖出屏幕。
+ *
+ * **6.13 修复点**：这里不能挂 `detectTransformGestures`——它无条件消费单指拖动，
+ * 外层 `HorizontalPager` 收不到拖拽，页码就永远停在 `1/N`。
+ * 改成自己收事件、按 [ViewerGesture.shouldClaim] 决定要不要消费：
+ * 多指或已放大才接，1× 单指放行给 Pager 翻页。
  */
 @Composable
 private fun ZoomableImage(url: String, onLongPress: () -> Unit) {
@@ -213,21 +221,36 @@ private fun ZoomableImage(url: String, onLongPress: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(url) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val next = (scale * zoom).coerceIn(0.8f, 4f)
-                    scale = next
-                    offset = if (next <= 1f) Offset.Zero else offset + pan
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var anyPressed = true
+                    while (anyPressed) {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (ViewerGesture.shouldClaim(scale, pressedCount)) {
+                            val zoomChange = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            scale = ViewerGesture.nextScale(scale, zoomChange)
+                            val (nx, ny) = ViewerGesture.nextOffset(
+                                scale = scale,
+                                offsetX = offset.x,
+                                offsetY = offset.y,
+                                panX = pan.x,
+                                panY = pan.y,
+                            )
+                            offset = Offset(nx, ny)
+                            // 只在真正接管时才消费：消费了 Pager 就翻不动
+                            event.changes.forEach { if (it.pressed) it.consume() }
+                        }
+                        anyPressed = event.changes.any { it.pressed }
+                    }
                 }
             }
             .pointerInput(url) {
                 detectTapGestures(
                     onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.5f
-                        }
+                        scale = ViewerGesture.toggleDoubleTap(scale)
+                        offset = Offset.Zero
                     },
                     onLongPress = { onLongPress() },
                 )

@@ -1,6 +1,7 @@
 package com.nga.next.ui.bbcode
 
 import java.net.URI
+import com.nga.bbscode.decodeHtmlEntities
 
 /**
  * 站内链接识别（16.8）：把 `bbs.nga.cn/read.php?tid=…` 这类地址还原成可路由的目标。
@@ -39,9 +40,6 @@ object NgaUrlRoutes {
         "bbs.nga.cn", "nga.178.com", "bbs.ngacn.cc", "ngacn.cc", "bbs.nga.178.com",
         "nga.donews.com", "bbs.nga.donews.com", "ngabbs.com", "bbs.ngabbs.com",
     )
-
-    /** `&#39;` 这类十进制数字字符引用；URL 里主要是撇号实体。 */
-    private val NUMERIC_ENTITY = Regex("""&#(\d{1,5});""")
 
     /** 正文里可能出现的短链域名（`b23.tv` 之类）不算站内，交给宿主。 */
     fun parse(url: String?): NgaRoute? {
@@ -94,28 +92,6 @@ object NgaUrlRoutes {
         return out
     }
 
-    /**
-     * 还原 URL 里的 HTML 实体（`&amp;` / `&lt;` / `&gt;` / `&quot;` / `&#39;`）。
-     * 转义可能叠多层（`&amp;amp;`），固定解两轮不够，这里解到「不再变化」为止，上限 4 轮兜住死循环；
-     * 口径对齐 `BbCodeLite.unescapeHtml`，但解析只需要实体这一小段，所以在本文件内独立实现，
-     * 不去改 `BbCodeLite` 的既有行为。
-     */
-    private fun unescapeHtml(raw: String): String {
-        var text = raw
-        repeat(4) {
-            val before = text
-            text = text
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace("&#39;", "'")
-            text = NUMERIC_ENTITY.replace(text) { m ->
-                m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
-            }
-            if (text == before) return text
-        }
-        return text
-    }
+    /** 还原 URL 里的 HTML 实体：统一委托库内纯函数 [decodeHtmlEntities]。 */
+    private fun unescapeHtml(raw: String): String = decodeHtmlEntities(raw)
 }

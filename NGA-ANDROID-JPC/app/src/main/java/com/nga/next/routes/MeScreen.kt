@@ -42,17 +42,22 @@ import com.nga.next.ui.checkin.CheckInTabContent
 import com.nga.next.ui.checkin.MissionTabContent
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
+import com.nga.next.data.DefaultItemRepository
+import com.nga.next.ui.item.ItemInventoryScreen
+import com.nga.next.ui.item.ItemStoreScreen
 import com.nga.next.ui.me.MeBlockContent
 import com.nga.next.ui.me.MeFollowDynamicsContent
 import com.nga.next.ui.me.MeFollowUserContent
-import com.nga.next.ui.me.MeItemPlaceholder
 import com.nga.next.ui.me.MeLoginHint
 import com.nga.next.viewmodel.CheckInViewModel
 import com.nga.next.viewmodel.FollowTab
 import com.nga.next.viewmodel.FollowViewModel
+import com.nga.next.viewmodel.ItemInventoryViewModel
+import com.nga.next.viewmodel.ItemStoreViewModel
 import com.nga.next.viewmodel.MeBlockViewModel
 import com.nga.next.worker.AutoCheckInWorker
 import com.nga.webapi.api.FollowApi
+import com.nga.webapi.api.ItemApi
 import com.nga.webapi.api.SearchApi
 import kotlinx.coroutines.launch
 
@@ -79,7 +84,8 @@ private fun MePage(content: @Composable () -> Unit) {
  * 顶栏对齐旧 App 的两份菜单：`user_center.xml`（个人中心入口，这里用 [NgaIcons.Person] 图标按钮）
  * + `common_menu.xml`（提醒 / 私信 / 收藏夹 / 找人，走 [NgaCommonMenuButton]）。
  *
- * 未登录不白屏：签到 / 任务 / 关注 / 屏蔽几页给 [MeLoginHint]；道具两页是待接入空态，与登录态无关。
+ * 未登录不白屏：签到 / 任务 / 关注 / 屏蔽 / 道具商店 / 道具背包各页未登录时给 [MeLoginHint]；
+ * 道具两页为只读浏览（B2.8 / B2.9），购买 / 使用等写操作按钮禁用并注明「暂不支持」。
  *
  * 本轮把本屏从「只点 tab」升级为「tab + 横向手势」双通道，对齐 Material3 `TabRow + HorizontalPager`
  * 的常规做法：点 tab 滚到对应页，横向滑页反向更新选中态。
@@ -92,6 +98,15 @@ private fun MePage(content: @Composable () -> Unit) {
 @Composable
 fun MeScreen(
     container: AppContainer,
+    /**
+     * 初始选中页序号（2026-12-15 用户口径：从本页任一入口跳走再返回，tab 不应被重置）。
+     *
+     * 本页在 `when(screen)` 导航里是「离开组合即销毁」的，页面内 `remember` 的页号活不过一次跳转，
+     * 所以真值提升到宿主 `NgaAppRoot` 的 `rememberSaveable`，这里只接收初值并回报落定页。
+     */
+    initialTabIndex: Int = 0,
+    /** 落定页变化回报（宿主存回 `rememberSaveable`）。 */
+    onTabChanged: (Int) -> Unit = {},
     onOpenTopic: (Long) -> Unit = {},
     onOpenUser: (Long) -> Unit = {},
     onOpenNotices: () -> Unit = {},
@@ -133,6 +148,20 @@ fun MeScreen(
     }
     val blockMessage by blockVm.message.collectAsStateWithLifecycle()
 
+    // 道具商店 / 背包（B2.8 / B2.9，只读浏览）：只接列表与详情，写操作按钮禁用 +「暂不支持」。
+    val itemStoreVm: ItemStoreViewModel = viewModel(key = "me-item-store") {
+        ItemStoreViewModel(
+            repo = DefaultItemRepository(ItemApi(container.ngaClient)),
+            selfUid = { container.accountRepository.cachedUid },
+        )
+    }
+    val itemInventoryVm: ItemInventoryViewModel = viewModel(key = "me-item-inventory") {
+        ItemInventoryViewModel(
+            repo = DefaultItemRepository(ItemApi(container.ngaClient)),
+            selfUid = { container.accountRepository.cachedUid },
+        )
+    }
+
     // 屏蔽用户里「纯用户名」的存量 token 需要 UID 才能进用户中心，
     // 用正文页 @ 用户同一套 `SearchApi.resolveUidByUsername` 反查（这里只做依赖装配）。
     val searchRepository = remember { DefaultSearchRepository(SearchApi(container.ngaClient)) }
@@ -153,16 +182,18 @@ fun MeScreen(
         }
     }
 
-    // 选中页以 pagerState 为真值；rememberSaveable 只做初始页恢复（配置变更 / 进程重建后回到上次所在页）。
-    var savedOrdinal by rememberSaveable { mutableStateOf(MeTab.entries.first().ordinal) }
-    val pagerState = rememberPagerState(initialPage = savedOrdinal, pageCount = { MeTab.entries.size })
+// 选中页以 pagerState 为真值；初值来自宿主（离开本页再回来时不重置）。
+    val pagerState = rememberPagerState(
+        initialPage = initialTabIndex.coerceIn(0, MeTab.entries.lastIndex),
+        pageCount = { MeTab.entries.size },
+    )
     val scope = rememberCoroutineScope()
 
-    // 滑动落定后再回写保存态：用 settledPage 而非 currentPage，避免动画途中抖动；
+    // 滑动/点 tab 落定后回报宿主（用 settledPage 而非 currentPage，避免动画途中抖动）；
     // 同时把关注 VM 切到当前页档位（VM 初始化默认加载关注列表）。
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { settled ->
-            savedOrdinal = settled
+            onTabChanged(settled)
             when (MeTab.entries[settled]) {
                 MeTab.DYNAMICS -> followVm.switchTab(FollowTab.DYNAMICS)
                 MeTab.LIST -> followVm.switchTab(FollowTab.LIST)
@@ -265,9 +296,9 @@ fun MeScreen(
                             MeLoginHint(onNeedLogin = onNeedLogin, detail = "登录账号后，即可查看与管理屏蔽的用户和关键词。")
                         }
 
-                        MeTab.STORE -> MeItemPlaceholder(title = "道具商店")
+                        MeTab.STORE -> ItemStoreScreen(vm = itemStoreVm, onNeedLogin = onNeedLogin)
 
-                        MeTab.INVENTORY -> MeItemPlaceholder(title = "道具背包")
+                        MeTab.INVENTORY -> ItemInventoryScreen(vm = itemInventoryVm, onNeedLogin = onNeedLogin)
                     }
                 }
             }

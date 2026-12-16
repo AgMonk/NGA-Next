@@ -3,9 +3,13 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.IpLocationLookup
+import com.nga.next.data.TopicHistoryRepository
 import com.nga.next.data.TopicReadCacheRepository
+import com.nga.next.network.NgaNetworkException
 import com.nga.next.data.TopicReadFlags
 import com.nga.next.data.TopicReadViewMode
+import com.nga.webapi.api.InvisibleReason
+import com.nga.webapi.api.ReplyDiagnosisApi
 import com.nga.webapi.api.TopicReadApi
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.EditHistoryItem
@@ -21,16 +25,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * 正文筛选视角（5.4 只看作者 / 5.5 只看我 / 只看楼主）。
+ * 正文筛选视角（5.4 只看作者 / 5.5 只看我 / 只看楼主 / 5.6 只看匿名）。
  *
- * 三者走的是同一个接口参数 `authorid`（`read.php?authorid=`），区别只在取谁的 uid：
+ * 前三种走同一个接口参数 `authorid`（`read.php?authorid=`），区别只在取谁的 uid：
  * 楼主取 `__T.authorid`，只看 TA 取点中的那层楼作者，只看我取当前登录 uid。
+ *
+ * [ANON] 是另一条通道（5.6）：`read.php?tid=&page=&pid=<该楼pid>&opt=512`。`pid` 只是
+ * 入口锚点，服务端返回的是**主题内全部匿名楼**，`__ROWS` 变成该视图的总行数
+ * （`TopicReadApi.md` §17 / `00-conventions.md` §9.47），与 `authorid` 互斥。
  */
 enum class TopicReadFilter(val label: String) {
     ALL("全部楼层"),
     TOPIC_AUTHOR("只看楼主"),
     AUTHOR("只看 TA"),
     ME("只看我"),
+    ANON("只看匿名"),
 }
 
 /**
@@ -70,10 +79,25 @@ data class TopicReadUiState(
      * 目标楼层被审核（整行不返回）时 UI 找不到就只清位并提示。
      */
     val pendingFloor: Int? = null,
+    /**
+     * 5.7 待定位到的楼层 `pid`（链接 `read.php?tid=&pid=` 进来时置位）。
+     *
+     * 与 [pendingFloor] 的区别：pid 是服务端的稳定标识、`lou` 只是页内序号，
+     * 链接只带 pid 时**不能**用 `page` 参数猜页（用户口径：不信任 URL 自带 page），
+     * 一律发 `pid=<pid>&to=1` 让服务端 302 指页，落地后按 pid 滚过去。
+     */
+    val pendingPid: Long? = null,
     /** 当前筛选视角；[TopicReadFilter.ALL] 时 `authorid` 不传。 */
     val filter: TopicReadFilter = TopicReadFilter.ALL,
     /** 筛选目标 uid（[TopicReadFilter.AUTHOR] 时是点中的作者，[ME] 时是当前登录 uid）。 */
     val filterAuthorId: Long = 0L,
+    /**
+     * 5.6 只看匿名楼层的入口锚点 `pid`（[TopicReadFilter.ANON] 时有效）。
+     *
+     * 服务端只把它当入口：返回的是**整个主题的全部匿名楼**，所以翻页时这个值保持不变，
+     * 不能按「该 pid 那一层」过滤。
+     */
+    val filterAnonPid: Long = 0L,
     /** 主题作者 uid（`__T.authorid`），「只看楼主」用它，翻到第 2 页也不会丢。 */
     val topicAuthorId: Long = 0L,
     /**
@@ -103,6 +127,7 @@ data class TopicReadUiState(
             TopicReadFilter.TOPIC_AUTHOR -> "只看楼主"
             TopicReadFilter.AUTHOR -> filterAuthorId.let { if (it > 0) "只看 ${userNameOf(it)}" else "只看 TA" }
             TopicReadFilter.ME -> "只看我"
+            TopicReadFilter.ANON -> "只看匿名"
         }
 
     val isFiltered: Boolean get() = filter != TopicReadFilter.ALL
@@ -114,6 +139,8 @@ data class TopicReadUiState(
             TopicReadFilter.TOPIC_AUTHOR -> "只看楼主 · 共 ${totalRows} 层"
             TopicReadFilter.AUTHOR -> "只看 ${userNameOf(filterAuthorId)} · 共 ${totalRows} 层"
             TopicReadFilter.ME -> "只看我 · 共 ${totalRows} 层"
+            // 5.6：`__ROWS` 是「只看匿名」这个视图的总行数，不是全帖楼层数（§9.47 第 1 条）
+            TopicReadFilter.ANON -> "只看匿名楼层 · 共 ${totalRows} 层"
         }
 
     private fun userNameOf(uid: Long): String =
@@ -138,6 +165,13 @@ data class ReplyPeekState(
     /** 附件/正文相对图片路径的基址（`__GLOBAL._ATTACH_BASE_VIEW`）。 */
     val attachBase: String? = null,
     val error: String? = null,
+    /**
+     * 5.21 反查「这楼为什么不可见」的结论（`post.php` 的只读 prepare 失败文案）。
+     *
+     * 只在**读不到这层楼**时才去问一次；问不出结论（未登录 / 发言冷却 / 网络失败）
+     * 或该楼其实可回复时为 null，UI 回退到通用错误文案。
+     */
+    val reason: InvisibleReason? = null,
 )
 
 /**
@@ -196,6 +230,18 @@ class TopicReadViewModel(
     private val anonKey: String = "",
     /** 7.7 IP 属地查询；为 null 时不查（测试/只读场景）。 */
     private val ipLocation: IpLocationLookup? = null,
+    /**
+     * 5.21 「这楼为什么不可见」诊断（只读 prepare）；为 null 时不诊断（测试 / 游客场景）。
+     *
+     * 只在读不到某层楼时问一次，结果按 pid 记住，翻页/重组不会重复请求。
+     */
+    private val diagnosis: ReplyDiagnosisApi? = null,
+    /**
+     * B1.5 / A11 主题浏览历史；为 null 时不记录（测试 / 只读演示场景）。
+     *
+     * 只在「全部楼层」视角下记录：筛选视角的页码是过滤后的偏移，恢复回去会错位。
+     */
+    private val history: TopicHistoryRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TopicReadUiState())
@@ -203,6 +249,9 @@ class TopicReadViewModel(
 
     /** 已经发起过查询的 uid：翻页/重组会反复触发请求，这里去重（结果仍在 [ipLocation] 的缓存里）。 */
     private val ipRequested = mutableSetOf<Long>()
+
+    /** 本 VM 是否已完成首次进入；同实例回退（二级页返回）重复 open() 不再按默认参数重新定位。 */
+    private var entered = false
 
     /**
      * 7.7：给当前页楼层的作者拉 IP 属地。**串行**逐个查（并发会撞 `ucp` 限流），
@@ -252,13 +301,46 @@ class TopicReadViewModel(
                     user = post?.let { page.users[it.authorid] },
                     attachBase = page.attachBase,
                     error = if (post == null) "该楼层不存在、审核中或已删除" else null,
+                    // 5.21：读不到这一层才去问服务端原因（能读到就没必要多打一次 prepare）
+                    reason = if (post == null) explainInvisible(pid) else null,
                 )
             } catch (e: NgaApiException) {
-                _peek.value = ReplyPeekState(pid = pid, error = e.userMessage("速览失败"))
+                _peek.value = ReplyPeekState(
+                    pid = pid,
+                    error = e.userMessage("速览失败"),
+                    reason = explainInvisible(pid),
+                )
             } catch (e: Exception) {
-                _peek.value = ReplyPeekState(pid = pid, error = e.userMessage("速览失败"))
+                _peek.value = ReplyPeekState(
+                    pid = pid,
+                    error = e.userMessage("速览失败"),
+                    reason = explainInvisible(pid),
+                )
             }
         }
+    }
+
+    /**
+     * 5.21 反查「这楼为什么不可见」。
+     *
+     * 每个 pid 只探测一次（[invisibleReasons]），失败一律当「问不出结论」——
+     * 诊断是旁路信息，不能把页面自己的错误态搞坏。
+     */
+    private val invisibleReasons = mutableMapOf<Long, InvisibleReason?>()
+
+    private suspend fun explainInvisible(pid: Long): InvisibleReason? {
+        val api = diagnosis ?: return null
+        if (invisibleReasons.containsKey(pid)) return invisibleReasons[pid]
+        val state = _uiState.value
+        val reason = runCatching {
+            api.explain(
+                pid = pid,
+                tid = state.tid.takeIf { it > 0L },
+                fid = state.fid.takeIf { it != 0L },
+            )
+        }.getOrNull()
+        invisibleReasons[pid] = reason
+        return reason
     }
 
     fun dismissPeek() {
@@ -380,14 +462,102 @@ class TopicReadViewModel(
     private fun cacheViewMode(state: TopicReadUiState): TopicReadViewMode = when {
         uidProvider() == null -> TopicReadViewMode.READ_ONLY
         state.filter == TopicReadFilter.ME -> TopicReadViewMode.ME
+        state.filter == TopicReadFilter.ANON -> TopicReadViewMode.ANON
         state.filter != TopicReadFilter.ALL -> TopicReadViewMode.AUTHOR
         else -> viewMode
     }
 
-    fun open(tid: Long) {
-        if (_uiState.value.tid == tid && _uiState.value.posts.isNotEmpty()) return
-        _uiState.value = TopicReadUiState(tid = tid, loading = true)
-        load(tid = tid, page = 1, force = false)
+    /**
+     * 打开主题。
+     *
+     * [startPage] / [startFloor] 来自「主题历史」恢复（B1.5 / A11）：从历史条目进来时上次读到第几页、
+     * 第几楼；普通入口传默认值即从第 1 页开始。
+     */
+    fun open(tid: Long, startPage: Int = 1, startFloor: Int = 0) {
+        val targetPage = startPage.coerceAtLeast(1)
+        val s = _uiState.value
+        val restoreRequested = targetPage > 1 || startFloor > 0
+        // 同实例回退（二级页返回）：已加载过本主题且本次没带历史恢复参数，保持当前页/楼层与
+        // 已加载列表，不重拉、不重新定位；历史恢复参数只在首次进入生效一次。
+        if (shouldSkipReadOpen(entered, s.tid, tid, s.posts.isNotEmpty(), restoreRequested)) return
+        entered = true
+        _uiState.value = TopicReadUiState(
+            tid = tid,
+            loading = true,
+            page = targetPage,
+            pendingFloor = startFloor.takeIf { it > 0 },
+        )
+        load(tid = tid, page = targetPage, force = false)
+    }
+
+    /**
+     * 5.7 按 pid 打开主题（外部链接 `read.php?tid=&pid=`）。
+     *
+     * 同主题且已有内容时只做页内定位；否则发一次 `pid + to=1` 让服务端指页
+     * （见 [load] 的 [pidAnchor]），拿到 302 的 page 后再按正常口径读那一页。
+     */
+    fun openAtPid(tid: Long, pid: Long) {
+        if (pid <= 0L) {
+            open(tid)
+            return
+        }
+        val s = _uiState.value
+        if (entered && s.tid == tid && s.posts.isNotEmpty()) {
+            locatePid(pid)
+            return
+        }
+        entered = true
+        _uiState.value = TopicReadUiState(tid = tid, loading = true, pendingPid = pid)
+        load(tid = tid, page = 1, force = true, pidAnchor = pid)
+    }
+
+    /**
+     * 5.7 在当前主题里定位 pid。
+     *
+     * 已在手上的页里能找到就只置 [TopicReadUiState.pendingPid] 让 UI 滚（不发请求）；
+     * 找不到（链接指向别的页）才发 `pid + to=1` 定位请求。
+     */
+    fun locatePid(pid: Long) {
+        val s = _uiState.value
+        if (s.tid <= 0L || pid <= 0L || s.loading) return
+        if (s.posts.any { it.pid == pid }) {
+            _uiState.value = s.copy(pendingPid = pid)
+            return
+        }
+        _uiState.value = s.copy(loading = true, pendingPid = pid, error = null)
+        load(tid = s.tid, page = 1, force = true, pidAnchor = pid)
+    }
+
+    /** UI 滚到目标楼层后清位（与 [consumePendingFloor] 同口径）。 */
+    fun consumePendingPid() {
+        if (_uiState.value.pendingPid != null) {
+            _uiState.value = _uiState.value.copy(pendingPid = null)
+        }
+    }
+
+    /**
+     * B1.5 记录浏览历史（只在「全部楼层」视角、且已拿到标题时写）。
+     *
+     * 楼层取 [TopicReadUiState.pendingFloor]（跳转进来的目标楼），没有就记 0 = 只记到页；
+     * 同 tid 覆盖更新，条数上限由仓库裁剪。
+     */
+    private fun recordHistory(state: TopicReadUiState) {
+        val repo = history ?: return
+        if (state.tid <= 0L || state.page <= 0) return
+        if (state.filter != TopicReadFilter.ALL) return
+        viewModelScope.launch {
+            runCatching {
+                repo.record(
+                    tid = state.tid,
+                    fid = state.fid,
+                    title = state.title,
+                    forumName = state.forumName,
+                    page = state.page,
+                    floor = state.pendingFloor ?: 0,
+                    replyCount = state.totalRows,
+                )
+            }
+        }
     }
 
     /** 5.4 只看楼主：取 `__T.authorid`，翻到第 2 页也不会丢目标。 */
@@ -408,18 +578,30 @@ class TopicReadViewModel(
         return true
     }
 
+    /**
+     * 5.6 只看匿名楼层（`read.php?pid=&opt=512`）。
+     *
+     * 走入口那层楼的 `pid` 当锚点；服务端回的是**主题内全部匿名楼**，所以之后翻页/刷新
+     * 都带着同一个 `pid`。未登录不在这里拦——该视图对游客同样开放，真的被服务端拒绝时
+     * 由 [TopicReadUiState.needLogin] / [TopicReadUiState.error] 透出可读文案。
+     */
+    fun showAnonymous(pid: Long) {
+        if (pid > 0L) setFilter(TopicReadFilter.ANON, 0L, pid)
+    }
+
     /** 退出筛选回全部楼层。 */
     fun showAll() = setFilter(TopicReadFilter.ALL, 0L)
 
-    private fun setFilter(filter: TopicReadFilter, authorId: Long) {
+    private fun setFilter(filter: TopicReadFilter, authorId: Long = 0L, anonPid: Long = 0L) {
         val s = _uiState.value
         if (s.tid == 0L || s.loading) return
-        if (s.filter == filter && s.filterAuthorId == authorId) return
+        if (s.filter == filter && s.filterAuthorId == authorId && s.filterAnonPid == anonPid) return
         // 视角一换，楼层集合、总数、页数全变：清空旧行并回到第 1 页，
         // 否则会拿旧列表配新 totalRows，页脚页码当场错乱
         _uiState.value = s.copy(
             filter = filter,
             filterAuthorId = authorId,
+            filterAnonPid = anonPid,
             posts = emptyList(),
             page = 1,
             totalRows = 0,
@@ -435,6 +617,21 @@ class TopicReadViewModel(
         if (s.loading || page < 1) return
         _uiState.value = s.copy(loading = true, error = null, pendingFloor = null)
         load(tid = s.tid, page = page, force = false)
+    }
+
+    /**
+     * 5.3 末页：走服务端 `page=e` 语义（旧 App 尾页按钮发的就是 `e`，见 `TopicReadApi.md` §1）。
+     *
+     * 为什么不直接 [goto]`(totalPages)`：本地总页数是 `__ROWS / rowsPage` 算出来的，
+     * 只看某作者 / 只看匿名这类筛选视角、以及服务端少返回行时都会和服务端最后一页对不上，
+     * 按猜的页码翻过去会落到倒数第二页或空页。`page=e` 让服务端给最后一页，回包里的
+     * `page` 才是真页码（[TopicPage.page]），后续 `next()` 用这个真页码算，不会越界。
+     */
+    fun gotoLast() {
+        val s = _uiState.value
+        if (!shouldGotoLast(s.loading, s.tid, s.isFiltered, s.page, s.totalPages)) return
+        _uiState.value = s.copy(loading = true, error = null, pendingFloor = null)
+        load(tid = s.tid, pageParam = "e", pageHint = s.totalPages.coerceAtLeast(1), force = false)
     }
 
     fun next() = goto(_uiState.value.page + 1)
@@ -476,7 +673,19 @@ class TopicReadViewModel(
         }
     }
 
-    private fun load(tid: Long, page: Int, force: Boolean) {
+    /** 按页码翻页（`page` 是本地口径的页码，缓存也按它分键）。 */
+    private fun load(tid: Long, page: Int, force: Boolean, pidAnchor: Long? = null) =
+        load(tid = tid, pageParam = page.toString(), pageHint = page, force = force, pidAnchor = pidAnchor)
+
+    /**
+     * @param pageParam 传给 `read.php` 的 page 原样串（正常是页码，5.3 末页是 `e`）
+     * @param pageHint 本地页码提示：只用于**读缓存**与请求失败时的兜底页号；
+     *   请求成功且回包带 `__T.page` 时以回包为准（见 [applyPage]）
+     * @param pidAnchor 5.7 楼层定位：非空时带 `pid=<pid>&to=1`，服务端 302 到
+     *   `read.php?tid=…&page=N#pid…`，由 [RedirectInterceptor][com.nga.next.network.RedirectInterceptor]
+     *   抛 `Redirect` 交给这里重读该页；**这类请求必须跳过缓存**（缓存里没有「哪一页含 pid」的信息）
+     */
+    private fun load(tid: Long, pageParam: String, pageHint: Int, force: Boolean, pidAnchor: Long? = null) {
         viewModelScope.launch {
             val current = _uiState.value
             val uid = cacheUid
@@ -488,38 +697,56 @@ class TopicReadViewModel(
                 TopicReadFilter.ALL -> null
                 TopicReadFilter.TOPIC_AUTHOR, TopicReadFilter.AUTHOR -> current.filterAuthorId.takeIf { it > 0 }
                 TopicReadFilter.ME -> current.filterAuthorId.takeIf { it > 0 && uid > 0 }
+                // 5.6 只看匿名走 `pid + opt=512`，绝不能同时带 authorid（两个筛选通道互斥）
+                TopicReadFilter.ANON -> null
             }
-            if (!force) {
+            // 5.6：入口锚点 pid 翻页保持不变（服务端回的是整个主题的匿名楼）
+            val anonymPid = if (current.filter == TopicReadFilter.ANON) current.filterAnonPid else 0L
+            // 5.6：匿名视图的缓存再按入口 pid 分一档（pid 非法时服务端会回别的视图，
+            // 不能让它写进正常匿名视图的缓存行）
+            val cacheAnonKey = anonKey.ifEmpty { if (anonymPid > 0L) "anon#$anonymPid" else "" }
+            if (!force && pidAnchor == null) {
                 val hit = runCatching {
-                    cache.load(tid, page, mode, anonKey, uid, cacheAuthorId)
+                    cache.load(tid, pageHint, mode, cacheAnonKey, uid, cacheAuthorId)
                 }.getOrNull()
                 if (hit != null) {
-                    val flags = cache.flags(tid, page, mode, anonKey, uid, cacheAuthorId)
-                    _uiState.value = applyPage(current, hit, page, flags, fromCache = true)
+                    val flags = cache.flags(tid, pageHint, mode, cacheAnonKey, uid, cacheAuthorId)
+                    val next = applyPage(current, hit, pageHint, flags, fromCache = true)
+                    _uiState.value = next
+                    recordHistory(next)
                     return@launch
                 }
             }
             try {
                 val result = api.readTopic(
                     tid = tid,
-                    page = page.toString(),
+                    page = pageParam,
                     authorId = apiAuthorId,
+                    anonymPid = anonymPid,
+                    // 5.7 楼层定位锚点（ANON 视图的锚点是另一套 `opt=512`，两者互斥）
+                    pidAnchor = pidAnchor.takeIf { anonymPid <= 0L && apiAuthorId == null },
                 )
                 // 能回复 = 登录态 + 未锁帖；锁帖/只读版面下回复入口必须藏起来
                 val canReply = uid != 0L && (result.header?.locked ?: 0) == 0
                 val flags = TopicReadFlags.of(result, canReply = canReply)
-                _uiState.value = applyPage(current, result, page, flags, fromCache = false)
+                val next = applyPage(current, result, pageHint, flags, fromCache = false)
+                _uiState.value = next
+                recordHistory(next)
                 runCatching {
                     cache.save(
                         tid = tid,
                         page = result,
                         viewMode = mode,
-                        anonKey = anonKey,
+                        anonKey = cacheAnonKey,
                         uid = uid,
                         authorId = cacheAuthorId,
                         flags = flags,
                     )
                 }
+            } catch (e: NgaNetworkException.Redirect) {
+                // 5.7 `pid + to=1` 的定位结果：服务端给了 page 就按它重读一次（这一次不带 pid，
+                // 避免又吃一次 302）；没给 page 就退回第 1 页，pid 留着让 UI 提示「没找到」
+                reloadAtAnchorPage(tid, e.page)
             } catch (e: NgaApiException.NotLoggedIn) {
                 _uiState.value = current.copy(
                     loading = false,
@@ -528,11 +755,31 @@ class TopicReadViewModel(
                     error = e.detail ?: "该主题需要登录后查看",
                 )
             } catch (e: NgaApiException) {
-                _uiState.value = current.copy(loading = false, error = e.message ?: "加载失败")
+                // 5.7 真机实测（2026-12-16，`read.php?tid=&pid=&to=1`）：302 在 OkHttp 拦截器里抛的是
+                // `NgaNetworkException.Redirect`（IOException 子类），到 `NgaClient` 被统一包成
+                // `NgaApiException.Network`，于是这里拿到的不是 Redirect 本身。所以必须顺着 cause 链找。
+                val redirectPage = generateSequence<Throwable>(e) { it.cause }
+                    .filterIsInstance<NgaNetworkException.Redirect>()
+                    .firstOrNull()?.page
+                if (generateSequence<Throwable>(e) { it.cause }.any { it is NgaNetworkException.Redirect }) {
+                    reloadAtAnchorPage(tid, redirectPage)
+                } else {
+                    _uiState.value = current.copy(loading = false, error = e.message ?: "加载失败")
+                }
             } catch (e: Exception) {
                 _uiState.value = current.copy(loading = false, error = e.message ?: "加载失败")
             }
         }
+    }
+
+    /**
+     * 5.7 楼层定位的第二步：按服务端 302 给出的页码重新读一次（这一次不带 pid，避免二次跳转）。
+     *
+     * @param page 302 的 `page`；拿不到就退回第 1 页，`pendingPid` 保留，由 UI 提示「不在本页或已删除」
+     */
+    private fun reloadAtAnchorPage(tid: Long, page: Int?) {
+        val target = page?.takeIf { it > 0 } ?: 1
+        load(tid = tid, page = target, force = true, pidAnchor = null)
     }
 
     private fun applyPage(
@@ -576,3 +823,36 @@ class TopicReadViewModel(
  */
 internal fun pickPeekedPost(posts: List<TopicPost>, pid: Long): TopicPost? =
     posts.firstOrNull { it.pid == pid }
+
+/**
+ * 正文页重复进入是否跳过本次 open：已进入过 + 同一 tid + 列表非空 + 未带历史恢复参数。
+ * 抽成纯函数便于单测——VM 依赖 API / 缓存仓，不便在纯 JVM 环境构造。
+ */
+internal fun shouldSkipReadOpen(
+    entered: Boolean,
+    currentTid: Long,
+    tid: Long,
+    postsNonEmpty: Boolean,
+    restoreRequested: Boolean,
+): Boolean = entered && currentTid == tid && postsNonEmpty && !restoreRequested
+
+/**
+ * 5.3 末页是否还要请求一次（抽成纯函数便于单测，VM 依赖 API / 缓存仓不便构造）。
+ *
+ * - 加载中 / 还没进主题 → 不发；
+ * - **筛选视角永远发**：只看楼主 / 只看某作者 / 只看匿名的分页是「过滤后偏移」，
+ *   本地 `totalPages` 是按过滤前的 `__ROWS` 算的，和服务端最后一页对不上，
+ *   发一次 `page=e` 才能拿到真末页；
+ * - 正常视角下已经在末页就不发，避免点一下多一次请求。
+ */
+internal fun shouldGotoLast(
+    loading: Boolean,
+    tid: Long,
+    isFiltered: Boolean,
+    page: Int,
+    totalPages: Int,
+): Boolean {
+    if (loading || tid == 0L) return false
+    if (isFiltered) return true
+    return page < totalPages
+}

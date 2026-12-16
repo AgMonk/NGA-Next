@@ -21,3 +21,12 @@ internal fun floorReputationText(value: Int?, levelName: String?): String? = whe
     !levelName.isNullOrBlank() -> "$levelName $value"
     else -> "声望：$value"
 }
+
+/**
+ * 这条声望文案是否是「本版自定义等级」形态（`等级名 数值`）。
+ *
+ * 楼层头排版要用它决定换行：自定义等级名长短不一（「圈内人」「四海八荒·观海者」…），
+ * 和「威望 / 发帖 / 属地」挤一行时会把后面的字段顶到看不见；这类文案独占一行。
+ * 而 `声望：数值` 是固定短词，留在信息行里更省空间。
+ */
+internal fun floorReputationIsCustom(levelName: String?): Boolean = !levelName.isNullOrBlank()

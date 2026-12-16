@@ -11,6 +11,7 @@ package com.nga.next.ui.floor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FloorReputationTest {
@@ -48,5 +49,16 @@ class FloorReputationTest {
         assertFalse(text.contains("用户"))
         assertFalse(text.contains("的声望"))
         assertEquals("声望：45", text)
+    }
+
+    @Test
+    fun `custom level makes the reputation occupy its own line`() {
+        // 楼层头：自定义等级名长短不定，和「威望/发帖/属地」挤一行会把后面的字段顶掉 → 独占一行
+        assertTrue(floorReputationIsCustom("圈内人"))
+        assertTrue(floorReputationIsCustom("四海八荒·观海者"))
+        // 「声望：数值」是固定短词，留在信息行里
+        assertFalse(floorReputationIsCustom(null))
+        assertFalse(floorReputationIsCustom(""))
+        assertFalse(floorReputationIsCustom("   "))
     }
 }

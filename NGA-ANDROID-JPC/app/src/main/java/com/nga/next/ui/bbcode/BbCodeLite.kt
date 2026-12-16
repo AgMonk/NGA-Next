@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import com.nga.bbscode.decodeHtmlEntities
 
 /**
  * 楼内 BBCode 的**临时**轻量渲染器。
@@ -28,8 +29,6 @@ object BbCodeLite {
 
     /** `[s:a2:干杯]` / `[s:1:2:xxx.png]` 表情，占位到表情资源接上为止。 */
     private val EMOTE = Regex("""\[s:[^\[\]:]+(?::[^\[\]:]+)?:[^\[\]]*]""", RegexOption.IGNORE_CASE)
-
-    private val NUMERIC_ENTITY = Regex("""&#(\d{1,5});""")
 
     /** 整段 `[img]…[/img]` 先摘掉，否则图片路径会当正文露出来（实测主楼就是 `[img]./mon_…[/img]`）。 */
     private val IMG_BLOCK = Regex("""\[img][^\[\]]*\[/img]""", RegexOption.IGNORE_CASE)
@@ -113,32 +112,13 @@ object BbCodeLite {
     }
 
     /**
-     * 正文里会夹 HTML 实体，而且是**多层**的：实测楼内既有 `&amp;#160;`（服务端把 `&#160;`
-     * 又转义了一次），也有转义更深的 `&amp;amp;#10;`（真机 2026-12-15 在 12.2 讨论楼见到
-     * 界面上直接印出 `&#10;`）。固定解两轮不够，这里解到「不再变化」为止，上限 4 轮兜住死循环。
+     * HTML 实体反转义：统一委托库内纯函数 [decodeHtmlEntities]（命名 / 十进制 / 十六进制 /
+     * `&nbsp;`，命名实体只解一层，`&amp;lt;` 保留为 `&lt;`）。
      *
-     * 2026-12-15 起对外可见：**纯文本场景（列表标题、关注动态文案）也复用本函数**。
-     * 它只处理 HTML 实体（`&amp;` / `&#10;` / `&nbsp;` 等），不碰 BBCode 标签，
+     * 纯文本场景（列表标题、关注动态文案）也复用本函数：它只处理 HTML 实体，不碰 BBCode 标签，
      * 所以标题用它解一遍不会把 `[b]` 之类的标签解出来。
      */
-    fun unescapeHtml(raw: String): String {
-        var text = raw
-        repeat(4) {
-            val before = text
-            text = text
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace("&nbsp;", " ")
-            text = NUMERIC_ENTITY.replace(text) { m ->
-                m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
-            }
-            if (text == before) return text
-        }
-        return text
-    }
+    fun unescapeHtml(raw: String): String = decodeHtmlEntities(raw)
 
     /** `[color=red]` / `[color=#ff0000]` / `[color=rgb(1,2,3)]`，不认识的落回默认色。 */
     private fun parseColor(arg: String): Color {

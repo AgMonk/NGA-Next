@@ -71,6 +71,15 @@ interface CacheEntryDao {
     @Query("SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM cache_entry")
     suspend fun payloadBytes(): Long
 
+    @Query("SELECT COUNT(*) FROM cache_entry WHERE scope = :scope")
+    suspend fun countByScope(scope: String): Int
+
+    @Query("SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM cache_entry WHERE scope = :scope")
+    suspend fun payloadBytesByScope(scope: String): Long
+
+    @Query("DELETE FROM cache_entry WHERE scope = :scope")
+    suspend fun clearScope(scope: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entry: CacheEntry)
 
@@ -113,14 +122,24 @@ interface TopicReadCacheDao {
 }
 
 @Database(
-    entities = [CacheEntry::class, TopicReadCache::class, AccountEntity::class],
-    version = 2,
+    entities = [
+        CacheEntry::class,
+        TopicReadCache::class,
+        AccountEntity::class,
+        TopicHistoryEntity::class,
+        IpTraceEntity::class,
+        PostDraftEntity::class,
+    ],
+    version = 5,
     exportSchema = true,
 )
 abstract class NgaDatabase : RoomDatabase() {
     abstract fun cacheEntryDao(): CacheEntryDao
     abstract fun topicReadCacheDao(): TopicReadCacheDao
     abstract fun accountDao(): AccountDao
+    abstract fun topicHistoryDao(): TopicHistoryDao
+    abstract fun ipTraceDao(): IpTraceDao
+    abstract fun postDraftDao(): PostDraftDao
 
     companion object {
         private const val NAME = "nga-next.db"
@@ -148,9 +167,80 @@ abstract class NgaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2 → v3：新增 `topic_history` 表（主题浏览历史，B1.5 / A11）。
+         * 只建新表，不动既有 `cache_entry` / `topic_read_cache` / `account` 三张表。
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `topic_history` (
+                        `tid` INTEGER NOT NULL,
+                        `fid` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `forum_name` TEXT,
+                        `last_page` INTEGER NOT NULL,
+                        `last_floor` INTEGER NOT NULL,
+                        `reply_count` INTEGER NOT NULL,
+                        `last_read_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`tid`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        /**
+         * v3 → v4：新增 `ip_trace` 表（IP 属地轨迹，7.7 / A23）。
+         *
+         * 从 v4 起 IP 属地的**唯一事实源是这张表**：同一 uid 3 小时内命中即不发请求，
+         * 过期再查（见 `IpTraceRepository.TTL_MILLIS`）。复合主键 `(uid, fetched_at)`
+         * 让同一用户可以留多条历史（用户中心 IP 轨迹页按时间倒序展示）。
+         * 只建新表，不动既有四张表；`fallbackToDestructiveMigration` 仍在，但正常升级走这条手写迁移。
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ip_trace` (
+                        `uid` INTEGER NOT NULL,
+                        `location` TEXT NOT NULL,
+                        `fetched_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`uid`, `fetched_at`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ip_trace_fetched_at` ON `ip_trace` (`fetched_at`)")
+            }
+        }
+
+        /**
+         * v4 → v5：新增 `post_draft` 表（发帖 / 回复 / 编辑草稿，对齐旧 App `PostDraft`）。
+         *
+         * uuid = `${uid}_${argument}`（`new:<fid>` / `reply:<tid>:<pid>` / `edit:<tid>:<pid>`），
+         * 按 `updated_at` 淘汰最旧、最多 50 条（`DefaultPostDraftRepository.MAX_DRAFTS`）。
+         * 只建新表，不动既有五张表。
+         */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `post_draft` (
+                        `uuid` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `updated_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`uuid`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): NgaDatabase =
             Room.databaseBuilder(context.applicationContext, NgaDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }

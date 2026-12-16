@@ -107,10 +107,16 @@ onBack: () -> Unit,
                 UserApi(container.ngaClient),
                 container.accountApi,
                 com.nga.webapi.api.FollowApi(container.ngaClient),
+                // 用户资料 / 曾用名落 `cache_entry`（scope=user，key `<uid>` / `name:<uid>`，TTL 3h），
+                // 账号隔离用当前登录 uid 作行 uid：切号后自然不命中。
+                cache = container.cacheRepository,
+                currentUid = { container.accountRepository.cachedUid ?: 0L },
             ),
             selfUidProvider = { container.accountRepository.cachedUid },
             accountApi = container.accountApi,
             ipLocation = AppIpLocations,
+            // IP 面板读 `ip_trace` 的多条历史（同一 uid 多次查询各占一行）
+            ipHistory = { uid -> AppIpLocations.records(uid) },
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -128,11 +134,10 @@ onBack: () -> Unit,
         signatureOverride = null
     }
 
-    // 7.7 IP 属地数据源装一次（与正文页同一套缓存；未进过正文页直接进用户中心时这里兜底装上）
+    // 7.7 / A23 IP 属地数据源装一次：持久表 `ip_trace` 是唯一事实源（3 小时内命中不发请求），
+    // 与正文页共用同一个仓库实例；刚装机时重复调用不会覆盖。
     remember(container) {
-        UserApi(container.ngaClient).let { userApi ->
-            AppIpLocations.install { uid -> userApi.ipLocation(uid) }
-        }
+        AppIpLocations.install(container.ipTraceRepository, container.ipTraceRepository)
     }
 
     LaunchedEffect(message) {
@@ -180,15 +185,19 @@ onBack: () -> Unit,
                     }
                     NgaCommonMenuButton(
                         onFavorites = { onOpenFavorites(uid) },
-                        // 页面级分享项：本屏能复制的是用户主页链接与其 BBCode
+                        // 页面级分享项（2026-12-15 用户口径：每个页面都要同时有「复制 BBCode」和「复制官方链接（+ 系统分享）」）
                         trailing = { dismiss ->
                             DropdownMenuItem(
-                                text = { Text("复制用户主页链接") },
-                                onClick = { dismiss(); ShareLinks.copy(context, profileUrl) },
+                                text = { Text("分享用户主页") },
+                                onClick = { dismiss(); ShareLinks.share(context, profileUrl, "分享用户主页") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制官方链接") },
+                                onClick = { dismiss(); ShareLinks.copy(context, profileUrl, "已复制官方链接") },
                             )
                             DropdownMenuItem(
                                 text = { Text("复制 BBCode") },
-                                onClick = { dismiss(); ShareLinks.copy(context, profileBbCode) },
+                                onClick = { dismiss(); ShareLinks.copy(context, profileBbCode, "已复制 BBCode") },
                             )
                         },
                     )

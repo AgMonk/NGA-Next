@@ -89,6 +89,58 @@ object SettingsStore {
             kv.encode(KEY_SHOW_SIGNATURE, value)
         }
 
+/**
+     * 长按主题列表行是否弹「跳转页码」（A01）。
+     *
+     * 对齐旧 App 的全局属性 `GlobalProperty.showPagerDialog`：默认**开**，
+     * 关掉后长按不再弹页码框（列表其余交互不变）。
+     */
+    var showPagerDialog: Boolean
+        get() = kv.decodeBool(KEY_SHOW_PAGER_DIALOG, true)
+        set(value) {
+            kv.encode(KEY_SHOW_PAGER_DIALOG, value)
+        }
+
+    /**
+     * 头像显示形状（16.4）：`circle`（默认，圆形裁切，照旧 App `circleCrop()`）/ `square`
+     * （方形原图）/ `rounded`（圆角方形）。空串 / 空白回落 `circle`；未知 key 由
+     * `ui/user/AvatarStyle.kt` 的 `avatarShapeOf` 兜底，升级后老用户头像观感不变。
+     */
+    var avatarShape: String
+        get() = kv.decodeString(KEY_AVATAR_SHAPE, DEFAULT_AVATAR_SHAPE).orEmpty().ifBlank { DEFAULT_AVATAR_SHAPE }
+        set(value) {
+            kv.encode(KEY_AVATAR_SHAPE, value.ifBlank { DEFAULT_AVATAR_SHAPE })
+        }
+
+    /**
+     * 版头（6.18）默认是否折叠：`true`（默认，对齐 web-vite `settings.forumHeaderCollapsed` 默认值）
+     * 表示进版面时版头正文收起、只显示标题行；用户手动展开/收起后不再被本项覆盖。
+     */
+    var forumHeaderCollapsed: Boolean
+        get() = kv.decodeBool(KEY_FORUM_HEADER_COLLAPSED, true)
+        set(value) {
+            kv.encode(KEY_FORUM_HEADER_COLLAPSED, value)
+        }
+
+    /**
+     * 启动时检查新版本（B1.9）：默认开。
+     *
+     * 只发一次 `GET .../releases/latest`，失败静默；真正的节流在 [lastReleaseCheckAt]，
+     * 不是每次冷启动都发（见 `routes/HomeScreen.kt` 的 `RELEASE_CHECK_INTERVAL_MS`）。
+     */
+    var checkReleaseOnStartup: Boolean
+        get() = kv.decodeBool(KEY_CHECK_RELEASE_ON_STARTUP, true)
+        set(value) {
+            kv.encode(KEY_CHECK_RELEASE_ON_STARTUP, value)
+        }
+
+    /** 上次启动检查的时刻（epoch 毫秒，0 = 从未查过），用于 B1.9 的 24h 节流。 */
+    var lastReleaseCheckAt: Long
+        get() = kv.decodeLong(KEY_LAST_RELEASE_CHECK_AT, 0L)
+        set(value) {
+            if (value <= 0L) kv.removeValueForKey(KEY_LAST_RELEASE_CHECK_AT) else kv.encode(KEY_LAST_RELEASE_CHECK_AT, value)
+        }
+
     /**
      * 界面配色：NGA 官方四套色板 key（`teal` / `default` / `purple` / `dark`），默认 `teal`（绿色）。
      * 空串 / 空白回落 `teal`；key 与 web-vite `THEMES` 逐字同字面。
@@ -108,4 +160,10 @@ object SettingsStore {
     private const val KEY_AUTO_MISSION_UIDS = "auto_mission_uids"
     private const val KEY_AUTO_CHECK_IN_LAST_REPORT = "auto_check_in_last_report"
     private const val KEY_SHOW_SIGNATURE = "show_signature"
+    private const val KEY_SHOW_PAGER_DIALOG = "show_pager_dialog"
+    private const val KEY_FORUM_HEADER_COLLAPSED = "forum_header_collapsed"
+    private const val KEY_AVATAR_SHAPE = "avatar_shape"
+    private const val DEFAULT_AVATAR_SHAPE = "circle"
+    private const val KEY_CHECK_RELEASE_ON_STARTUP = "check_release_on_startup"
+    private const val KEY_LAST_RELEASE_CHECK_AT = "last_release_check_at"
 }

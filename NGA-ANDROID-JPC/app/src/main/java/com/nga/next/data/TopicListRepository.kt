@@ -2,6 +2,7 @@ package com.nga.next.data
 
 import com.nga.webapi.api.TopicListApi
 import com.nga.webapi.api.TopicOrder
+import com.nga.webapi.model.PrivilegePage
 import com.nga.webapi.model.TopicListPage
 
 /**
@@ -37,6 +38,14 @@ interface TopicListRepository {
         stid: Long?,
         page: Int,
     ): TopicListPage
+
+    /**
+     * 版面权限页（`TopicListApi.md` §7）。
+     *
+     * **带默认实现返回空页**：既有 fake / 未接的实现不用改也能编译，弹窗按「无权限内容」展示；
+     * 生产实现覆盖为接口调用。错误由 UI 层兜文案，仓库不吞异常。
+     */
+    suspend fun privileges(fid: Long): PrivilegePage = PrivilegePage(emptyList())
 }
 
 /** 生产实现：转发 [TopicListApi]。 */
@@ -65,4 +74,6 @@ class DefaultTopicListRepository(private val api: TopicListApi) : TopicListRepos
     } else {
         api.search(key = keyword, content = content, fids = listOf(fid), page = page)
     }
+
+    override suspend fun privileges(fid: Long): PrivilegePage = api.viewPrivilege(fid)
 }

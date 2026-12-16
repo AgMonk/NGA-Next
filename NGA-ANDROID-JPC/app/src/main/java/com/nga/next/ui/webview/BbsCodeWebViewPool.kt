@@ -2,12 +2,16 @@ package com.nga.next.ui.webview
 
 import android.content.Context
 import android.view.ViewGroup
+import com.nga.next.data.remote.RemoteAssets
 
 /**
  * BBCode WebView 池（nga-kot `BbsCodeWebViewPool` 的 Compose 版）。
  *
  * 长帖一页几十个楼层，每层一个 WebView 太重；池上限 8 个（超限 LRU 销毁）。
  * 取用 → `attachBridge` + `load`；释放 → 从视图树摘下、解绑旧桥、清内容。
+ *
+ * 壳模板 / 内置 css/js 走 [RemoteAssets.bundledAsset] 直读并内联（[WebShellFactory]），
+ * 内置兜底一定渲染；远端壳资源 URL 尚未核实，本轮不接远端（见 `RemoteAssetsContract.md`）。
  */
 class BbsCodeWebViewPool(private val appContext: Context) {
 
@@ -15,9 +19,11 @@ class BbsCodeWebViewPool(private val appContext: Context) {
     private val busy = mutableSetOf<BbsCodeWebView>()
 
     init {
-        val template = appContext.assets.open("bbscode_web/shell.html")
-            .bufferedReader(Charsets.UTF_8).use { it.readText() }
-        BbsCodeWebView.initTemplate(template)
+        RemoteAssets.install(appContext)
+        val shell = RemoteAssets.bundledAsset("bbscode_web/shell.html").orEmpty()
+        val css = RemoteAssets.bundledAsset("bbscode_web/bbscode.css").orEmpty()
+        val js = RemoteAssets.bundledAsset("bbscode_web/bbscode.js").orEmpty()
+        BbsCodeWebView.initTemplate(WebShellFactory.inline(shell, css, js))
     }
 
     fun obtain(): BbsCodeWebView {

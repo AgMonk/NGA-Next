@@ -1,12 +1,14 @@
 package com.nga.next.routes
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,7 +78,7 @@ fun UserPostListScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(uid, initialTab) { vm.load(uid, initialTab) }
+    LaunchedEffect(uid, initialTab) { vm.enter(uid, initialTab) }
 
     val tabs = listOf(UserPostTab.TOPICS, UserPostTab.REPLIES, UserPostTab.RECENT)
 
@@ -153,8 +156,19 @@ fun UserPostListScreen(
                         )
                     }
                 }
-                items(state.items, key = { "${it.tid}-${it.hitPid ?: 0}" }) { topic ->
-                    UserTopicRow(topic, onClick = { onOpenTopic(topic.tid) })
+// 斑马色（2026-12-15 用户口径：回复/主题列表斑马色缺失）：奇数行铺一层更实的 surfaceVariant
+                itemsIndexed(state.items, key = { _, it -> "${it.tid}-${it.hitPid ?: 0}" }) { index, topic ->
+                    Box(
+                        modifier = Modifier.background(
+                            if (index % 2 == 1) {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
+                            } else {
+                                Color.Transparent
+                            },
+                        ),
+                    ) {
+                        UserTopicRow(topic, onClick = { onOpenTopic(topic.tid) })
+                    }
                     HorizontalDivider()
                 }
                 // 8.11 最近主题整份返回，没有翻页：不给分页条

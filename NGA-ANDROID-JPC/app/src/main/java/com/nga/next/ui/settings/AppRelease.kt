@@ -1,0 +1,200 @@
+package com.nga.next.ui.settings
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * 版本升级（B7.4）与启动静默检查（B1.9）的纯逻辑层。
+ *
+ * 仓库来源说明：本机旧 nga-kot 副本（`D:\work\source\android\nga-kot`）当前不存在，
+ * owner/repo 取本项目实际发布仓库 `AgMonk/NGA-Next`——依据 web-vite
+ * `src/views/InstallView.vue` 的 `RELEASE_ASSET`（`github.com/AgMonk/NGA-Next`），
+ * 与开发计划 §14.10 发布链路 Secrets 中 `-R AgMonk/NGA-Next` 一致。
+ *
+ * 本文件不做任何自动下载 / 安装 / 写文件；网络只发 GET，下载动作交给系统浏览器 / 下载器。
+ */
+
+/** GitHub Release 资产条目（只解析挑 APK 需要的字段）。 */
+@Serializable
+data class GithubAsset(
+    val name: String? = null,
+    @SerialName("browser_download_url")
+    val browserDownloadUrl: String? = null,
+)
+
+/**
+ * GitHub Release 条目。
+ *
+ * @property tagName 版本 tag（如 `v0.2.0` / `0.2.0-beta`）
+ * @property name Release 标题（可能为空，展示时回退 tagName）
+ * @property body 更新说明正文（Markdown 原文，本页按纯文本展示）
+ * @property htmlUrl Release 页面地址（「在浏览器打开」用）
+ * @property apkAssetUrl 从 [assets] 里挑出的 `.apk` 下载地址；没有 APK 资产时为 null
+ * @property publishedAt 发布时间（ISO 8601 字符串，原样透传）
+ */
+@Serializable
+data class GithubRelease(
+    @SerialName("tag_name")
+    val tagName: String? = null,
+    @SerialName("name")
+    val name: String? = null,
+    @SerialName("body")
+    val body: String? = null,
+    @SerialName("html_url")
+    val htmlUrl: String? = null,
+    val assets: List<GithubAsset> = emptyList(),
+    @SerialName("published_at")
+    val publishedAt: String? = null,
+) {
+    /** 挑扩展名 `.apk` 的资产（按文件名或下载 URL 后缀判断，大小写不敏感）；挑不到返回 null。 */
+    val apkAssetUrl: String?
+        get() = assets.firstOrNull { asset ->
+            asset.name?.endsWith(".apk", ignoreCase = true) == true ||
+                asset.browserDownloadUrl?.endsWith(".apk", ignoreCase = true) == true
+        }?.browserDownloadUrl
+}
+
+/** 容错 JSON 配置：忽略未知字段、宽松解析、缺失值给默认，和仓库内其它解析器口径一致。 */
+internal val releaseJson: Json = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+    coerceInputValues = true
+    encodeDefaults = true
+}
+
+/**
+ * 容错解析 GitHub Release JSON。
+ *
+ * 字段缺失 / 空串 / 非 JSON 一律返回 null，不抛异常；`tag_name` 缺失或空白视为无效条目。
+ */
+fun parseRelease(json: String, jsonDecoder: Json = releaseJson): GithubRelease? = runCatching {
+    val release = jsonDecoder.decodeFromString(GithubRelease.serializer(), json)
+    if (release.tagName.isNullOrBlank()) null else release
+}.getOrNull()
+
+private val digitRegex = Regex("\\d+")
+
+/** 解析后的版本号：数字段列表 + 预发布后缀；非法串按 0 处理，保证不崩。 */
+private data class ParsedVersion(
+    val core: List<Int>,
+    val suffix: String,
+    val isRelease: Boolean,
+    /** 原串里是否含数字段；`latest` / `beta` 这类纯文字不是版本号，不能参与新旧判定。 */
+    val hasDigits: Boolean,
+)
+
+private fun parseVersion(raw: String): ParsedVersion {
+    val trimmed = raw.trim().lowercase().removePrefix("v")
+    val corePart = trimmed.substringBefore('-').substringBefore('+')
+    val suffix = trimmed.substringAfter('-', "").substringBefore('+').lowercase()
+    val core = corePart.split('.').map { segment ->
+        digitRegex.find(segment)?.value?.toIntOrNull() ?: 0
+    }
+    return ParsedVersion(core, suffix, suffix.isBlank(), digitRegex.containsMatchIn(corePart))
+}
+
+/**
+ * 语义化版本比较。
+ *
+ * - 忽略 `v` / `V` 前缀；按 `.` 分段逐段比较数字，缺失段按 0 补；
+ * - `1.2.10 > 1.2.9`（数字段按数值比，不按字符串比）；
+ * - `-beta` / `-debug` 之类后缀视为**预发布**：同核心版本下正式版 > 预发布版；
+ * - 非版本串（如 `latest`、空串）不崩，数字段按 0 参与比较。
+ *
+ * @return 正数表示 a > b，负数表示 a < b，0 表示相等
+ */
+fun compareVersions(a: String, b: String): Int {
+    val pa = parseVersion(a)
+    val pb = parseVersion(b)
+    val size = maxOf(pa.core.size, pb.core.size)
+    for (i in 0 until size) {
+        val x = pa.core.getOrElse(i) { 0 }
+        val y = pb.core.getOrElse(i) { 0 }
+        if (x != y) return x.compareTo(y)
+    }
+    // 同核心：正式版（无后缀）高于预发布版（有后缀）。
+    val releaseCmp = pa.isRelease.compareTo(pb.isRelease)
+    if (releaseCmp != 0) return releaseCmp
+    return pa.suffix.compareTo(pb.suffix)
+}
+
+/**
+ * 远端版本是否比本地新；版本串非法 / 相等时返回 false，不误判为「有新版本」。
+ *
+ * 「非法」= 任一侧没有数字段（`latest`、空串、`main` 之类）。这类串按 [compareVersions] 会
+ * 当成 `0` 去比，反而可能把 `0.1.0` 判成「比最新版新」，所以这里先拦掉。
+ */
+fun isNewer(latestTag: String, currentVersion: String): Boolean {
+    if (!parseVersion(latestTag).hasDigits || !parseVersion(currentVersion).hasDigits) return false
+    return compareVersions(latestTag, currentVersion) > 0
+}
+
+/** 版本升级页的终态：加载由页面状态管理，这里只放请求结束后的三种结果。 */
+sealed interface ReleaseCheck {
+    /** 已是最新（远端版本不高于本地）。 */
+    data class UpToDate(val currentVersion: String) : ReleaseCheck
+
+    /** 存在新版本。 */
+    data class UpdateAvailable(val release: GithubRelease) : ReleaseCheck
+
+    /** 网络 / 解析失败，可重试。 */
+    object Failed : ReleaseCheck
+}
+
+/**
+ * 拉取最新 Release 并与本地版本比对（升级页「检查更新 / 重试」用）。
+ *
+ * 只 GET 一次 GitHub `releases/latest`；任何异常都收敛成 [ReleaseCheck.Failed]。
+ * 复用既有 OkHttp 客户端（建议 `AppContainer.clients.thirdParty`，第三方 30s 超时档），不新增依赖。
+ */
+suspend fun checkRelease(
+    client: OkHttpClient,
+    currentVersion: String,
+): ReleaseCheck = withContext(Dispatchers.IO) {
+    runCatching {
+        val request = Request.Builder()
+            .url(LATEST_RELEASE_URL)
+            .header("Accept", "application/vnd.github+json")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use ReleaseCheck.Failed
+            val payload = response.body.string()
+            val release = parseRelease(payload) ?: return@use ReleaseCheck.Failed
+            val tag = release.tagName!!
+            if (isNewer(tag, currentVersion)) {
+                ReleaseCheck.UpdateAvailable(release)
+            } else {
+                ReleaseCheck.UpToDate(currentVersion)
+            }
+        }
+    }.getOrElse { ReleaseCheck.Failed }
+}
+
+/**
+ * 启动静默检查（B1.9）：供主控在应用启动时调用。
+ *
+ * 行为约定：**不弹窗、不下载、不安装**；网络失败 / 超时 / 解析失败 / 已是最新一律返回 null，
+ * 只有「远端版本确实更新」时才返回解析后的 [GithubRelease]。主控拿到结果后自行决定提示方式。
+ *
+ * @param client 复用既有 OkHttp 客户端（建议 `AppContainer.clients.thirdParty`）
+ * @param currentVersion 当前应用版本名（`BuildConfig.VERSION_NAME`）
+ */
+suspend fun checkOnStartup(
+    client: OkHttpClient,
+    currentVersion: String,
+): GithubRelease? = when (val result = checkRelease(client, currentVersion)) {
+    is ReleaseCheck.UpdateAvailable -> result.release
+    is ReleaseCheck.UpToDate, ReleaseCheck.Failed -> null
+}
+
+/** GitHub 最新 Release 接口；owner/repo 来源见文件头注释。 */
+internal const val GITHUB_REPO_OWNER = "AgMonk"
+internal const val GITHUB_REPO_NAME = "NGA-Next"
+internal const val LATEST_RELEASE_URL =
+    "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"

@@ -29,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nga.next.data.BlockEntry
+import com.nga.next.data.BlockMode
+import com.nga.next.data.matchForum
 import com.nga.webapi.model.ForumGroup
 import com.nga.webapi.model.ForumSubGroup
 
@@ -58,6 +61,8 @@ fun ForumGroupList(
     group: ForumGroup,
     modifier: Modifier = Modifier,
     onOpenForum: (Long, Long?, String) -> Unit,
+    /** B2.7 本地屏蔽规则；命中隐藏方式的版面不出现在网格里。 */
+    rules: List<BlockEntry> = emptyList(),
 ) {
     val subs = group.subGroups
 
@@ -84,6 +89,7 @@ fun ForumGroupList(
             total = group.forumCount,
             modifier = modifier,
             onOpenForum = onOpenForum,
+            rules = rules,
         )
         return
     }
@@ -148,6 +154,7 @@ fun ForumGroupList(
                 groupName = group.name,
                 total = group.forumCount,
                 onOpenForum = onOpenForum,
+                rules = rules,
             )
         }
     }
@@ -164,6 +171,7 @@ private fun SubGroupGrid(
     total: Int,
     modifier: Modifier = Modifier,
     onOpenForum: (Long, Long?, String) -> Unit,
+    rules: List<BlockEntry> = emptyList(),
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
@@ -189,12 +197,28 @@ private fun SubGroupGrid(
                 key = { entry -> "${entry.fid ?: 0L}:${entry.stid ?: 0L}:${entry.name}" },
             ) { entry ->
                 val displayName = entry.name.ifBlank { entry.nameS ?: "未知版面" }
-                ForumEntryCell(
-                    fid = entry.fid,
-                    name = displayName,
-                    isCollection = entry.isCollection,
-                    onClick = { onOpenForum(entry.fid ?: 0L, entry.stid, displayName) },
-                )
+                val hit = rules.matchForum(entry.fid, entry.stid, displayName)
+                when (hit?.mode) {
+                    // 完全隐藏：条目不渲染
+                    BlockMode.HIDE -> Unit
+                    // 折叠灰显：置灰、不可点
+                    BlockMode.COLLAPSE -> ForumEntryCell(
+                        fid = entry.fid,
+                        name = displayName,
+                        isCollection = entry.isCollection,
+                        onClick = {},
+                        dimmed = true,
+                    )
+                    // 只显示提示条：占位格，告知已屏蔽
+                    BlockMode.BANNER -> BlockedForumCell(name = displayName)
+                    // 未命中：正常入口
+                    null -> ForumEntryCell(
+                        fid = entry.fid,
+                        name = displayName,
+                        isCollection = entry.isCollection,
+                        onClick = { onOpenForum(entry.fid ?: 0L, entry.stid, displayName) },
+                    )
+                }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
@@ -213,3 +237,5 @@ private fun SubGroupGrid(
  * 入口格外观（图标在上、名称在下）已抽到 `ui/forum/ForumEntryCell.kt`，
  * 与「收藏版面」网格（`FavorForumContent`）共用同一套尺寸与截断规则。
  */
+
+/** 被屏蔽版面（只显示提示条方式）的占位格：见 [BlockedForumCell]（与收藏版面网格共用）。 */

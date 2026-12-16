@@ -3,8 +3,11 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.PostRepository
+import com.nga.next.ui.post.PostOptions as AppPostOptions
+import com.nga.bbscode.decodeHtmlEntities
 import com.nga.webapi.api.PostApi
 import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.model.AttachItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,8 +65,28 @@ class EditViewModel(
     private val _existingAttachments = MutableStateFlow<List<PostApi.ExistingAttachment>>(emptyList())
     val existingAttachments: StateFlow<List<PostApi.ExistingAttachment>> = _existingAttachments.asStateFlow()
 
+    /** 最近附件（12.6）：附件区「最近附件」入口懒加载，供复用插入正文。 */
+    private val _recentAttach = MutableStateFlow<List<AttachItem>>(emptyList())
+    val recentAttach: StateFlow<List<AttachItem>> = _recentAttach.asStateFlow()
+
+    /** 最近附件请求中标记（行内进度 + 按钮禁用）。 */
+    private val _recentAttachLoading = MutableStateFlow(false)
+    val recentAttachLoading: StateFlow<Boolean> = _recentAttachLoading.asStateFlow()
+
+    /** 最近附件已成功加载（幂等：已加载不重复请求；失败清掉以便「重试」再进）。 */
+    private val _recentAttachLoaded = MutableStateFlow(false)
+    val recentAttachLoaded: StateFlow<Boolean> = _recentAttachLoaded.asStateFlow()
+
+    /** 最近附件失败文案；空列表与失败在 UI 上提示一致，不阻塞表单。 */
+    private val _recentAttachError = MutableStateFlow<String?>(null)
+    val recentAttachError: StateFlow<String?> = _recentAttachError.asStateFlow()
+
     /** 附件操作中标记（上传/删除共用，按钮禁用）。 */
     val attachmentBusy = MutableStateFlow(false)
+
+    /** 发帖选项（弹窗确认后回写；编辑态禁用项已由弹窗过滤，默认全关）。 */
+    var options: AppPostOptions = AppPostOptions()
+        private set
 
     private var ready: EditUiState.Ready? = null
     private var appendAtEnd: Boolean = true // 超时续写位置，默认末尾（1）
@@ -86,6 +109,11 @@ class EditViewModel(
     }
 
     fun isAppendAtEnd(): Boolean = appendAtEnd
+
+    /** 回写发帖选项（编辑态弹窗已禁用匿名 / 单贴 / 同步动态）。 */
+    fun setOptions(value: AppPostOptions) {
+        options = value
+    }
 
     /** 上传新附件（12.4）：modify 的 auth/attachUrl 来自 prepare 响应。 */
     fun addAttachment(fileName: String, bytes: ByteArray, contentType: String) {
@@ -133,6 +161,38 @@ class EditViewModel(
     private var preparedAuth: String = ""
     private var preparedAttachUrl: String? = null
 
+    /**
+     * 拉取最近附件（12.6）：幂等——已加载 / 请求中不重复发请求；失败落 [_recentAttachError] 并
+     * 清 loaded，UI 可点「重试」再进。只读查询，失败 / 空列表都不打断发帖表单。
+     */
+    fun loadRecentAttach() {
+        if (_recentAttachLoading.value || _recentAttachLoaded.value) return
+        _recentAttachLoading.value = true
+        viewModelScope.launch {
+            runCatching { repo.recentAttach(tid) }
+                .onSuccess { list ->
+                    _recentAttach.value = list
+                    _recentAttachError.value = null
+                    _recentAttachLoaded.value = true
+                }
+                .onFailure {
+                    // 辅助信息：失败与空列表提示一致（接口层本身也静默降级为空列表）
+                    _recentAttach.value = emptyList()
+                    _recentAttachError.value = it.userMessage()
+                    _recentAttachLoaded.value = false
+                }
+            _recentAttachLoading.value = false
+        }
+    }
+
+    /** 清空最近附件状态（退出表单 / 切换主题时用）。 */
+    fun clearRecentAttach() {
+        _recentAttach.value = emptyList()
+        _recentAttachLoading.value = false
+        _recentAttachLoaded.value = false
+        _recentAttachError.value = null
+    }
+
     fun submit() {
         if (submitting) return
         val r = ready ?: return
@@ -148,6 +208,12 @@ class EditViewModel(
                 viewModelScope.launch {
                     runCatching {
                         val att = _pendingAttachments.value
+                        val apiOptions = PostApi.PostOptions(
+                            hidden = options.hidden,
+                            anonymous = options.anonymous,
+                            replyOnce = options.replyOnce,
+                            followPush = options.followPush,
+                        )
                         repo.sendModify(
                             tid,
                             pid,
@@ -158,6 +224,7 @@ class EditViewModel(
                             // modify 是追加语义：只回传本次新增的附件串（不带也不删已有，§实测补充）
                             attachmentsRaw = att.takeIf { it.isNotEmpty() }?.joinToString("\t") { it.attachmentsRaw },
                             checkRaw = att.takeIf { it.isNotEmpty() }?.joinToString("\t") { it.attachmentsCheck },
+                            options = apiOptions,
                         )
                     }
                         .onSuccess { result ->
@@ -187,9 +254,10 @@ class EditViewModel(
                 preparedAttachUrl = p.attachUrl
                 EditUiState.Ready(
                     fid = p.fid,
-                    subject = p.subject,
-                    content = p.content,
-                    contentOrg = p.contentOrg,
+                    // prepareModify 回包的标题 / 正文 / 原文仍是 HTML 转义态，预填前统一反转义（12.12）
+                    subject = decodeHtmlEntities(p.subject),
+                    content = decodeHtmlEntities(p.content),
+                    contentOrg = decodeHtmlEntities(p.contentOrg),
                     appendMode = p.modifyAppend,
                 ).also { _existingAttachments.value = p.existing }
             }

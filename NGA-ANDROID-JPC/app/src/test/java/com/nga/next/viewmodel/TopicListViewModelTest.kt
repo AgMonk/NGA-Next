@@ -3,12 +3,16 @@ package com.nga.next.viewmodel
 import com.nga.next.data.TopicListRepository
 import com.nga.webapi.api.TopicOrder
 import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.model.PrivilegePage
+import com.nga.webapi.model.PrivilegeSection
+import com.nga.webapi.model.SubForum
 import com.nga.webapi.model.TopicListPage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -56,6 +60,24 @@ class TopicListViewModelTest {
         advanceUntilIdle()
 
         assertEquals(47206901L, repo.listCalls.single().stid)
+    }
+
+    @Test
+    fun `已有数据时重复 open 不重置页码不清列表`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7)
+        advanceUntilIdle()
+        vm.goto(page = 2)
+        advanceUntilIdle()
+
+        // 正文二级页返回后，页面 LaunchedEffect 会再调一次 open：VM 已有数据必须原样保留——
+        // 不回第 1 页、不清列表、不再打一次列表接口。
+        vm.open(fid = 7)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.uiState.value.page)
+        assertTrue(vm.uiState.value.items.isNotEmpty())
+        assertEquals(listOf(1, 2), repo.listCalls.map { it.page })
     }
 
     @Test
@@ -225,6 +247,143 @@ class TopicListViewModelTest {
         assertTrue(repo.searchCalls.isEmpty())
         assertNull(vm.uiState.value.search)
     }
+
+    @Test
+    fun `列表成功 子版面与合集名透传到状态`() = runTest(main.dispatcher) {
+        val subForums = listOf(
+            SubForum(id = 510567, name = "综合讨论"),
+            SubForum(id = 47206901, name = "[股市]技术分析", mirrorId = 510567, bit = 16),
+        )
+        repo.onList = { _, _, _, _, _ ->
+            topicPage().copy(collectionName = "独立游戏", subForums = subForums)
+        }
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 541)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals("独立游戏", state.collectionName)
+        assertEquals(subForums, state.subForums)
+        assertTrue(state.subForums[1].isCollection)
+    }
+
+    @Test
+    fun `打开权限弹窗 成功加载权限页`() = runTest(main.dispatcher) {
+        repo.onPrivileges = { fid ->
+            PrivilegePage(listOf(PrivilegeSection("版面层级", "公开版面")))
+        }
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7)
+        advanceUntilIdle()
+
+        vm.openPrivileges()
+        advanceUntilIdle()
+
+        val state = vm.privileges.value!!
+        assertFalse(state.loading)
+        assertNull(state.error)
+        assertFalse(state.page!!.isEmpty)
+        assertEquals("版面层级", state.page!!.sections.single().title)
+        assertEquals(7L, repo.privilegeCalls.single())
+    }
+
+    @Test
+    fun `权限弹窗失败 转成可读文案不向上抛`() = runTest(main.dispatcher) {
+        repo.onPrivileges = { throw NgaApiException.ApiError(404, 56, "56:版面ID7不存在") }
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7)
+        advanceUntilIdle()
+
+        vm.openPrivileges()
+        advanceUntilIdle()
+
+        val state = vm.privileges.value!!
+        assertFalse(state.loading)
+        assertNull(state.page)
+        // 业务码前缀剥掉，服务端文案透出（404 + 56:版面ID<fid>不存在）
+        assertEquals("版面ID7不存在", state.error)
+    }
+
+    @Test
+    fun `合集视图打开权限弹窗 用父版面 fid 且标注父版面`() = runTest(main.dispatcher) {
+        // 合集没有自己的权限页：__F.fid 在合集里指父版面（合集名在 set_topic_subject）
+        repo.onList = { _, _, _, _, _ ->
+            topicPage().copy(collectionName = "[股市]技术分析", forumFid = 510567)
+        }
+        repo.onPrivileges = { PrivilegePage(listOf(PrivilegeSection("版面层级", "公开版面"))) }
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 0, stid = 47206901)
+        advanceUntilIdle()
+
+        vm.openPrivileges(isCollection = true)
+        advanceUntilIdle()
+
+        assertEquals(510567L, repo.privilegeCalls.single())
+        val state = vm.privileges.value!!
+        assertTrue(state.parentOfCollection)
+        assertNull(state.error)
+        assertNotNull(state.page)
+    }
+
+    @Test
+    fun `合集视图拿不到父版面 不发请求只给错误文案`() = runTest(main.dispatcher) {
+        repo.onList = { _, _, _, _, _ -> topicPage().copy(collectionName = "[股市]技术分析") }
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 0, stid = 47206901)
+        advanceUntilIdle()
+
+        vm.openPrivileges(isCollection = true)
+        advanceUntilIdle()
+
+        assertTrue(repo.privilegeCalls.isEmpty())
+        val state = vm.privileges.value!!
+        assertEquals("合集没有可查询权限的父版面", state.error)
+        assertTrue(state.parentOfCollection)
+        assertNull(state.page)
+    }
+
+    @Test
+    fun `未定位版面打开权限弹窗 不发请求只给错误文案`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+
+        vm.openPrivileges()
+        advanceUntilIdle()
+
+        assertTrue(repo.privilegeCalls.isEmpty())
+        val state = vm.privileges.value!!
+        assertEquals("这个版面没有权限页", state.error)
+        assertFalse(state.parentOfCollection)
+        assertNull(state.page)
+    }
+
+    @Test
+    fun `负极版面号也算有效 照常请求权限页`() = runTest(main.dispatcher) {
+        // 游戏版 / 网事杂谈这类版面号是负数（少前2：追放实测 -134225），不能按 <= 0 判无效
+        repo.onPrivileges = { PrivilegePage(listOf(PrivilegeSection("版面层级", "公开版面"))) }
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = -134225)
+        advanceUntilIdle()
+
+        vm.openPrivileges()
+        advanceUntilIdle()
+
+        assertEquals(-134225L, repo.privilegeCalls.single())
+        assertNull(vm.privileges.value!!.error)
+    }
+
+    @Test
+    fun `关闭权限弹窗 状态回到未打开`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7)
+        advanceUntilIdle()
+
+        vm.openPrivileges()
+        advanceUntilIdle()
+        assertNotNull(vm.privileges.value)
+
+        vm.dismissPrivileges()
+        assertNull(vm.privileges.value)
+    }
 }
 
 data class ListCall(
@@ -249,10 +408,12 @@ class FakeTopicListRepository(
         { _, _, page, _, _ -> topicPage(page = page, raw = 35, tids = longArrayOf(4001)) },
     var onSearch: suspend (String, Int, Long, Long?, Int) -> TopicListPage =
         { _, _, _, _, page -> topicPage(page = page, raw = 35, tids = longArrayOf(5001)) },
+    var onPrivileges: suspend (Long) -> PrivilegePage = { PrivilegePage(emptyList()) },
 ) : TopicListRepository {
 
     val listCalls = mutableListOf<ListCall>()
     val searchCalls = mutableListOf<SearchRequestCall>()
+    val privilegeCalls = mutableListOf<Long>()
 
     override suspend fun list(
         fid: Long,
@@ -274,5 +435,10 @@ class FakeTopicListRepository(
     ): TopicListPage {
         searchCalls += SearchRequestCall(keyword, content, fid, stid, page)
         return onSearch(keyword, content, fid, stid, page)
+    }
+
+    override suspend fun privileges(fid: Long): PrivilegePage {
+        privilegeCalls += fid
+        return onPrivileges(fid)
     }
 }

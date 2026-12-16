@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.nga.webapi.model.TopicPost
+import com.nga.bbscode.decodeHtmlEntities
 
 /**
  * 正文页页内搜索（楼层内查找，追踪表 B4.3）——独立可复用的一层。
@@ -96,35 +97,8 @@ private fun plainTextify(raw: String): String {
     return text
 }
 
-/**
- * 还原 HTML 实体，解到「不再变化」为止，上限 4 轮兜住死循环。
- * 楼内既有 `&amp;#160;`（服务端把数字实体又转义一次），也有 `&amp;amp;#10;` 这类
- * 更深的嵌套，固定替换两轮不够；未知实体（如 `&unknown;`）原样保留。
- */
-private fun decodeEntities(raw: String): String {
-    var text = raw
-    repeat(4) {
-        val before = text
-        text = text
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'")
-            .replace("&nbsp;", " ")
-        text = NUMERIC_ENTITY.replace(text) { m ->
-            val body = m.value.removePrefix("&#").removeSuffix(";")
-            val code = if (body.startsWith("x", ignoreCase = true)) {
-                body.substring(1).toIntOrNull(16)
-            } else {
-                body.toIntOrNull()
-            }
-            code?.let { runCatching { Char(it) }.getOrNull()?.toString() } ?: m.value
-        }
-        if (text == before) return text
-    }
-    return text
-}
+/** 还原 HTML 实体：统一委托库内纯函数 [decodeHtmlEntities]（未知实体原样保留）。 */
+private fun decodeEntities(raw: String): String = decodeHtmlEntities(raw)
 
 /** 整段 `[img]…[/img]`：图片路径不是正文，整块摘掉，避免按路径字符误命中。 */
 private val IMG_BLOCK = Regex("""\[img][^\[\]]*\[/img]""", RegexOption.IGNORE_CASE)
@@ -143,9 +117,6 @@ private val BB_TAG = Regex(
 
 /** `<br/>` / `<br>` / `<br />`：正文换行，纯文本里保留为 `\n` 供摘要分段。 */
 private val BR_TAG = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
-
-/** 数字实体：十进制 `&#160;` 与十六进制 `&#xA0;`。 */
-private val NUMERIC_ENTITY = Regex("""&#(?:x[0-9a-fA-F]+|\d{1,5});""")
 
 /** 摘要内需要压成单个空格的换行 / 制表 / 连续空白。 */
 private val WHITESPACE = Regex("[\r\n\t ]+")

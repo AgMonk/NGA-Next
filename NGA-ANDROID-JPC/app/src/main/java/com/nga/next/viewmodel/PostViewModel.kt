@@ -3,6 +3,7 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.PostRepository
+import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.webapi.api.PostApi
 import com.nga.webapi.core.NgaApiException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +59,10 @@ class PostViewModel(
     private val _attachments = MutableStateFlow<List<PostApi.UploadedAttachment>>(emptyList())
     val attachments: StateFlow<List<PostApi.UploadedAttachment>> = _attachments.asStateFlow()
 
+    /** 发帖选项（弹窗确认后回写；默认全关）。 */
+    var options: AppPostOptions = AppPostOptions()
+        private set
+
     /** 附件上传中标记（按钮禁用）。 */
     val uploading = MutableStateFlow(false)
 
@@ -77,6 +82,11 @@ class PostViewModel(
 
     fun selectKey(key: PostApi.TopicKey?) {
         selectedKey = key
+    }
+
+    /** 回写发帖选项（弹窗已按新主题场景过滤禁用项）。 */
+    fun setOptions(value: AppPostOptions) {
+        options = value
     }
 
     /** 上传附件（12.4）：成功后入列（本地移除只影响提交串，不影响服务端临时文件）。 */
@@ -131,6 +141,12 @@ class PostViewModel(
                     runCatching {
                         val full = selectedKey?.let { it.name + s } ?: s
                         val att = _attachments.value
+                        val apiOptions = PostApi.PostOptions(
+                            hidden = options.hidden,
+                            anonymous = options.anonymous,
+                            replyOnce = options.replyOnce,
+                            followPush = options.followPush,
+                        )
                         // 多附件官方按 \t 拼接（§实测补充 2026-12-10 晚 4）
                         repo.sendNew(
                             fid,
@@ -138,6 +154,7 @@ class PostViewModel(
                             c,
                             attachmentsRaw = att.takeIf { it.isNotEmpty() }?.joinToString("\t") { it.attachmentsRaw },
                             checkRaw = att.takeIf { it.isNotEmpty() }?.joinToString("\t") { it.attachmentsCheck },
+                            options = apiOptions,
                         )
                     }
                         .onSuccess { r ->

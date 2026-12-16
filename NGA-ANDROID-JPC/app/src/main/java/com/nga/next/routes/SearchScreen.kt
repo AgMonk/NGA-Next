@@ -54,7 +54,7 @@ import com.nga.webapi.model.TopicSummary
  *
  * - 搜贴：关键词 + 命中内容三档（标题/标题+正文/回复）+ 范围三档（全站/版面 fid/合集 stid，互斥）；
  *   回复档每行带命中回复 pid 与 BBCode 摘要；
- * - 搜版面：`ForumApi.search` 结果直接跳版面；
+ * - 搜版面：`ForumApi.search` 结果点击跳转；合集条目走 stid，普通版面走 fid，name 用于顶栏 titleHint；
  * - 搜人：UID / 用户名**显式选择**（不做形态判断，web-vite 同口径；用户名允许纯数字）。
  *   UID 纯数字直接用不反查；用户名走 ucp get 反查（需登录态）。
  *
@@ -67,7 +67,8 @@ fun SearchScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenTopic: (Long) -> Unit = {},
-    onOpenForum: (Long) -> Unit = {},
+    // 三元组：fid（普通版面标识）、stid（合集才非空，普通版面传 null）、name（顶栏 titleHint 显示名）
+    onOpenForum: (Long, Long?, String) -> Unit = { _, _, _ -> },
     onOpenUser: (Long) -> Unit = {},
 ) {
     // key 带当前账号：登录态/切号后重新进入就是新 VM（旧 VM 的搜索结果属于上一个身份）
@@ -245,8 +246,9 @@ private fun TopicHitRow(topic: TopicSummary, content: SearchContent, onClick: ()
 
 // ==================== 搜版面 ====================
 
+// 三元组：fid（普通版面标识）、stid（合集才非空，普通版面传 null）、name（顶栏 titleHint 显示名）
 @Composable
-private fun ForumSearchTab(state: SearchUiState, vm: SearchViewModel, onOpenForum: (Long) -> Unit) {
+private fun ForumSearchTab(state: SearchUiState, vm: SearchViewModel, onOpenForum: (Long, Long?, String) -> Unit) {
     var keyword by rememberSaveable { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -270,8 +272,8 @@ private fun ForumSearchTab(state: SearchUiState, vm: SearchViewModel, onOpenForu
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    // 合集条目跳合集（stid），普通条目跳版面；§9.59 空形态已在 VM 兜住
-                                    if (item.stid != 0L) onOpenForum(item.stid) else onOpenForum(item.fid)
+                                    // 合集条目传 stid（非空），普通版面传 null；fid 始终带出，name 用于顶栏 titleHint
+                                    onOpenForum(item.fid, item.stid.takeIf { it != 0L }, item.name)
                                 }
                                 .padding(vertical = 10.dp),
                         ) {

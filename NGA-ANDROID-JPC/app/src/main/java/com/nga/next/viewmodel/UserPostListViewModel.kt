@@ -63,10 +63,20 @@ class UserPostListViewModel(
     private var currentUid: Long = uid
 
     /**
-     * 加载入口：[tab] 由宿主按入口决定（主题 / 回复 / 最近主题），翻页也用同一个方法换 [page]。
-     *
-     * 同 uid + 同 tab + 同页码且已有行时不重复请求——从主题正文页回退到本页（VM 由
-     * Activity 的 ViewModelStore 持有）复用现有列表，不闪一屏 spinner、也不打回第 1 页。
+     * 入口 / 回退进入：同实例回退时（VM 由 Activity 的 ViewModelStore 持有），已有同 uid + 同 tab
+     * 的列表就复用当前列表与页码，不重拉、不闪一屏 spinner、也不打回第 1 页。
+     * 显式翻页走 [load]（带目标页码），不要走这里。
+     */
+    fun enter(uid: Long, tab: UserPostTab) {
+        val cur = _uiState.value
+        if (currentUid == uid && cur.tab == tab && cur.items.isNotEmpty() && cur.error == null) return
+        currentUid = uid
+        fetch(tab, page = 1)
+    }
+
+    /**
+     * 显式翻页：[tab] 由宿主按入口决定（主题 / 回复 / 最近主题），[page] 为目标页码。
+     * 同 uid + 同 tab + 同页码且已有行时不重复请求。
      */
     fun load(uid: Long, tab: UserPostTab, page: Int = 1) {
         val cur = _uiState.value

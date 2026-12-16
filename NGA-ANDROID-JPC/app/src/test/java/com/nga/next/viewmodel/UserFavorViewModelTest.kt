@@ -91,4 +91,24 @@ class UserFavorViewModelTest {
 
         assertEquals(1, repo.folderCalls.size)
     }
+
+    @Test
+    fun `夹内翻到第 2 页后重复 load 保持夹内页与页码`() = runTest(main) {
+        val vm = UserFavorViewModel(repo)
+        vm.load(39841854L)
+        advanceUntilIdle()
+
+        val folder = (vm.uiState.value as UserFavorUiState.Folders).items.single()
+        vm.openFolder(folder, page = 2)
+        advanceUntilIdle()
+
+        // 回退进入再触发一次 load：夹内第 2 页的列表与页码不能被夹列表冲掉。
+        vm.load(39841854L)
+        advanceUntilIdle()
+
+        val s = vm.uiState.value as UserFavorUiState.Topics
+        assertEquals(2, s.page)
+        assertTrue(s.hasPrev)
+        assertEquals(1, repo.topicCalls.size)
+    }
 }

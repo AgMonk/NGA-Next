@@ -34,6 +34,7 @@ import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.components.SelfAvatar
 import com.nga.next.ui.forum.ForumFavorPanel
 import com.nga.next.ui.forum.ForumGroupList
+import com.nga.next.viewmodel.BlockListViewModel
 import com.nga.next.viewmodel.ForumFavorViewModel
 import com.nga.next.viewmodel.ForumIndexUiState
 import com.nga.next.viewmodel.ForumIndexViewModel
@@ -60,6 +61,8 @@ fun ForumIndexScreen(
     onSearch: () -> Unit = {},
     /** 10.1/10.2 收藏夹入口（进通用菜单 `common_menu.xml`）。 */
     onFavorites: () -> Unit = {},
+    /** B1.5 / A11 主题浏览历史入口（进通用菜单，旧 App 同位置）。 */
+    onTopicHistory: () -> Unit = {},
     /**
      * 8.12 / 10.8 关注与关注动态入口。
      * 本屏通用菜单未挂该项，参数保留以兼容 HomeScreen 的既有调用，不增删签名。
@@ -81,6 +84,12 @@ fun ForumIndexScreen(
         ForumFavorViewModel { container.forumApi.favorList() }
     }
     val favorState by favorVm.uiState.collectAsStateWithLifecycle()
+
+    // B2.7 本地屏蔽规则：社区页分组网格与收藏版面网格按规则隐藏 / 置灰 / 占位。
+    val blockVm: BlockListViewModel = viewModel(key = "forum-block") {
+        BlockListViewModel(container.blockStore)
+    }
+    val blockState by blockVm.uiState.collectAsStateWithLifecycle()
 
     // 一级 tab：0 = 收藏版面，1..n = 接口返回的各 ForumGroup；
     // 刷新后分组数可能变少，选中项夹回合法区间。
@@ -110,7 +119,7 @@ fun ForumIndexScreen(
                         onMessages = onMessages,
                         onFavorites = onFavorites,
                         onFindUser = onSearch,
-                        onTopicHistory = null,
+                        onTopicHistory = onTopicHistory,
                     )
                 },
             )
@@ -198,9 +207,14 @@ fun ForumIndexScreen(
                             onOpenForum = onOpenForum,
                             onRetry = { favorVm.load() },
                             onNeedLogin = onAccount,
+                            rules = blockState.entries,
                         )
                     } else {
-                        ForumGroupList(group = groups[selected - 1], onOpenForum = onOpenForum)
+                        ForumGroupList(
+                            group = groups[selected - 1],
+                            onOpenForum = onOpenForum,
+                            rules = blockState.entries,
+                        )
                     }
                 }
             }

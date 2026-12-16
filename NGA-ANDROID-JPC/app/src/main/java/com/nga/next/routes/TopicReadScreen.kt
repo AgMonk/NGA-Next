@@ -21,7 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.input.pointer.pointerInput
+import com.nga.next.ui.bbcode.ReplyTemplate
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -46,10 +50,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,6 +63,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,6 +71,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.nga.next.app.AppContainer
 import com.nga.bbscode.parse
+// 12.12：源码弹窗统一实体还原（库内纯函数，命名/十进制/十六进制实体一起解）
+import com.nga.bbscode.decodeHtmlEntities
 import com.nga.next.data.AppIpLocations
 import com.nga.next.data.DefaultSearchRepository
 import com.nga.next.ui.bbcode.BbCodeContext
@@ -74,8 +83,11 @@ import com.nga.next.ui.favorite.FavoritePickerDialog
 import com.nga.next.ui.favorite.rememberFavoritePicker
 import com.nga.next.ui.floor.AlterLogBlock
 import com.nga.next.ui.floor.EditHistoryDialog
+import com.nga.next.ui.floor.FloorGifts
 import com.nga.next.ui.floor.FloorSignature
 import com.nga.next.ui.floor.HiddenFloor
+import com.nga.next.ui.floor.LevelTableDialog
+import com.nga.next.ui.floor.floorReputationIsCustom
 import com.nga.next.ui.floor.floorReputationText
 import com.nga.next.ui.floor.uiFloorSlots
 import com.nga.next.ui.floor.PenaltyBadge
@@ -145,10 +157,29 @@ fun TopicReadScreen(
     tid: Long,
     onBack: () -> Unit,
     onNeedLogin: () -> Unit,
+    /**
+     * B1.5 / A11：从「主题历史」进来时恢复上次读到的页码；null = 第 1 页。
+     *
+     * 只在这一屏首次进入时用一次，之后翻页由 VM 自己的 `page` 决定。
+     */
+    initialPage: Int? = null,
+    /** B1.5 / A11：恢复上次读到的楼层 `lou`（null/0 = 只定位到页首）。 */
+    initialFloor: Int? = null,
+    /**
+     * 5.7 楼层定位：链接带的 `pid`（`read.php?tid=&pid=`）。
+     *
+     * 非空时正文先发 `pid=<pid>&to=1` 让服务端 302 指到 pid 所在页（**不看链接自带的 page**），
+     * 落地后再按 pid 滚到那一楼。
+     */
+    initialPid: Long? = null,
+    /** 6.2 正文里的 `[tid=…]` 带 pid 时用它一起跳（`onOpenTopic` 的无 pid 版本保持兼容）。 */
+    onOpenTopicAtPid: (Long, Long?) -> Unit = { tid, _ -> },
     /** 7.17「本版主题」：跳到主题所在版面的列表（`__T.fid`）。 */
     onOpenForum: (Long) -> Unit = {},
     /** 8.1 用户中心：点楼层用户名菜单里的「查看资料」。 */
     onOpenUser: (Long) -> Unit = {},
+    /** B1.5：通用菜单里的「主题历史」入口（宿主挂 `Screen.TopicHistory`）。 */
+    onTopicHistory: () -> Unit = {},
     /** 6.2 正文里的 `[tid=…]`：同屏打开另一个主题（由宿主路由表提供）。 */
 onOpenTopic: (Long) -> Unit = {},
     /** 12.3 编辑楼层：`(tid, pid)` 交给宿主挂 `Screen.Edit`（主楼 `pid = 0`）。 */
@@ -169,6 +200,9 @@ onOpenTopic: (Long) -> Unit = {},
             cache = container.topicReadCache,
             uidProvider = { container.accountRepository.cachedUid },
             ipLocation = AppIpLocations,
+            diagnosis = container.replyDiagnosisApi,
+            // B1.5：浏览历史只在「全部楼层」视角记录，恢复时也以此为口径
+            history = container.topicHistoryRepository,
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -176,11 +210,10 @@ onOpenTopic: (Long) -> Unit = {},
     val peekState by vm.peek.collectAsStateWithLifecycle()
     val editHistoryState by vm.editHistory.collectAsStateWithLifecycle()
     val reportState by vm.report.collectAsStateWithLifecycle()
-    // 7.7 IP 属地：数据源装一次（之后跨主题复用缓存）；是否显示由设置决定，默认关
+    // 7.7 / A23 IP 属地：持久表 `ip_trace` 为唯一事实源（同一作者 3 小时内不重复请求）；
+    // 是否显示由设置决定，默认关
     remember(container) {
-        UserApi(container.ngaClient).let { userApi ->
-            AppIpLocations.install { uid -> userApi.ipLocation(uid) }
-        }
+        AppIpLocations.install(container.ipTraceRepository, container.ipTraceRepository)
     }
     val showIpLoc = remember { SettingsStore.showIpLoc }
     // 12.3 编辑入口只挂在自己的楼层上：登录态变化时要重算菜单，所以订阅 activeUid
@@ -205,6 +238,8 @@ onOpenTopic: (Long) -> Unit = {},
     val scope = rememberCoroutineScope()
     var showPageJump by remember { mutableStateOf(false) }
 var showFloorJump by remember { mutableStateOf(false) }
+    // 5.19 声望等级表弹窗（`__F.custom_level`，只读）：等级表是版面级数据，翻页时不变
+    var showLevels by remember { mutableStateOf(false) }
     // 7.18 回复 / 引用 / 评论：改为跳独立编辑页（宿主的 `Screen.Reply`），本页不再持有弹窗状态
     // 右侧书签/速览抽屉（对齐 nga-kot `activity_reply_list.xml` 的 end 抽屉）；
     // 打开态只是本页临时 UI 状态，不进 ViewModel、不进缓存。
@@ -279,8 +314,10 @@ var showFloorJump by remember { mutableStateOf(false) }
             is NgaRoute.Topic -> {
                 if (route.tid == tid) {
                     route.pid?.let { openFloor(it) }
+                } else if (route.pid != null && route.pid!! > 0L) {
+                    // 5.7 跨主题且带 pid：交给宿主带着 pid 切屏，目标页用 `to=1` 定位
+                    onOpenTopicAtPid(route.tid, route.pid)
                 } else {
-                    // 跨主题：先切主题（pid 定位留待目标页自己处理）
                     onOpenTopic(route.tid)
                 }
             }
@@ -331,7 +368,14 @@ var showFloorJump by remember { mutableStateOf(false) }
         onOpenForum = onOpenForum,
     )
 
-    LaunchedEffect(tid) { vm.open(tid) }
+    LaunchedEffect(tid, initialPage, initialFloor, initialPid) {
+        // 5.7：链接带 pid 时走定位通道（`pid + to=1`），优先级高于历史恢复的 page/floor
+        if (initialPid != null && initialPid > 0) {
+            vm.openAtPid(tid, initialPid)
+        } else {
+            vm.open(tid, startPage = initialPage ?: 1, startFloor = initialFloor ?: 0)
+        }
+    }
 
     // 7.7：设置开启时，逐作者串行查 IP 属地（VM 内部去重 + 进程级缓存）
     LaunchedEffect(state.posts, showIpLoc) {
@@ -339,14 +383,26 @@ var showFloorJump by remember { mutableStateOf(false) }
     }
 
     // 换页后回到顶部（旧 App 每个 ViewPager 页是独立列表，天然从第一层开始）；
-    // 楼层跳转自身会把列表滚到目标层，这里让位给上面那个副作用
+    // 楼层跳转自身会把列表滚到目标层，这里让位给上面那个副作用。
+    // 注意：本屏重新挂树（从二级页返回）时 LaunchedEffect 会重跑，若不比对「上次已处理的页码」，
+    // 就会把宿主 SaveableStateProvider 刚恢复的楼层偏移又扫回顶部 —— 只有页码真正变化才回顶。
+    var lastReadPage by rememberSaveable { mutableIntStateOf(state.page) }
     LaunchedEffect(state.page) {
-        if (state.pendingFloor == null) listState.scrollToItem(0)
+        if (state.pendingFloor == null && state.pendingPid == null && lastReadPage != state.page) {
+            listState.scrollToItem(0)
+        }
+        lastReadPage = state.page
     }
 
-    // 切换视角后页码可能还是 1（1 → 1 不触发上面的副作用），单独兜一次回顶
+    // 切换视角后页码可能还是 1（1 → 1 不触发上面的副作用），单独兜一次回顶；
+    // 同样要避开「回挂重跑」，只在视角真的变了才回顶
+    var lastReadFilter by rememberSaveable { mutableStateOf(state.filter to state.filterAuthorId) }
     LaunchedEffect(state.filter, state.filterAuthorId) {
-        if (state.pendingFloor == null) listState.scrollToItem(0)
+        val current = state.filter to state.filterAuthorId
+        if (state.pendingFloor == null && state.pendingPid == null && lastReadFilter != current) {
+            listState.scrollToItem(0)
+        }
+        lastReadFilter = current
     }
 
     // 楼层跳转落地：翻到目标页后按 `lou` 定位；被审核的楼层整行不返回，但槽位占位在（5.20），
@@ -365,6 +421,21 @@ var showFloorJump by remember { mutableStateOf(false) }
         vm.consumePendingFloor()
     }
 
+    // 5.7 楼层定位落地：链接给的 pid 找到就滚过去（找不到说明该楼被审核/删除，只提示不重试）。
+    // 与 pendingFloor 分开：pid 定位可能跨页，页号是服务端 302 给的，不靠本地推算。
+    LaunchedEffect(state.pendingPid, state.posts, slots) {
+        val target = state.pendingPid ?: return@LaunchedEffect
+        if (state.loading) return@LaunchedEffect
+        val index = slots.indexOfFirst { it.post?.pid == target }
+        if (index >= 0) {
+            val offset = if (state.vote != null) 1 else 0
+            listState.animateScrollToItem(index + offset)
+        } else {
+            snackbar.showSnackbar("链接指向的楼层不在本页或已被删除")
+        }
+        vm.consumePendingPid()
+    }
+
     if (showPageJump) {
         PageJumpDialog(
             current = state.page,
@@ -373,6 +444,11 @@ var showFloorJump by remember { mutableStateOf(false) }
             onJump = { page ->
                 showPageJump = false
                 vm.goto(page)
+            },
+            // 5.3：「尾页」不按本地 totalPages 猜，发服务端 `page=e` 拿真末页
+            onJumpLast = {
+                showPageJump = false
+                vm.gotoLast()
             },
         )
     }
@@ -399,6 +475,15 @@ var showFloorJump by remember { mutableStateOf(false) }
     reportState?.let {
         ReportDialog(state = it, onSubmit = vm::submitReport, onDismiss = vm::dismissReport)
     }
+    // 5.19 声望等级表：数据来自 `__F.custom_level`（`state.userMeta.customLevels`），
+    // 版面级、不随翻页变化；空表由弹窗自己给空态文案。
+    if (showLevels) {
+        LevelTableDialog(
+            levels = state.userMeta.customLevels,
+            forumName = state.forumName,
+            onDismiss = { showLevels = false },
+        )
+    }
 
 
     Scaffold(
@@ -422,7 +507,8 @@ var showFloorJump by remember { mutableStateOf(false) }
                         // 通用菜单里的提醒/私信等本屏没有回调，仍按「待接入」显示
                         onNotices = null,
                         onMessages = null,
-                        onTopicHistory = null,
+                        // B1.5：正文页也能进主题浏览历史（不再显示「待接入」）
+                        onTopicHistory = onTopicHistory,
                         onReplyHistory = null,
                         onReportHistory = null,
                         onFavorites = null,
@@ -481,6 +567,13 @@ var showFloorJump by remember { mutableStateOf(false) }
                             DropdownMenuItem(
                                 text = { Text("目录") },
                                 onClick = { dismiss(); drawerOpen = true },
+                            )
+                            // 5.19 声望等级表（同 `custom_level`）：楼层里显示「等级名」的地方，
+                            // 用户常问「这个等级怎么来的」，所以给一张按门槛分档的表。
+                            // 游客 / 无自定义等级时弹窗内是空态文案，不做禁用（否则用户不知道为什么点不了）。
+                            DropdownMenuItem(
+                                text = { Text("声望等级") },
+                                onClick = { dismiss(); showLevels = true },
                             )
                         },
                     )
@@ -563,17 +656,47 @@ var showFloorJump by remember { mutableStateOf(false) }
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("没有可显示的楼层", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "审核中或已删除的楼层不会返回，槽位仍然保留",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // 5.6 只看匿名：视图为空是合法终态（主题里本来就没有匿名楼），
+                    // 不能套「审核中或已删除」那句，否则用户会以为数据丢了。
+                    if (state.filter == TopicReadFilter.ANON) {
+                        Text("没有匿名楼层", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "该主题没有可显示的匿名回复",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { vm.showAll() }) { Text("看全部楼层") }
+                    } else {
+                        Text("没有可显示的楼层", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "审核中或已删除的楼层不会返回，槽位仍然保留",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 else -> CompositionLocalProvider(LocalAttachBase provides state.attachBase) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+LazyColumn(
+                        // r1（2026-12-15 用户口径）：主题内左右滑翻页，等价旧 App 的 ViewPager——
+                        // 右滑上一页、左滑下一页；只在有对应页时翻，越界不提示（避免误触噪声）
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(tid, state.page, state.hasPrev, state.hasNext, state.loading) {
+                                if (state.loading) return@pointerInput
+                                val threshold = 72.dp.toPx()
+                                var dragX = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragX = 0f },
+                                    onHorizontalDrag = { _, delta -> dragX += delta },
+                                    onDragEnd = {
+                                        when {
+                                            dragX > threshold && state.hasPrev -> vm.prev()
+                                            dragX < -threshold && state.hasNext -> vm.next()
+                                        }
+                                    },
+                                )
+                            },
                         state = listState,
                         // 底部留 ~96dp 安全区：最后一楼不被右下角浮动按钮组遮挡（对齐旧 App
                         // 浮动控件浮在 ViewPager 之上、列表自身滚到底的口径）
@@ -601,6 +724,8 @@ var showFloorJump by remember { mutableStateOf(false) }
                                     showIpLoc = showIpLoc,
                                     showSignature = showSignature,
                                     onFilterAuthor = { uid -> vm.showAuthor(uid) },
+                                    // 5.6 只看匿名楼层：入口锚点就是这层楼的 pid（服务端回全帖匿名楼）
+                                    onFilterAnonymous = { pid -> vm.showAnonymous(pid) },
                                     onOpenForum = onOpenForum,
                                     onOpenUser = onOpenUser,
                                     // 12.3 编辑：只给自己的楼层挂入口（别人的楼服务端必回权限不足）
@@ -660,6 +785,7 @@ var showFloorJump by remember { mutableStateOf(false) }
                                     onNext = { vm.next() },
                                     onJumpPage = { showPageJump = true },
                                     onJumpFloor = { showFloorJump = true },
+                                    onJumpLast = { vm.gotoLast() },
                                 )
                             }
                         }
@@ -720,7 +846,8 @@ var showFloorJump by remember { mutableStateOf(false) }
  * `__U.__MEDALS` / `__U.__REPUTATIONS` / `__U[uid].buffs` / `__F.custom_level`），
  * 由 [TopicReadUiState.userMeta] 透传；游客视角可能整表为空，此时只显示基础信息。
  *
- * 仍未接入：礼物、贴条、底部操作按钮行（依赖回帖/只看等尚未开工的功能）。
+ * 仍未接入：贴条（楼中楼评论已只读展示）、底部操作按钮行里除赞踩以外的手势类交互。
+ * 礼物（7.15）自 2026-12-15 起只读展示在作者信息区下方（`ui/floor/FloorGifts.kt`）。
  * IP 属地（7.7）走设置开关 + `func=ucp` 逐作者串行查询，`read.php` 本身不返回该字段。
  */
 @Composable
@@ -733,6 +860,8 @@ private fun FloorCard(
     /** 7.9 是否显示作者签名（设置项，默认关）。 */
     showSignature: Boolean = false,
     onFilterAuthor: (Long) -> Unit,
+    /** 5.6 只看匿名楼层：传这层楼的 `pid`（服务端当入口锚点，返回主题内全部匿名楼）。 */
+    onFilterAnonymous: (Long) -> Unit = {},
     onOpenForum: (Long) -> Unit,
     onOpenUser: (Long) -> Unit,
     /** 8.9 / 8.17 楼层用户菜单里的「TA 的主题 / TA 的回复」：跳专门列表页。 */
@@ -752,7 +881,14 @@ private fun FloorCard(
     /** 6.2 / 6.8：正文内链与提及的跳转能力（引擎 A 用注解、引擎 B 用 JS 桥，口径同一个）。 */
     bbContext: BbCodeContext = BbCodeContext.None,
 ) {
-    val username = user?.username?.takeIf { it.isNotBlank() } ?: "UID:${post.authorid}"
+    // 5.6 匿名楼层：`read.php` 的匿名楼 `authorid` 是**负数**（实测覆盖 -1..-19，`00-conventions.md` §9.47 第 3 条），
+    // `__U` 里没有这个人，按「匿名」展示，别露成「UID:-3」；「只看匿名」入口也只在这种楼层上出现。
+    val isAnonymousFloor = post.authorid < 0L
+    val username = if (isAnonymousFloor) {
+        "匿名"
+    } else {
+        user?.username?.takeIf { it.isNotBlank() } ?: "UID:${post.authorid}"
+    }
     val status = user?.let { accountStatusOf(it.accountBits) }
     val prestige = user?.rvrc?.div(10.0)
     val postCount = user?.postnum ?: 0
@@ -760,16 +896,11 @@ private fun FloorCard(
     val attachBase = LocalAttachBase.current
     val context = LocalContext.current
 var showActionMenu by remember(post.pid) { mutableStateOf(false) }
-    // 楼层分享：官方站内链是 `read.php?pid=`，没有 pid 时退回 `tid&page`（审核中楼层不给 pid）
-    val floorLink = {
-        if (post.pid > 0) "https://bbs.nga.cn/read.php?pid=${post.pid}"
-        else "https://bbs.nga.cn/read.php?tid=${post.tid}&page=${meta.page}"
-    }
-    // 引用格式与官方一致：`[pid=..]Reply[/pid]` 后跟标题；楼中楼没有 pid，用 `[uid]` + 时间兜底
-    val floorBbCode = {
-        val head = if (post.pid > 0) "[pid=${post.pid}]Reply[/pid]" else "[uid=${post.authorid}]Reply[/uid]"
-        if (post.subject.isNotBlank()) "$head [b]Re:${post.subject}[/b]" else head
-    }
+    // 楼层分享统一走 `ui/common/ShareLinks.kt`（2026-12-15 用户口径）：
+    // 链接 `read.php?tid=&page=&pid=`（pid/page 缺失自动省略，不会拼出 `&pid=0`）；
+    // BBCode `[pid=…]回复[/pid] [b]Re:标题[/b]`，**pid 缺失用 `[uid=…]` 兜底**（楼中楼/审核中楼层没有 pid）。
+    val floorLink = { ShareLinks.floorLink(post.tid, post.pid, meta.page.toLong()) }
+    val floorBbCode = { ShareLinks.floorBbCode(post.pid, post.authorid, post.subject) }
     val copy: (String) -> Unit = { text ->
         val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
         clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NGA-Next", text))
@@ -791,7 +922,9 @@ var showActionMenu by remember(post.pid) { mutableStateOf(false) }
         }
     }
     // A15：本层楼的图集（顺序与正文一致），点图进全屏查看器
-    val ast = remember(post.content) { parse(post.content).children }
+    // 回复模板归一（对齐 web-vite）：`[b]Reply to …[/b]` 先套成 `[quote]` 再解析，
+// 渲染成引用块而不是一行加粗文字；楼中楼评论的开头模板在 CommentRow 里另行剥掉
+    val ast = remember(post.content) { parse(ReplyTemplate.normalize(post.content)).children }
     // 7.14：附件里的图片并入同一条预览序列——正文图和附件图可以一起翻
     val attachImages = remember(post.attachs, attachBase) {
         post.attachs.filter { it.isImage }.mapNotNull { NgaImageUrl.direct(it.source, attachBase) }
@@ -817,6 +950,10 @@ var showActionMenu by remember(post.pid) { mutableStateOf(false) }
     val reputationText = floorReputationText(
         value = meta.userMeta.reputationOf(user),
         levelName = meta.userMeta.reputationOf(user)?.let { meta.userMeta.levelNameOf(it) },
+    )
+    // 自定义等级名长短不定，和「威望/发帖/属地」挤一行会把后面的字段顶没，这类文案独占一行
+    val reputationIsCustom = floorReputationIsCustom(
+        meta.userMeta.reputationOf(user)?.let { meta.userMeta.levelNameOf(it) },
     )
     val medals = meta.medalsOf(user)
     // 引擎 B 的图片点击要从 composition local 取查看器（不能在 lambda 里读 current）
@@ -877,35 +1014,16 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                             maxLines = 1,
                         )
                     }
-                    Spacer(Modifier.weight(1f))
-                    // 楼层号 + 设备类型：贴右上角右对齐（2026-12-15 用户口径），
-                    // 被处罚徽标跟随同一组，避免和楼层号错位
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (client != null) {
-                            Text(
-                                text = client,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
-                        // 7.13：本楼被处罚 / 被扣分徽标（与整层高亮同一套判定）
-                        if (penaltyLevel > 0) {
-                            PenaltyBadge(
-                                level = penaltyLevel,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
-                        Text(
-                            text = formatFloor(post.lou),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
-                    }
+                }
+                // 7.1 本版自定义等级：独占一行（等级名长短不定，挤在信息行里会把后面字段顶掉）
+                if (reputationIsCustom && reputationText != null) {
+                    Text(
+                        text = reputationText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 // 第二行：组名 / 威望 / 声望 / 发帖（旧 App 把这三项放同一行）
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -926,7 +1044,7 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (reputationText != null) {
+                    if (reputationText != null && !reputationIsCustom) {
                         Text(
                             text = reputationText,
                             style = MaterialTheme.typography.labelSmall,
@@ -945,15 +1063,7 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (ipLoc != null) {
-                        Text(
-                            text = "IP $ipLoc",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    // 7.7 IP 属地移到右上角「属地 · 客户端 · 楼层号」那一组（紧贴客户端左侧）
                     // 7.8 注册时长（新号才显示）
                     registerText?.let {
                         Text(
@@ -967,6 +1077,54 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 if (medals.isNotEmpty()) {
                     MedalRow(medals)
                 }
+                // 7.15 楼层礼物（只读展示）：官方把「道具」画在帖子信息区下方（`postDispAtitems`），
+                // 这里跟勋章同一列；`post.gifts` 解析失败时是空列表，整行不出现（不占位、不报错）。
+                if (post.gifts.isNotEmpty()) {
+                    FloorGifts(gifts = post.gifts, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            // 右上角一组（2026-12-15 用户口径）：属地 · 客户端 · 处罚徽标 · 楼层号。
+            // - 属地不带「IP」前缀，紧贴客户端左侧；
+            // - 这一组是左侧信息列的**兄弟节点**（不是在列内部再起一行），所以最后一个
+            //   `Text` 的右边缘就是行尾，楼层号天然右对齐，长用户名/长等级名下也不会被顶开。
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (ipLoc != null) {
+                    Text(
+                        text = ipLoc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+                if (client != null) {
+                    Text(
+                        text = client,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+                // 7.13：本楼被处罚 / 被扣分徽标（与整层高亮同一套判定）
+                if (penaltyLevel > 0) {
+                    PenaltyBadge(
+                        level = penaltyLevel,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+                Text(
+                    text = formatFloor(post.lou),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
             }
         }
 
@@ -1048,26 +1206,35 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
 
 // 7.17 楼层操作行（2026-12-15 用户口径：紧凑按钮行，功能参照旧 App）：赞 / 踩（只读计数，
         // 评分写接口未接入）→ 回复 / 引用 / 评论（贴条）→ 更多（详情菜单）。
+        // 5.9 只读部分：计数**无数据不占位**——`read.php` 没给赞踩时两个字段都是 0，
+        // 这时整段不出现，避免每层楼都挂一行「赞 0 踩 0」。提交（点赞/点踩）本批不做。
         // 旧版「⋯」是 labelLarge 文本按钮，48dp 最小点击区把整行撑高留白，这里统一 28dp 行高。
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "赞 ${post.score}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "踩 ${post.score2}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (post.score != 0) {
+                Text(
+                    text = "赞 ${post.score}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (post.score2 != 0) Spacer(Modifier.width(10.dp))
+            }
+            if (post.score2 != 0) {
+                Text(
+                    text = "踩 ${post.score2}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.weight(1f))
             FloorActionLabel("回复") { onReply(QuickReplyKind.REPLY, post) }
             FloorActionLabel("引用") { onReply(QuickReplyKind.QUOTE, post) }
-            FloorActionLabel("评论", enabled = post.pid > 0) { onReply(QuickReplyKind.COMMENT, post) }
+            // 评论（贴条）对主楼同样合法：主楼 pid 在本模型里是 0（`__T` 不带 pid），
+            // 之前用 `pid > 0` 当门槛把主楼整条误禁了。主楼走主题维度（tid + pid=0），
+            // 由服务端按主题贴条处理；其余楼层仍带自己的 pid。
+            FloorActionLabel("评论") { onReply(QuickReplyKind.COMMENT, post) }
             Box {
                 // 不用 IconButton：它强制 48dp 最小交互区，会重新把行撑高
                 Box(
@@ -1084,6 +1251,14 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     )
                 }
                 DropdownMenu(expanded = showActionMenu, onDismissRequest = { showActionMenu = false }) {
+                    // 分享组：与页面级菜单同口径，楼层这里给「分享楼层（系统分享）+ 复制楼层链接」两种
+                    DropdownMenuItem(
+                        text = { Text("分享楼层") },
+                        onClick = {
+                            showActionMenu = false
+                            share(floorLink())
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text("复制楼层链接") },
                         onClick = {
@@ -1113,9 +1288,9 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                             share(floorLink())
                         },
                     )
+                    // 主楼是「收藏本帖」（pid=0 → 整帖收藏），同样是合法操作，不该跟着 pid 一起禁掉
                     DropdownMenuItem(
                         text = { Text(if (post.pid > 0) "收藏本楼" else "收藏本帖") },
-                        enabled = post.pid > 0,
                         onClick = {
                             showActionMenu = false
                             onFavoriteFloor(post)
@@ -1140,6 +1315,17 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                             onFilterAuthor(post.authorid)
                         },
                     )
+                    // 5.6 只看匿名楼层：**只在匿名楼层上出现**（官方把匿名楼的「只看作者」换成
+                    // `read.php?tid=&pid=&opt=512`；pid 只是入口锚点，回的是全帖匿名楼）
+                    if (isAnonymousFloor && post.pid > 0L) {
+                        DropdownMenuItem(
+                            text = { Text("只看匿名楼层") },
+                            onClick = {
+                                showActionMenu = false
+                                onFilterAnonymous(post.pid)
+                            },
+                        )
+                    }
                     // 8.9 / 8.17：TA 的全部主题 / 回复（专门列表页，不在用户中心内嵌查）
                     DropdownMenuItem(
                         text = { Text("TA 的主题") },
@@ -1333,9 +1519,17 @@ private fun BbCodeSourceDialog(content: String, onDismiss: () -> Unit) {
     )
 }
 
-/** `<br/>` → 换行（正文换行由服务端用 HTML 空标签给），其余原样保留。 */
+/**
+ * 源码弹窗显示用：`<br/>` → 换行（正文换行由服务端用 HTML 空标签给）、`&nbsp;` → 空格，
+ * 其余 HTML 实体（`&amp;` / `&lt;` / `&#NNN;` / `&#xNN;`）再统一走库内 `decodeHtmlEntities` 还原，
+ * 避免「源码」弹窗里看到 `&amp;quot;` 这类残留（12.12）。
+ */
 internal fun bbCodeSourceOf(content: String): String =
-    content.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n").replace("&nbsp;", " ")
+    decodeHtmlEntities(
+        content
+            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+            .replace("&nbsp;", " ")
+    )
 
 /**
  * 楼中楼 / 热评区块。
@@ -1370,8 +1564,9 @@ private fun CommentBlock(title: String, items: List<TopicPost>, meta: TopicReadU
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items.forEach { comment ->
-                        CommentRow(comment = comment, meta = meta)
+// 斑马色：楼中楼里奇数条铺一层底色（2026-12-15 用户口径：回复列表斑马色缺失）
+                    items.forEachIndexed { index, comment ->
+                        CommentRow(comment = comment, meta = meta, zebra = index % 2 == 1)
                     }
                 }
             }
@@ -1380,10 +1575,18 @@ private fun CommentBlock(title: String, items: List<TopicPost>, meta: TopicReadU
 }
 
 @Composable
-private fun CommentRow(comment: TopicPost, meta: TopicReadUiState) {
+private fun CommentRow(comment: TopicPost, meta: TopicReadUiState, zebra: Boolean = false) {
     val user = meta.users[comment.authorid]
     val name = user?.username?.takeIf { it.isNotBlank() } ?: "UID:${comment.authorid}"
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (zebra) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f) else Color.Transparent,
+            )
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = name,
@@ -1400,7 +1603,9 @@ private fun CommentRow(comment: TopicPost, meta: TopicReadUiState) {
             )
         }
         Text(
-            text = BbCodeLite.render(comment.content),
+            // 楼中楼开头是官方客户端塞的「Reply to … Post by …（时间）」模板，作者/时间已在头部，
+            // 直接剥掉（对齐 web-vite `stripReplyTo`）
+            text = BbCodeLite.render(ReplyTemplate.normalize(comment.content, stripReplyTo = true)),
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -1448,6 +1653,7 @@ private fun PageFooter(
     onNext: () -> Unit,
     onJumpPage: () -> Unit,
     onJumpFloor: () -> Unit,
+    onJumpLast: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1462,6 +1668,8 @@ private fun PageFooter(
                 )
             }
             TextButton(onClick = onNext, enabled = state.hasNext && !state.loading) { Text("下一页") }
+            // 5.3 末页：发服务端 `page=e`，不按本地 totalPages 猜（筛选视角下本地页数会偏）
+            TextButton(onClick = onJumpLast, enabled = state.hasNext && !state.loading) { Text("末页") }
         }
         TextButton(
             onClick = onJumpFloor,

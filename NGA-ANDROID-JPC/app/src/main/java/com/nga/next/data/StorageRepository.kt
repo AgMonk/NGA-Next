@@ -12,17 +12,28 @@ import java.io.File
  * | 分区 | 位置 | 清空后影响 |
  * |---|---|---|
  * | 通用缓存 `cache_entry` | Room 主库 | 版面索引/版面信息等 12h 级别的缓存，下个页面重取即可 |
+ * | 用户信息缓存 `cache_entry#user` | Room 主库（scope=`user`） | 用户资料 / 曾用名 3h 级缓存，进用户中心重取 |
  * | 正文缓存 `topic_read_cache` | Room 主库 | 2 分钟 TTL 的正文页，重开主题重取 |
  * | 图片缓存 | `cacheDir/image_cache`（Coil DiskCache） | 缩略图/配图全部回源重下 |
  * | 主库文件本身 | `databases/nga-next.db`（含 -wal / -shm） | 只用于显示「数据库占多少」，**不在清理范围** |
  *
  * **不清的东西**：`account` 表（登录态，清了要重新登录）、后续的 IP 轨迹与
- * 匿名识破结果（D15/D17 都是用户数据，不是缓存）。
+ * 匿名识破结果（D15/D17 都是用户数据，不是缓存）。账号表不再出现在缓存清单里，
+ * 但 [accountDao] 仍作为「清理边界」的协作者保留：[clearAll] 绝不能对它做任何写操作，
+ * 纯 JVM 单测注入可记录调用的 fake 来钉住这条边界。
  */
-class StorageRepository(
-    private val context: Context,
+open class StorageRepository(
+    /**
+     * 只用来定位图片缓存目录与主库文件；**允许为 null**（纯 JVM 单测里没有 Android Context，
+     * 子类覆写 [imageCacheBytes] / [databaseBytes] 后就不需要它了）。
+     */
+    private val context: Context?,
     private val cacheRepository: CacheRepository,
     private val topicReadCache: TopicReadCacheRepository,
+    /**
+     * 账号表 DAO：仅作为「清理边界」协作者持有，缓存清单不再展示账号一行；
+     * [clearAll] 不调用它的任何写方法（单测用记录型 fake 断言）。
+     */
     private val accountDao: AccountDao,
     /** Coil 磁盘缓存的清理入口（由 `NgaApp` 注入，避免 repo 层依赖 Coil 单例）。 */
     private val clearImageCache: suspend () -> Unit,
@@ -36,9 +47,12 @@ class StorageRepository(
         val topicCount: Int = 0,
         val imageBytes: Long = 0,
         val databaseBytes: Long = 0,
+        /** scope=`user` 的用户资料 / 曾用名缓存（与通用缓存同表，单独分区统计）。 */
+        val userBytes: Long = 0,
+        val userCount: Int = 0,
     ) {
         /** 可清理部分（不含数据库文件本身，它清不掉）。 */
-        val clearableBytes: Long get() = cacheBytes + topicBytes + imageBytes
+        val clearableBytes: Long get() = cacheBytes + userBytes + topicBytes + imageBytes
     }
 
     /**
@@ -52,20 +66,28 @@ class StorageRepository(
         val location: String,
         val rows: Int,
         val bytes: Long,
-        /** 是否属于「清空缓存」的范围。`account` 不在范围内，清了要重新登录。 */
+        /** 是否属于「清空缓存」的范围。账号等用户数据不在范围内，清了要重新登录。 */
         val clearable: Boolean,
         /** 失效口径（TTL 说明），帮用户理解为什么有些数字会自己变小。 */
         val ttlHint: String,
     )
 
-    suspend fun usage(): Usage = Usage(
-        cacheBytes = cacheRepository.usedBytes(),
-        cacheCount = cacheRepository.count(),
-        topicBytes = topicReadCache.usedBytes(),
-        topicCount = topicReadCache.count(),
-        imageBytes = imageCacheBytes(),
-        databaseBytes = databaseBytes(),
-    )
+    suspend fun usage(): Usage {
+        // user 分区与通用缓存同表；通用缓存数字必须扣掉 user scope，否则同一批数据算两遍、
+        // 清空时「已释放」也重复计。
+        val userBytes = cacheRepository.bytesByScope(DefaultUserRepository.SCOPE_USER)
+        val userCount = cacheRepository.countByScope(DefaultUserRepository.SCOPE_USER)
+        return Usage(
+            cacheBytes = cacheRepository.usedBytes() - userBytes,
+            cacheCount = cacheRepository.count() - userCount,
+            topicBytes = topicReadCache.usedBytes(),
+            topicCount = topicReadCache.count(),
+            imageBytes = imageCacheBytes(),
+            databaseBytes = databaseBytes(),
+            userBytes = userBytes,
+            userCount = userCount,
+        )
+    }
 
     /** 缓存清单（顺序即展示顺序）。 */
     suspend fun stores(): List<StoreRow> {
@@ -78,6 +100,14 @@ class StorageRepository(
                 bytes = usage.cacheBytes,
                 clearable = true,
                 ttlHint = "版面索引 12h，任务信息/签到状态次日 00:00 失效",
+            ),
+            StoreRow(
+                label = "用户信息缓存",
+                location = "cache_entry#user",
+                rows = usage.userCount,
+                bytes = usage.userBytes,
+                clearable = true,
+                ttlHint = "用户资料 / 曾用名 3 小时",
             ),
             StoreRow(
                 label = "正文缓存",
@@ -95,14 +125,6 @@ class StorageRepository(
                 clearable = true,
                 ttlHint = "Coil 磁盘缓存，上限 256 MB，超出按 LRU 淘汰",
             ),
-            StoreRow(
-                label = "登录账号",
-                location = "account",
-                rows = accountDao.count(),
-                bytes = 0,
-                clearable = false,
-                ttlHint = "用户数据，不在清理范围（清掉要重新登录）",
-            ),
         )
     }
 
@@ -116,10 +138,12 @@ class StorageRepository(
     }
 
     /** 图片缓存目录下所有数据文件的总大小（Coil 不在前台时也能算，不必等它初始化）。 */
-    private fun imageCacheBytes(): Long = dirBytes(File(context.cacheDir, IMAGE_DIR))
+    protected open fun imageCacheBytes(): Long =
+        context?.let { dirBytes(File(it.cacheDir, IMAGE_DIR)) } ?: 0L
 
-    private fun databaseBytes(): Long {
-        val db = context.getDatabasePath(DB_NAME)
+    protected open fun databaseBytes(): Long {
+        val ctx = context ?: return 0L
+        val db = ctx.getDatabasePath(DB_NAME)
         return listOf(db, File(db.path + "-wal"), File(db.path + "-shm"))
             .filter { it.exists() }
             .sumOf { it.length() }

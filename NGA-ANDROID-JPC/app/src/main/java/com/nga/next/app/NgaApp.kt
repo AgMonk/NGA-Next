@@ -10,16 +10,23 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.nga.next.data.AccountRepository
 import com.nga.next.data.AutoCheckInStore
+import com.nga.next.data.BlockStore
 import com.nga.next.data.CacheRepository
 import com.nga.next.data.CheckInRepository
 import com.nga.next.data.DefaultCheckInRepository
 import com.nga.next.data.DefaultFavoriteRepository
+import com.nga.next.data.DefaultPostDraftRepository
+import com.nga.next.data.DefaultTopicHistoryRepository
+import com.nga.next.data.PostDraftRepository
 import com.nga.next.data.FavoriteRepository
 import com.nga.next.data.ForumIndexRepository
+import com.nga.next.data.IpTraceRepository
 import com.nga.next.data.MmkvAutoCheckInStore
 import com.nga.next.data.StorageRepository
+import com.nga.next.data.TopicHistoryRepository
 import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.database.NgaDatabase
+import com.nga.next.mmkv.BlockPrefs
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.network.NgaClients
 import com.nga.next.ui.webview.BbsCodeWebViewPool
@@ -31,8 +38,10 @@ import com.nga.webapi.api.FavoriteApi
 import com.nga.webapi.api.ForumApi
 import com.nga.webapi.api.ForumIndexApi
 import com.nga.webapi.api.MissionApi
+import com.nga.webapi.api.ReplyDiagnosisApi
 import com.nga.webapi.api.TopicListApi
 import com.nga.webapi.api.TopicReadApi
+import com.nga.webapi.api.UserApi
 import com.nga.webapi.core.NgaClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +63,24 @@ class AppContainer(context: Context) {
     /** 正文按页缓存（独立表，键含 view_mode / anon_key / uid，见 D22）。 */
     val topicReadCache: TopicReadCacheRepository by lazy {
         TopicReadCacheRepository(database.topicReadCacheDao())
+    }
+
+    /** B1.5 / A11 主题浏览历史（本地 Room 表 `topic_history`，只记最近 100 条）。 */
+    val topicHistoryRepository: TopicHistoryRepository by lazy {
+        DefaultTopicHistoryRepository(database.topicHistoryDao())
+    }
+
+    /**
+     * 7.7 / A23 IP 属地轨迹：**持久表 `ip_trace`** 是唯一事实源（同一 uid 3 小时内不重复请求）。
+     * 页面上再没有「内存 Map 一套、库里一套」的第二条路径了。
+     */
+    val ipTraceRepository: IpTraceRepository by lazy {
+        IpTraceRepository(database.ipTraceDao()) { uid -> UserApi(ngaClient).ipLocation(uid) }
+    }
+
+    /** 发帖 / 回复 / 编辑草稿（`post_draft` 表）：进页回填、编辑防抖保存、发布成功删除。 */
+    val postDraftRepository: PostDraftRepository by lazy {
+        DefaultPostDraftRepository(database.postDraftDao())
     }
 
     /**
@@ -100,10 +127,16 @@ class AppContainer(context: Context) {
     /** 14.2 的「按账号」自动开关（MMKV）。 */
     val autoCheckInStore: AutoCheckInStore by lazy { MmkvAutoCheckInStore() }
 
+    /** B2.7 / B3.5 本地屏蔽规则（MMKV，纯客户端，不写服务端）。 */
+    val blockStore: BlockStore by lazy { BlockPrefs }
+
     /** 版面读接口（搜索/收藏/管理）与主题列表、主题正文，共用同一个客户端实例。 */
     val forumApi: ForumApi by lazy { ForumApi(ngaClient) }
     val topicListApi: TopicListApi by lazy { TopicListApi(ngaClient) }
     val topicReadApi: TopicReadApi by lazy { TopicReadApi(ngaClient) }
+
+    /** 5.21 回复不可见诊断（`read.php?pid=` 定位 + `post.php` 只读 prepare）；纯读，不写。 */
+    val replyDiagnosisApi: ReplyDiagnosisApi by lazy { ReplyDiagnosisApi(ngaClient) }
 
     /** 收藏（10.1–10.9）：夹列表/夹内分页 + 写操作（add/del/modify/del_folder）。 */
     val favoriteApi: FavoriteApi by lazy { FavoriteApi(ngaClient) }

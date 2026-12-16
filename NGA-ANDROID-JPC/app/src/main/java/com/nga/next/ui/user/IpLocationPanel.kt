@@ -21,8 +21,8 @@ import com.nga.next.viewmodel.IpLocationRecord
  * IP 轨迹页（B5.4）。
  *
  * 对齐 nga-kot `UserCenterTabIpLocationFragment`：按时间倒序列出属地记录。
- * 本端 [IpLocationRecord] 目前只有本次查询的快照（Store 无历史持久化，见 VM 注释），
- * 所以列表通常只有一条；无记录时给空态文案。
+ * 数据来自持久表 `ip_trace`（经 [IpLocationRecord] 传入），同一作者多次查到会有多条，
+ * 由调用方按 `fetchedAt` 倒序提供；无记录时给空态文案。
  */
 @Composable
 fun IpLocationPanel(records: List<IpLocationRecord>) {

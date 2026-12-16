@@ -59,14 +59,21 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     container: AppContainer,
     onBack: () -> Unit,
+    /**
+     * 初始分页（0 全局配置 / 1 账号管理 / 2 版本升级 / 3 增强功能），默认 1（账号管理，与旧 App 一致）。
+     *
+     * B1.9 启动检查发现新版本时，宿主直接落「版本升级」页（传 2），省掉用户自己翻 tab。
+     */
+    initialTab: Int = 1,
+    /** B2.7 / B3.5：打开屏蔽列表管理页（宿主路由到 `Screen.BlockList`）。 */
+    onOpenBlockList: () -> Unit = {},
 ) {
     val vm: SettingsViewModel = viewModel { SettingsViewModel(container.storageRepository) }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
-    // 0 全局配置 / 1 账号管理 / 2 版本升级 / 3 增强功能；默认 1（账号管理），与旧 App 一致。
     // 选中页以 pagerState 为真值；rememberSaveable 只做初始页恢复，落定后回写保存态。
-    var savedIndex by rememberSaveable { mutableIntStateOf(1) }
+    var savedIndex by rememberSaveable { mutableIntStateOf(initialTab) }
     val pagerState = rememberPagerState(initialPage = savedIndex, pageCount = { 4 })
     val scope = rememberCoroutineScope()
 
@@ -121,10 +128,17 @@ fun SettingsScreen(
             }
             HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
                 when (page) {
-                    0 -> GlobalPropertyTab(container, state, vm)
+                    0 -> GlobalPropertyTab(
+                        container = container,
+                        state = state,
+                        vm = vm,
+                        // 「关于 → 版本升级 → 打开」直接切到 tab 2（本页自带版本升级分页，
+                        // 不再单独开一级路由，避免设置里出现两套「版本升级」入口）
+                        onOpenRelease = { scope.launch { pagerState.animateScrollToPage(2) } },
+                    )
                     1 -> AccountManagerTab(container)
-                    2 -> ReleaseTab()
-                    else -> EnhancementsTab()
+                    2 -> ReleaseTab(container)
+                    else -> EnhancementsTab(onOpenBlockList = onOpenBlockList)
                 }
             }
         }

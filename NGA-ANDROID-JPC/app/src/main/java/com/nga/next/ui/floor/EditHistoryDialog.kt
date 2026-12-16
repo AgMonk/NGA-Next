@@ -20,7 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.nga.next.ui.bbcode.BbCodeLite
+import com.nga.next.ui.bbcode.toPlainText
 import com.nga.next.viewmodel.EditHistoryState
 import com.nga.webapi.model.EditHistoryItem
 import java.time.Instant
@@ -109,8 +109,8 @@ fun EditHistoryDialog(
                             )
 
                             state.versionContent != null -> Text(
-                                text = stripBeforeEditBy(state.versionContent).ifBlank { "（该版本没有正文）" }
-                                    .let { BbCodeLite.render(it) },
+                                // 5.12：历史版本按纯文本展示，剥掉 BBCode 标签与编辑留痕，不渲染富文本样式
+                                text = toPlainText(state.versionContent).ifBlank { "（该版本没有正文）" },
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier
                                     .heightIn(max = 280.dp)

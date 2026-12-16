@@ -5,19 +5,33 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
+import com.nga.next.mmkv.SettingsStore
+import com.nga.next.ui.settings.GithubRelease
+import com.nga.next.ui.settings.checkOnStartup
 import com.nga.next.ui.account.AccountScreen
+import com.nga.next.ui.bbcode.NgaRoute
 import com.nga.next.ui.components.MainTab
 import com.nga.next.ui.components.NgaBottomBar
 import com.nga.next.viewmodel.QuickReplyKind
+import com.nga.next.viewmodel.TopicHistoryViewModel
 import com.nga.next.viewmodel.UserPostTab
 
 /**
@@ -37,15 +51,65 @@ import com.nga.next.viewmodel.UserPostTab
 @Composable
 fun NgaAppRoot(container: AppContainer) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    // 「我的」当前 tab 由根持有：该页离开组合即销毁，页内 remember 的页号活不过一次跳转，
+    // 提升到根上再回填才不会「点入口 → 返回 → tab 被重置」（2026-12-15 用户口径）
+    var meTabIndex by rememberSaveable { mutableStateOf(0) }
+
+    // 路由保活宿主：裸 `when` 换屏会把上一屏整棵子树移出 composition，remember/rememberSaveable
+    // 随组合一起销毁（LazyListState 回顶、页码观感丢失）。这里按路由 key 用 SaveableStateHolder
+    // 在摘树时存下 saveable 状态、重新挂载时恢复；ViewModel 仍由 Activity 级 ViewModelStore 持有。
+    val saveableHolder = rememberSaveableStateHolder()
 
     // 当前账号：底部「我的」要分辨「这是自己的用户中心」还是别人的（后者不算 tab 根页）
     val selfUid by container.accountRepository.activeUid
         .collectAsState(initial = container.accountRepository.cachedUid)
 
+    // B1.8 剪贴板里的 NGA 链接：进首屏读**一次**，命中就在顶部出一条可关闭的提示条。
+    // 被动口径（用户 2026-12-15）：不自动跳、不轮询、不在后台读；同一条文本只提示一次。
+    val clipboardContext = LocalContext.current
+    var clipboardRoute by remember { mutableStateOf<NgaRoute?>(null) }
+    // 读的时机挂在 **窗口拿到焦点** 的那一刻，不是首次组合、也不是 ON_RESUME：
+    // Android 10+ 只允许持有输入焦点的前台窗口读剪贴板，`primaryClip` 在无焦点时直接返回 null
+    // （2026-12-15 模拟器 SDK 36 冷启动、真机 SDK 37 冷启动 + 回前台都实测读不到）。
+    // resume 早于 focus 不稳定，所以直接听 View 的 window focus；同一条文本靠 ClipboardPromptMemory
+    // 只提示一次，仍不轮询、不在后台读。
+    val clipboardView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(clipboardView) {
+        val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (!hasFocus) return@OnWindowFocusChangeListener
+            val cm = clipboardContext.getSystemService(android.content.ClipboardManager::class.java)
+            val text = readClipboardText(cm, clipboardContext)
+            if (ClipboardPromptMemory.shouldPrompt(text)) {
+                val route = routeFromClipboardText(text)
+                // 只有 read.php?pid= 不带 tid 的楼层链接没有落地页，不提示
+                if (route != null && route !is NgaRoute.Floor) {
+                    clipboardRoute = route
+                    ClipboardPromptMemory.lastHandled = text?.trim()
+                }
+            }
+        }
+        clipboardView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        onDispose { clipboardView.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
+    }
+
     // 系统返回键：二级页先回上一级，只在 tab 根页才交给系统退出。
     // 之前没有任何 BackHandler，二级页按 BACK 直接把 Activity 结束掉（真机踩过两次）。
     val parent = screen.parent()
     BackHandler(enabled = parent != null) { parent?.let { screen = it } }
+
+    // B1.9 启动检查新版本：冷启动**只查一次**，且距上次检查 ≥24h 才发请求。
+    // 口径：只 GET `releases/latest`，失败静默（不 toast、不重试），不做下载/安装；
+    // 命中新版本才弹一次提示，用户点「查看」进设置 → 版本升级分页。
+    var pendingRelease by remember { mutableStateOf<GithubRelease?>(null) }
+    LaunchedEffect(Unit) {
+        if (!SettingsStore.checkReleaseOnStartup) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val last = SettingsStore.lastReleaseCheckAt
+        if (last > 0 && now - last < RELEASE_CHECK_INTERVAL_MS) return@LaunchedEffect
+        // 先记时刻再请求：断网/超时也算「查过了」，避免每次冷启动都白等 30s 超时
+        SettingsStore.lastReleaseCheckAt = now
+        pendingRelease = checkOnStartup(container.clients.thirdParty, com.nga.next.BuildConfig.VERSION_NAME)
+    }
 
     val tab = screen.tab()
 
@@ -60,7 +124,7 @@ fun NgaAppRoot(container: AppContainer) {
                         screen = when (target) {
                             MainTab.Me -> Screen.Me
                             MainTab.Community -> Screen.Home
-                            MainTab.Settings -> Screen.Settings
+                            MainTab.Settings -> Screen.Settings()
                         }
                     },
                 )
@@ -72,9 +136,13 @@ fun NgaAppRoot(container: AppContainer) {
     ) { padding ->
         // 底栏已经盖住导航栏区域，把它占掉的高度标记为「已消费」，避免内层再补一次底部留白
         Box(modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
+            saveableHolder.SaveableStateProvider(key = screen.routeKey()) {
             when (val s = screen) {
-                Screen.Me -> MeScreen(
+Screen.Me -> MeScreen(
                     container = container,
+                    // tab 真值在根上：从本页任一入口跳走再返回，回到上次所在的 tab
+                    initialTabIndex = meTabIndex,
+                    onTabChanged = { meTabIndex = it },
                     onOpenTopic = { tid -> screen = Screen.TopicRead(tid, Screen.Me) },
                     onOpenUser = { uid -> screen = Screen.User(uid, Screen.Me) },
                     onOpenNotices = { screen = Screen.Notices(Screen.Me) },
@@ -84,12 +152,27 @@ fun NgaAppRoot(container: AppContainer) {
                     onNeedLogin = { screen = Screen.Account(Screen.Me) },
                 )
                 is Screen.Account -> AccountScreen(container = container, onBack = { screen = s.from })
-                Screen.Settings -> SettingsScreen(container = container, onBack = { screen = Screen.Home })
+                is Screen.Settings -> SettingsScreen(
+                    container = container,
+                    onBack = { screen = Screen.Home },
+                    initialTab = s.tab,
+                    onOpenBlockList = { screen = Screen.BlockList(s) },
+                )
+                // B2.7 / B3.5 屏蔽列表管理页：从设置「增强功能」或主题列表顶部提示条进来
+                is Screen.BlockList -> BlockListScreen(
+                    container = container,
+                    onBack = { screen = s.from },
+                )
                 is Screen.Search -> SearchScreen(
                     container = container,
                     onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
                     onOpenUser = { uid -> screen = Screen.User(uid, s) },
+                    // 11.4「搜版面」：合集条目（stid 非空）走合集通道、普通版面走 fid 通道。
+                    // 之前这里没接线，点结果整行无反应（4.6/4.7 两次打回的直接原因之一）。
+                    onOpenForum = { fid, stid, name ->
+                        screen = Screen.TopicList(fid, stid, s, name)
+                    },
                 )
                 is Screen.Favorites -> FavoriteScreen(
                     container = container,
@@ -133,12 +216,26 @@ is Screen.User -> UserScreen(
                     onNeedLogin = { screen = Screen.Account(s) },
                     onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
                     onNotices = { screen = Screen.Notices(s) },
+                    // 4.5 合集 / 版面入口：列表里的合集入口行、行内「合集·xxx」角标、面包屑与子版面 chip
+                    // 都从这里跳；from 传当前列表，返回就回到上一层列表（合集套合集也能一路退）
+                    onOpenForum = { nfid, nstid, name ->
+                        screen = Screen.TopicList(nfid, nstid, s, name)
+                    },
                     // 12.1 发新帖：版面列表浮动按钮组进 PostScreen，发出后直接进新帖
                     onComposeTopic = { fid -> screen = Screen.Post(fid, s) },
+                    // B1.5：通用菜单里的「主题历史」不再置灰
+                    onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    // B2.7：列表顶部「已屏蔽 N 条」提示条 → 屏蔽管理页（返回回到本列表）
+                    onOpenBlockList = { screen = Screen.BlockList(s) },
                 )
 is Screen.TopicRead -> TopicReadScreen(
                     container = container,
                     tid = s.tid,
+                    // B1.5 / A11：从「主题历史」进来时恢复到上次读到的页码 / 楼层
+                    initialPage = s.page,
+                    initialFloor = s.floor,
+                    // 5.7：链接带的 pid 优先走 `pid + to=1` 定位（不信链接自带的 page）
+                    initialPid = s.pid,
                     onBack = { screen = s.from },
                     onNeedLogin = { screen = Screen.Account(s) },
                     // 7.17「本版主题」：进该主题所在版面的列表，返回回到这篇主题
@@ -148,6 +245,8 @@ is Screen.TopicRead -> TopicReadScreen(
                     // 16.8 站内链接：正文里 read.php?tid= 指向别的主题时站内切过去（之前默认空 lambda，
                     // 点跨主题链接没有任何反应）
                     onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
+                    // 5.7 跨主题且链接带 pid：带着 pid 切屏，目标页用 `pid + to=1` 定位
+                    onOpenTopicAtPid = { tid, pid -> screen = Screen.TopicRead(tid, s, pid = pid) },
                     // 7.18 回复 / 引用 / 评论：独立编辑页（成功后回本页，正文按 force 重拉）
                     onOpenReply = { kind, tid, fid, pid ->
                         screen = Screen.Reply(tid = tid, fid = fid, pid = pid, kind = kind, from = s)
@@ -155,7 +254,35 @@ is Screen.TopicRead -> TopicReadScreen(
                     // 8.9 / 8.17：楼层用户菜单进「TA 的主题 / TA 的回复」专门列表页
                     onOpenUserTopics = { uid -> screen = Screen.UserPostList(uid, UserPostTab.TOPICS, s) },
                     onOpenUserReplies = { uid -> screen = Screen.UserPostList(uid, UserPostTab.REPLIES, s) },
+                    // B1.5：正文页通用菜单的「主题历史」同样可点
+                    onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    // 12.3 编辑楼层：之前这个参数没接线（TopicReadScreen 的默认值是空 lambda），
+                    // 自己楼层菜单里的「编辑」点了没反应、EditScreen 从 UI 走不进去。
+                    // 主楼 pid = 0 是合法值（read.php 的 __T 不带 pid），EditScreen 按 tid+pid 走 prepareModify。
+                    onEditPost = { tid, pid -> screen = Screen.Edit(tid, pid, s) },
                 )
+                // B1.5 / A11 主题浏览历史：本地清单，点一条回到上次读到的页码 / 楼层
+                is Screen.TopicHistory -> {
+                    val historyVm: TopicHistoryViewModel = viewModel(key = "topic-history") {
+                        TopicHistoryViewModel(container.topicHistoryRepository)
+                    }
+                    val historyState by historyVm.uiState.collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { historyVm.refresh() }
+                    TopicHistoryScreen(
+                        state = historyState,
+                        onBack = { screen = s.from },
+                        onOpen = { entry ->
+                            screen = Screen.TopicRead(
+                                tid = entry.tid,
+                                from = s,
+                                page = entry.lastPage.takeIf { it > 0 },
+                                floor = entry.lastFloor.takeIf { it > 0 },
+                            )
+                        },
+                        onRemove = historyVm::remove,
+                        onClearAll = historyVm::clearAll,
+                    )
+                }
                 // 7.18 回复 / 引用 / 评论编辑页：提交成功回正文页（缓存已由 VM 失效，正文自行重拉）
                 is Screen.Reply -> ReplyScreen(
                     container = container,
@@ -222,6 +349,8 @@ is Screen.TopicRead -> TopicReadScreen(
                     onAccount = { screen = Screen.Account(Screen.Home) },
                     onSearch = { screen = Screen.Search(Screen.Home) },
                     onFavorites = { screen = Screen.Favorites(Screen.Home) },
+    // B1.5 / A11 主题浏览历史（旧 App `common_menu.xml` 的同位置入口）
+    onTopicHistory = { screen = Screen.TopicHistory(Screen.Home) },
                     onFollows = { screen = Screen.Follows(Screen.Home) },
                     onNotices = { screen = Screen.Notices(Screen.Home) },
                     onMessages = { screen = Screen.Messages(Screen.Home) },
@@ -229,9 +358,60 @@ is Screen.TopicRead -> TopicReadScreen(
                     onOpenSelf = { uid -> screen = Screen.User(uid, Screen.Home) },
                 )
             }
+            }
+            // B1.8：剪贴板提示条盖在内容之上（不插进页面布局，切 tab 不会把列表顶下去）
+            val promptRoute = clipboardRoute
+            if (promptRoute != null) {
+                ClipboardRouteBanner(
+                    label = clipboardRouteLabel(promptRoute),
+                    onOpen = {
+                        clipboardRoute = null
+                        screen = when (promptRoute) {
+                            is NgaRoute.Topic -> Screen.TopicRead(promptRoute.tid, Screen.Home, pid = promptRoute.pid)
+                            is NgaRoute.Forum -> Screen.TopicList(promptRoute.fid, null, Screen.Home)
+                            is NgaRoute.User -> Screen.User(promptRoute.uid, Screen.Home)
+                            // Floor 在上面已经被过滤掉，这里只是补全 when 的穷尽性
+                            is NgaRoute.Floor -> Screen.Home
+                        }
+                    },
+                    onDismiss = { clipboardRoute = null },
+                    // 状态栏安全区：真机 SDK 37（1080×2400@450）实测裸 TopCenter 会被状态栏压住，
+                    // 提示文字与时间/电量重叠、「打开」「忽略」落在状态栏里点不到（模拟器 1440×3120 也压）。
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+                )
+            }
         }
     }
+
+    // B1.9 有新版本的提示：**只在启动检查命中时弹一次**，不进设置也能看到；
+    // 按钮不直接下载（只读口径），「查看」跳设置 → 版本升级，下载/打开发布页在那一页里由用户自己点。
+    pendingRelease?.let { release ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingRelease = null },
+            title = { androidx.compose.material3.Text("发现新版本 ${release.tagName}") },
+            text = {
+                androidx.compose.material3.Text(
+                    release.name?.takeIf { it.isNotBlank() } ?: "GitHub 上有比当前更新的发布，可到设置里查看更新说明。",
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    pendingRelease = null
+                    // tab 2 = 版本升级分页（SettingsScreen 的 initialTab）
+                    screen = Screen.Settings(tab = 2)
+                }) { androidx.compose.material3.Text("查看") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingRelease = null }) {
+                    androidx.compose.material3.Text("稍后")
+                }
+            },
+        )
+    }
 }
+
+/** B1.9 启动检查的最小间隔：24 小时（同一天多次冷启动不重复请求 GitHub）。 */
+private const val RELEASE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
 
 /**
  * 当前目的地属于哪个底部 tab；二级页返回 null（收起底部栏）。
@@ -242,13 +422,15 @@ is Screen.TopicRead -> TopicReadScreen(
 private fun Screen.tab(): MainTab? = when (this) {
     Screen.Home -> MainTab.Community
     Screen.Me -> MainTab.Me
-    Screen.Settings -> MainTab.Settings
+    is Screen.Settings -> MainTab.Settings
     else -> null
 }
 
 /** 上一级目的地：tab 根页返回 null（交给系统退出）。 */
 private fun Screen.parent(): Screen? = when (this) {
-    Screen.Home, Screen.Me, Screen.Settings -> null
+    Screen.Home, Screen.Me -> null
+    is Screen.Settings -> null
+    is Screen.BlockList -> from
     is Screen.Account -> from
     is Screen.Search -> from
     is Screen.Favorites -> from
@@ -257,6 +439,7 @@ private fun Screen.parent(): Screen? = when (this) {
     is Screen.Follows -> from
     is Screen.TopicList -> from
     is Screen.TopicRead -> from
+    is Screen.TopicHistory -> from
     is Screen.Notices -> from
     is Screen.Messages -> from
 is Screen.Post -> from
@@ -266,13 +449,44 @@ is Screen.Post -> from
     is Screen.UserPostList -> from
 }
 
+/**
+ * 路由保活 key：按目的地类型 + 自身身份参数生成，不含 [Screen.from] 父链——父链是导航结构而不是
+ * 目的地身份；同一版面/用户从不同来源进入共用一份滚动态即可。key 稳定才能在摘树后按原样恢复。
+ */
+private fun Screen.routeKey(): String = when (this) {
+    Screen.Home -> "home"
+    Screen.Me -> "me"
+    is Screen.Settings -> "settings"
+    is Screen.BlockList -> "block-list"
+    is Screen.Account -> "account"
+    is Screen.Search -> "search"
+    is Screen.Favorites -> "favorites"
+    is Screen.User -> "user-$uid"
+    is Screen.UserFavorites -> "user-favorites-$uid"
+    is Screen.Follows -> "follows"
+    is Screen.TopicList -> "topic-list-$fid-${stid ?: 0}"
+    is Screen.TopicRead -> "topic-read-$tid"
+    is Screen.TopicHistory -> "topic-history"
+    is Screen.Notices -> "notices"
+    is Screen.Messages -> "messages-$mid"
+    is Screen.Post -> "post-$fid"
+    is Screen.Edit -> "edit-$tid-$pid"
+    is Screen.SignatureEdit -> "signature-$uid"
+    is Screen.Reply -> "reply-$tid-$pid"
+    is Screen.UserPostList -> "user-post-$uid-$tab"
+}
+
 private sealed interface Screen {
     data object Home : Screen
 
     /** 「我的」tab 根页（nga-kot `MainMeFragment`：签到/任务/关注动态/关注列表/屏蔽管理/道具…）。 */
     data object Me : Screen
 
-    data object Settings : Screen
+    /** 设置页；[tab] 是初始分页（B1.9 启动检查命中新版本时直接落「版本升级」）。 */
+    data class Settings(val tab: Int = 1) : Screen
+
+    /** 屏蔽列表管理页（B2.7 / B3.5）；[from] 回来源屏（设置或主题列表）。 */
+    data class BlockList(val from: Screen = Settings()) : Screen
 
     /** 账号管理页（登录 / 导入 / 切号）；[from] 决定返回回到哪一屏。 */
     data class Account(val from: Screen = Home) : Screen
@@ -302,7 +516,23 @@ private sealed interface Screen {
     ) : Screen
 
     /** 正文从列表进，返回时回到原来的列表（丢了这个就回不到合集/版面）。 */
-    data class TopicRead(val tid: Long, val from: Screen) : Screen
+    data class TopicRead(
+        val tid: Long,
+        val from: Screen,
+        /** B1.5 / A11：从「主题历史」恢复的上次阅读页码（null = 从第 1 页开始）。 */
+        val page: Int? = null,
+        /** B1.5 / A11：从「主题历史」恢复的上次阅读楼层 `lou`（null/0 = 只定位到页）。 */
+        val floor: Int? = null,
+        /**
+         * 5.7 楼层定位：外部/站内链接带的 `pid`（`read.php?tid=&pid=`）。
+         *
+         * 有值时正文页走 `pid + to=1` 让服务端定位到 pid 所在页，**不信任链接自带的 page**。
+         */
+        val pid: Long? = null,
+    ) : Screen
+
+    /** B1.5 / A11 主题浏览历史（本地 Room 表，只记最近 100 条）。 */
+    data class TopicHistory(val from: Screen = Home) : Screen
 
     /** 提醒消息（9.1–9.4），入口在三个 tab 的通用菜单里。 */
     data class Notices(val from: Screen = Home) : Screen

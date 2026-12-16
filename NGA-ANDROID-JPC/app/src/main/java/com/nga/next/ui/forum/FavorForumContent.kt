@@ -20,6 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.nga.next.data.BlockEntry
+import com.nga.next.data.BlockMode
+import com.nga.next.data.matchForum
 import com.nga.next.viewmodel.ForumFavorUiState
 
 /**
@@ -39,6 +42,8 @@ fun ForumFavorPanel(
     onOpenForum: (Long, Long?, String) -> Unit,
     onRetry: () -> Unit,
     onNeedLogin: () -> Unit,
+    /** B2.7 本地屏蔽规则；命中隐藏方式的收藏版面不出现在网格里。 */
+    rules: List<BlockEntry> = emptyList(),
 ) {
     when (state) {
         ForumFavorUiState.Loading -> Column(
@@ -87,12 +92,28 @@ fun ForumFavorPanel(
                     items = state.forums,
                     key = { forum -> "${forum.fid}-${forum.id}" },
                 ) { forum ->
-                    ForumEntryCell(
-                        fid = forum.fid,
-                        name = forum.name,
-                        isCollection = forum.isCollection,
-                        onClick = { onOpenForum(forum.fid, null, forum.name) },
-                    )
+                    val hit = rules.matchForum(forum.fid, forum.id, forum.name)
+                    when (hit?.mode) {
+                        // 完全隐藏：条目不渲染
+                        BlockMode.HIDE -> Unit
+                        // 折叠灰显：置灰、不可点
+                        BlockMode.COLLAPSE -> ForumEntryCell(
+                            fid = forum.fid,
+                            name = forum.name,
+                            isCollection = forum.isCollection,
+                            onClick = {},
+                            dimmed = true,
+                        )
+                        // 只显示提示条：占位格，告知已屏蔽
+                        BlockMode.BANNER -> BlockedForumCell(name = forum.name)
+                        // 未命中：正常入口
+                        null -> ForumEntryCell(
+                            fid = forum.fid,
+                            name = forum.name,
+                            isCollection = forum.isCollection,
+                            onClick = { onOpenForum(forum.fid, null, forum.name) },
+                        )
+                    }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(

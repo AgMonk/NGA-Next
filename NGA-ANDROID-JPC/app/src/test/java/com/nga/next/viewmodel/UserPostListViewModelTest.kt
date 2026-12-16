@@ -90,6 +90,23 @@ class UserPostListViewModelTest {
     }
 
     @Test
+    fun `翻到第 2 页后回退进入 保留页码不重拉`() = runTest(main.dispatcher) {
+        val vm = createVm()
+        vm.enter(uid, UserPostTab.TOPICS)
+        advanceUntilIdle()
+        vm.load(uid, UserPostTab.TOPICS, page = 2)
+        advanceUntilIdle()
+
+        // 回退进入再触发一次 enter：已有第 2 页数据就保持页码与列表，不重拉第 1 页。
+        vm.enter(uid, UserPostTab.TOPICS)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.uiState.value.page)
+        assertEquals(3001L, vm.uiState.value.items.single().tid)
+        assertEquals(listOf<Pair<Long, Int>>(uid to 1, uid to 2), repo.topicsCalls)
+    }
+
+    @Test
     fun `最近主题整份返回且不给翻页`() = runTest(main.dispatcher) {
         val vm = createVm(UserPostTab.RECENT)
 

@@ -159,12 +159,25 @@ body {
 /* 列表 */
 .bbs-render ul, .bbs-render ol { margin: 4px 0; padding-left: 1.6em; }
 
-/* 表格：官方语义——边框、单元格内边距、合并单元格直接映射 HTML 属性 */
+/* 表格：官方语义——边框、单元格内边距、合并单元格直接映射 HTML 属性。
+   6.4 / R8：宽表不压缩——外层 `bb-table-wrap` 负责横向滚动，表格按内容宽度排版，
+   列多时整表右溢出、手势左右滑动查看，不再用 `table-layout:fixed` 把每列挤成竖排字。 */
+.bbs-render .bb-table-wrap {
+  /* 宽度钉在视口上：块级父盒可能是 px 定宽（版头 [fixsize] 内层），
+     不钉死的话 wrap 会跟着父盒一起变宽，表就整块被父盒裁掉、划不动。 */
+  width: 100vw;
+  max-width: 100vw;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 6px 0;
+}
 .bbs-render .bb-table {
   border-collapse: collapse;
-  margin: 6px 0;
-  max-width: 100%;
-  table-layout: fixed;
+  margin: 0;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  table-layout: auto;
 }
 .bbs-render .bb-table td, .bbs-render .bb-table th {
   border: 1px solid var(--border);
@@ -174,8 +187,14 @@ body {
 }
 .bbs-render .bb-table img { max-width: 100%; }
 
-/* 版头（[fixsize]/[style]）：官方 parseFix 的三层结构，样式在节点 style 里，这里只补交互底座 */
-.bbs-render .bb-fixblk { max-width: 100%; }
+/* 版头（[fixsize]/[style]）：官方 parseFix 的三层结构，样式在节点 style 里，这里只补交互底座。
+   R8 / 6.4 口径：版头里带宽表（少前2 版头就是 3 列宽表）时，宽内容不能再被卡片右边缘硬裁掉——
+   外层盒子允许横向滚动，内层盒子仍按内容宽度排版。 */
+.bbs-render .bb-fixblk {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
 .bbs-render .bb-fixblk-box { width: max-content; min-width: 100%; }
 .bbs-render .bb-fixblk img, .bbs-render .bb-style img { display: block; max-width: 100%; vertical-align: top; }
 

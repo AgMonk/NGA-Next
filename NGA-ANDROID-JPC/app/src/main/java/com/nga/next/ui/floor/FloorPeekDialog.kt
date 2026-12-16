@@ -61,11 +61,35 @@ fun ReplyPeekDialog(
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
                     }
 
-                    state.error != null -> Text(
-                        text = state.error,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    state.error != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val reason = state.reason
+                        if (reason != null) {
+                            // 5.21：诊断出了原因就透出服务端原文（如「58:此回复被锁定」），
+                            // 比「不存在、审核中或已删除」这种通用文案有用得多。
+                            Text(
+                                text = invisibleReasonTitle(reason),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                text = invisibleReasonBody(reason, state.error),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            invisibleReasonHint(reason)?.let { hint ->
+                                Text(
+                                    text = hint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = state.error,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
 
                     post != null -> {
                         val body = if (post.content.isBlank()) {

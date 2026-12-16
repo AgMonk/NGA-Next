@@ -4,16 +4,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -24,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -806,11 +812,18 @@ private fun QuoteBlock(
     context: BbCodeContext,
     textAlign: TextAlign? = null,
 ) {
-    val header = remember(tag) { QuoteHeaders.parse(tag.children) }
+val header = remember(tag) { QuoteHeaders.parse(tag.children) }
+    // 2026-12-15 用户口径「引用框视觉不够显著」：对齐 web-vite `.bb-quote` 的观感——
+    // 1dp 边框 + 更实的底色 + 头行下分隔线（原来只有一层 0.45 透明底色，浅色主题下几乎看不见）
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(6.dp),
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -839,7 +852,7 @@ private fun QuoteBlock(
                 )
             }
             val pid = header?.pid
-            if (pid != null && context.onOpenFloor != null) {
+if (pid != null && context.onOpenFloor != null) {
                 Text(
                     text = "  查看原帖",
                     style = MaterialTheme.typography.labelSmall,
@@ -848,6 +861,8 @@ private fun QuoteBlock(
                 )
             }
         }
+        // 头行与正文之间的分隔线（web-vite `.bb-quote-head` 的 border-bottom 同款）
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         BbCodeContent(
             // 头行后面的 `<br/><br/>` 会留下空行，去掉以免引用框顶上顶出一条空白
             nodes = tag.children.drop(header?.bodyStart ?: 0).dropWhile { it is NewlineNode },
@@ -938,31 +953,93 @@ private fun CodeBlock(tag: TagNode) {
     }
 }
 
+/**
+ * 表格（§6.4 / R8）：正文与版头共用这一套渲染。
+ *
+ * 网格模型与列宽规则在 [BbCodeTable]（纯函数，可 JVM 测）：
+ * - 列宽按内容自适应，不再 `weight(1f)` 等分窄条；
+ * - `colspan` / `rowspan` 归一化到固定槽位，被占槽不重复画；
+ * - 宽表（内在最小宽之和 > 屏宽）外层 `horizontalScroll` 横滑，列宽不压到最小宽以下；
+ * - 没有 `tr` / `td` 结构的退化表格退回普通 div 铺开（降级分支）。
+ */
 @Composable
 private fun TableBlock(
     tag: TagNode,
     context: BbCodeContext,
     textAlign: TextAlign? = null,
 ) {
-    // v1：不做绝对布局，按行铺开；合并单元格（colspan/rowspan）保持内容不丢
-    val rows = tag.children.filterIsInstance<TagNode>().filter { it.name == "tr" }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (row in rows) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (cell in row.children.filterIsInstance<TagNode>().filter { it.name == "td" }) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        BbCodeContent(
-                            cell.children,
-                            context = context,
-                            textAlign = textAlign,
-                        )
-                    }
+    val grid = remember(tag) { normalizeTable(tag) }
+    if (grid.isEmpty) {
+        BbCodeContent(tag.children, context = context, textAlign = textAlign)
+        return
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val available = maxWidth.value
+        val widths = remember(grid, available) { layoutColumns(grid, available) }
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(TableSpec.CELL_GAP_DP.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(TableSpec.CELL_GAP_DP.dp)) {
+                for (row in grid.rows) {
+                    TableRowLayout(row, grid.columnCount, widths, context, textAlign)
                 }
             }
         }
-        if (rows.isEmpty()) {
-            BbCodeContent(tag.children, context = context, textAlign = textAlign)
+    }
+}
+
+/** 单行网格布局：按归一化槽位画单元格，跨列单元格合并多个槽宽。 */
+@Composable
+private fun TableRowLayout(
+    row: List<TableCell>,
+    columnCount: Int,
+    widths: TableWidths,
+    context: BbCodeContext,
+    textAlign: TextAlign?,
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(TableSpec.CELL_GAP_DP.dp),
+    ) {
+        var col = 0
+        for (cell in row) {
+            while (col < cell.col) {
+                Spacer(Modifier.width(widths.columnDp[col].dp))
+                col++
+            }
+            val end = minOf(cell.col + cell.colspan, columnCount)
+            val spanDp = (cell.col until end).sumOf { widths.columnDp[it].toDouble() }.toFloat()
+            TableCellBox(Modifier.width(spanDp.dp), cell, context, textAlign)
+            col = end
         }
+        while (col < columnCount) {
+            Spacer(Modifier.width(widths.columnDp[col].dp))
+            col++
+        }
+    }
+}
+
+/** 单元格盒子：边框 + 内边距 + 底色；表头行底色略深。 */
+@Composable
+private fun TableCellBox(
+    modifier: Modifier,
+    cell: TableCell,
+    context: BbCodeContext,
+    textAlign: TextAlign?,
+) {
+    val bg = if (cell.isHeader) {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+    }
+    Column(
+        modifier = modifier
+            .background(bg, RoundedCornerShape(4.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        BbCodeContent(cell.children, context = context, textAlign = textAlign)
     }
 }
 

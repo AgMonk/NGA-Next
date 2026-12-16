@@ -37,8 +37,12 @@ private fun NgaApiException.ParseError.readableParseError(fallback: String): Str
  *
  * 业务码只对日志有意义（`00-conventions.md` §9.28），直接展示会让用户看到「2048:」这种噪音。
  * 全空或只剩码时回退原标题。
+ *
+ * 码长按 **1–4 位**处理：常见的是 4 位（`2048`）与 3 位（`410`），但 `view_privilege` 这类
+ * 版面接口实测会回 **2 位码**（`56:版面ID541不存在`），按 3 位起算就漏了（2026-12-15 权限弹窗
+ * 直接把「56:」摆到界面上）。
  */
 private fun String.stripServerCode(): String {
-    val stripped = replace(Regex("""^\s*\d{3,4}[:：]"""), "").trim()
+    val stripped = replace(Regex("""^\s*\d{1,4}[:：]"""), "").trim()
     return stripped.ifBlank { this }
 }

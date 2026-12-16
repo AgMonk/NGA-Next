@@ -28,6 +28,13 @@ class ErrorTextTest {
     }
 
     @Test
+    fun `两位业务码也要剥掉 版面权限接口实测回 56 码`() {
+        // `view_privilege` 实测：HTTP 404 + error[0]="56:版面ID541不存在"（3.6 版面权限弹窗）
+        val e = NgaApiException.ApiError(404, 56, "56:版面ID541不存在")
+        assertEquals("版面ID541不存在", e.userMessage("权限信息加载失败"))
+    }
+
+    @Test
     fun `short human parse error passes through`() {
         // 业务层自己给的短句是有意义的，不能被通用文案吞掉（UserFavorViewModel 依赖这条）；
         // ParseError 的构造器会给 stage 套上「解析失败（…）」

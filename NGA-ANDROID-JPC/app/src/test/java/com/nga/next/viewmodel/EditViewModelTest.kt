@@ -7,12 +7,15 @@
 package com.nga.next.viewmodel
 
 import com.nga.next.data.PostRepository
+import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.webapi.api.PostApi
 import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.model.AttachItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -61,6 +64,7 @@ class EditViewModelTest {
             val content: String,
             val append: Int?,
             val attachmentsRaw: String?,
+            val options: PostApi.PostOptions?,
         )
 
         override suspend fun prepareNew(fid: Long): PostApi.PreparedNew =
@@ -74,6 +78,7 @@ class EditViewModelTest {
             content: String,
             attachmentsRaw: String?,
             checkRaw: String?,
+            options: PostApi.PostOptions?,
         ): PostApi.SendNewResult = throw UnsupportedOperationException("编辑 VM 不用 sendNew")
 
         override suspend fun prepareModify(tid: Long, pid: Long): PostApi.PreparedModify {
@@ -90,8 +95,9 @@ class EditViewModelTest {
             appendMode: Int?,
             attachmentsRaw: String?,
             checkRaw: String?,
+            options: PostApi.PostOptions?,
         ): PostApi.SendModifyResult {
-            sendCalls += SendCall(tid, pid, fid, subject, content, appendMode, attachmentsRaw)
+            sendCalls += SendCall(tid, pid, fid, subject, content, appendMode, attachmentsRaw, options)
             sendError?.let { throw it }
             return nextSend
         }
@@ -112,6 +118,16 @@ class EditViewModelTest {
             deleteAttachmentCalls += name
             deleteAttachmentError?.let { throw it }
             return "操作成功 图片附件将从服务器删除"
+        }
+
+        val recentAttachCalls = mutableListOf<Long>()
+        var nextRecentAttach: List<AttachItem> = emptyList()
+        var recentAttachError: Exception? = null
+
+        override suspend fun recentAttach(tid: Long): List<AttachItem> {
+            recentAttachCalls += tid
+            recentAttachError?.let { throw it }
+            return nextRecentAttach
         }
     }
 
@@ -275,5 +291,89 @@ class EditViewModelTest {
         vm.deleteExisting(PostApi.ExistingAttachment("x.jpg", "mon_x/x.jpg", "jpg", 1, true))
         advanceUntilIdle()
         assertEquals("超过修改时限，如需删除请联系版主", vm.message.value)
+    }
+
+    @Test
+    fun `submit carries chosen options to repository`() = runTest {
+        val repo = FakePostRepository()
+        val vm = EditViewModel(repo, tid = 44276715, pid = 835170143)
+        advanceUntilIdle()
+        // 编辑态只有隐藏可用；这里只验证 VM 把选项透传到仓库，禁用项过滤由弹窗 / 接口层负责
+        vm.setOptions(AppPostOptions(hidden = true))
+        vm.updateContent("改后正文")
+
+        vm.submit()
+        advanceUntilIdle()
+
+        val opt = repo.sendCalls.single().options
+        requireNotNull(opt)
+        assertTrue(opt.hidden)
+    }
+
+    // ---------- 最近附件（12.6） ----------
+
+    private fun recentAttach(
+        url: String,
+        ext: String,
+        size: Int,
+        type: String,
+        orgName: String = "",
+    ) = AttachItem(
+        url = url,
+        attachUrl = url,
+        size = size,
+        type = type,
+        urlUtf8OrgName = orgName,
+        name = url.substringAfterLast('/'),
+        ext = ext,
+    )
+
+    @Test
+    fun `load recent attach populates list and idempotent second call`() = runTest {
+        val repo = FakePostRepository()
+        repo.nextRecentAttach = listOf(
+            recentAttach("mon_202612/12/a.jpg", "jpg", 402, type = "0", orgName = "148349094_p0.jpg"),
+            recentAttach("mon_202612/12/file.zip", "zip", 88, type = "1"),
+        )
+        val vm = EditViewModel(repo, tid = 44276715, pid = 835170143)
+        advanceUntilIdle()
+
+        vm.loadRecentAttach()
+        advanceUntilIdle()
+
+        assertEquals(2, vm.recentAttach.value.size)
+        assertTrue(vm.recentAttachLoaded.value)
+        assertEquals(null, vm.recentAttachError.value)
+        assertEquals(listOf(44276715L), repo.recentAttachCalls)
+
+        // 幂等：已加载不重复请求
+        vm.loadRecentAttach()
+        advanceUntilIdle()
+        assertEquals(1, repo.recentAttachCalls.size)
+    }
+
+    @Test
+    fun `recent attach failure surfaces error and retry re-calls`() = runTest {
+        val repo = FakePostRepository()
+        repo.recentAttachError = NgaApiException.ApiError(null, null, "读取最近附件失败")
+        val vm = EditViewModel(repo, tid = 44276715, pid = 835170143)
+        advanceUntilIdle()
+
+        vm.loadRecentAttach()
+        advanceUntilIdle()
+
+        assertTrue(vm.recentAttach.value.isEmpty())
+        assertEquals("读取最近附件失败", vm.recentAttachError.value)
+        assertFalse(vm.recentAttachLoaded.value)
+
+        // 重试：失败被清掉后再拉一次
+        repo.recentAttachError = null
+        repo.nextRecentAttach = listOf(recentAttach("mon_x/a.jpg", "jpg", 12, type = "0"))
+        vm.loadRecentAttach()
+        advanceUntilIdle()
+
+        assertEquals(1, vm.recentAttach.value.size)
+        assertTrue(vm.recentAttachLoaded.value)
+        assertEquals(2, repo.recentAttachCalls.size)
     }
 }

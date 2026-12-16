@@ -57,6 +57,12 @@ class UserViewModel(
     private val accountApi: AccountApi? = null,
     /** IP 属地查询入口（B5.4）；未装配时 IP 页给空态。 */
     private val ipLocation: IpLocationLookup? = null,
+    /**
+     * 该 uid 的 IP 属地**历史**（`ip_trace` 表，按 fetched_at 倒序）。
+     * 与 [ipLocation] 分开注入：查询负责「补一次并落库」，这里是「读多条给面板」，
+     * 默认空实现保证既有单测不用改。
+     */
+    private val ipHistory: suspend (Long) -> List<IpLocationRecord> = { emptyList() },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<UserUiState>(UserUiState.Loading)
@@ -75,11 +81,14 @@ class UserViewModel(
         loadedUid = uid
         _uiState.value = UserUiState.Loading
         viewModelScope.launch {
-            runCatching { repo.info(uid) }
-                .onSuccess { user ->
-                    // 数据版本取概要请求成功的本地时刻（旧 App 用服务端数据时间戳，本端无该字段，用本地时钟兜底）
-                    _uiState.value = UserUiState.Ready(user, dataVersion = System.currentTimeMillis())
-                    if (user.usernameChanged != 0) loadOldNames(uid)
+            runCatching { repo.infoSnapshot(uid, force = force) }
+                .onSuccess { snapshot ->
+                    // 2026-12-15 口径：底部「数据版本」= **这份数据的写入时间**。
+                    // 命中 cache_entry（scope=user，TTL 3h）时就是库里 created_at，不会每次进页面都显示「刚刚」；
+                    // 正好也是杀进程重进不重复打 ucp 的证据（版本号不变）。
+                    _uiState.value = UserUiState.Ready(snapshot.detail, dataVersion = snapshot.version)
+                    // 曾用名仍只在 `usernameChanged != 0` 时请求（省 ucp 限流窗口），命中缓存时不会真打网络
+                    if (snapshot.detail.usernameChanged != 0) loadOldNames(uid, force = force)
                     loadSignature(uid)
                     loadIpLocation(uid)
                 }
@@ -87,9 +96,9 @@ class UserViewModel(
         }
     }
 
-    fun loadOldNames(uid: Long) {
+    fun loadOldNames(uid: Long, force: Boolean = false) {
         viewModelScope.launch {
-            runCatching { repo.oldNames(uid) }
+            runCatching { repo.oldNames(uid, force = force) }
                 .onSuccess { names ->
                     val s = _uiState.value as? UserUiState.Ready ?: return@launch
                     _uiState.value = s.copy(oldNames = names)
@@ -120,16 +129,19 @@ class UserViewModel(
     }
 
     /**
-     * 读 IP 属地快照（B5.4）。Store 内部命中缓存时不打网络请求；查不到 / 未装配 → 空记录。
+     * 读 IP 属地轨迹（B5.4 / A23）。
+     *
+     * 2026-12-15 改造后**数据源是 Room 的 `ip_trace` 表**（`IpTraceRepository`）：
+     * 先 `lookup` 让它「库里 3 小时内命中就直接返回、否则查一次并落库」，
+     * 再把该 uid 的**多条历史**读出来给面板倒序展示——不再是「本次查询的一条内存快照」。
+     * 未装配 / 查不到 → 空表（面板给「暂无属地记录」）。
      */
     private fun loadIpLocation(uid: Long) {
         val lookup = ipLocation ?: return
         viewModelScope.launch {
-            val location = runCatching { lookup.lookup(uid) }.getOrNull()
+            runCatching { lookup.lookup(uid) }
+            val records = runCatching { ipHistory(uid) }.getOrDefault(emptyList())
             val cur = _uiState.value as? UserUiState.Ready ?: return@launch
-            val records = location?.takeIf { it.isNotBlank() }
-                ?.let { listOf(IpLocationRecord(it, System.currentTimeMillis() / 1000)) }
-                ?: emptyList()
             _uiState.value = cur.copy(ipRecords = records)
         }
     }

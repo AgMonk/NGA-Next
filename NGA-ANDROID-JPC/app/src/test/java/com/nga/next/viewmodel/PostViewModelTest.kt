@@ -7,12 +7,15 @@
 package com.nga.next.viewmodel
 
 import com.nga.next.data.PostRepository
+import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.webapi.api.PostApi
 import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.model.AttachItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,6 +41,7 @@ class PostViewModelTest {
 
         val prepareCalls = mutableListOf<Long>()
         val sendCalls = mutableListOf<Pair<Long, String>>() // fid to fullSubject
+        val optionsCalls = mutableListOf<PostApi.PostOptions?>()
 
         override suspend fun prepareNew(fid: Long): PostApi.PreparedNew {
             prepareCalls += fid
@@ -52,8 +56,10 @@ class PostViewModelTest {
             content: String,
             attachmentsRaw: String?,
             checkRaw: String?,
+            options: PostApi.PostOptions?,
         ): PostApi.SendNewResult {
             sendCalls += fid to subject
+            optionsCalls += options
             sendError?.let { throw it }
             return nextSend
         }
@@ -70,6 +76,7 @@ class PostViewModelTest {
             appendMode: Int?,
             attachmentsRaw: String?,
             checkRaw: String?,
+            options: PostApi.PostOptions?,
         ): PostApi.SendModifyResult = throw UnsupportedOperationException("PostViewModel 不用 sendModify")
 
         override suspend fun uploadAttachment(
@@ -83,6 +90,8 @@ class PostViewModelTest {
 
         override suspend fun deleteAttachment(name: String, tid: Long, pid: Long): String =
             throw UnsupportedOperationException("PostViewModelTest 不用 deleteAttachment")
+
+        override suspend fun recentAttach(tid: Long): List<AttachItem> = emptyList()
     }
 
     private fun key(name: String, gray: Boolean = false) = PostApi.TopicKey(name = name, gray = gray, bit = null)
@@ -197,5 +206,25 @@ class PostViewModelTest {
 
         val s = vm.uiState.value as PostUiState.Error
         assertTrue(s.needLogin)
+    }
+
+    @Test
+    fun `submit carries chosen options to repository`() = runTest {
+        val repo = FakePostRepository()
+        val vm = PostViewModel(repo, fid = -993945)
+        advanceUntilIdle()
+        vm.setOptions(AppPostOptions(hidden = true, anonymous = true, replyOnce = true))
+        vm.updateSubject("标题")
+        vm.updateContent("正文内容")
+
+        vm.submit()
+        advanceUntilIdle()
+
+        val opt = repo.optionsCalls.single()
+        requireNotNull(opt)
+        assertTrue(opt.hidden)
+        assertTrue(opt.anonymous)
+        assertTrue(opt.replyOnce)
+        assertFalse(opt.followPush)
     }
 }

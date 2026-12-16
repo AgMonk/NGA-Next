@@ -4,8 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.app.AppContainer
 import com.nga.next.data.TopicReadCacheRepository
+import com.nga.next.ui.post.PostOptions as AppPostOptions
+import com.nga.webapi.api.PostApi
 import com.nga.webapi.api.TopicReplyApi
 import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.model.AttachItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,10 +43,21 @@ class QuickReplyViewModel(
     private val tid: Long,
     private val fid: Long,
     private val onDone: () -> Unit,
+    /** 12.6 最近附件：只在用户点「最近附件」时才请求，见 [loadRecentAttach]。 */
+    private val postRepo: com.nga.next.data.PostRepository? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(QuickReplyState())
     val state: StateFlow<QuickReplyState> = _state.asStateFlow()
+
+    /** 回复选项（弹窗确认后回写；贴条不展示选项，默认全关）。 */
+    var options: AppPostOptions = AppPostOptions()
+        private set
+
+    /** 回写回复选项（弹窗已按回复 / 引用场景过滤禁用项）。 */
+    fun setOptions(value: AppPostOptions) {
+        options = value
+    }
 
     fun open(pid: Long, kind: QuickReplyKind) {
         if (_state.value.pid == pid && _state.value.kind == kind && !_state.value.preparing) return
@@ -76,6 +90,50 @@ class QuickReplyViewModel(
         }
     }
 
+    // 12.6 最近附件：回复页也能复用「最近上传过的附件」（官方 web JS 同样只在回复/编辑模式出这一行）。
+    // 四态与 `EditViewModel` 同口径——显式点击才请求、失败可重试、空列表不打断表单。
+    private val _recentAttach = MutableStateFlow<List<AttachItem>>(emptyList())
+    val recentAttach: StateFlow<List<AttachItem>> = _recentAttach.asStateFlow()
+
+    private val _recentAttachLoading = MutableStateFlow(false)
+    val recentAttachLoading: StateFlow<Boolean> = _recentAttachLoading.asStateFlow()
+
+    private val _recentAttachLoaded = MutableStateFlow(false)
+    val recentAttachLoaded: StateFlow<Boolean> = _recentAttachLoaded.asStateFlow()
+
+    private val _recentAttachError = MutableStateFlow<String?>(null)
+    val recentAttachError: StateFlow<String?> = _recentAttachError.asStateFlow()
+
+    /** 拉最近附件（幂等：加载中/已成功都不重复请求；失败清 loaded 以便重试）。 */
+    fun loadRecentAttach() {
+        val repo = postRepo ?: return
+        if (_recentAttachLoading.value || _recentAttachLoaded.value) return
+        _recentAttachLoading.value = true
+        _recentAttachError.value = null
+        viewModelScope.launch {
+            runCatching { repo.recentAttach(tid) }
+                .onSuccess {
+                    _recentAttach.value = it
+                    _recentAttachLoaded.value = true
+                }
+                .onFailure {
+                    // 接口层已把失败收敛成空列表，走到这里说明是更外层的意外（如取消）：
+                    // 仍然给一条可读文案，不让用户看到「点了没反应」
+                    _recentAttachError.value = "最近附件加载失败，可重试"
+                    _recentAttachLoaded.value = false
+                }
+            _recentAttachLoading.value = false
+        }
+    }
+
+    /** 复位最近附件四态（切换楼层的回复目标时用，避免串到上一楼）。 */
+    fun clearRecentAttach() {
+        _recentAttach.value = emptyList()
+        _recentAttachLoading.value = false
+        _recentAttachLoaded.value = false
+        _recentAttachError.value = null
+    }
+
     fun submit(content: String) {
         val s = _state.value
         if (s.submitting || s.preparing) return
@@ -90,6 +148,12 @@ class QuickReplyViewModel(
             return
         }
         _state.value = s.copy(submitting = true, error = null)
+        val apiOptions = PostApi.PostOptions(
+            hidden = options.hidden,
+            anonymous = options.anonymous,
+            replyOnce = options.replyOnce,
+            followPush = options.followPush,
+        )
         viewModelScope.launch {
             runCatching {
                 replyApi.send(
@@ -103,6 +167,7 @@ class QuickReplyViewModel(
                     pid = s.pid,
                     comment = s.kind == QuickReplyKind.COMMENT,
                     content = text,
+                    options = apiOptions,
                 )
             }
                 .onSuccess { result ->
@@ -129,6 +194,8 @@ class QuickReplyViewModel(
                 tid = tid,
                 fid = fid,
                 onDone = onDone,
+                // 12.6 最近附件走与发帖/编辑同一套仓库
+                postRepo = com.nga.next.data.DefaultPostRepository(com.nga.webapi.api.PostApi(container.ngaClient)),
             )
     }
 }

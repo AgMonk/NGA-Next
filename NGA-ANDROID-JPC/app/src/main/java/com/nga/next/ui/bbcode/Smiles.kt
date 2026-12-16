@@ -282,6 +282,9 @@ internal object Smiles {
         "[s:pg:转身]" to "https://img4.nga.cn/ngabbs/post/smile/pg15.png",
     )
 
+    /** 全部条目（表情码 → 图片地址），只读；供发帖表情面板枚举分组。不要在这里增删单条表情。 */
+    val entries: Map<String, String> get() = BY_CODE
+
     /** `[s:<raw>]` 的 raw（如 `a2:干杯` / `:1`）→ 表情图地址；未命中返回 null 由调用方降级。 */
     fun urlOf(rawParam: String?): String? {
         var raw = rawParam?.trim()?.removePrefix("=")?.takeIf { it.isNotEmpty() } ?: return null

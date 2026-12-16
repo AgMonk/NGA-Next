@@ -14,7 +14,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -35,10 +34,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultPostRepository
+import com.nga.next.data.draftApplies
+import com.nga.next.data.draftUuid
 import com.nga.next.ui.post.AttachmentSection
+import com.nga.next.ui.post.PostEditor
+import com.nga.next.ui.post.PostOptionsDialog
+import com.nga.next.ui.post.PostOptions as AppPostOptions
+import com.nga.next.ui.post.attachBbCode
+import com.nga.next.ui.post.recentAttachBbCode
 import com.nga.next.viewmodel.EditUiState
 import com.nga.next.viewmodel.EditViewModel
 import com.nga.webapi.api.PostApi
+import kotlinx.coroutines.delay
 
 /**
  * 编辑主题/回复（12.3）：`tid`+`pid` 定位楼层，prepare 预填原文后提交 `action=modify`。
@@ -47,6 +54,8 @@ import com.nga.webapi.api.PostApi
  * - **超时续写态**（prepare 回 `modify_append`）：黄色提示 + 「末尾/开头」单选（1/2 都有效，
  *   服务端自动插时间分隔线，正文框只填追加部分）+ 原文只读预览（`content_org`）；
  * - 成功（`__MESSAGE[0]` 空）回调 [onSaved]（楼层 pid，宿主刷新正文）。
+ * - 编辑器 / 工具条 / 表情 / BBS 代码 / 选项 / 草稿 / 字节计数 / 预览由 [PostEditor] 与
+ *   [PostOptionsDialog] 承接；编辑态匿名 / 单贴 / 同步动态在弹窗内禁用并显示红字原因。
  * 依赖在 VM 工厂自建；入口在 TopicReadScreen 楼层「⋯」菜单（main 的 7.17 地盘，挂载登记）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,7 +75,28 @@ fun EditScreen(
     val pending by vm.pendingAttachments.collectAsStateWithLifecycle()
     val existing by vm.existingAttachments.collectAsStateWithLifecycle()
     val attBusy by vm.attachmentBusy.collectAsStateWithLifecycle()
+    // 最近附件（12.6）：回复 / 编辑表单附件区「最近附件」入口懒加载
+    val recentList by vm.recentAttach.collectAsStateWithLifecycle()
+    val recentLoading by vm.recentAttachLoading.collectAsStateWithLifecycle()
+    val recentLoaded by vm.recentAttachLoaded.collectAsStateWithLifecycle()
+    val recentError by vm.recentAttachError.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+
+    // 受控输入（超时续写态标题框不渲染，subject 保持预填原样回传）
+    var title by remember { mutableStateOf(vm.subject) }
+    var content by remember { mutableStateOf(vm.content) }
+    var preview by remember { mutableStateOf(false) }
+    var panelVisible by remember { mutableStateOf(false) }
+    var showOptions by remember { mutableStateOf(false) }
+    var optionsState by remember { mutableStateOf(AppPostOptions()) }
+    // 附件「插入正文」待插入片段：附件区选定后塞进这里，由 PostEditor 在当前光标处消费
+    var pendingInsert by remember { mutableStateOf<String?>(null) }
+
+    // 草稿：edit:<tid>:<pid>
+    val draftRepository = container.postDraftRepository
+    val uid = container.accountRepository.cachedUid ?: 0L
+    val draftArgument = "edit:$tid:$pid"
+    val draftKey = remember(uid, draftArgument) { draftUuid(uid, draftArgument) }
 
     LaunchedEffect(message) {
         message?.let {
@@ -76,8 +106,30 @@ fun EditScreen(
     }
     LaunchedEffect(state) {
         val s = state as? EditUiState.Success ?: return@LaunchedEffect
+        draftRepository.delete(draftKey)
         snackbar.showSnackbar(s.message)
         onSaved(s.newPid)
+    }
+
+    // prepare 晚到时把原文预填同步进受控 state（本地仍为空才覆盖，不抢已打的字）
+    LaunchedEffect(state) {
+        val ready = state as? EditUiState.Ready ?: return@LaunchedEffect
+        if (title.isBlank()) title = vm.subject
+        if (content.isBlank()) content = vm.content
+    }
+
+    LaunchedEffect(draftKey) {
+        val draft = draftRepository.load(draftKey)
+        if (draft != null && draftApplies(title, content, draft)) {
+            title = draft.title
+            content = draft.content
+            vm.updateSubject(title)
+            vm.updateContent(content)
+        }
+    }
+    LaunchedEffect(title, content, draftKey) {
+        delay(800)
+        draftRepository.save(draftKey, title, content)
     }
 
     Scaffold(
@@ -93,8 +145,7 @@ fun EditScreen(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp)
-                .verticalScroll(rememberScrollState()),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (val s = state) {
@@ -151,41 +202,76 @@ fun EditScreen(
                                 modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
                             )
                         }
-                        Text(
-                            text = "追加内容",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = vm.subject,
-                            onValueChange = vm::updateSubject,
-                            label = { Text("标题") },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
-                    OutlinedTextField(
-                        value = vm.content,
-                        onValueChange = vm::updateContent,
-                        label = { Text(if (s.appendMode != null) "要追加的内容（服务端自动加时间分隔线，请勿自带时间戳）" else "正文（支持 BBCode）") },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp),
+                    PostEditor(
+                        title = title,
+                        onTitleChange = { title = it; vm.updateSubject(it) },
+                        content = content,
+                        onContentChange = { content = it; vm.updateContent(it) },
+                        pendingInsert = pendingInsert,
+                        onPendingInsertConsumed = { pendingInsert = null },
+                        // 超时续写态不渲染标题框（标题保持预填原样回传）
+                        showTitle = s.appendMode == null,
+                        titleLabel = "标题",
+                        contentLabel = if (s.appendMode != null) {
+                            "要追加的内容（服务端自动加时间分隔线，请勿自带时间戳）"
+                        } else {
+                            "正文（支持 BBCode）"
+                        },
+                        attachmentSlot = {
+                            // 12.4：超时楼附件「可增不可删」——上传照常，删除被拒时服务端原话透出
+                            AttachmentSection(
+                                pending = pending,
+                                existing = existing,
+                                busy = attBusy,
+                                onPick = vm::addAttachment,
+                                onRemovePending = vm::removePending,
+                                onDeleteExisting = vm::deleteExisting,
+                                onInsert = { url, isImg, size ->
+                                    pendingInsert = attachBbCode(url, isImg, size)
+                                },
+                                // 12.6：编辑表单提供「最近附件」入口；新主题发布页复用本组件时 recentEnabled 默认关
+                                recentEnabled = true,
+                                recentAttach = recentList,
+                                recentAttachLoading = recentLoading,
+                    recentAttachLoaded = recentLoaded,
+                                recentAttachError = recentError,
+                                onRecentAttachLoad = vm::loadRecentAttach,
+                                onInsertRecent = { item, size ->
+                                    // BBCode 走接口层 AttachSnippet.bbCode（12.6），不自己拼字符串
+                                    pendingInsert = recentAttachBbCode(item, size)
+                                },
+                            )
+                        },
+                        preview = preview,
+                        onPreviewChange = { preview = it },
+                        panelVisible = panelVisible,
+                        onPanelVisibleChange = { panelVisible = it },
+                        enabled = true,
+                        actions = {
+                            TextButton(onClick = { showOptions = true }) { Text("选项") }
+                            Button(
+                                onClick = vm::submit,
+                                enabled = content.isNotBlank(),
+                            ) { Text(if (s.appendMode != null) "追加" else "保存") }
+                        },
                     )
-                    // 12.4：超时楼附件「可增不可删」——上传照常，删除被拒时服务端原话透出
-                    AttachmentSection(
-                        pending = pending,
-                        existing = existing,
-                        busy = attBusy,
-                        onPick = vm::addAttachment,
-                        onRemovePending = vm::removePending,
-                        onDeleteExisting = vm::deleteExisting,
-                    )
-                    Button(
-                        onClick = vm::submit,
-                        enabled = vm.content.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (s.appendMode != null) "追加" else "保存") }
                 }
             }
         }
+    }
+
+    if (showOptions) {
+        PostOptionsDialog(
+            options = optionsState,
+            isNewTopic = false,
+            isEditing = true,
+            onConfirm = {
+                optionsState = it
+                vm.setOptions(it)
+                showOptions = false
+            },
+            onDismiss = { showOptions = false },
+        )
     }
 }

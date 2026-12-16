@@ -1,28 +1,25 @@
 package com.nga.next.data
 
+import com.nga.next.viewmodel.IpLocationRecord
 import com.nga.webapi.core.NgaApiException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** 单作者的 IP 属地查询入口（7.7），实现见 [IpLocationStore]。 */
+/** 单作者的 IP 属地查询入口（7.7），生产实现见 [IpTraceRepository]。 */
 fun interface IpLocationLookup {
     suspend fun lookup(uid: Long): String?
 }
 
 /**
- * IP 属地（省级）查询：内存缓存 + **串行** + 同一作者只查一次。
+ * 旧版进程内 Map 实现。
  *
- * 数据源是 `UserApi.ipLocation`（`nuke.php?func=ucp` 的 HTML 形态，`UserApi.md` §4 实测：
- * 不受 `ucp get` 的 8 次/90s 限流）。即便如此仍按**一次一个**排队——正文页一页 20 个作者，
- * 并发只是省时间；真撞上限流时并发会让整页重来。
- *
- * 三态缓存与 `web-vite utils/ipLoc.ts` 同口径：
- * - 查到值 → 记 [cache]，后续楼层/主题直接命中；
- * - 确认没有属地（空串/无 `__UCPUSER` 且 JSON 兜底也没有）→ 记 [missing]，不再重复请求；
- * - 限流（503）→ **不落缓存**，下次还能再试（这里不排队重试，交给用户翻页/刷新自然重来）。
+ * @deprecated 仅作测试双打保留：生产路径已改为 [IpTraceRepository] 经 `ip_trace` 表持久化，
+ * 不要再把这个内存实现装进 [AppIpLocations] 门面——两套缓存并存会形成第二条事实源、互相污染。
+ * 新代码请直接用 `IpTraceRepository(dao, provider)`。
  */
+@Deprecated("仅作测试双打；生产用 IpTraceRepository + ip_trace 表，避免两条事实源。")
 class IpLocationStore(private val provider: suspend (Long) -> String?) : IpLocationLookup {
 
     private val cache = ConcurrentHashMap<Long, String>()
@@ -55,20 +52,38 @@ class IpLocationStore(private val provider: suspend (Long) -> String?) : IpLocat
 }
 
 /**
- * 全站共用的 IP 属地查询实例。
+ * 全站共用的 IP 属地查询门面。
  *
- * 数据源在正文页首次进入时装上（`TopicReadScreen`），之后**跨主题、跨页复用缓存**，
- * 满足「同一作者全站只查一次」。用对象而不是容器字段，是为了不改共享文件 `NgaApp.kt`。
+ * 数据源在正文页 / 用户中心首次进入时装上（`TopicReadScreen` / `UserScreen`），之后
+ * **跨主题、跨页复用**。用对象而不是容器字段，是为了不改共享文件 `NgaApp.kt`。
+ *
+ * 持久轨迹读 [IpTraceRepository]（`ip_trace` 表）；门面本身只做转发与 records 出口，
+ * 不持有第二份缓存。
  */
 object AppIpLocations : IpLocationLookup {
 
     @Volatile
-    private var store: IpLocationStore? = null
+    private var lookup: IpLocationLookup? = null
 
-    /** 首次进入正文页时装上数据源；重复调用不覆盖（缓存要长期有效）。 */
-    fun install(provider: suspend (Long) -> String?) {
-        if (store == null) store = IpLocationStore(provider)
+    @Volatile
+    private var ipTrace: IpTraceRepository? = null
+
+    /**
+     * 装上数据源；重复调用不覆盖（缓存 / 轨迹要长期有效）。
+     *
+     * @param lookup 实际查询实现，生产即 [IpTraceRepository] 实例
+     * @param ipTrace 历史轨迹读取入口；未装机时 [records] 返回空表
+     */
+    fun install(lookup: IpLocationLookup, ipTrace: IpTraceRepository) {
+        if (this.lookup == null) {
+            this.lookup = lookup
+            this.ipTrace = ipTrace
+        }
     }
 
-    override suspend fun lookup(uid: Long): String? = store?.lookup(uid)
+    override suspend fun lookup(uid: Long): String? = lookup?.lookup(uid)
+
+    /** 读历史轨迹；未装机时返回空表，面板走空态。 */
+    suspend fun records(uid: Long, limit: Int = 50): List<IpLocationRecord> =
+        ipTrace?.records(uid, limit).orEmpty()
 }

@@ -10,14 +10,26 @@ import kotlinx.coroutines.flow.Flow
  */
 class CacheRepository(private val dao: CacheEntryDao) {
 
+    /** 命中的缓存行：[payload] 为序列化内容，[createdAt] 即库里 `created_at`（缓存命中时的「数据版本」）。 */
+    data class Hit(val payload: String, val createdAt: Long)
+
     /** 命中的缓存；过期即视为未命中（D14：不做离线可读）。 */
-    suspend fun get(key: String, scope: String, uid: Long = 0L): String? {
+    suspend fun get(key: String, scope: String, uid: Long = 0L): String? =
+        getEntry(key, scope, uid)?.payload
+
+    /** 命中的缓存行（带写入时间）；过期即视为未命中并顺手删。 */
+    suspend fun getEntry(
+        key: String,
+        scope: String,
+        uid: Long = 0L,
+        now: Long = System.currentTimeMillis(),
+    ): Hit? {
         val row = dao.find(key, uid) ?: return null
-        if (row.expiresAt <= System.currentTimeMillis()) {
+        if (row.expiresAt <= now) {
             dao.invalidate(key, uid)
             return null
         }
-        return row.payload
+        return Hit(row.payload, row.createdAt)
     }
 
     /**
@@ -57,6 +69,15 @@ class CacheRepository(private val dao: CacheEntryDao) {
     suspend fun count(): Int = dao.count()
 
     fun observeCount(): Flow<Int> = dao.observeCount()
+
+    /** 某 scope 的缓存条数（设置页缓存清单按分区统计）。 */
+    suspend fun countByScope(scope: String): Int = dao.countByScope(scope)
+
+    /** 某 scope 的缓存 payload 总字节数。 */
+    suspend fun bytesByScope(scope: String): Long = dao.payloadBytesByScope(scope)
+
+    /** 只清指定 scope；其它分区（如通用缓存）保留。 */
+    suspend fun clearScope(scope: String) = dao.clearScope(scope)
 }
 
 /** D19：自然日口径（本地时区次日 00:00 过期），用于任务信息、签到状态。 */
