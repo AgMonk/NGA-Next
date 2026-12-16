@@ -11,6 +11,18 @@ object SettingsStore {
 
     private val kv: MMKV by lazy { MMKV.defaultMMKV() }
 
+    /** 点按主题打开页数：总是打开第一页（默认）。 */
+    const val TOPIC_CLICK_FIRST = "first"
+
+    /** 点按主题打开页数：回到上次看到的页数。 */
+    const val TOPIC_CLICK_LAST_READ = "lastRead"
+
+    /** 长按主题打开页数：直达最后一页（默认）。 */
+    const val TOPIC_LONG_PRESS_LAST = "lastPage"
+
+    /** 长按主题打开页数：弹窗选择要打开的页数。 */
+    const val TOPIC_LONG_PRESS_CHOOSE = "choosePage"
+
     /** BBCode 渲染引擎：`auto`（默认）/ `native` / `webview`（见 [com.nga.next.ui.bbcode.BbCodeEngine]）。 */
     var bbcodeEngine: String
         get() = kv.decodeString(KEY_BBCODE_ENGINE, "auto") ?: "auto"
@@ -102,6 +114,26 @@ object SettingsStore {
         }
 
     /**
+     * 点按主题行时打开的页数模式：[TOPIC_CLICK_FIRST]（默认，总是第一页）/
+     * [TOPIC_CLICK_LAST_READ]（上次看到的页数）。未知 / 空串回落默认档。
+     */
+    var topicClickPageMode: String
+        get() = topicClickPageModeOf(kv.decodeString(KEY_TOPIC_CLICK_MODE, TOPIC_CLICK_FIRST))
+        set(value) {
+            kv.encode(KEY_TOPIC_CLICK_MODE, topicClickPageModeOf(value))
+        }
+
+    /**
+     * 长按主题行时打开的页数模式：[TOPIC_LONG_PRESS_LAST]（默认，直达最后一页）/
+     * [TOPIC_LONG_PRESS_CHOOSE]（弹窗选择打开的页数）。未知 / 空串回落默认档。
+     */
+    var topicLongPressMode: String
+        get() = topicLongPressModeOf(kv.decodeString(KEY_TOPIC_LONG_PRESS_MODE, TOPIC_LONG_PRESS_LAST))
+        set(value) {
+            kv.encode(KEY_TOPIC_LONG_PRESS_MODE, topicLongPressModeOf(value))
+        }
+
+    /**
      * 头像显示形状（16.4）：`circle`（默认，圆形裁切，照旧 App `circleCrop()`）/ `square`
      * （方形原图）/ `rounded`（圆角方形）。空串 / 空白回落 `circle`；未知 key 由
      * `ui/user/AvatarStyle.kt` 的 `avatarShapeOf` 兜底，升级后老用户头像观感不变。
@@ -110,16 +142,6 @@ object SettingsStore {
         get() = kv.decodeString(KEY_AVATAR_SHAPE, DEFAULT_AVATAR_SHAPE).orEmpty().ifBlank { DEFAULT_AVATAR_SHAPE }
         set(value) {
             kv.encode(KEY_AVATAR_SHAPE, value.ifBlank { DEFAULT_AVATAR_SHAPE })
-        }
-
-    /**
-     * 版头（6.18）默认是否折叠：`true`（默认，对齐 web-vite `settings.forumHeaderCollapsed` 默认值）
-     * 表示进版面时版头正文收起、只显示标题行；用户手动展开/收起后不再被本项覆盖。
-     */
-    var forumHeaderCollapsed: Boolean
-        get() = kv.decodeBool(KEY_FORUM_HEADER_COLLAPSED, true)
-        set(value) {
-            kv.encode(KEY_FORUM_HEADER_COLLAPSED, value)
         }
 
     /**
@@ -150,6 +172,31 @@ object SettingsStore {
         set(value) {
             kv.encode(KEY_THEME_KEY, value.ifBlank { DEFAULT_THEME_KEY })
         }
+
+    /**
+     * 非动态配色的官方色板是否跟随系统深色模式（10）。默认**关**：官方浅色三档始终浅色、
+     * 暗黑档始终深色；开启后浅色档在系统深色模式下按深色方案渲染。动态配色本身跟随系统，不受本开关影响。
+     */
+    var followSystemDarkTheme: Boolean
+        get() = kv.decodeBool(KEY_FOLLOW_SYSTEM_DARK, false)
+        set(value) {
+            kv.encode(KEY_FOLLOW_SYSTEM_DARK, value)
+        }
+
+    /**
+     * 被关闭（隐藏）的表情分组唯一键集合，逗号分隔；空串 = 全部分组启用。
+     *
+     * 对齐旧 App `GlobalProperty.hiddenGenericEmojiGroup`（旧端存在 `SharedPreferences` / DataStore
+     * 本地落盘，不落服务端）；本端只落盘开关，发帖面板按这份集合过滤分组标签的消费口径在后续接线。
+     * 字符串归一化见 [hiddenEmojiGroupKeysOf]，便于 JVM 单测覆盖。
+     */
+    var hiddenEmojiGroupKeys: String
+        get() = kv.decodeString(KEY_HIDDEN_EMOJI_GROUP_KEYS, "").orEmpty()
+        set(value) {
+            if (value.isBlank()) kv.removeValueForKey(KEY_HIDDEN_EMOJI_GROUP_KEYS)
+            else kv.encode(KEY_HIDDEN_EMOJI_GROUP_KEYS, value)
+        }
+
     private const val KEY_THEME_KEY = "theme_key"
     private const val DEFAULT_THEME_KEY = "teal"
     private const val KEY_BBCODE_ENGINE = "bbcode_engine"
@@ -161,9 +208,38 @@ object SettingsStore {
     private const val KEY_AUTO_CHECK_IN_LAST_REPORT = "auto_check_in_last_report"
     private const val KEY_SHOW_SIGNATURE = "show_signature"
     private const val KEY_SHOW_PAGER_DIALOG = "show_pager_dialog"
-    private const val KEY_FORUM_HEADER_COLLAPSED = "forum_header_collapsed"
-    private const val KEY_AVATAR_SHAPE = "avatar_shape"
+        private const val KEY_AVATAR_SHAPE = "avatar_shape"
     private const val DEFAULT_AVATAR_SHAPE = "circle"
     private const val KEY_CHECK_RELEASE_ON_STARTUP = "check_release_on_startup"
     private const val KEY_LAST_RELEASE_CHECK_AT = "last_release_check_at"
+    private const val KEY_TOPIC_CLICK_MODE = "topic_click_page_mode"
+    private const val KEY_TOPIC_LONG_PRESS_MODE = "topic_long_press_mode"
+    private const val KEY_FOLLOW_SYSTEM_DARK = "follow_system_dark_theme"
+    private const val KEY_HIDDEN_EMOJI_GROUP_KEYS = "hidden_emoji_group_keys"
 }
+
+/**
+ * 点按主题页数模式归一化：只认 [SettingsStore.TOPIC_CLICK_LAST_READ]，其余（含 null / 空白 /
+ * 未知值）一律回落 [SettingsStore.TOPIC_CLICK_FIRST]。纯函数，便于 JVM 单测覆盖。
+ */
+internal fun topicClickPageModeOf(key: String?): String =
+    if (key?.trim() == SettingsStore.TOPIC_CLICK_LAST_READ) SettingsStore.TOPIC_CLICK_LAST_READ
+    else SettingsStore.TOPIC_CLICK_FIRST
+
+/**
+ * 长按主题页数模式归一化：只认 [SettingsStore.TOPIC_LONG_PRESS_CHOOSE]，其余（含 null / 空白 /
+ * 未知值）一律回落 [SettingsStore.TOPIC_LONG_PRESS_LAST]。纯函数，便于 JVM 单测覆盖。
+ */
+internal fun topicLongPressModeOf(key: String?): String =
+    if (key?.trim() == SettingsStore.TOPIC_LONG_PRESS_CHOOSE) SettingsStore.TOPIC_LONG_PRESS_CHOOSE
+    else SettingsStore.TOPIC_LONG_PRESS_LAST
+
+/**
+ * 把落盘的逗号分隔表情分组键归一化成集合：去空白、去重、丢空项；null / 空串返回空集（全部启用）。
+ * 纯函数，便于 JVM 单测覆盖。
+ */
+internal fun hiddenEmojiGroupKeysOf(raw: String?): Set<String> =
+    raw?.split(',')
+        ?.mapNotNull { it.trim().takeIf { key -> key.isNotEmpty() } }
+        ?.toSet()
+        .orEmpty()

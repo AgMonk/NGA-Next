@@ -1,5 +1,7 @@
 package com.nga.next.viewmodel
 
+import com.nga.next.data.IpLocationLookup
+import com.nga.next.data.UserSnapshot
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.OldName
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -102,5 +104,83 @@ class UserViewModelTest {
         vm.load(25020670L, force = true)
         advanceUntilIdle()
         assertEquals(2, repo.infoCalls.size)
+    }
+
+    @Test
+    fun `HTML 回退成功时 Ready 记录 htmlFallback`() = runTest(main.dispatcher) {
+        repo.onInfoSnapshot = { uid, _ ->
+            UserSnapshot(user(uid), version = 1, fromCache = false, fromHtml = true)
+        }
+        val vm = UserViewModel(repo)
+
+        vm.load(25020670L)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as UserUiState.Ready
+        assertTrue(state.htmlFallback)
+        assertEquals("银之石", state.user.username)
+    }
+
+    @Test
+    fun `JSON 与 HTML 都失败时走错误态且保留原错误`() = runTest(main.dispatcher) {
+        repo.onInfoSnapshot = { _, _ -> throw NgaApiException.ParseError("ucp get 解析失败") }
+        val vm = UserViewModel(repo)
+
+        vm.load(25020670L)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as UserUiState.Error
+        assertFalse(state.needLogin)
+        assertTrue(state.message.contains("解析失败"))
+    }
+
+    @Test
+    fun `签名走 repo 缓存化读取 结果进状态`() = runTest(main.dispatcher) {
+        repo.onInfo = { user(it, changed = 0) }
+        repo.onSignature = { uid, _ -> "[b]我的签名 $uid" }
+        val vm = UserViewModel(repo)
+
+        vm.load(25020670L)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as UserUiState.Ready
+        assertEquals("[b]我的签名 25020670", state.signature)
+        assertEquals(listOf(25020670L to false), repo.signatureCalls)
+    }
+
+    @Test
+    fun `强刷时签名随 force 重新读取`() = runTest(main.dispatcher) {
+        repo.onInfo = { user(it, changed = 0) }
+        repo.onSignature = { _, force -> if (force) "新签名" else "旧签名" }
+        val vm = UserViewModel(repo)
+
+        vm.load(25020670L)
+        advanceUntilIdle()
+        assertEquals("旧签名", (vm.uiState.value as UserUiState.Ready).signature)
+
+        vm.load(25020670L, force = true)
+        advanceUntilIdle()
+
+        assertEquals("新签名", (vm.uiState.value as UserUiState.Ready).signature)
+        assertEquals(listOf(25020670L to false, 25020670L to true), repo.signatureCalls)
+    }
+
+    @Test
+    fun `IP 查询走注入的 lookup 并展示历史记录`() = runTest(main.dispatcher) {
+        repo.onInfo = { user(it, changed = 0) }
+        var lookupCalls = 0
+        val lookup = IpLocationLookup { uid -> lookupCalls++; "广西" }
+        val vm = UserViewModel(
+            repo = repo,
+            ipLocation = lookup,
+            ipHistory = { listOf(IpLocationRecord("广西", 1_700_000_000L)) },
+        )
+
+        vm.load(25020670L)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as UserUiState.Ready
+        assertEquals(1, lookupCalls)
+        assertEquals(listOf("广西"), state.ipRecords.map { it.location })
     }
 }

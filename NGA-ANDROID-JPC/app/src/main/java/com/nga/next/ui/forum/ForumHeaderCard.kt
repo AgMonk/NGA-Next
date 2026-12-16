@@ -39,8 +39,7 @@ import com.nga.next.ui.webview.BbsCodeWebViewBlock
  * - 标题是版头主题的 subject，点它进该主题正文；
  * - 右侧「展开/收起」只切正文的可见性，标题始终可见；
  * - 正文是**完整 BBCode 渲染**，与楼层正文同一套 `BbCodeContent`（`[fixsize]`/`[style]` 版头排版才画得出来）；
- * - 初始展开与否由设置「版头折叠」（`SettingsStore.forumHeaderCollapsed`）决定，用户手动切过就不再被设置覆盖
- *   （展开/收起状态由宿主持有）。
+ * - 初始统一展开（设置页已移除「版头默认折叠」选项），用户手动收起/展开后由宿主持有状态
  *
  * 空正文（版头主题只有标题、或正文取回来是空串）时只显示标题行，不画空白分割线。
  */

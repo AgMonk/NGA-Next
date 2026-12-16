@@ -10,6 +10,7 @@ package com.nga.next.ui.bbcode
 import com.nga.webapi.model.AttachItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BbCodeAttachesTest {
@@ -78,5 +79,31 @@ class BbCodeAttachesTest {
         assertEquals("pack.zip", zip.displayName)
         // 地址取值顺序：url 优先，其次 attachurl
         assertEquals(img.attachUrl, img.source)
+    }
+
+    @Test
+    fun `displayOf 命中附件表走附件行（图片附件也不例外）`() {
+        val imgDisplay = BbCodeAttaches.displayOf(img.name, attachs)
+        assertTrue(imgDisplay is BbCodeAttaches.AttachDisplay.Resolved)
+        assertEquals(img, (imgDisplay as BbCodeAttaches.AttachDisplay.Resolved).item)
+
+        val zipDisplay = BbCodeAttaches.displayOf(zip.name, attachs)
+        assertTrue(zipDisplay is BbCodeAttaches.AttachDisplay.Resolved)
+        assertEquals(zip, (zipDisplay as BbCodeAttaches.AttachDisplay.Resolved).item)
+    }
+
+    @Test
+    fun `displayOf 无 resolver 的纯路径走可点附件行`() {
+        val display = BbCodeAttaches.displayOf("./mon_202301/27/unknown.jpg", emptyList())
+        assertTrue(display is BbCodeAttaches.AttachDisplay.Path)
+        assertEquals("unknown.jpg", (display as BbCodeAttaches.AttachDisplay.Path).name)
+    }
+
+    @Test
+    fun `displayOf 空串与纯数字 aid 走占位`() {
+        assertTrue(BbCodeAttaches.displayOf("", attachs) is BbCodeAttaches.AttachDisplay.Placeholder)
+        val aid = BbCodeAttaches.displayOf("123456", attachs)
+        assertTrue(aid is BbCodeAttaches.AttachDisplay.Placeholder)
+        assertEquals("[附件 #123456]", (aid as BbCodeAttaches.AttachDisplay.Placeholder).text)
     }
 }

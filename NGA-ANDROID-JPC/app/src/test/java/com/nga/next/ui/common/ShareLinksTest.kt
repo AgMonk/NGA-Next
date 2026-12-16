@@ -1,8 +1,8 @@
 /*
  * ShareLinks 纯函数单测：主题 / 用户 / 版面 / 合集 / 楼层五种形态的官方链接与 BBCode 拼接，
- * 覆盖正常值、空名兜底、floorLink 的 pid/page 缺省组合，以及 BBCode 标签形态硬约束。
+ * 覆盖正常值、空名兜底、楼层链接仅 pid，以及 BBCode 标签形态硬约束（对齐 00-conventions §9.61）。
  *
- * 只测纯拼接；`copy` / `share` 依赖 Android Context，不在本单测覆盖范围。
+ * 只测纯拼接；`copy` 依赖 Android Context，不在本单测覆盖范围。
  */
 
 package com.nga.next.ui.common
@@ -130,98 +130,78 @@ class ShareLinksTest {
         assertFalse(bbCode.contains("[stid="))
     }
 
-    // ---- 楼层链接：pid / page 缺省组合 ----
+    // ---- 楼层链接：只带 pid（可见楼层必有 pid） ----
 
     @Test
-    fun `floorLink 带 pid 与 page`() {
+    fun `floorLink 只拼 read_php?pid=`() {
         assertEquals(
-            "https://bbs.nga.cn/read.php?tid=48077781&page=3&pid=12345",
-            ShareLinks.floorLink(48077781, pid = 12345, page = 3),
+            "https://bbs.nga.cn/read.php?pid=12345",
+            ShareLinks.floorLink(12345),
         )
     }
 
-    @Test
-    fun `floorLink pid 非正时不带 pid`() {
-        assertEquals(
-            "https://bbs.nga.cn/read.php?tid=48077781&page=3",
-            ShareLinks.floorLink(48077781, pid = 0, page = 3),
-        )
-        assertEquals(
-            "https://bbs.nga.cn/read.php?tid=48077781&page=3",
-            ShareLinks.floorLink(48077781, pid = -1, page = 3),
-        )
-    }
+    // ---- 主楼 pid=0 回退（真机回归：read.php 主楼 __R.pid=0） ----
 
     @Test
-    fun `floorLink page 非正时不带 page`() {
-        assertEquals(
-            "https://bbs.nga.cn/read.php?tid=48077781&pid=12345",
-            ShareLinks.floorLink(48077781, pid = 12345, page = 0),
-        )
-        assertEquals(
-            "https://bbs.nga.cn/read.php?tid=48077781&pid=12345",
-            ShareLinks.floorLink(48077781, pid = 12345, page = -2),
-        )
-    }
-
-    @Test
-    fun `floorLink pid page 都缺省时退化成 read_php?tid=`() {
+    fun `主楼 pid=0 的楼层链接回退为 read_php?tid=`() {
         assertEquals(
             "https://bbs.nga.cn/read.php?tid=48077781",
-            ShareLinks.floorLink(48077781, pid = 0, page = 0),
+            ShareLinks.floorLink(0, 48077781),
         )
+    }
+
+    @Test
+    fun `主楼 pid=0 的楼层 BBCode 回退为主题 tid 标签`() {
         assertEquals(
-            "https://bbs.nga.cn/read.php?tid=48077781",
-            ShareLinks.floorLink(48077781, pid = -1, page = -1),
+            "[tid=48077781]测试主题[/tid]",
+            ShareLinks.floorBbCode(48077781, 0, 38941176, "某用户", "测试主题"),
         )
     }
 
     // ---- 楼层 BBCode ----
 
     @Test
-    fun `floorBbCode pid 正常输出 pid 回复与 Re 标题`() {
+    fun `floorBbCode 输出 用户名 在 主题标题 的回复 pid`() {
         assertEquals(
-            "[pid=12345]回复[/pid] [b]Re:标题[/b]",
-            ShareLinks.floorBbCode(12345, 38941176, "标题"),
+            "[pid=12345]某用户 在 标题 的回复 12345[/pid]",
+            ShareLinks.floorBbCode(
+                tid = 48077781, pid = 12345, uid = 38941176,
+                name = "某用户", title = "标题",
+            ),
         )
     }
 
     @Test
-    fun `floorBbCode pid 正常但标题空时只用前半段`() {
+    fun `floorBbCode 用户名为空退化成 UID_uid`() {
         assertEquals(
-            "[pid=12345]回复[/pid]",
-            ShareLinks.floorBbCode(12345, 38941176, ""),
+            "[pid=12345]UID:38941176 在 标题 的回复 12345[/pid]",
+            ShareLinks.floorBbCode(
+                tid = 48077781, pid = 12345, uid = 38941176,
+                name = "", title = "标题",
+            ),
         )
     }
 
     @Test
-    fun `floorBbCode pid 缺失用 uid 兜底`() {
+    fun `floorBbCode 标题为空退化成 主题_tid`() {
         assertEquals(
-            "[uid=38941176]回复[/uid] [b]Re:标题[/b]",
-            ShareLinks.floorBbCode(0, 38941176, "标题"),
-        )
-        assertEquals(
-            "[uid=38941176]回复[/uid] [b]Re:标题[/b]",
-            ShareLinks.floorBbCode(-1, 38941176, "标题"),
-        )
-    }
-
-    @Test
-    fun `floorBbCode pid uid 都非正时只剩粗体标题`() {
-        assertEquals(
-            "[b]Re:标题[/b]",
-            ShareLinks.floorBbCode(0, 0, "标题"),
-        )
-        assertEquals(
-            "[b]Re:标题[/b]",
-            ShareLinks.floorBbCode(-1, -2, "标题"),
+            "[pid=12345]某用户 在 主题 48077781 的回复 12345[/pid]",
+            ShareLinks.floorBbCode(
+                tid = 48077781, pid = 12345, uid = 38941176,
+                name = "某用户", title = "  ",
+            ),
         )
     }
 
     @Test
-    fun `floorBbCode pid uid 都非正且标题空时为空串`() {
-        assertEquals("", ShareLinks.floorBbCode(0, 0, ""))
-        assertEquals("", ShareLinks.floorBbCode(-1, -2, "  "))
+    fun `floorBbCode 用户名与标题都为空时双兜底`() {
+        assertEquals(
+            "[pid=12345]UID:38941176 在 主题 48077781 的回复 12345[/pid]",
+            ShareLinks.floorBbCode(
+                tid = 48077781, pid = 12345, uid = 38941176,
+                name = "", title = "",
+            ),
+        )
     }
 
     // ---- 形态硬约束：主题 / 用户 / 楼层不用 [url=]，版面 / 合集不用 id 标签 ----
@@ -244,12 +224,10 @@ class ShareLinksTest {
         assertTrue(collection.contains("[url="))
         assertFalse(collection.contains("[stid="))
 
-        // 楼层：pid / uid 标签，不得出现 [url=
-        val floor = ShareLinks.floorBbCode(5, 6, "标题")
-        assertTrue(floor.contains("[pid="))
+        // 楼层：pid 标签，不得出现 [url=；用户名兜底走 UID: 而非 [uid=] 标签
+        val floor = ShareLinks.floorBbCode(5, 12345, 6, "某用户", "标题")
+        assertTrue(floor == "[pid=12345]某用户 在 标题 的回复 12345[/pid]")
         assertFalse(floor.contains("[url="))
-        val floorUidFallback = ShareLinks.floorBbCode(0, 6, "标题")
-        assertTrue(floorUidFallback.contains("[uid="))
-        assertFalse(floorUidFallback.contains("[url="))
+        assertFalse(floor.contains("[uid="))
     }
 }

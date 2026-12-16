@@ -41,8 +41,18 @@ fun BbsCodeWebViewBlock(
     onOpenUid: ((Long) -> Unit)? = null,
     onOpenUrl: ((String) -> Unit)? = null,
     onImageClick: ((String) -> Unit)? = null,
+    /** `[pid]` 点击：`(pid, tid?)`，对齐原生引擎/ web-vite（tid 缺失时宿主反查）。 */
+    onOpenPid: ((Long, Long?) -> Unit)? = null,
+    /** `[pid]` 尾部「+」速览回调。 */
+    onOpenPidPlus: ((Long) -> Unit)? = null,
     /** 本楼附件表：`[attach]落盘名[/attach]` 要靠它还原成图片/下载行（6.13）。 */
     attaches: List<AttachItem> = emptyList(),
+    /** 骰子种子元数据：作者 ID（默认 0；三者皆 0 时骰子降级显示，不崩）。 */
+    authorId: Long = 0L,
+    /** 骰子种子元数据：主题 ID。 */
+    topicId: Long = 0L,
+    /** 骰子种子元数据：楼层 / 回复 ID。 */
+    postId: Long = 0L,
 ) {
     val context = LocalContext.current
     val pool = remember(context) {
@@ -50,7 +60,7 @@ fun BbsCodeWebViewBlock(
     }
     val attachBase = LocalAttachBase.current
 
-    val html = remember(nodes, attaches, attachBase) {
+    val html = remember(nodes, attaches, attachBase, authorId, topicId, postId) {
         val rewriter = object : HtmlUrlRewriter {
             override fun image(raw: String): String? = NgaImageUrl.direct(raw, attachBase)
             override fun smile(node: TagNode): String? = Smiles.urlOf(node)
@@ -68,27 +78,42 @@ fun BbsCodeWebViewBlock(
         }
         renderBbsCodeHtml(
             nodes,
-            HtmlRenderOptions(urlRewriter = rewriter, attachResolver = attachResolver),
+            HtmlRenderOptions(
+                urlRewriter = rewriter,
+                attachResolver = attachResolver,
+                authorId = authorId,
+                topicId = topicId,
+                postId = postId,
+            ),
         )
     }
 
     // 桥按楼层创建：回调捕获当前宿主的跳转 lambda，复用 WebView 时整体替换
-    val bridge = remember(html, dark, onOpenTid, onOpenStid, onOpenUid, onOpenUrl, onImageClick) {
+    val bridge = remember(html, dark, onOpenTid, onOpenStid, onOpenUid, onOpenUrl, onImageClick, onOpenPid, onOpenPidPlus) {
         BbsCodeJsBridge(
             callbacks = object : BbsCodeJsBridge.Callbacks {
                 override fun onImageClick(url: String) {
                     onImageClick?.invoke(url)
                 }
 
-                override fun onInternalLink(tag: String, id: String) {
+                override fun onInternalLink(tag: String, id: String, tid: Long?) {
                     val value = id.toLongOrNull() ?: return
                     when (tag) {
                         "tid" -> onOpenTid?.invoke(value)
                         "stid" -> onOpenStid?.invoke(value)
                         "uid" -> onOpenUid?.invoke(value)
-                        // fid/pid 的路由形态还没定（pid 定位需要配 tid），先按外链处理
+                        "pid" -> {
+                            val handler = onOpenPid
+                            if (handler != null) handler(value, tid)
+                            else onOpenUrl?.invoke("https://bbs.nga.cn/read.php?pid=$id")
+                        }
                         else -> onOpenUrl?.invoke("https://bbs.nga.cn/read.php?$tag=$id")
                     }
+                }
+
+                override fun onPidPlus(pid: String) {
+                    val value = pid.toLongOrNull() ?: return
+                    onOpenPidPlus?.invoke(value)
                 }
 
                 override fun onExternalLink(url: String) {

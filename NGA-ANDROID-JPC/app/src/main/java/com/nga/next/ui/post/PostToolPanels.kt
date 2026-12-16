@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -24,6 +25,10 @@ import com.nga.next.data.remote.ThirdPartyEmoteCategory
 import com.nga.next.data.remote.ThirdPartyEmoteItem
 import com.nga.next.ui.bbcode.Smiles
 import com.nga.next.ui.image.NgaImageUrl
+// 只读消费设置页表情包开关：键口径 / 启用判断在 ui/settings，本端只过滤分组，不回写 MMKV。
+import com.nga.next.ui.settings.isEmojiGroupEnabled
+import com.nga.next.ui.settings.officialEmojiGroupKey
+import com.nga.next.ui.settings.thirdPartyEmoteGroupKey
 
 // ============================================================================
 // 纯函数：光标插入 / GBK 字节 / 字数提示（JVM 可单测，不碰 Compose 状态）
@@ -59,7 +64,7 @@ fun postLengthHint(text: String): String =
 // BBS 代码面板：条目 → 包裹动作映射（纯数据 + 纯函数，可单测）
 // ============================================================================
 
-/** 面板条目动作：复用现成 [BbCodeWrap] 成对标签，或自定义成对标签。 */
+/** 面板条目动作：复用现成 [BbCodeWrap] 成对标签，或自定义成对标签，或整段裸串插入。 */
 sealed interface BbCodePanelAction {
     /** 复用 [BbCodeToolbar] 已有的包裹定义。 */
     data class Wrap(val wrap: BbCodeWrap) : BbCodePanelAction
@@ -70,6 +75,9 @@ sealed interface BbCodePanelAction {
         val close: String,
         val placeholder: String,
     ) : BbCodePanelAction
+
+    /** 整段裸串插入（不包选区，如列表骨架 `[list]…[/list]`）；光标落到片段之后。 */
+    data class Raw(val snippet: String) : BbCodePanelAction
 }
 
 /** 面板一个条目：展示名 + 点击后的包裹动作。 */
@@ -101,6 +109,59 @@ val BBS_CODE_PANEL_ENTRIES: List<BbCodePanelEntry> = listOf(
 )
 
 /**
+ * 旧 App `PostBbsCodeModel` 有、既有面板缺的补充条目。
+ *
+ * 不改动 [BBS_CODE_PANEL_ENTRIES] 既有 13 条（既有单测钉住其数量与映射），追加在独立清单里，
+ * 与基础条目合并后按 [BBS_CODE_OLD_APP_ORDER] 排到旧 App 对应位置。
+ */
+val EXTRA_BBS_CODE_PANEL_ENTRIES: List<BbCodePanelEntry> = listOf(
+    // 旧 App HEADER：[h] 段落标题
+    BbCodePanelEntry("段落标题", BbCodePanelAction.Custom("[h]", "[/h]", "标题文字")),
+    // 旧 App LIST：整段列表骨架，光标落到骨架之后
+    BbCodePanelEntry(
+        "列表",
+        BbCodePanelAction.Raw("[list]\n[*]\n[*]\n[*]\n[/list]"),
+    ),
+    // 旧 App DICE：[dice]1d100[/dice]（长按选点数 / 面数的弹窗本端未接，见回报未覆盖点）
+    BbCodePanelEntry("骰子", BbCodePanelAction.Custom("[dice]", "[/dice]", "1d100")),
+)
+
+/**
+ * 旧 App `PostBbsCodeModel` 的按钮顺序（标签已映射到本端条目名）：
+ * 颜色 → 大小 → 引用 → 折叠 → 链接 → 删除线 → 粗体 → 下划线 → 斜体 → 段落标题 → 列表 → 骰子。
+ */
+val BBS_CODE_OLD_APP_ORDER: List<String> = listOf(
+    "颜色",
+    "字号",
+    "引用",
+    "折叠",
+    "链接",
+    "删除线",
+    "加粗",
+    "下划线",
+    "斜体",
+    "段落标题",
+    "列表",
+    "骰子",
+)
+
+/** 基础条目 + 补充条目合并清单（面板默认数据源）。 */
+val ALL_BBS_CODE_PANEL_ENTRIES: List<BbCodePanelEntry> =
+    BBS_CODE_PANEL_ENTRIES + EXTRA_BBS_CODE_PANEL_ENTRIES
+
+/**
+ * 把面板条目按旧 App 顺序重排（纯函数）：
+ * 命中 [BBS_CODE_OLD_APP_ORDER] 的在前（按旧顺序），其余既有能力条目（对齐 / 代码 / 图片 / 附件等）
+ * 追加在后并保持原顺序；同名条目重复时取首次出现。
+ */
+fun orderedBbsCodeEntries(entries: List<BbCodePanelEntry>): List<BbCodePanelEntry> {
+    val byLabel = entries.associateBy { it.label }
+    val ordered = BBS_CODE_OLD_APP_ORDER.mapNotNull { byLabel[it] }
+    val orderedLabels = ordered.map { it.label }.toSet()
+    return ordered + entries.filter { it.label !in orderedLabels }
+}
+
+/**
  * 套用面板条目（纯函数）。
  *
  * - [BbCodePanelAction.Wrap] 委托给 [applyBbCodeWrap]（选区/占位词口径完全复用工具条）；
@@ -117,6 +178,13 @@ fun applyPanelEntry(
     val action = entry.action
     if (action is BbCodePanelAction.Wrap) {
         return applyBbCodeWrap(text, selectionStart, selectionEnd, action.wrap)
+    }
+    if (action is BbCodePanelAction.Raw) {
+        val s = selectionStart.coerceIn(0, text.length)
+        val e = selectionEnd.coerceIn(s, text.length)
+        val newText = text.replaceRange(s, e, action.snippet)
+        val caret = s + action.snippet.length
+        return BbCodeEdit(newText, caret, caret)
     }
     action as BbCodePanelAction.Custom
     val s = selectionStart.coerceIn(0, text.length)
@@ -179,6 +247,22 @@ fun smileGroupsOf(entries: Map<String, String>): List<SmileGroup> {
             ?.let { SmileGroup(key, label, it) }
     }
 }
+
+/**
+ * 按隐藏集合过滤官方表情分组（纯函数，保序）。
+ *
+ * 只读消费设置页开关：分组键口径见 [officialEmojiGroupKey]，启用判断见 [isEmojiGroupEnabled]；
+ * 被关闭（隐藏）的分组不出现在发帖 / 回复 / 编辑表情面板，对齐旧 App 只显示已勾选表情包。
+ */
+fun enabledSmileGroups(groups: List<SmileGroup>, hiddenKeys: Set<String>): List<SmileGroup> =
+    groups.filter { isEmojiGroupEnabled(officialEmojiGroupKey(it), hiddenKeys) }
+
+/** 按隐藏集合过滤第三方表情分组（纯函数，保序；键口径见 [thirdPartyEmoteGroupKey]）。 */
+fun enabledThirdPartyGroups(
+    groups: List<ThirdPartyEmoteGroupView>,
+    hiddenKeys: Set<String>,
+): List<ThirdPartyEmoteGroupView> =
+    groups.filter { isEmojiGroupEnabled(thirdPartyEmoteGroupKey(it), hiddenKeys) }
 
 // ============================================================================
 // 面板 UI（纯展示；插入动作经回调上交宿主）
@@ -294,12 +378,12 @@ fun ThirdPartyEmojiGridPanel(
     }
 }
 
-/** BBS 代码面板：条目按 [FlowRow] 铺开，点击把条目回调出去。 */
+/** BBS 代码面板：条目按 [FlowRow] 铺开，顺序对齐旧 App，点击把条目回调出去。 */
 @Composable
 fun BbsCodePanel(
     onPick: (BbCodePanelEntry) -> Unit,
     modifier: Modifier = Modifier,
-    entries: List<BbCodePanelEntry> = BBS_CODE_PANEL_ENTRIES,
+    entries: List<BbCodePanelEntry> = orderedBbsCodeEntries(ALL_BBS_CODE_PANEL_ENTRIES),
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
@@ -311,4 +395,10 @@ fun BbsCodePanel(
             }
         }
     }
+    Text(
+        text = "点按将代码插入光标处两端",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    )
 }

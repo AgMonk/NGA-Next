@@ -3,6 +3,8 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.MessageRepository
+import com.nga.next.data.joinRecipients
+import com.nga.next.data.normalizeRecipients
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.MessageThread
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,20 +78,24 @@ class MessageListViewModel(private val repo: MessageRepository) : ViewModel() {
         }
     }
 
-    /** 新建私信（9.6）：subject 1–65、content 1–20000 由这里先做粗校验（与官方 JS 口径一致）。 */
+    /**
+     * 新建私信（9.6）：subject 1–65、content 1–20000 由这里先做粗校验（与官方 JS 口径一致）；
+     * `to` 支持逗号/空格分隔多个收件人，归一化（去空/去重）后再发；每日 1 个新对话配额由服务端拦截，
+     * 成功提示文案保持不变。
+     */
     fun create(subject: String, content: String, to: String) {
         if (creating) return
         val s = subject.trim()
         val c = content.trim()
-        val t = to.trim()
+        val recipients = normalizeRecipients(to)
         when {
             s.isEmpty() || s.length > 65 -> _message.value = "标题需为 1–65 字符"
             c.isEmpty() -> _message.value = "正文不能为空"
-            t.isEmpty() -> _message.value = "请填写收件人（UID 或用户名，多个用逗号分隔）"
+            recipients.isEmpty() -> _message.value = "请填写收件人（UID 或用户名，多个用逗号分隔）"
             else -> {
                 creating = true
                 viewModelScope.launch {
-                    runCatching { repo.new(s, c, t) }
+                    runCatching { repo.new(s, c, recipients.joinRecipients()) }
                         .onSuccess {
                             _message.value = "已发送（普通账号每天限发 1 个新对话）"
                             load(1)

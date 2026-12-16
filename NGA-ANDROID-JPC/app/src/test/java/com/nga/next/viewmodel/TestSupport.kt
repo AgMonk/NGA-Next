@@ -11,6 +11,7 @@ import com.nga.webapi.model.OldName
 import com.nga.webapi.model.TopicListPage
 import com.nga.webapi.model.TopicSummary
 import com.nga.webapi.model.UserDetail
+import com.nga.next.data.UserSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -160,25 +161,40 @@ class FakeFavoriteRepository(
 class FakeUserRepository(
     var onInfo: suspend (uid: Long) -> UserDetail = { user(it) },
     var onOldNames: suspend (uid: Long) -> List<OldName> = { listOf(OldName(1_700_000_000, "旧名银石")) },
-    var onTopics: suspend (uid: Long, page: Int) -> TopicListPage =
-        { _, page -> topicPage(page = page, raw = 20, tids = longArrayOf(3001)) },
-    var onReplies: suspend (uid: Long, page: Int) -> TopicListPage =
-        { _, page -> topicPage(page = page, raw = 20, tids = longArrayOf(3002)) },
+    var onTopics: suspend (uid: Long, page: Int, fid: Long?) -> TopicListPage =
+        { _, page, _ -> topicPage(page = page, raw = 20, tids = longArrayOf(3001)) },
+    var onReplies: suspend (uid: Long, page: Int, fid: Long?) -> TopicListPage =
+        { _, page, _ -> topicPage(page = page, raw = 20, tids = longArrayOf(3002)) },
     var onRecentTopics: suspend (uid: Long) -> List<TopicSummary> =
         { uid -> listOf(TopicSummary(tid = 3003, fid = 7, subject = "最近主题", authorid = uid.toString(), postdate = 1_700_000_000)) },
     var onToggleBlock: suspend (selfUid: Long, targetUid: Long, block: Boolean) -> BlockConfig =
         { _, _, _ -> BlockConfig() },
     var onToggleFollow: suspend (targetUid: Long, follow: Boolean) -> String =
         { _, follow -> if (follow) "关注成功" else "已取消关注" },
+    var onSignature: suspend (uid: Long, force: Boolean) -> String? = { _, _ -> null },
+    var onIpLocation: suspend (uid: Long, force: Boolean) -> String? = { _, _ -> null },
 ) : UserRepository {
 
     val infoCalls = mutableListOf<Long>()
     val oldNameCalls = mutableListOf<Long>()
     val topicsCalls = mutableListOf<Pair<Long, Int>>()
     val repliesCalls = mutableListOf<Pair<Long, Int>>()
+    /** 7.17 本版范围：每次主题 / 回复检索透传的 `fid`（null = 全站）。 */
+    val topicsForumCalls = mutableListOf<Long?>()
+    val repliesForumCalls = mutableListOf<Long?>()
     val recentTopicsCalls = mutableListOf<Long>()
     val toggleBlockCalls = mutableListOf<Triple<Long, Long, Boolean>>()
     val toggleFollowCalls = mutableListOf<Pair<Long, Boolean>>()
+    val signatureCalls = mutableListOf<Pair<Long, Boolean>>()
+    val ipLocationCalls = mutableListOf<Pair<Long, Boolean>>()
+    val invalidateCacheCalls = mutableListOf<Long>()
+
+    /** 概要快照接缝（8.15：可钉住 `fromHtml` 标记与快照本体）；默认走 [onInfo]。 */
+    var onInfoSnapshot: suspend (uid: Long, force: Boolean) -> UserSnapshot = { uid, _ ->
+        UserSnapshot(info(uid), version = System.currentTimeMillis(), fromCache = false)
+    }
+
+    override suspend fun infoSnapshot(uid: Long, force: Boolean): UserSnapshot = onInfoSnapshot(uid, force)
 
     override suspend fun info(uid: Long): UserDetail {
         infoCalls += uid
@@ -190,14 +206,16 @@ class FakeUserRepository(
         return onOldNames(uid)
     }
 
-    override suspend fun topics(uid: Long, page: Int): TopicListPage {
+    override suspend fun topics(uid: Long, page: Int, fid: Long?): TopicListPage {
         topicsCalls += uid to page
-        return onTopics(uid, page)
+        topicsForumCalls += fid
+        return onTopics(uid, page, fid)
     }
 
-    override suspend fun replies(uid: Long, page: Int): TopicListPage {
+    override suspend fun replies(uid: Long, page: Int, fid: Long?): TopicListPage {
         repliesCalls += uid to page
-        return onReplies(uid, page)
+        repliesForumCalls += fid
+        return onReplies(uid, page, fid)
     }
 
     override suspend fun recentTopics(uid: Long): List<TopicSummary> {
@@ -213,5 +231,19 @@ class FakeUserRepository(
     override suspend fun toggleFollow(targetUid: Long, follow: Boolean): String {
         toggleFollowCalls += targetUid to follow
         return onToggleFollow(targetUid, follow)
+    }
+
+    override suspend fun signature(uid: Long, force: Boolean): String? {
+        signatureCalls += uid to force
+        return onSignature(uid, force)
+    }
+
+    override suspend fun ipLocationCached(uid: Long, force: Boolean): String? {
+        ipLocationCalls += uid to force
+        return onIpLocation(uid, force)
+    }
+
+    override suspend fun invalidateUserCache(uid: Long) {
+        invalidateCacheCalls += uid
     }
 }

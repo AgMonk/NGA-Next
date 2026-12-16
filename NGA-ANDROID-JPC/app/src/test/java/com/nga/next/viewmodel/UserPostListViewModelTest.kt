@@ -27,7 +27,10 @@ class UserPostListViewModelTest {
     private val repo = FakeUserRepository()
     private val uid = 25020670L
 
-    private fun createVm(tab: UserPostTab = UserPostTab.TOPICS) = UserPostListViewModel(repo, uid, tab)
+    private fun createVm(
+        tab: UserPostTab = UserPostTab.TOPICS,
+        forumId: Long? = null,
+    ) = UserPostListViewModel(repo, uid, tab, forumId)
 
     @Test
     fun `首屏按原始行数判断有没有下一页`() = runTest(main.dispatcher) {
@@ -141,7 +144,7 @@ class UserPostListViewModelTest {
 
     @Test
     fun `列表失败只落错误与重试不回退成整页异常`() = runTest(main.dispatcher) {
-        repo.onTopics = { _, _ -> throw NgaApiException.ApiError(200, null, "该用户设置了隐私") }
+        repo.onTopics = { _, _, _ -> throw NgaApiException.ApiError(200, null, "该用户设置了隐私") }
         val vm = createVm()
 
         vm.load(uid, UserPostTab.TOPICS)
@@ -156,7 +159,7 @@ class UserPostListViewModelTest {
 
     @Test
     fun `未登录错误透出 needLogin`() = runTest(main.dispatcher) {
-        repo.onReplies = { _, _ -> throw NgaApiException.NotLoggedIn("账号状态异常") }
+        repo.onReplies = { _, _, _ -> throw NgaApiException.NotLoggedIn("账号状态异常") }
         val vm = createVm()
 
         vm.load(uid, UserPostTab.REPLIES)
@@ -169,7 +172,7 @@ class UserPostListViewModelTest {
 
     @Test
     fun `重试重取当前页`() = runTest(main.dispatcher) {
-        repo.onTopics = { _, page -> topicPage(page = page, raw = 20, tids = longArrayOf(3001L + page)) }
+        repo.onTopics = { _, page, _ -> topicPage(page = page, raw = 20, tids = longArrayOf(3001L + page)) }
         val vm = createVm()
         vm.load(uid, UserPostTab.TOPICS, page = 2)
         advanceUntilIdle()
@@ -180,5 +183,59 @@ class UserPostListViewModelTest {
 
         assertEquals(listOf<Pair<Long, Int>>(uid to 2, uid to 2), repo.topicsCalls)
         assertEquals(3003L, vm.uiState.value.items.single().tid)
+    }
+
+    // ---------- 7.17 本版回复（fid 维度） ----------
+
+    @Test
+    fun `本版回复携带 fid 透传仓库`() = runTest(main.dispatcher) {
+        val vm = createVm(UserPostTab.REPLIES, forumId = 7L)
+
+        vm.load(uid, UserPostTab.REPLIES)
+        advanceUntilIdle()
+
+        val s = vm.uiState.value
+        assertEquals(7L, s.forumId)
+        assertEquals(listOf<Long?>(7L), repo.repliesForumCalls)
+        assertEquals(listOf<Pair<Long, Int>>(uid to 1), repo.repliesCalls)
+    }
+
+    @Test
+    fun `全站回复不带 fid`() = runTest(main.dispatcher) {
+        val vm = createVm(UserPostTab.REPLIES)
+
+        vm.load(uid, UserPostTab.REPLIES)
+        advanceUntilIdle()
+
+        assertNull("全站回复不应带版面号", vm.uiState.value.forumId)
+        assertEquals(listOf<Long?>(null), repo.repliesForumCalls)
+    }
+
+    @Test
+    fun `切 tab 保留本版范围`() = runTest(main.dispatcher) {
+        val vm = createVm(UserPostTab.TOPICS, forumId = 7L)
+
+        vm.load(uid, UserPostTab.TOPICS)
+        advanceUntilIdle()
+        vm.switchTab(UserPostTab.REPLIES)
+        advanceUntilIdle()
+
+        assertEquals(listOf<Long?>(7L), repo.topicsForumCalls)
+        assertEquals(listOf<Long?>(7L), repo.repliesForumCalls)
+        assertEquals(7L, vm.uiState.value.forumId)
+    }
+
+    @Test
+    fun `换 fid 重新进入视为新范围并重拉`() = runTest(main.dispatcher) {
+        val vm = createVm(UserPostTab.REPLIES, forumId = 7L)
+
+        vm.enter(uid, UserPostTab.REPLIES, 7L)
+        advanceUntilIdle()
+        vm.enter(uid, UserPostTab.REPLIES, 9L)
+        advanceUntilIdle()
+
+        assertEquals(2, repo.repliesCalls.size)
+        assertEquals(listOf<Long?>(7L, 9L), repo.repliesForumCalls)
+        assertEquals(9L, vm.uiState.value.forumId)
     }
 }

@@ -205,7 +205,7 @@ private fun TopicHitRow(topic: TopicSummary, content: SearchContent, onClick: ()
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = topic.subject.ifBlank { "(无标题)" },
+            text = topic.displaySubject.ifBlank { "(无标题)" },
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 2,

@@ -17,13 +17,23 @@ object ThemeState {
     var current: NgaThemeOption by mutableStateOf(NgaThemeOption.of(SettingsStore.themeKey))
         private set
 
-    /** 当前主题的落盘 key（`teal` / `default` / `purple` / `dark`），供 `NgaTheme` 默认参数读取。 */
+    /** 当前主题的落盘 key（`teal` / `default` / `purple` / `dark` / `dynamic`），供 `NgaTheme` 默认参数读取。 */
     val key: String
         get() = current.key
+
+    /** 非动态配色是否跟随系统深色模式；读 [SettingsStore.followSystemDarkTheme]，改写走 [updateFollowSystemDark]。 */
+    var followSystemDark: Boolean by mutableStateOf(SettingsStore.followSystemDarkTheme)
+        private set
 
     /** 选中新主题：写 MMKV，再更新可观察状态触发重组。 */
     fun select(option: NgaThemeOption) {
         SettingsStore.themeKey = option.key
         current = option
+    }
+
+    /** 写入「跟随系统深色模式」开关：落 MMKV 并更新可观察状态，整棵 UI 即时重算深浅方案。 */
+    fun updateFollowSystemDark(enabled: Boolean) {
+        SettingsStore.followSystemDarkTheme = enabled
+        followSystemDark = enabled
     }
 }

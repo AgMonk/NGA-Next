@@ -51,8 +51,8 @@ import com.nga.webapi.model.MissionInfo
  *
  * 入口挂在账号页（[com.nga.next.ui.account.AccountScreen]），不动共享的首页路由表。
  *
- * 「我的」tab 把同一份状态拆成 [CheckInTabContent]（签到）与 [MissionTabContent]（任务）两屏，
- * 两个嵌入块复用下面的私有行组件，避免两套排版各改一遍。
+ * 「我的」合并分页把签到状态卡 / 签到按钮 / 自动签到开关与任务列表 / 自动任务开关放进
+ * 同一个可滚动页（[CheckInMissionTabContent]），复用本文件私有行组件，不嵌套 LazyColumn。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,117 +121,14 @@ fun CheckInScreen(
 }
 
 /**
- * 「我的」容器里的**签到**嵌入块：状态卡 + 每日文案 + 自动签到开关。
+ * 「我的」合并分页（签到与任务）嵌入块：同一个可滚动页里先放签到状态卡 / 自动签到开关，
+ * 再放自动任务开关与今日任务列表；不嵌套第二个 LazyColumn。
  *
- * 与原 `CheckInScreen` 同一份 [CheckInUiState]，只是按 tab 拆开展示；任务列表不在这里。
+ * 与整页 [CheckInScreen] 同一份 [CheckInUiState]；任务进度与完成动作都来自该状态
+ * （签到会推进计数，所以写操作后由 VM 统一重载）。
  */
 @Composable
-fun CheckInTabContent(
-    state: CheckInUiState,
-    onSign: () -> Unit,
-    onAutoCheckIn: (Boolean) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item { StatusCard(state, onSign) }
-
-        if (state.quips.isNotEmpty()) {
-            item {
-                Text(
-                    text = state.quips.joinToString("\n"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        item {
-            AutoCheckInRow(
-                autoCheckIn = state.autoCheckIn,
-                onAutoCheckIn = onAutoCheckIn,
-            )
-        }
-
-        // 后台 Worker 的上次回执（2026-12-15 口径：签到在后台跑，本页只做状态展示与手动补签，
-        // 所以这里必须能看到「后台最近一次到底做了什么」，否则开关打开后用户没有任何反馈）。
-        if (state.lastAutoReport.isNotBlank()) {
-            item {
-                Text(
-                    text = "上次：${state.lastAutoReport}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/**
- * 「我的」容器里的**任务**嵌入块：自动任务开关 + 今日任务列表。
- *
- * 任务进度与完成动作都来自 [CheckInUiState]（签到会推进计数，所以写操作后由 VM 统一重载）。
- */
-@Composable
-fun MissionTabContent(
-    state: CheckInUiState,
-    onCompleteMission: (Long) -> Unit,
-    onAutoMission: (Boolean) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            AutoMissionRow(
-                autoMission = state.autoMission,
-                onAutoMission = onAutoMission,
-            )
-        }
-
-        item {
-            Text(
-                text = "签到任务",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (state.missions.isEmpty()) {
-            item {
-                Text(
-                    text = if (state.loading) "正在读取任务…" else "今天没有可做的签到任务",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            items(state.missions, key = { it.id }) { mission ->
-                MissionRow(
-                    mission = mission,
-                    busy = state.busyMissionId == mission.id,
-                    enabled = state.busyMissionId == null && CheckInTexts.missionEnabled(mission),
-                    onClick = { onCompleteMission(mission.id) },
-                )
-            }
-        }
-
-        item {
-            Text(
-                text = "签到会推进任务计数，所以顺序固定为「先签到，再做任务」；" +
-                    "任务结果以服务端回执为准，奖励文案原样展示。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 16.dp),
-            )
-        }
-    }
-}
-
-/** 原账号页整页：签到与任务同列展示（保留旧入口的完整形态）。 */
-@Composable
-private fun CheckInContent(
+fun CheckInMissionTabContent(
     state: CheckInUiState,
     onSign: () -> Unit,
     onCompleteMission: (Long) -> Unit,
@@ -261,6 +158,8 @@ private fun CheckInContent(
             }
         }
 
+        // 后台 Worker 的上次回执（2026-12-15 口径：签到在后台跑，本页只做状态展示与手动补签，
+        // 所以这里必须能看到「后台最近一次到底做了什么」，否则开关打开后用户没有任何反馈）。
         if (state.lastAutoReport.isNotBlank()) {
             item {
                 Text(
@@ -308,6 +207,24 @@ private fun CheckInContent(
             )
         }
     }
+}
+
+/** 原账号页整页：签到与任务同列展示（保留旧入口的完整形态，排版复用 [CheckInMissionTabContent]）。 */
+@Composable
+private fun CheckInContent(
+    state: CheckInUiState,
+    onSign: () -> Unit,
+    onCompleteMission: (Long) -> Unit,
+    onAutoCheckIn: (Boolean) -> Unit,
+    onAutoMission: (Boolean) -> Unit,
+) {
+    CheckInMissionTabContent(
+        state = state,
+        onSign = onSign,
+        onCompleteMission = onCompleteMission,
+        onAutoCheckIn = onAutoCheckIn,
+        onAutoMission = onAutoMission,
+    )
 }
 
 @Composable

@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,6 +63,61 @@ fun SettingsSwitchRow(
                 )
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}
+
+/** 单选档位：落盘 key + 展示文案 + 可选副文案。 */
+data class SettingsOption(
+    val key: String,
+    val label: String,
+    val hint: String? = null,
+)
+
+/**
+ * 一张「标题 + 说明 + 一组单选档位」的设置卡片。
+ *
+ * 选中即落盘（由调用方在 [onSelect] 里写 MMKV）；档位本身是普通 `String` key，
+ * 归一化与默认兜底由存储层 / 纯函数保证，本组件不判未知值。
+ */
+@Composable
+fun SettingsRadioCard(
+    title: String,
+    description: String,
+    options: List<SettingsOption>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            options.forEach { option ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(selected = option.key == selected) { onSelect(option.key) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = option.key == selected, onClick = { onSelect(option.key) })
+                    Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+                        Text(text = option.label, style = MaterialTheme.typography.bodyMedium)
+                        option.hint?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

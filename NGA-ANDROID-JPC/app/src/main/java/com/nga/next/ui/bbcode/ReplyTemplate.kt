@@ -1,7 +1,10 @@
 package com.nga.next.ui.bbcode
 
+import com.nga.webapi.model.ANONYMOUS_PREFIX
+import com.nga.webapi.model.anonymousNameOf
+
 /**
- * 回复模板归一（对齐 web-vite `BbsCodeRender.vue:49-87` 的预处理）。
+ * 回复模板归一（对齐 web-vite `BbsCodeRender.vue:49-96` 的预处理）。
  *
  * 官方客户端发出来的回复/评论会在开头塞一段脚手架：
  *
@@ -11,7 +14,9 @@ package com.nga.next.ui.bbcode
  *
  * 官方 `bbscode.js:657/677` 把它当引用链处理，web-vite 的口径是：
  * 1. 楼中楼评论里，作者/时间行已经在头部展示，这段模板没有信息量 → **整段剥掉**（`stripReplyTo`）；
- * 2. 其它位置，`[b]Reply to …[/b]` 整段**套进 `[quote]`**，渲染成引用块而不是普通加粗文字。
+ * 2. 其它位置，`[b]Reply to …[/b]` 整段**套进 `[quote]`**，渲染成引用块而不是普通加粗文字；
+ * 3. 匿名 uid 模板 `[uid]#anony_…[/uid]` 换成中文匿名名；任何位置残留的裸 `#anony_<hex>`
+ *    再兜底换一遍（覆盖官方客户端各版模板形态）。
  *
  * 这里只做纯字符串预处理（不解析），调用方在 `parse()` 之前套一层即可，
  * 与 web-vite 在 `preparedBbcode` 里先替换再渲染的顺序一致。
@@ -38,6 +43,22 @@ internal object ReplyTemplate {
     )
 
     /**
+     * 匿名 uid 模板：`[uid]#anony_<hex>[/uid]`（web-vite `BbsCodeRender.vue:89`）。
+     *
+     * 注意是**无参数**的 `[uid]`，匿名串在标签内部；换不出中文名时整段置空（与 `?? ''` 同口径）。
+     */
+    private val ANON_UID_TEMPLATE = Regex(
+        """\[uid]\s*(#anony_[^\]]*?)\s*\[/uid]""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** 裸 `#anony_<hex>` 兜底：无论是否在 `[uid]` 内，任何位置残留都换中文匿名名（web-vite:92）。 */
+    private val BARE_ANON = Regex(
+        """#anony_[0-9a-f]{16,}""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
      * @param stripReplyTo 楼中楼评论传 true（剥掉开头模板，作者/时间已在头部展示）
      */
     fun normalize(raw: String, stripReplyTo: Boolean = false): String {
@@ -47,6 +68,16 @@ internal object ReplyTemplate {
         // 只在真的含模板时才走正则，避免每层楼都白跑一次 DOT_MATCHES_ALL 扫描
         if (text.contains("Reply to", ignoreCase = true)) {
             text = REPLY_TO_BOLD.replace(text) { "[quote]${it.value}[/quote]" }
+        }
+        // 匿名 uid 模板 → 中文匿名名；换算失败置空（模板形态没有可显示的名字）
+        if (text.contains(ANONYMOUS_PREFIX, ignoreCase = true)) {
+            text = ANON_UID_TEMPLATE.replace(text) { match ->
+                anonymousNameOf(match.groupValues[1].trim()) ?: ""
+            }
+            // 防御性兜底：裸 `#anony_<hex>` 残留换成中文名，换不出来保留原串
+            text = BARE_ANON.replace(text) { match ->
+                anonymousNameOf(match.value) ?: match.value
+            }
         }
         return text
     }

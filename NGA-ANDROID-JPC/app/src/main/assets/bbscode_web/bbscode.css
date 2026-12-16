@@ -200,3 +200,32 @@ body {
 
 /* 内部链接点击态 */
 .bbs-render .nga-int:active { opacity: 0.6; }
+
+/* `[randomblock]` 轮播图（对齐官方顶部多图轮播观感） */
+.bbs-render .bb-carousel { position: relative; width: 100%; overflow: hidden; border-radius: 6px; }
+.bbs-render .bb-carousel-track { position: relative; width: 100%; }
+.bbs-render .bb-carousel-slide { display: none; width: 100%; height: auto; }
+.bbs-render .bb-carousel-slide.is-active { display: block; }
+.bbs-render .bb-carousel-badge {
+  position: absolute; top: 6px; right: 6px; padding: 2px 6px; border-radius: 4px;
+  font-size: 11px; color: #fff; background: rgba(0, 0, 0, 0.55); pointer-events: none;
+}
+.bbs-render .bb-carousel-prev, .bbs-render .bb-carousel-next {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 30px; height: 30px;
+  border: 0; border-radius: 15px; color: #fff; background: rgba(0, 0, 0, 0.45); font-size: 18px; line-height: 30px;
+}
+.bbs-render .bb-carousel-prev { left: 6px; }
+.bbs-render .bb-carousel-next { right: 6px; }
+.bbs-render .bb-carousel-dots {
+  display: flex; justify-content: center; gap: 6px; padding: 4px 0 2px;
+}
+.bbs-render .bb-carousel-dot {
+  width: 6px; height: 6px; padding: 0; border: 0; border-radius: 50%; background: var(--border);
+}
+.bbs-render .bb-carousel-dot.is-active { width: 8px; height: 8px; background: var(--accent, #4a7dff); }
+
+/* [pid] 尾部「+」方框速览按钮（对齐 web-vite .bb-pid-plus） */
+.bbs-render .bb-pid-plus {
+  display: inline-block; margin-left: 2px; padding: 0 4px; border: 1px solid var(--accent, #4a7dff);
+  border-radius: 3px; color: var(--accent, #4a7dff); font-size: 0.85em; line-height: 1.15; cursor: pointer;
+}

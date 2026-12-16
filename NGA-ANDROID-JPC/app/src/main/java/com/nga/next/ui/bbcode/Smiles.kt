@@ -285,6 +285,15 @@ internal object Smiles {
     /** 全部条目（表情码 → 图片地址），只读；供发帖表情面板枚举分组。不要在这里增删单条表情。 */
     val entries: Map<String, String> get() = BY_CODE
 
+    /**
+     * 按完整表情码（`[s::1]` / `[s:a2:干杯]` 形态，即 [entries] 的键）直查地址；
+     * 未命中 / 空串 / null 返回 null，由调用方降级占位。
+     *
+     * 供分组面板 / 预览弹窗这类「手上已经是整码」的场景使用；别再套 [urlOf] 拆 raw，
+     * 否则会把整码当 raw 再包一层 `[s:...]` 查不到（曾致预览弹窗整窗空白）。
+     */
+    fun urlOfCode(code: String?): String? = BY_CODE[code?.trim().orEmpty()]
+
     /** `[s:<raw>]` 的 raw（如 `a2:干杯` / `:1`）→ 表情图地址；未命中返回 null 由调用方降级。 */
     fun urlOf(rawParam: String?): String? {
         var raw = rawParam?.trim()?.removePrefix("=")?.takeIf { it.isNotEmpty() } ?: return null

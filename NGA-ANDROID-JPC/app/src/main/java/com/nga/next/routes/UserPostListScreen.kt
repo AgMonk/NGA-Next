@@ -66,26 +66,34 @@ fun UserPostListScreen(
     initialTab: UserPostTab = UserPostTab.TOPICS,
     onBack: () -> Unit,
     onOpenTopic: (Long) -> Unit = {},
+    /**
+     * 7.17 限定版面号：null = 全站发言（TA 的主题 / 回复 / 最近主题）；
+     * 非空即「本版回复 / 本版主题」入口，只查当前版面内的发言。
+     */
+    forumId: Long? = null,
 ) {
-    val vm: UserPostListViewModel = viewModel(key = "user-post-$uid-${initialTab.name}") {
+    val vm: UserPostListViewModel = viewModel(key = "user-post-$uid-${initialTab.name}-${forumId ?: 0}") {
         UserPostListViewModel(
             repo = DefaultUserRepository(UserApi(container.ngaClient)),
             uid = uid,
             initialTab = initialTab,
+            forumId = forumId,
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(uid, initialTab) { vm.enter(uid, initialTab) }
+    LaunchedEffect(uid, initialTab, forumId) { vm.enter(uid, initialTab, forumId) }
 
     val tabs = listOf(UserPostTab.TOPICS, UserPostTab.REPLIES, UserPostTab.RECENT)
+    // 本版入口只看「当前版面内的回复」，不挂全站切换 tab（对齐 nga-kot UserSearchFragment 无 tab 形态）
+    val scoped = forumId != null
 
     Scaffold(
         topBar = {
             NgaSectionTopBar(
-                title = titleOf(state.tab),
+                title = titleOf(state.tab, state.forumId),
                 onBack = onBack,
                 actions = {
                     // 列表页唯一动作：重取当前 tab 的当前页（翻页/切 tab 之外的兜底刷新）
@@ -97,19 +105,21 @@ fun UserPostListScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-            TabRow(selectedTabIndex = state.tab.ordinal) {
-                tabs.forEach { tab ->
-                    Tab(
-                        selected = state.tab == tab,
-                        onClick = {
-                            if (state.tab != tab) {
-                                vm.switchTab(tab)
-                                // 换 tab 是整份替换，回到列表顶部
-                                scope.launch { listState.scrollToItem(0) }
-                            }
-                        },
-                        text = { Text(labelOf(tab), maxLines = 1) },
-                    )
+            if (!scoped) {
+                TabRow(selectedTabIndex = state.tab.ordinal) {
+                    tabs.forEach { tab ->
+                        Tab(
+                            selected = state.tab == tab,
+                            onClick = {
+                                if (state.tab != tab) {
+                                    vm.switchTab(tab)
+                                    // 换 tab 是整份替换，回到列表顶部
+                                    scope.launch { listState.scrollToItem(0) }
+                                }
+                            },
+                            text = { Text(labelOf(tab), maxLines = 1) },
+                        )
+                    }
                 }
             }
 
@@ -148,7 +158,7 @@ fun UserPostListScreen(
                 if (!state.loading && state.error == null && state.items.isEmpty()) {
                     item {
                         Text(
-                            text = emptyTextOf(state.tab),
+                            text = emptyTextOf(state.tab, state.forumId),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -194,11 +204,14 @@ fun UserPostListScreen(
     }
 }
 
-/** 顶栏标题按 tab 区分，让「从哪个入口进来」一眼可辨。 */
-private fun titleOf(tab: UserPostTab): String = when (tab) {
-    UserPostTab.TOPICS -> "TA的主题"
-    UserPostTab.REPLIES -> "TA的回复"
-    UserPostTab.RECENT -> "TA的最近主题"
+/** 顶栏标题按 tab 区分，让「从哪个入口进来」一眼可辨；本版入口固定为「本版回复」。 */
+private fun titleOf(tab: UserPostTab, forumId: Long?): String {
+    if (forumId != null) return "本版回复"
+    return when (tab) {
+        UserPostTab.TOPICS -> "TA的主题"
+        UserPostTab.REPLIES -> "TA的回复"
+        UserPostTab.RECENT -> "TA的最近主题"
+    }
 }
 
 /** TabRow 文案（与用户中心入口文案对齐）。 */
@@ -208,9 +221,10 @@ private fun labelOf(tab: UserPostTab): String = when (tab) {
     UserPostTab.RECENT -> "最近主题"
 }
 
-/** 空态文案按 tab 给，避免「该用户什么都发过」这种对口不到题的提示。 */
-private fun emptyTextOf(tab: UserPostTab): String = when (tab) {
-    UserPostTab.TOPICS -> "该用户还没有发布主题"
-    UserPostTab.REPLIES -> "该用户还没有回复过主题"
-    UserPostTab.RECENT -> "暂无最近主题"
+/** 空态文案按 tab 给，避免「该用户什么都发过」这种对口不到题的提示；本版入口换成本版口径。 */
+private fun emptyTextOf(tab: UserPostTab, forumId: Long?): String = when {
+    forumId != null -> "该用户在本版还没有回复过主题"
+    tab == UserPostTab.TOPICS -> "该用户还没有发布主题"
+    tab == UserPostTab.REPLIES -> "该用户还没有回复过主题"
+    else -> "暂无最近主题"
 }

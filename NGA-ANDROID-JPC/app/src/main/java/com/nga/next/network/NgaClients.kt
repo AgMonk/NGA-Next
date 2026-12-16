@@ -42,9 +42,10 @@ class NgaClients(
         .addInterceptor(RedirectInterceptor())
         .addInterceptor { chain ->
             val original = chain.request()
+            val referer = if (original.url.host.equals("user-file.nga.cn", ignoreCase = true)) "https://bbs.nga.cn/" else "https://${original.url.host}/"
             val builder = original.newBuilder()
                 .header("User-Agent", userAgent)
-                .header("Referer", "https://${original.url.host}/")
+                .header("Referer", referer)
             // 不设 Accept-Encoding：让 OkHttp 自己协商 gzip 并透明解压（能压缩就压缩）。
             // 服务端**概率性**截断长响应（与是否压缩无关，见 00-conventions §9.5），
             // 容错在 API 层 TopicReadApi.readTopic：JSON 解析失败 → 重试 → HTML 降级。

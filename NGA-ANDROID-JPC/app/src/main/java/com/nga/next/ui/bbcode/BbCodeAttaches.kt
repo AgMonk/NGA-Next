@@ -1,5 +1,6 @@
 package com.nga.next.ui.bbcode
 
+import com.nga.bbscode.BbsCodeMedia
 import com.nga.webapi.model.AttachItem
 
 /**
@@ -42,6 +43,35 @@ object BbCodeAttaches {
             val mb = kb / 1024.0
             val rounded = Math.round(mb * 10) / 10.0
             if (rounded >= 10) "${Math.round(mb)} MB" else "$rounded MB"
+        }
+    }
+
+    /**
+     * `[attach]` 正文渲染去向（纯判定，可单测）。
+     *
+     * 需求口径：`[attach]` 一律不渲染成图片——命中附件表的图片也只出附件行
+     * （图标 + 名字 + 大小，点击走既有 onOpenFile / 附件行行为）；相册 / 随机块对
+     * 附件的独立图片收集逻辑不受这里影响。
+     */
+    sealed interface AttachDisplay {
+        /** 命中附件表：直接出 [AttachItem] 附件行（不区分 isImage）。 */
+        data class Resolved(val item: AttachItem) : AttachDisplay
+
+        /** 空串 / 纯数字 aid 等认不出的内容：给占位文案，不猜地址。 */
+        data class Placeholder(val text: String) : AttachDisplay
+
+        /** 无 resolver 的纯路径附件：出可点附件行（文件名取自路径末段），不当图片渲染。 */
+        data class Path(val raw: String, val name: String) : AttachDisplay
+    }
+
+    /** 按 `[attach]` 内容在附件表里查表，决定正文渲染去向。 */
+    fun displayOf(raw: String, attachs: List<AttachItem>): AttachDisplay {
+        resolve(raw, attachs)?.let { return AttachDisplay.Resolved(it) }
+        val needle = raw.trim()
+        return when {
+            needle.isEmpty() -> AttachDisplay.Placeholder("[附件]")
+            needle.toLongOrNull() != null -> AttachDisplay.Placeholder("[附件 #$needle]")
+            else -> AttachDisplay.Path(needle, BbsCodeMedia.nameOf(needle))
         }
     }
 }

@@ -1,153 +1,186 @@
 package com.nga.next.ui.floor
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nga.next.ui.bbcode.BbCodeLite
-import com.nga.next.viewmodel.ReplyPeekState
+import com.nga.bbscode.parse
+import com.nga.next.ui.bbcode.BbCodeContext
+import com.nga.next.ui.bbcode.BbCodeContent
+import com.nga.next.ui.bbcode.ReplyTemplate
+import com.nga.next.ui.image.LocalAttachBase
+import com.nga.next.viewmodel.ReplyPeekBlock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * 5.8 单楼速览弹窗（旧 App 的 `PidPeekDialog`，web-vite 的「回复速览」）。
+ * 需求 2：`[pid]` 链式速览的单块渲染（原 `ReplyPeekDialog` 内部块，抽出供独立路由页面复用；
+ * 不再包 `AlertDialog`）。
  *
- * 用途：正文里点到一个**不在当前页**（或属于别的主题）的 `[pid]` 时，不打断阅读、
- * 不翻页，直接把那一层弹出来看。数据来自 `read.php?pid=`
- * （[com.nga.next.viewmodel.TopicReadViewModel.peekReply]）。
- *
- * 只读展示：作者名 + 时间 + 正文（BBCode 行内渲染）。速览形态的 `lou` 是相对值
- * （`TopicReadApi.md` §1），所以这里刻意**不显示楼层号**，免得给出错误定位。
+ * 状态展示：
+ *  - 加载中：「加载中…」；
+ *  - 错误：5.21 invisibleReason 标题 / 正文 / 提示 + 重试按钮；
+ *  - 成功：作者 / 组名 / 时间 / 可点 `pid X` / 小号「复制链接」/ 标题 / 横向分隔线 / 正文 `BbCodeContent`。
  */
 @Composable
-fun ReplyPeekDialog(
-    state: ReplyPeekState,
-    onDismiss: () -> Unit,
+fun PeekBlockView(
+    block: ReplyPeekBlock,
+    highlighted: Boolean,
+    context: BbCodeContext,
+    onExpand: (aboveKey: Long, pid: Long) -> Unit,
+    onRetry: (key: Long) -> Unit,
+    onOpenPid: (tid: Long, pid: Long) -> Unit,
+    onCopyLink: (pid: Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val post = state.post
-    val context = LocalContext.current
-    val author = state.user?.username?.takeIf { it.isNotBlank() } ?: "UID:${post?.authorid ?: 0}"
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("楼层速览 · $author") },
-        text = {
-            Column(
+    val post = block.post
+    val author = block.user?.username?.takeIf { it.isNotBlank() } ?: "UID:${post?.authorid ?: 0}"
+    Column(
+        modifier = modifier
+            .background(
+                color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                else MaterialTheme.colorScheme.surface,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+            )
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        when {
+            block.loading -> Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                when {
-                    state.loading -> Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                    }
+                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                Text(
+                    text = "  加载中…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
-                    state.error != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val reason = state.reason
-                        if (reason != null) {
-                            // 5.21：诊断出了原因就透出服务端原文（如「58:此回复被锁定」），
-                            // 比「不存在、审核中或已删除」这种通用文案有用得多。
-                            Text(
-                                text = invisibleReasonTitle(reason),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Text(
-                                text = invisibleReasonBody(reason, state.error),
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            invisibleReasonHint(reason)?.let { hint ->
-                                Text(
-                                    text = hint,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = state.error,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
+            block.error != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val reason = block.reason
+                if (reason != null) {
+                    // 5.21：诊断出了原因就透出服务端原文（如「58:此回复被锁定」）
+                    Text(
+                        text = invisibleReasonTitle(reason),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Text(
+                        text = invisibleReasonBody(reason, block.error),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    invisibleReasonHint(reason)?.let { hint ->
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+                } else {
+                    Text(
+                        text = block.error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                TextButton(onClick = { onRetry(block.key) }) { Text("重试") }
+            }
 
-                    post != null -> {
-                        val body = if (post.content.isBlank()) {
-                            AnnotatedString("（本楼没有正文）")
-                        } else {
-                            BbCodeLite.render(post.content)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = formatPeekTime(post.postdate),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (post.subject.isNotBlank()) {
-                                Text(
-                                    text = post.subject,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        SelectionContainer {
-                            Text(
-                                text = body,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .heightIn(max = 360.dp)
-                                    .verticalScroll(rememberScrollState()),
+            post != null -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = author,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    block.groupName?.takeIf { it.isNotBlank() }?.let { group ->
+                        Text(
+                            text = "[$group]",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = formatPeekTime(post.postdate),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "pid ${post.pid}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onOpenPid(post.tid, post.pid) },
+                    )
+                    Text(
+                        text = "复制链接",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { onCopyLink(post.pid) },
+                    )
+                }
+                if (post.subject.isNotBlank()) {
+                    Text(
+                        text = post.subject,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                if (post.content.isBlank()) {
+                    Text(
+                        text = "（该回复没有正文）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    val ast = remember(post.content) {
+                        parse(ReplyTemplate.normalize(post.content)).children
+                    }
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        CompositionLocalProvider(
+                            LocalAttachBase provides block.attachBase,
+                        ) {
+                            BbCodeContent(
+                                nodes = ast,
+                                context = context.copy(
+                                    attaches = post.attachs,
+                                    onPidPlus = { pid -> onExpand(block.key, pid) },
+                                    onOpenFloor = { pid, tid -> onOpenPid(tid ?: post.tid, pid) },
+                                ),
                             )
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-        dismissButton = post?.let { peeked ->
-            {
-                TextButton(
-                    onClick = {
-                        val clipboard =
-                            context.getSystemService(android.content.ClipboardManager::class.java)
-                        clipboard?.setPrimaryClip(
-                            android.content.ClipData.newPlainText(
-                                "NGA-Next",
-                                "https://bbs.nga.cn/read.php?pid=${peeked.pid}",
-                            ),
-                        )
-                        android.widget.Toast
-                            .makeText(context, "已复制楼层链接", android.widget.Toast.LENGTH_SHORT)
-                            .show()
-                        onDismiss()
-                    },
-                ) { Text("复制链接") }
-            }
-        },
-    )
+        }
+    }
 }
 
 private val PEEK_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")

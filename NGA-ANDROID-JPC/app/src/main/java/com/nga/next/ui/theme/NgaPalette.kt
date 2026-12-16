@@ -207,11 +207,15 @@ enum class NgaThemeOption(
     /** 官方色板 JS 文件名 */
     val colorFile: String,
     val palette: NgaPalette,
+    /** 是否为系统动态配色（Android 12+ Material You；低版本回落官方色板）。 */
+    val dynamic: Boolean = false,
 ) {
     TEAL("teal", "绿色", "青", "css_default1.css", "js_color1.js", TealPalette),
     CLASSIC("default", "经典黄", "默认", "css_default.css", "js_color.js", ClassicPalette),
     PURPLE("purple", "淡紫", "紫", "css_default2.css", "js_color2.js", PurplePalette),
     DARK("dark", "暗黑", "黑", "css_default3.css", "js_color3.js", DarkPalette),
+    /** 动态配色：Android 12+ 取系统取色板；低版本回落 [TEAL]。 */
+    DYNAMIC("dynamic", "动态配色", "系统", "material_dynamic", "system", TealPalette, dynamic = true),
     ;
 
     companion object {

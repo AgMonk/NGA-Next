@@ -40,10 +40,14 @@ class MessageViewModelsTest {
         val readCalls = mutableListOf<Pair<Long, Int>>()
         val newCalls = mutableListOf<Triple<String, String, String>>()
         val replyCalls = mutableListOf<Pair<Long, String>>()
+        val addCalls = mutableListOf<Pair<Long, String>>()
+        val removeCalls = mutableListOf<Pair<Long, Long>>()
         val leaveCalls = mutableListOf<Pair<Long, Long>>()
         val deleteCalls = mutableListOf<Long>()
         val blockAddCalls = mutableListOf<List<Long>>()
         val blockRemoveCalls = mutableListOf<List<Long>>()
+        var addError: Exception? = null
+        var removeError: Exception? = null
         var blockNext: List<MessageBlockedUser> = emptyList()
         var blockRemoveError: Exception? = null
         var left = false
@@ -70,6 +74,18 @@ class MessageViewModelsTest {
         override suspend fun reply(mid: Long, content: String): String {
             replyCalls += mid to content
             replyError?.let { throw it }
+            return "操作成功"
+        }
+
+        override suspend fun addParticipant(mid: Long, to: String): String {
+            addCalls += mid to to
+            addError?.let { throw it }
+            return "操作成功"
+        }
+
+        override suspend fun removeParticipant(mid: Long, uid: Long): String {
+            removeCalls += mid to uid
+            removeError?.let { throw it }
             return "操作成功"
         }
 
@@ -197,6 +213,20 @@ class MessageViewModelsTest {
         assertEquals(1, s.page)
     }
 
+    @Test
+    fun `create normalizes multi recipients and dedupes`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.listPages = mapOf(1 to emptyList())
+        val vm = MessageListViewModel(repo)
+        advanceUntilIdle()
+
+        // 逗号/空白混隔、重复 UID 归一；用户名保留原样
+        vm.create(subject = "标题", content = "正文", to = " 25020670， 银之石 25020670 ")
+        advanceUntilIdle()
+
+        assertEquals(listOf(Triple("标题", "正文", "25020670,银之石")), repo.newCalls)
+    }
+
     // ---------- 阅读页 ----------
 
     private fun detail(
@@ -309,6 +339,130 @@ class MessageViewModelsTest {
 
         assertTrue(repo.readCalls.size == 1) // 只有 init 的那一次
         assertEquals("已经到底了", vm.message.value)
+    }
+
+    @Test
+    fun `thread loaded state exposes merged participants`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(
+            entry(1, 63137267, 1_000, "你好"),
+            users = mapOf("63137267" to MessageUserCard(63137267, "bot", null, null, null, null)),
+        )
+        val vm = vmFor(repo)
+        advanceUntilIdle()
+
+        val s = vm.uiState.value as MessageThreadUiState.Loaded
+        assertEquals(1, s.participants.size)
+        assertEquals(63137267L, s.participants[0].uid)
+    }
+
+    @Test
+    fun `invite normalizes recipients and reloads page`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(
+            entry(1, 63137267, 1_000, "你好"),
+            users = mapOf("63137267" to MessageUserCard(63137267, "bot", null, null, null, null)),
+        )
+        val vm = vmFor(repo)
+        advanceUntilIdle()
+
+        vm.invite("25020670， 银之石")
+        advanceUntilIdle()
+
+        assertEquals(listOf(5848173L to "25020670,银之石"), repo.addCalls)
+        // init + 邀请成功后刷新当前页
+        assertEquals(listOf(5848173L to 1, 5848173L to 1), repo.readCalls)
+        assertEquals("操作成功", vm.message.value)
+    }
+
+    @Test
+    fun `invite empty input blocked without api call`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(
+            entry(1, 63137267, 1_000, "你好"),
+            users = mapOf("63137267" to MessageUserCard(63137267, "bot", null, null, null, null)),
+        )
+        val vm = vmFor(repo)
+        advanceUntilIdle()
+
+        vm.invite("   ")
+        advanceUntilIdle()
+
+        assertTrue(repo.addCalls.isEmpty())
+        assertEquals("请输入 UID 或用户名", vm.message.value)
+    }
+
+    @Test
+    fun `invite blocked on system session without api call`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(
+            entry(1, 0, 1_000, "系统"),
+            users = mapOf("0" to MessageUserCard(0, "#SYSTEM#", null, -1, 39, "系统账号")),
+        )
+        val vm = vmFor(repo)
+        advanceUntilIdle()
+
+        vm.invite("25020670")
+        advanceUntilIdle()
+
+        assertTrue(repo.addCalls.isEmpty())
+        assertEquals("系统会话不支持邀请", vm.message.value)
+    }
+
+    @Test
+    fun `invite error surfaces and does not reload`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(
+            entry(1, 63137267, 1_000, "你好"),
+            users = mapOf("63137267" to MessageUserCard(63137267, "bot", null, null, null, null)),
+        )
+        repo.addError = NgaApiException.ApiError(null, -1, "你每天只能发起1个新对话")
+        val vm = vmFor(repo)
+        advanceUntilIdle()
+
+        vm.invite("25020670")
+        advanceUntilIdle()
+
+        assertEquals(listOf(5848173L to "25020670"), repo.addCalls)
+        assertEquals("你每天只能发起1个新对话", vm.message.value)
+        // 失败不刷新，只有 init 那一次 read
+        assertEquals(1, repo.readCalls.size)
+    }
+
+    @Test
+    fun `remove participant calls leave topic and reloads`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(
+            entry(1, 63137267, 1_000, "你好"),
+            users = mapOf(
+                "63137267" to MessageUserCard(63137267, "bot", null, null, null, null),
+                "25020670" to MessageUserCard(25020670, "银之石", null, null, null, null),
+            ),
+        )
+        val vm = vmFor(repo, selfUid = 39841854L)
+        advanceUntilIdle()
+
+        vm.removeParticipant(25020670L)
+        advanceUntilIdle()
+
+        assertEquals(listOf(5848173L to 25020670L), repo.removeCalls)
+        assertEquals("操作成功", vm.message.value)
+    }
+
+    @Test
+    fun `remove self routes to leave thread and notifies host`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(entry(1, 63137267, 1_000, "你好"))
+        var left = false
+        val vm = vmFor(repo, selfUid = 39841854L, onLeft = { left = true })
+        advanceUntilIdle()
+
+        vm.removeParticipant(39841854L)
+        advanceUntilIdle()
+
+        assertTrue(repo.removeCalls.isEmpty())
+        assertEquals(listOf(5848173L to 39841854L), repo.leaveCalls)
+        assertTrue(left)
     }
 
     // ---------- 黑名单（9.8 / 2.6） ----------

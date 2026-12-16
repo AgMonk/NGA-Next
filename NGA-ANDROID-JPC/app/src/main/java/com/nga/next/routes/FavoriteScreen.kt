@@ -29,6 +29,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -42,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -53,7 +56,10 @@ import com.nga.next.viewmodel.FavoriteUiState
 import com.nga.next.viewmodel.FavoriteViewModel
 import com.nga.webapi.api.FavoriteApi
 import com.nga.webapi.model.FavoriteFolder
+import com.nga.webapi.model.FavoriteFolderGroup
 import com.nga.webapi.model.TopicSummary
+import com.nga.webapi.model.filterByGroup
+import com.nga.webapi.model.folderGroups
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -191,6 +197,8 @@ fun FavoriteScreen(
 
                 is FavoriteUiState.FolderList -> FolderListBlock(
                     folders = s.folders,
+                    selectedGroup = s.selectedGroup,
+                    onSelectGroup = { vm.selectGroup(it) },
                     onOpen = { vm.openFolder(it) },
                     onLongPress = { menuFolder = it },
                 )
@@ -223,50 +231,93 @@ fun FavoriteScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * 夹列表 + 分组 tab（B3.6）。
+ *
+ * 分组只筛选夹卡片；夹内主题分页沿用现有 `favorTopics` 链路，切分组不翻页、不丢夹内状态。
+ * 分组口径见 [FavoriteFolderGroup]（`type` 位：1=公开、2=默认，可组合）。
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun FolderListBlock(
     folders: List<FavoriteFolder>,
+    selectedGroup: FavoriteFolderGroup,
+    onSelectGroup: (FavoriteFolderGroup) -> Unit,
     onOpen: (FavoriteFolder) -> Unit,
     onLongPress: (FavoriteFolder) -> Unit = {},
 ) {
+    val groups = folders.folderGroups()
+    val activeGroup = selectedGroup.takeIf { it in groups } ?: FavoriteFolderGroup.ALL
+    val visible = folders.filterByGroup(activeGroup)
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        folders.forEach { folder ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = { onOpen(folder) },
-                        onLongClick = { onLongPress(folder) },
-                    ),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = folder.name.ifBlank { "未命名的收藏夹" },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (folder.isDefault) {
+        // 只有一组（含「全部」）时不挂死 tab，直接铺卡片；多组才出分组行。
+        if (groups.size > 1) {
+            TabRow(selectedTabIndex = groups.indexOf(activeGroup)) {
+                groups.forEach { group ->
+                    Tab(
+                        selected = group == activeGroup,
+                        onClick = { onSelectGroup(group) },
+                        text = {
                             Text(
-                                text = "默认",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                group.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (visible.isEmpty()) {
+                Text(
+                    text = "该分组暂无收藏夹",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                )
+            } else {
+                visible.forEach { folder ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = { onOpen(folder) },
+                                onLongClick = { onLongPress(folder) },
+                            ),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = folder.name.ifBlank { "未命名的收藏夹" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (folder.isDefault) {
+                                    Text(
+                                        text = "默认",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${folder.length} 条收藏" + if (folder.isPublic) " · 公开" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    Text(
-                        text = "${folder.length} 条收藏" + if (folder.isPublic) " · 公开" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
@@ -292,7 +343,7 @@ private fun FavoriteTopicRow(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = topic.subject.ifBlank { "(无标题)" },
+            text = topic.displaySubject.ifBlank { "(无标题)" },
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = if (topic.fontBits and 32 != 0) FontWeight.Bold else FontWeight.Normal,
             maxLines = 2,
@@ -524,7 +575,7 @@ private fun ConfirmRemoveFavoriteDialog(
         title = { Text("取消收藏") },
         text = {
             Text(
-                "确定取消「${topic.subject.ifBlank { "(无标题)" }}」" +
+                "确定取消「${topic.displaySubject.ifBlank { "(无标题)" }}」" +
                     (floor?.let { "的楼层（pid $it）" } ?: "的收藏") + "？",
             )
         },

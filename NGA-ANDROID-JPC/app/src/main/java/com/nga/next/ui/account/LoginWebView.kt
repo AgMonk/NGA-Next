@@ -82,9 +82,9 @@ private fun readLoginCookies(): String? =
  * 注意：
  * - 进页面先清一次 Cookie（旧 App `onPageStarted` 同样做法）：否则上一次会话的 Cookie 会让
  *   服务端直接把人当成已登录，页面一开就是「已登录」而拿不到新账号的 cid；
- * - 登录成功时官方页面会调 `confirm()`（旧 App 的 `onJsConfirm` 判据），这里两条判据都认：
- *   JS 确认框 + 页尾 Cookie 轮询，避免某些机型不弹框时「完成」一直灰着；
- * - 只读取 `bbs.nga.cn` 的 Cookie，其它域一律不碰；完成后只把三个 `ngaPassport*` 交给上层。
+ * - 检测到完整三元组后**自动回调** [onCookies]（只触发一次），不再需要手动点「完成」；
+ *   JS 确认框（旧 App `onJsConfirm` 判据）与页尾 Cookie 轮询两条判据都认，避免某些机型不弹框；
+ * - 只读取 `bbs.nga.cn` 的 Cookie，其它域一律不碰；回调只把三个 `ngaPassport*` 交给上层。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -97,22 +97,25 @@ fun LoginWebViewScreen(
     var pageLoading by remember { mutableStateOf(true) }
     var loggedIn by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    // 三元组到手后回调只发一次：页面轮询 / JS 确认都可能命中，重复回调会让上层重复入库。
+    var notified by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (loggedIn) "已登录，点完成" else "登录 NGA") },
+                title = { Text(if (loggedIn) "登录成功，正在返回…" else "登录 NGA") },
                 navigationIcon = { TextButton(onClick = onClose) { Text("取消") } },
-                actions = {
-                    TextButton(
-                        onClick = { onCookies(readLoginCookies()) },
-                        enabled = loggedIn,
-                    ) { Text("完成") }
-                },
             )
         },
     ) { padding ->
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+            // 三元组到手后回调只发一次：页尾轮询与 JS 确认框都可能命中，重复回调会让上层重复入库。
+            val notifyOnce: (String?) -> Unit = { cookies ->
+                if (!notified) {
+                    notified = true
+                    onCookies(cookies)
+                }
+            }
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
@@ -131,7 +134,11 @@ fun LoginWebViewScreen(
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            if (readLoginCookies() != null) loggedIn = true
+                            val cookies = readLoginCookies()
+                            if (cookies != null) {
+                                loggedIn = true
+                                notifyOnce(cookies)
+                            }
                             pageLoading = false
                             // 外壳页的百分比高度在 WebView 里算不出来（实测 iframe 高度 = 0px），显式撑开
                             view?.evaluateJavascript(FIT_IFRAME_JS, null)
@@ -158,7 +165,11 @@ fun LoginWebViewScreen(
                             message: String?,
                             result: JsResult?,
                         ): Boolean {
-                            if (readLoginCookies() != null) loggedIn = true
+                            val cookies = readLoginCookies()
+                            if (cookies != null) {
+                                loggedIn = true
+                                notifyOnce(cookies)
+                            }
                             result?.confirm()
                             return true
                         }

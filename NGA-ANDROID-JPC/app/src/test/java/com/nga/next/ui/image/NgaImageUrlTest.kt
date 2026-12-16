@@ -50,6 +50,14 @@ class NgaImageUrlTest {
     }
 
     @Test
+    fun `站外 https 绝对地址原样保留`() {
+        assertEquals(
+            "https://raw.giteeusercontent.com/AgMonk/nga-common-asset/raw/master/emotes/x.png",
+            NgaImageUrl.direct("https://raw.giteeusercontent.com/AgMonk/nga-common-asset/raw/master/emotes/x.png"),
+        )
+    }
+
+    @Test
     fun `旧 web 代理前缀还原为直连`() {
         assertEquals(
             "https://img.nga.cn/attachments/mon_x.jpg",

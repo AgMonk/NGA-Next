@@ -256,7 +256,7 @@ private fun TopicRow(topic: TopicSummary, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Text(
-            text = topic.subject.ifBlank { "(无标题)" },
+            text = topic.displaySubject.ifBlank { "(无标题)" },
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

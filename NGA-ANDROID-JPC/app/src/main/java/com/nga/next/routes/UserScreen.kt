@@ -45,17 +45,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.AppIpLocations
-import com.nga.next.data.DefaultUserRepository
 import com.nga.next.ui.common.ShareLinks
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
+import com.nga.next.ui.user.AvatarEditSection
 import com.nga.next.ui.user.IpLocationPanel
 import com.nga.next.ui.user.ProfileHeaderCard
 import com.nga.next.ui.user.SignaturePanel
+import com.nga.next.ui.user.UserRemarkSection
 import com.nga.next.ui.user.formatVersion
 import com.nga.next.viewmodel.UserUiState
 import com.nga.next.viewmodel.UserViewModel
-import com.nga.webapi.api.UserApi
 
 /**
  * 用户中心（B5.1 三分页骨架，对齐 nga-kot `UserCenterActivity`）：
@@ -72,7 +72,8 @@ import com.nga.webapi.api.UserApi
  * 也不再为列表占用 `ucp` 限流窗口。
  *
  * 概要失败给整页错误态 + 重试；曾用名 / 签名 / IP 轨迹各自独立加载，失败不阻塞主体。
- * 依赖在 VM 工厂自建（AppContainer 未加字段，导航挂载由 HomeScreen 统一合并）。
+ * 用户数据层复用容器装配的共享 `AppContainer.userRepository`（同一缓存语义与账号隔离口径），
+ * 导航挂载由 HomeScreen 统一合并。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,15 +104,9 @@ onBack: () -> Unit,
 ) {
     val vm: UserViewModel = viewModel(key = "user-$uid") {
         UserViewModel(
-            repo = DefaultUserRepository(
-                UserApi(container.ngaClient),
-                container.accountApi,
-                com.nga.webapi.api.FollowApi(container.ngaClient),
-                // 用户资料 / 曾用名落 `cache_entry`（scope=user，key `<uid>` / `name:<uid>`，TTL 3h），
-                // 账号隔离用当前登录 uid 作行 uid：切号后自然不命中。
-                cache = container.cacheRepository,
-                currentUid = { container.accountRepository.cachedUid ?: 0L },
-            ),
+            // 复用容器装配的共享 UserRepository：资料 / 曾用名 / 签名 / IP 走同一套
+            // `cache_entry`(scope=user) 缓存与账号隔离口径，不在页面里另建独立仓库。
+            repo = container.userRepository,
             selfUidProvider = { container.accountRepository.cachedUid },
             accountApi = container.accountApi,
             ipLocation = AppIpLocations,
@@ -147,7 +142,7 @@ onBack: () -> Unit,
         }
     }
 
-    // ---- 分享（用户口径：右上角「更多」按所在页面给复制 bbcode / 官方链接）----
+    // ---- 复制（用户口径：右上角「更多」按所在页面给复制 bbcode / 官方链接，不吊系统分享）----
     // 链接与 BBCode 统一由 `ui/common/ShareLinks.kt` 拼（与主题页/版面页同一套：官方个人页
     // `nuke.php?func=ucp&uid=`）、复制走它的 `copy`（剪贴板 + Toast，不引新依赖）。
     // 用户名取概要里的 `username`，概要没回来时 ShareLinks 自己用「UID:x」兜底，不额外发请求。
@@ -185,12 +180,9 @@ onBack: () -> Unit,
                     }
                     NgaCommonMenuButton(
                         onFavorites = { onOpenFavorites(uid) },
-                        // 页面级分享项（2026-12-15 用户口径：每个页面都要同时有「复制 BBCode」和「复制官方链接（+ 系统分享）」）
+                        // 页面级分享项（2026-12-16 用户口径：只保留「复制 BBCode」「复制官方链接」，
+                        // 不再吊起系统分享面板）
                         trailing = { dismiss ->
-                            DropdownMenuItem(
-                                text = { Text("分享用户主页") },
-                                onClick = { dismiss(); ShareLinks.share(context, profileUrl, "分享用户主页") },
-                            )
                             DropdownMenuItem(
                                 text = { Text("复制官方链接") },
                                 onClick = { dismiss(); ShareLinks.copy(context, profileUrl, "已复制官方链接") },
@@ -244,7 +236,9 @@ onBack: () -> Unit,
                         0 -> BaseInfoContent(
                             state = s,
                             selfUid = container.accountRepository.cachedUid,
+                            container = container,
                             onToggleFollow = { vm.toggleFollow(s.user.uid, !s.user.isFollowed) },
+                            onReload = { vm.load(uid, force = true) },
                             listState = listState,
                             onOpenTopics = { onOpenUserTopics(s.user.uid) },
                             onOpenReplies = { onOpenUserReplies(s.user.uid) },
@@ -295,14 +289,31 @@ onBack: () -> Unit,
 private fun BaseInfoContent(
     state: UserUiState.Ready,
     selfUid: Long?,
+    container: AppContainer,
     onToggleFollow: () -> Unit,
+    onReload: () -> Unit,
     listState: LazyListState,
     onOpenTopics: () -> Unit,
     onOpenReplies: () -> Unit,
     onOpenRecent: () -> Unit,
 ) {
+    val isSelf = selfUid != null && selfUid == state.user.uid
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item { ProfileHeaderCard(state, selfUid, onToggleFollow) }
+        // 2.10 编辑头像：仅本人用户中心可见（入口按钮 + 弹窗；保存/清空后强刷概要）
+        if (isSelf) {
+            item {
+                AvatarEditSection(
+                    container = container,
+                    uid = state.user.uid,
+                    onChanged = onReload,
+                )
+            }
+        }
+        // 2.12 用户备注（版主/超管专属）：查看他人且已登录时展示，无权限时组件内降级提示
+        if (selfUid != null && !isSelf) {
+            item { UserRemarkSection(container = container, uid = state.user.uid) }
+        }
         item {
             PostEntrySection(
                 onOpenTopics = onOpenTopics,

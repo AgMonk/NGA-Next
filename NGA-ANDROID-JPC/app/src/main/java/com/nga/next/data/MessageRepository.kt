@@ -21,6 +21,12 @@ interface MessageRepository {
     /** 回复私信（成功后由调用方刷新阅读页）。 */
     suspend fun reply(mid: Long, content: String): String
 
+    /** 邀请/添加参与者（`act=add`；对被添加者等同新对话，受同一每日配额）。 */
+    suspend fun addParticipant(mid: Long, to: String): String
+
+    /** 移除参与者（`act=leave_topic`，`luid=被移除用户`；宽松语义，§9.13）。 */
+    suspend fun removeParticipant(mid: Long, uid: Long): String
+
     /** 退出会话（`luid=自己`；宽松语义，§9.13）。 */
     suspend fun leaveThread(mid: Long, selfUid: Long): String
 
@@ -48,8 +54,11 @@ class DefaultMessageRepository(private val api: MessageApi) : MessageRepository 
 
     override suspend fun reply(mid: Long, content: String): String = api.reply(mid, content)
 
-    override suspend fun leaveThread(mid: Long, selfUid: Long): String =
-        api.removeParticipant(mid, selfUid)
+    override suspend fun addParticipant(mid: Long, to: String): String = api.addParticipant(mid, to)
+
+    override suspend fun removeParticipant(mid: Long, uid: Long): String = api.removeParticipant(mid, uid)
+
+    override suspend fun leaveThread(mid: Long, selfUid: Long): String = removeParticipant(mid, selfUid)
 
     override suspend fun deleteThread(mid: Long): String = api.deleteThread(listOf(mid))
 

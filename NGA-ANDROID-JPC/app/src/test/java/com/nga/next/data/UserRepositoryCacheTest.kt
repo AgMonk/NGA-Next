@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -88,6 +89,8 @@ class UserRepositoryCacheTest {
         currentUid: () -> Long,
         private val infoResult: (uid: Long) -> UserDetail,
         private val oldNamesResult: (uid: Long) -> List<OldName>,
+        private val signatureResult: (uid: Long) -> String? = { "[b]签名$it" },
+        private val ipResult: (uid: Long) -> String? = { "广西" },
     ) : DefaultUserRepository(
         UserApi(NgaClient()),
         cache = cache,
@@ -96,6 +99,8 @@ class UserRepositoryCacheTest {
     ) {
         val infoCalls = mutableListOf<Long>()
         val oldNameCalls = mutableListOf<Long>()
+        val signatureCalls = mutableListOf<Long>()
+        val ipCalls = mutableListOf<Long>()
         val blockCalls = mutableListOf<Triple<Long, Long, Boolean>>()
         val followCalls = mutableListOf<Pair<Long, Boolean>>()
 
@@ -107,6 +112,16 @@ class UserRepositoryCacheTest {
         override suspend fun loadOldNames(uid: Long): List<OldName> {
             oldNameCalls += uid
             return oldNamesResult(uid)
+        }
+
+        override suspend fun loadSignature(uid: Long): String? {
+            signatureCalls += uid
+            return signatureResult(uid)
+        }
+
+        override suspend fun loadIpLocation(uid: Long): String? {
+            ipCalls += uid
+            return ipResult(uid)
         }
 
         override suspend fun callToggleBlock(
@@ -301,5 +316,251 @@ class UserRepositoryCacheTest {
 
         repo.infoSnapshot(uid)
         assertEquals(2, repo.infoCalls.size)
+    }
+
+    // ---------------------------------------------------------------- 签名缓存
+
+    @Test
+    fun `签名首次落库 第二次命中不再打 api`() = runTest {
+        val repo = repo()
+
+        val first = repo.signature(uid)
+        val second = repo.signature(uid)
+
+        assertEquals(1, repo.signatureCalls.size)
+        assertEquals("[b]签名$uid", first)
+        assertEquals("[b]签名$uid", second)
+    }
+
+    @Test
+    fun `签名缓存 key 为 sign_uid scope user`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = repo(dao)
+
+        repo.signature(uid)
+
+        assertTrue(dao.rows.keys.any { it == "sign:$uid#0" })
+        assertEquals(DefaultUserRepository.SCOPE_USER, dao.rows.values.single().scope)
+    }
+
+    @Test
+    fun `签名 force=true 强制重取并覆盖旧行`() = runTest {
+        val repo = repo()
+
+        repo.signature(uid)
+        clock += 5_000
+        val forced = repo.signature(uid, force = true)
+
+        assertEquals(2, repo.signatureCalls.size)
+        assertEquals("[b]签名$uid", forced)
+    }
+
+    @Test
+    fun `签名坏 payload 回源 不崩`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = repo(dao)
+        corrupt(dao, DefaultUserRepository.signKey(uid), 0L)
+
+        val raw = repo.signature(uid)
+
+        assertEquals(1, repo.signatureCalls.size)
+        assertEquals("[b]签名$uid", raw)
+    }
+
+    @Test
+    fun `签名读取失败不写坏缓存`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = TestRepo(
+            CacheRepository(dao), now, { 0L },
+            { detail(it) }, { oldNames },
+            signatureResult = { throw IllegalStateException("set_sign 503") },
+        )
+
+        val raw = repo.signature(uid)
+
+        assertNull(raw)
+        assertTrue("失败不落缓存行", dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `签名不同登录账号互不命中`() = runTest {
+        val dao = FakeCacheDao()
+        val repoA = TestRepo(CacheRepository(dao), now, { 100L }, { detail(it) }, { oldNames })
+        val repoB = TestRepo(CacheRepository(dao), now, { 200L }, { detail(it) }, { oldNames })
+
+        repoA.signature(uid)
+        repoB.signature(uid)
+
+        assertEquals(1, repoA.signatureCalls.size)
+        assertEquals(1, repoB.signatureCalls.size)
+        assertEquals(2, dao.rows.size)
+    }
+
+    // ---------------------------------------------------------------- IP 属地缓存
+
+    @Test
+    fun `IP 首次落库 第二次命中不再打 api`() = runTest {
+        val repo = repo()
+
+        val first = repo.ipLocationCached(uid)
+        val second = repo.ipLocationCached(uid)
+
+        assertEquals(1, repo.ipCalls.size)
+        assertEquals("广西", first)
+        assertEquals("广西", second)
+    }
+
+    @Test
+    fun `IP 缓存 key 为 ip_uid scope user`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = repo(dao)
+
+        repo.ipLocationCached(uid)
+
+        assertTrue(dao.rows.keys.any { it == "ip:$uid#0" })
+        assertEquals(DefaultUserRepository.SCOPE_USER, dao.rows.values.single().scope)
+    }
+
+    @Test
+    fun `IP force=true 强制重取并覆盖旧行`() = runTest {
+        val repo = repo()
+
+        repo.ipLocationCached(uid)
+        clock += 5_000
+        val forced = repo.ipLocationCached(uid, force = true)
+
+        assertEquals(2, repo.ipCalls.size)
+        assertEquals("广西", forced)
+    }
+
+    @Test
+    fun `IP 坏 payload 回源 不崩`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = repo(dao)
+        corrupt(dao, DefaultUserRepository.ipKey(uid), 0L)
+
+        val raw = repo.ipLocationCached(uid)
+
+        assertEquals(1, repo.ipCalls.size)
+        assertEquals("广西", raw)
+    }
+
+    @Test
+    fun `IP 无属地 null 不落缓存`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = TestRepo(
+            CacheRepository(dao), now, { 0L },
+            { detail(it) }, { oldNames },
+            ipResult = { null },
+        )
+
+        val raw = repo.ipLocationCached(uid)
+
+        assertNull(raw)
+        assertTrue("无属地不落缓存行", dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `IP 空串属地不落缓存`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = TestRepo(
+            CacheRepository(dao), now, { 0L },
+            { detail(it) }, { oldNames },
+            ipResult = { "   " },
+        )
+
+        assertNull(repo.ipLocationCached(uid))
+        assertTrue("空串不落缓存行", dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `IP 读取失败不写坏缓存`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = TestRepo(
+            CacheRepository(dao), now, { 0L },
+            { detail(it) }, { oldNames },
+            ipResult = { throw IllegalStateException("ucp 503") },
+        )
+
+        assertNull(repo.ipLocationCached(uid))
+        assertTrue("失败不落缓存行", dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `IP 不同登录账号互不命中`() = runTest {
+        val dao = FakeCacheDao()
+        val repoA = TestRepo(CacheRepository(dao), now, { 100L }, { detail(it) }, { oldNames })
+        val repoB = TestRepo(CacheRepository(dao), now, { 200L }, { detail(it) }, { oldNames })
+
+        repoA.ipLocationCached(uid)
+        repoB.ipLocationCached(uid)
+
+        assertEquals(1, repoA.ipCalls.size)
+        assertEquals(1, repoB.ipCalls.size)
+        assertEquals(2, dao.rows.size)
+    }
+
+    // ---------------------------------------------------------------- 整组失效 / 清空分区
+
+    @Test
+    fun `invalidateUserCache 清掉资料 曾用名 签名 IP 四个 key`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = repo(dao)
+
+        repo.infoSnapshot(uid)
+        repo.oldNames(uid)
+        repo.signature(uid)
+        repo.ipLocationCached(uid)
+
+        repo.invalidateUserCache(uid)
+
+        assertTrue(dao.invalidations.any { it.first == uid.toString() })
+        assertTrue(dao.invalidations.any { it.first == "name:$uid" })
+        assertTrue(dao.invalidations.any { it.first == "sign:$uid" })
+        assertTrue(dao.invalidations.any { it.first == "ip:$uid" })
+
+        // 失效后四类读都会回源
+        repo.infoSnapshot(uid)
+        repo.oldNames(uid)
+        repo.signature(uid)
+        repo.ipLocationCached(uid)
+        assertEquals(2, repo.infoCalls.size)
+        assertEquals(2, repo.oldNameCalls.size)
+        assertEquals(2, repo.signatureCalls.size)
+        assertEquals(2, repo.ipCalls.size)
+    }
+
+    @Test
+    fun `清空 user scope 后资料 曾用名 签名 IP 全部回源`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = repo(dao)
+
+        repo.infoSnapshot(uid)
+        repo.oldNames(uid)
+        repo.signature(uid)
+        repo.ipLocationCached(uid)
+        assertEquals(4, dao.rows.size)
+
+        dao.clearScope(DefaultUserRepository.SCOPE_USER)
+
+        repo.infoSnapshot(uid)
+        repo.oldNames(uid)
+        repo.signature(uid)
+        repo.ipLocationCached(uid)
+        assertEquals(2, repo.infoCalls.size)
+        assertEquals(2, repo.oldNameCalls.size)
+        assertEquals(2, repo.signatureCalls.size)
+        assertEquals(2, repo.ipCalls.size)
+    }
+
+    private fun corrupt(dao: FakeCacheDao, key: String, uid: Long, payload: String = "{not-json") {
+        dao.rows["$key#$uid"] = CacheEntry(
+            key = key,
+            scope = DefaultUserRepository.SCOPE_USER,
+            uid = uid,
+            payload = payload,
+            createdAt = clock,
+            expiresAt = clock + DefaultUserRepository.TTL_MILLIS,
+        )
     }
 }

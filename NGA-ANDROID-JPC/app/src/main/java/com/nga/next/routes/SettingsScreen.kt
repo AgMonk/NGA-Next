@@ -31,24 +31,26 @@ import com.nga.next.app.AppContainer
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.settings.AccountManagerTab
+import com.nga.next.ui.settings.AppearanceTab
+import com.nga.next.ui.settings.BehaviorTab
+import com.nga.next.ui.settings.CacheTab
 import com.nga.next.ui.settings.EnhancementsTab
-import com.nga.next.ui.settings.GlobalPropertyTab
 import com.nga.next.ui.settings.ReleaseTab
 import com.nga.next.viewmodel.SettingsViewModel
 import kotlinx.coroutines.launch
 
 /**
- * 设置页容器（对齐 nga-kot `MainSettingFragment`）：四个分页 ——
- * 全局配置 / 账号管理 / 版本升级 / 增强功能。
+ * 设置页容器（对齐 nga-kot `MainSettingFragment`）：六个分页 ——
+ * 行为 / 账号 / 版本升级 / 界面 / 缓存 / 增强。
  *
- * 默认停「账号管理」：旧 App `viewPager2.currentItem = 1`，这里用 [rememberSaveable] 记住
- * 选中页，配置变更或进程恢复后不被打回第一页。
+ * 索引约定（既有调用兼容，不要随意挪动）：
+ * - `initialTab = 1` → 账号（默认，与旧 App `viewPager2.currentItem = 1` 一致）；
+ * - `initialTab = 2` → 版本升级（B1.9 启动检查发现新版本时，宿主直接落这一页）。
  *
- * 本轮把本屏从「只点 tab」升级为「tab + 横向手势」双通道，对齐 Material3 `TabRow + HorizontalPager`
- * 的常规做法：点 tab 滚到对应页，横向滑页反向更新选中态。
+ * 本轮把原「全局配置」按语义拆开：交互行为 / 渲染归 [BehaviorTab]，外观配色归 [AppearanceTab]，
+ * 缓存占用与清理独立成 [CacheTab]；原全局配置里「版本升级 → 打开」的跳转入口已移除（版本升级分页本身保留）。
  *
- * 行为变化：`HorizontalPager` 会预组合相邻页（默认前后各一页），相邻页的内容会提前进入组合；
- * 本屏各页内部若有进入即加载的逻辑，会随预组合提前触发，需真机验收。
+ * 本屏各页内部若有进入即加载的逻辑，会随 `HorizontalPager` 的预组合提前触发，需真机验收。
  *
  * 为什么不渲染返回箭头：本页是底部 tab 根页（见 `HomeScreen`），旧 App 的设置页同样没有返回箭头；
  * [onBack] 保留只是为了兼容现有调用，根页场景下不触发。各页内容落在 `ui/settings/` 下，
@@ -60,13 +62,16 @@ fun SettingsScreen(
     container: AppContainer,
     onBack: () -> Unit,
     /**
-     * 初始分页（0 全局配置 / 1 账号管理 / 2 版本升级 / 3 增强功能），默认 1（账号管理，与旧 App 一致）。
-     *
-     * B1.9 启动检查发现新版本时，宿主直接落「版本升级」页（传 2），省掉用户自己翻 tab。
+     * 初始分页（0 行为 / 1 账号 / 2 版本升级 / 3 界面 / 4 缓存 / 5 增强），
+     * 默认 1（账号，与旧 App 一致）。
      */
     initialTab: Int = 1,
     /** B2.7 / B3.5：打开屏蔽列表管理页（宿主路由到 `Screen.BlockList`）。 */
     onOpenBlockList: () -> Unit = {},
+    /** 账号页「网页登录」走新路由打开（宿主路由到 `Screen.WebLogin`），不再内嵌 WebView 屏。 */
+    onOpenWebLogin: () -> Unit = {},
+    /** 增强页「表情包」入口：打开独立表情包管理页（宿主路由到 `Screen.EmojiConfig`）；未接路由时给空 lambda。 */
+    onOpenEmojiConfig: () -> Unit = {},
 ) {
     val vm: SettingsViewModel = viewModel { SettingsViewModel(container.storageRepository) }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -74,7 +79,7 @@ fun SettingsScreen(
 
     // 选中页以 pagerState 为真值；rememberSaveable 只做初始页恢复，落定后回写保存态。
     var savedIndex by rememberSaveable { mutableIntStateOf(initialTab) }
-    val pagerState = rememberPagerState(initialPage = savedIndex, pageCount = { 4 })
+    val pagerState = rememberPagerState(initialPage = savedIndex, pageCount = { 6 })
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(pagerState) {
@@ -108,12 +113,12 @@ fun SettingsScreen(
                 Tab(
                     selected = pagerState.currentPage == 0,
                     onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
-                    text = { Text("全局配置") },
+                    text = { Text("行为") },
                 )
                 Tab(
                     selected = pagerState.currentPage == 1,
                     onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    text = { Text("账号管理") },
+                    text = { Text("账号") },
                 )
                 Tab(
                     selected = pagerState.currentPage == 2,
@@ -123,22 +128,30 @@ fun SettingsScreen(
                 Tab(
                     selected = pagerState.currentPage == 3,
                     onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
-                    text = { Text("增强功能") },
+                    text = { Text("界面") },
+                )
+                Tab(
+                    selected = pagerState.currentPage == 4,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(4) } },
+                    text = { Text("缓存") },
+                )
+                Tab(
+                    selected = pagerState.currentPage == 5,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(5) } },
+                    text = { Text("增强") },
                 )
             }
             HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
                 when (page) {
-                    0 -> GlobalPropertyTab(
-                        container = container,
-                        state = state,
-                        vm = vm,
-                        // 「关于 → 版本升级 → 打开」直接切到 tab 2（本页自带版本升级分页，
-                        // 不再单独开一级路由，避免设置里出现两套「版本升级」入口）
-                        onOpenRelease = { scope.launch { pagerState.animateScrollToPage(2) } },
-                    )
-                    1 -> AccountManagerTab(container)
+                    0 -> BehaviorTab()
+                    1 -> AccountManagerTab(container, onOpenWebLogin = onOpenWebLogin)
                     2 -> ReleaseTab(container)
-                    else -> EnhancementsTab(onOpenBlockList = onOpenBlockList)
+                    3 -> AppearanceTab()
+                    4 -> CacheTab(state = state, vm = vm)
+                    else -> EnhancementsTab(
+                        onOpenBlockList = onOpenBlockList,
+                        onOpenEmojiConfig = onOpenEmojiConfig,
+                    )
                 }
             }
         }

@@ -1,11 +1,13 @@
 package com.nga.next.viewmodel
 
+import com.nga.webapi.api.SignImage
 import com.nga.webapi.core.NgaApiException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -28,10 +30,16 @@ class SignatureEditViewModelTest {
         initial: String = "",
         onSet: suspend (String) -> String = { "操作成功" },
         onGet: suspend () -> String = { "" },
+        loadSignImages: (suspend () -> List<SignImage>)? = null,
+        uploadSignImage: (suspend (String) -> Unit)? = null,
+        deleteSignImage: (suspend (String) -> Unit)? = null,
     ) = SignatureEditViewModel(
         initialSignature = initial,
         setSignature = onSet,
         getSignature = onGet,
+        loadSignImages = loadSignImages,
+        uploadSignImage = uploadSignImage,
+        deleteSignImage = deleteSignImage,
     )
 
     @Test
@@ -170,5 +178,140 @@ class SignatureEditViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, setCalls)
+    }
+
+    // ------------------------------------------------------------ 签名图片（2.11）
+
+    private fun img(name: String) = SignImage(
+        url = "https://user-file.nga.cn/$name",
+        short = ".u/$name",
+        name = name,
+    )
+
+    @Test
+    fun `图片加载成功 保存列表并清 loading`() = runTest(main.dispatcher) {
+        val images = listOf(img("a.png"), img("b.webp"))
+        val vm = vm(loadSignImages = { images })
+
+        vm.loadImages()
+        advanceUntilIdle()
+
+        assertEquals(images, vm.state.value.images)
+        assertFalse(vm.state.value.imageLoading)
+        assertNull(vm.state.value.imageError)
+        assertFalse(vm.state.value.imageUnavailable)
+    }
+
+    @Test
+    fun `权限不够 标记不可用且正文保存仍正常`() = runTest(main.dispatcher) {
+        val vm = vm(
+            onGet = { "[b]old[/b]" },
+            loadSignImages = { throw NgaApiException.ApiError(200, null, "权限不够") },
+        )
+
+        vm.loadImages()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.imageUnavailable)
+        assertTrue(vm.state.value.images.isEmpty())
+        assertNull(vm.state.value.imageError)
+
+        // 正文编辑 / 保存不受图片权限降级影响
+        vm.updateText("[b]new[/b]")
+        vm.save()
+        advanceUntilIdle()
+        assertNotNull(vm.outcome.value)
+        assertEquals("[b]new[/b]", vm.state.value.text)
+    }
+
+    @Test
+    fun `其它图片加载错误 写可读 imageError`() = runTest(main.dispatcher) {
+        val vm = vm(loadSignImages = { throw IllegalStateException("timeout") })
+
+        vm.loadImages()
+        advanceUntilIdle()
+
+        assertEquals("timeout", vm.state.value.imageError)
+        assertFalse(vm.state.value.imageUnavailable)
+    }
+
+    @Test
+    fun `上传成功后回读列表`() = runTest(main.dispatcher) {
+        var firstLoad = true
+        val vm = vm(
+            loadSignImages = { if (firstLoad) listOf(img("a.png")) else listOf(img("a.png"), img("b.webp")) },
+            uploadSignImage = { firstLoad = false },
+        )
+
+        vm.loadImages()
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.images.size)
+
+        vm.uploadImage("data:image/png;base64,AAA")
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.images.size)
+        assertFalse(vm.state.value.imageBusy)
+        assertNull(vm.state.value.imageError)
+    }
+
+    @Test
+    fun `上传失败写错误且 busy 连点只调一次`() = runTest(main.dispatcher) {
+        var calls = 0
+        val vm = vm(
+            uploadSignImage = { calls++; throw NgaApiException.ApiError(200, 6, "文件类型错误") },
+        )
+
+        vm.uploadImage("data:image/png;base64,AAA")
+        vm.uploadImage("data:image/png;base64,AAA") // 闸门：busy 中直接忽略
+        advanceUntilIdle()
+
+        assertEquals(1, calls)
+        assertEquals("文件类型错误", vm.state.value.imageError)
+        assertFalse(vm.state.value.imageBusy)
+    }
+
+    @Test
+    fun `删除成功回读列表 失败写文案`() = runTest(main.dispatcher) {
+        var deleteCalls = 0
+        val ok = vm(
+            loadSignImages = { listOf(img("a.png")) },
+            deleteSignImage = { deleteCalls++ },
+        )
+        ok.deleteImage("a.png")
+        advanceUntilIdle()
+        assertEquals(1, deleteCalls)
+
+        val failed = vm(deleteSignImage = { throw IllegalStateException("boom") })
+        failed.deleteImage("a.png")
+        advanceUntilIdle()
+        assertEquals("boom", failed.state.value.imageError)
+        assertFalse(failed.state.value.imageBusy)
+    }
+
+    @Test
+    fun `insertSignImage 追加短名 BBCode 并保留已有正文`() = runTest(main.dispatcher) {
+        val vm = vm(initial = "[b]x[/b]")
+
+        vm.insertSignImage("xxx.png")
+        assertEquals("[b]x[/b][img].u/xxx.png[/img]", vm.state.value.text)
+
+        // 已带 .u/ 前缀时不重复补
+        vm.insertSignImage(".u/yyy.png")
+        assertEquals("[b]x[/b][img].u/xxx.png[/img][img].u/yyy.png[/img]", vm.state.value.text)
+    }
+
+    @Test
+    fun `无图片依赖 loadImages 是 no-op`() = runTest(main.dispatcher) {
+        val vm = vm()
+
+        vm.loadImages()
+        vm.uploadImage("data:image/png;base64,AAA")
+        vm.deleteImage("a.png")
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.images.isEmpty())
+        assertFalse(vm.state.value.imageLoading)
+        assertFalse(vm.state.value.imageBusy)
+        assertNull(vm.state.value.imageError)
     }
 }

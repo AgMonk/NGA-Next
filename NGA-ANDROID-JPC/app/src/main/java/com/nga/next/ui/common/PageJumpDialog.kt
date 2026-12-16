@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
@@ -25,13 +26,17 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 翻页对话框，照旧 App `dialog_pager.xml` + `AbstractPagerListActivity.floatButtonPagerOnclick`：
- * 一个「请输入页码: 1 ~ N」提示、一个数字输入框，外加**首页 / 尾页**两个快捷按钮。
+ * 一个「请输入页码: 1 ~ N」提示、一个数字输入框。
  *
- * 旧 App 用 `IntRangeTextWatcher` 边输边把越界值夹回范围，这里等价地用
- * [coerceIn] 在提交时夹一次，输入框只接受数字且不允许为空串之外的非法字符。
+ * 交互口径（2026-12-16 用户口径）：
+ * - 打开即全选输入框内页码（带 selection 的 [TextFieldValue]），直接输数字就覆盖原来的页码；
+ * - 右下角同一行三个按钮：[PAGE_JUMP_LABEL_FIRST] / [PAGE_JUMP_LABEL_LAST] /
+ *   [PAGE_JUMP_LABEL_CONFIRM]，**无「取消」按钮**；确认文案是「确认」不是「确定」；
+ * - 纯逻辑（夹值 / 回落 / 过滤 / 全选区间）抽在 [PageJumpLogic]，便于 JVM 单测。
  *
- * @param current 当前页，作为输入框初值
+ * @param current 当前页，作为输入框初值（夹在 1..max）
  * @param total 总页数，上界（`≥ 1`）
+ * @param onDismiss 点返回键 / 点遮罩关闭弹窗（无「取消」按钮）
  * @param onJump 确认后的目标页，已经夹在 `1..total`
  * @param onJumpLast 「尾页」按钮的替代回调（5.3：正文页要发服务端 `page=e` 语义，
  *   不能按 `total` 猜页码——总页数是本地按 `__ROWS / rowsPage` 算的，筛过楼或行数不齐时
@@ -45,12 +50,11 @@ fun PageJumpDialog(
     onJump: (Int) -> Unit,
     onJumpLast: (() -> Unit)? = null,
 ) {
-val max = total.coerceAtLeast(1)
-    // 打开即全选（2026-12-15 用户口径）：用带 selection 的 TextFieldValue，
-    // 直接输数字就替换掉原来的页码，不用先手动删
-    val initial = current.coerceIn(1, max).toString()
+    val max = pageMax(total)
+    // 打开即全选：用带 selection 的 TextFieldValue，直接输数字就替换掉原来的页码，不用先手动删
+    val initial = pageInitial(current, total).toString()
     var text by remember(current, max) {
-        mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
+        mutableStateOf(TextFieldValue(initial, TextRange(0, fullSelectLength(initial))))
     }
     val focus = remember { FocusRequester() }
 
@@ -63,28 +67,35 @@ val max = total.coerceAtLeast(1)
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("请输入页码：1 ~ $max")
-OutlinedTextField(
+                OutlinedTextField(
                     value = text,
                     onValueChange = { input ->
-                        val digits = input.text.filter { it.isDigit() }.take(7)
+                        val digits = filterDigits(input.text)
                         text = TextFieldValue(digits, TextRange(digits.length))
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onJump(1) }) { Text("首页") }
-                    TextButton(onClick = { if (onJumpLast != null) onJumpLast() else onJump(max) }) { Text("尾页") }
-                }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { onJump(text.text.toIntOrNull()?.coerceIn(1, max) ?: current.coerceIn(1, max)) },
-            ) { Text("确定") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                TextButton(onClick = { onJump(1) }) { Text(PAGE_JUMP_LABEL_FIRST) }
+                TextButton(
+                    onClick = {
+                        val target = pageLastTarget(max, onJumpLast != null)
+                        if (target != null) onJump(target) else onJumpLast?.invoke()
+                    },
+                ) { Text(PAGE_JUMP_LABEL_LAST) }
+                TextButton(
+                    onClick = { onJump(pageConfirmTarget(text.text, current, total)) },
+                ) { Text(PAGE_JUMP_LABEL_CONFIRM) }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -93,6 +104,9 @@ OutlinedTextField(
  * 输入**楼层号**而不是页码，由调用方换算成 `floor / rowsPage + 1` 再落到具体楼层。
  *
  * 旧 App 的上界是 `总回复数 - 1`（楼层号从 0 起），这里同样按 `0..totalFloors-1` 夹。
+ *
+ * 交互口径与 [PageJumpDialog] 统一：打开即全选；右下角同一行「首页 / 尾页 / 确认」，
+ * 无「取消」；首页 → 楼层 0（楼主），尾页 → 本地 max，确认夹在 `0..max`、非法回落 0。
  */
 @Composable
 fun FloorJumpDialog(
@@ -100,9 +114,11 @@ fun FloorJumpDialog(
     onDismiss: () -> Unit,
     onJump: (Int) -> Unit,
 ) {
-    val max = (totalFloors - 1).coerceAtLeast(0)
-var text by remember(max) {
-        mutableStateOf(TextFieldValue("1", TextRange(0, 1)))
+    val max = floorMax(totalFloors)
+    var text by remember(max) {
+        mutableStateOf(
+            TextFieldValue(FLOOR_JUMP_INITIAL_TEXT, TextRange(0, fullSelectLength(FLOOR_JUMP_INITIAL_TEXT))),
+        )
     }
     val focus = remember { FocusRequester() }
 
@@ -117,7 +133,7 @@ var text by remember(max) {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { input ->
-                        val digits = input.text.filter { it.isDigit() }.take(7)
+                        val digits = filterDigits(input.text)
                         text = TextFieldValue(digits, TextRange(digits.length))
                     },
                     singleLine = true,
@@ -127,10 +143,16 @@ var text by remember(max) {
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { onJump(text.text.toIntOrNull()?.coerceIn(0, max) ?: 0) },
-            ) { Text("确定") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                TextButton(onClick = { onJump(0) }) { Text(PAGE_JUMP_LABEL_FIRST) }
+                TextButton(onClick = { onJump(max) }) { Text(PAGE_JUMP_LABEL_LAST) }
+                TextButton(
+                    onClick = { onJump(floorConfirmTarget(text.text, totalFloors)) },
+                ) { Text(PAGE_JUMP_LABEL_CONFIRM) }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

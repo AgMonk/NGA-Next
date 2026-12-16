@@ -21,6 +21,13 @@ data class BbCodeContext(
     val onOpenFloor: ((pid: Long, tid: Long?) -> Unit)? = null,
     /** `[uid=…]`：打开用户中心。 */
     val onOpenUser: ((Long) -> Unit)? = null,
+    /**
+     * `[pid=…]` 尾部的「+」按钮：查看该回复正文（速览），不跳页。
+     *
+     * 与 [onOpenFloor] 的区别：点楼层文本是定位/跳转，点「+」是旁路弹窗速览；宿主没给
+     * 回调时不渲染这个按钮（渲染层不自己弹弹窗）。
+     */
+    val onPidPlus: ((pid: Long) -> Unit)? = null,
     /** `[@用户名]` / `[at=用户名]`：按用户名找人（11.6 用户名 → uid 解析）。 */
     val onOpenUserByName: ((String) -> Unit)? = null,
     /** `[fid=…]`：打开版面。 */
@@ -32,6 +39,15 @@ data class BbCodeContext(
     val attaches: List<AttachItem> = emptyList(),
     /** `[album]` 相册：把整组图片交给宿主的查看器（列表是**原始地址**，归一由宿主做）。 */
     val onOpenAlbum: ((List<String>) -> Unit)? = null,
+    /**
+     * 骰子种子元数据：作者 ID（默认 0；三者皆 0 时骰子降级显示，不崩）。
+     * 种子口径 = authorId + topicId + postId（与旧 App `DiceUtils` 一致）。
+     */
+    val authorId: Long = 0L,
+    /** 骰子种子元数据：主题 ID。 */
+    val topicId: Long = 0L,
+    /** 骰子种子元数据：楼层 / 回复 ID。 */
+    val postId: Long = 0L,
 ) {
     companion object {
         val None = BbCodeContext()

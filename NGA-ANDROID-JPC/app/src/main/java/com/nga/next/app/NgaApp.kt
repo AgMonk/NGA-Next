@@ -17,7 +17,9 @@ import com.nga.next.data.DefaultCheckInRepository
 import com.nga.next.data.DefaultFavoriteRepository
 import com.nga.next.data.DefaultPostDraftRepository
 import com.nga.next.data.DefaultTopicHistoryRepository
+import com.nga.next.data.DefaultUserRepository
 import com.nga.next.data.PostDraftRepository
+import com.nga.next.data.UserRepository
 import com.nga.next.data.FavoriteRepository
 import com.nga.next.data.ForumIndexRepository
 import com.nga.next.data.IpTraceRepository
@@ -35,6 +37,7 @@ import com.nga.next.worker.CacheCleanupWorker
 import com.nga.webapi.api.AccountApi
 import com.tencent.mmkv.MMKV
 import com.nga.webapi.api.FavoriteApi
+import com.nga.webapi.api.FollowApi
 import com.nga.webapi.api.ForumApi
 import com.nga.webapi.api.ForumIndexApi
 import com.nga.webapi.api.MissionApi
@@ -60,6 +63,21 @@ class AppContainer(context: Context) {
     val database: NgaDatabase by lazy { NgaDatabase.create(context) }
     val cacheRepository: CacheRepository by lazy { CacheRepository(database.cacheEntryDao()) }
 
+    /**
+     * 全站共享的用户数据层：用户中心与正文页 IP 属地查询复用**同一个**仓库实例与同一套
+     * `cache_entry`(scope=`user`) 缓存语义（资料 / 曾用名 / 签名 / IP，TTL 3h，按当前登录
+     * uid 隔离）。不要在页面里再各自 new 一份，避免两套缓存互相污染、重复打 ucp。
+     */
+    val userRepository: UserRepository by lazy {
+        DefaultUserRepository(
+            api = UserApi(ngaClient),
+            accountApi = accountApi,
+            followApi = FollowApi(ngaClient),
+            cache = cacheRepository,
+            currentUid = { accountRepository.cachedUid ?: 0L },
+        )
+    }
+
     /** 正文按页缓存（独立表，键含 view_mode / anon_key / uid，见 D22）。 */
     val topicReadCache: TopicReadCacheRepository by lazy {
         TopicReadCacheRepository(database.topicReadCacheDao())
@@ -72,10 +90,13 @@ class AppContainer(context: Context) {
 
     /**
      * 7.7 / A23 IP 属地轨迹：**持久表 `ip_trace`** 是唯一事实源（同一 uid 3 小时内不重复请求）。
-     * 页面上再没有「内存 Map 一套、库里一套」的第二条路径了。
+     * 回源 provider 不直连 `UserApi.ipLocation`，而是走共享 [userRepository] 的缓存化 IP 查询
+     * （`cache_entry` scope=`user`，key=`ip:<uid>`，TTL 3h）：正文页逐作者查询与用户中心
+     * 进入时的 IP 查询共用同一层用户缓存，命中即不再打 ucp；`ip_trace` 仍负责多条历史轨迹
+     * 落表 / 读取，两条职责不混为一条事实源。
      */
     val ipTraceRepository: IpTraceRepository by lazy {
-        IpTraceRepository(database.ipTraceDao()) { uid -> UserApi(ngaClient).ipLocation(uid) }
+        IpTraceRepository(database.ipTraceDao()) { uid -> userRepository.ipLocationCached(uid) }
     }
 
     /** 发帖 / 回复 / 编辑草稿（`post_draft` 表）：进页回填、编辑防抖保存、发布成功删除。 */

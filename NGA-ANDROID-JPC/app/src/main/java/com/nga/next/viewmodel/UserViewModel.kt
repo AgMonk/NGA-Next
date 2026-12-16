@@ -34,6 +34,8 @@ sealed interface UserUiState {
         val ipRecords: List<IpLocationRecord> = emptyList(),
         /** 本次资料请求取回时间（本地时钟，毫秒），底部「数据版本」用。 */
         val dataVersion: Long = 0L,
+        /** 概要是否由 JSON 主路径失败后回退 HTML 形态拿到（8.15，纯记录、无 UI 开关）。 */
+        val htmlFallback: Boolean = false,
     ) : UserUiState
 
     data class Error(val message: String, val needLogin: Boolean = false) : UserUiState
@@ -86,10 +88,14 @@ class UserViewModel(
                     // 2026-12-15 口径：底部「数据版本」= **这份数据的写入时间**。
                     // 命中 cache_entry（scope=user，TTL 3h）时就是库里 created_at，不会每次进页面都显示「刚刚」；
                     // 正好也是杀进程重进不重复打 ucp 的证据（版本号不变）。
-                    _uiState.value = UserUiState.Ready(snapshot.detail, dataVersion = snapshot.version)
+                    _uiState.value = UserUiState.Ready(
+                        snapshot.detail,
+                        dataVersion = snapshot.version,
+                        htmlFallback = snapshot.fromHtml,
+                    )
                     // 曾用名仍只在 `usernameChanged != 0` 时请求（省 ucp 限流窗口），命中缓存时不会真打网络
                     if (snapshot.detail.usernameChanged != 0) loadOldNames(uid, force = force)
-                    loadSignature(uid)
+                    loadSignature(uid, force = force)
                     loadIpLocation(uid)
                 }
                 .onFailure { _uiState.value = it.toUserError() }
@@ -112,16 +118,18 @@ class UserViewModel(
     }
 
     /**
-     * 读签名（B5.3，`AccountApi.getSignature`）。
+     * 读签名（B5.3）：优先走共享 [UserRepository] 的缓存化签名读取
+     * （`cache_entry` scope=`user`，key=`sign:<uid>`，TTL 3h），二次进入用户中心命中缓存
+     * 不再打 `set_sign.get`；`force = true` 随整页强刷忽略缓存重取并覆盖。
      *
-     * 写入（2.4 / `setSignature`）不在本 VM：用户中心签名 tab 的「编辑签名」走
-     * `viewmodel\SignatureEditViewModel`（写入 + 回读 + 缓存延迟提示），本类只负责读与展示。
-     * 读失败时回落概要 `sign` 字段，避免签名页整片空白。
+     * 仓库未装配缓存 / 读取失败返回 null 时，若宿主仍直装了 [accountApi]，按旧路径兜底一次；
+     * 读失败最终回落概要 `sign` 字段，避免签名页整片空白。
+     * 写入（2.4 / `setSignature`）不在本 VM：编辑页走 `viewmodel\SignatureEditViewModel`。
      */
-    private fun loadSignature(uid: Long) {
-        val api = accountApi ?: return
+    private fun loadSignature(uid: Long, force: Boolean = false) {
         viewModelScope.launch {
-            val raw = runCatching { api.getSignature(uid) }.getOrNull()
+            // 读签名只走共享仓库缓存路径（不再直连 AccountApi 绕开缓存层）
+            val raw = runCatching { repo.signature(uid, force = force) }.getOrNull()
             val cur = _uiState.value as? UserUiState.Ready ?: return@launch
             val fallback = raw?.takeIf { it.isNotBlank() } ?: cur.user.sign
             _uiState.value = cur.copy(signature = fallback)

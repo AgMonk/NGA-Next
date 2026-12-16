@@ -3,6 +3,7 @@ package com.nga.next.ui.theme
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -25,20 +26,28 @@ class NgaPaletteTest {
     )
 
     @Test
-    fun `four options exist with exact web-vite keys in order`() {
-        assertEquals(4, NgaThemeOption.entries.size)
+    fun `five options exist with exact keys in order`() {
+        assertEquals(5, NgaThemeOption.entries.size)
         assertEquals(
-            listOf("teal", "default", "purple", "dark"),
+            listOf("teal", "default", "purple", "dark", "dynamic"),
             NgaThemeOption.entries.map { it.key },
         )
     }
 
     @Test
-    fun `option order matches green classic yellow purple dark`() {
+    fun `option order matches green classic yellow purple dark dynamic`() {
         assertEquals(
-            listOf("绿色", "经典黄", "淡紫", "暗黑"),
+            listOf("绿色", "经典黄", "淡紫", "暗黑", "动态配色"),
             NgaThemeOption.entries.map { it.label },
         )
+    }
+
+    @Test
+    fun `dynamic option is flagged and resolvable by key`() {
+        assertEquals(NgaThemeOption.DYNAMIC, NgaThemeOption.of("dynamic"))
+        assertTrue(NgaThemeOption.DYNAMIC.dynamic)
+        assertFalse(NgaThemeOption.TEAL.dynamic)
+        assertFalse(NgaThemeOption.DARK.dynamic)
     }
 
     @Test

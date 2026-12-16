@@ -1,0 +1,134 @@
+package com.nga.next.ui.post
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 编辑器底部工具条纯逻辑单测（[postToolBarItems] / [PostToolPanelState] 转移 / BBS 条目重排）。
+ *
+ * 对齐旧 App `PostActivity.kt:120-125` 的 `bottomToolFragments` 顺序与 `onTabSelected` /
+ * `onTabReselected` / `iv_down` 收起行为；不写 Compose instrumentation 测试。
+ */
+class PostToolBarTest {
+
+    // ---------- postToolBarItems：组成 / 顺序 / 槽位挂出 ----------
+
+    @Test
+    fun `槽位齐备时按旧 App 顺序挂出四个按钮`() {
+        val items = postToolBarItems(attachmentAvailable = true, categoryAvailable = true)
+        assertEquals(
+            listOf(PostToolId.Emoji, PostToolId.Code, PostToolId.Attachment, PostToolId.Category),
+            items.map { it.id },
+        )
+        assertEquals(listOf("表情", "代码", "附件", "分类"), items.map { it.label })
+    }
+
+    @Test
+    fun `无附件无分类时只剩表情与代码`() {
+        val items = postToolBarItems(attachmentAvailable = false, categoryAvailable = false)
+        assertEquals(listOf(PostToolId.Emoji, PostToolId.Code), items.map { it.id })
+    }
+
+    @Test
+    fun `仅附件可用时第三项是附件`() {
+        val items = postToolBarItems(attachmentAvailable = true, categoryAvailable = false)
+        assertEquals(listOf(PostToolId.Emoji, PostToolId.Code, PostToolId.Attachment), items.map { it.id })
+    }
+
+    @Test
+    fun `仅分类可用时第三项是分类`() {
+        val items = postToolBarItems(attachmentAvailable = false, categoryAvailable = true)
+        assertEquals(listOf(PostToolId.Emoji, PostToolId.Code, PostToolId.Category), items.map { it.id })
+    }
+
+    // ---------- 面板状态转移：展开 / 选中 / 收起 ----------
+
+    @Test
+    fun `点按按钮展开并选中对应页`() {
+        val state = PostToolPanelState.Collapsed.onToolTapped(2)
+        assertTrue(state.visible)
+        assertEquals(2, state.selectedIndex)
+    }
+
+    @Test
+    fun `重复点当前页不折叠 保持展开并停在该页`() {
+        // 旧 App onTabReselected 仍走 showViewPager2()，只有 iv_down 收起。
+        val state = PostToolPanelState(visible = true, selectedIndex = 1).onToolTapped(1)
+        assertTrue(state.visible)
+        assertEquals(1, state.selectedIndex)
+    }
+
+    @Test
+    fun `收起面板保留选中页 再次展开回到上次页`() {
+        val collapsed = PostToolPanelState(visible = true, selectedIndex = 3).collapse()
+        assertFalse(collapsed.visible)
+        assertEquals(3, collapsed.selectedIndex)
+
+        val reopened = collapsed.onToolTapped(3)
+        assertTrue(reopened.visible)
+        assertEquals(3, reopened.selectedIndex)
+    }
+
+    // ---------- BBS 代码面板：旧 App 顺序重排 ----------
+
+    @Test
+    fun `合并清单含基础条目与旧 App 补充条目`() {
+        assertEquals(13, BBS_CODE_PANEL_ENTRIES.size)
+        assertEquals(3, EXTRA_BBS_CODE_PANEL_ENTRIES.size)
+        assertEquals(16, ALL_BBS_CODE_PANEL_ENTRIES.size)
+    }
+
+    @Test
+    fun `命中旧顺序的条目按旧 App 顺序排在前面`() {
+        val ordered = orderedBbsCodeEntries(ALL_BBS_CODE_PANEL_ENTRIES)
+        assertEquals(BBS_CODE_OLD_APP_ORDER, ordered.take(BBS_CODE_OLD_APP_ORDER.size).map { it.label })
+    }
+
+    @Test
+    fun `旧顺序之外的既有能力条目追加在后并保持原相对顺序`() {
+        val ordered = orderedBbsCodeEntries(ALL_BBS_CODE_PANEL_ENTRIES)
+        val leftover = ordered.drop(BBS_CODE_OLD_APP_ORDER.size).map { it.label }
+        assertEquals(listOf("对齐", "代码", "图片", "附件"), leftover)
+    }
+
+    @Test
+    fun `空清单重排返回空`() {
+        assertTrue(orderedBbsCodeEntries(emptyList()).isEmpty())
+    }
+
+    // ---------- 补充条目的插入动作 ----------
+
+    @Test
+    fun `列表裸串插入光标处 光标落到骨架之后`() {
+        val entry = EXTRA_BBS_CODE_PANEL_ENTRIES.first { it.label == "列表" }
+        val edit = applyPanelEntry("ab", 2, 2, entry)
+        assertEquals("ab[list]\n[*]\n[*]\n[*]\n[/list]", edit.text)
+        assertEquals(2 + "[list]\n[*]\n[*]\n[*]\n[/list]".length, edit.selectionStart)
+        assertEquals(edit.selectionStart, edit.selectionEnd)
+    }
+
+    @Test
+    fun `列表裸串替换选中片段`() {
+        val entry = EXTRA_BBS_CODE_PANEL_ENTRIES.first { it.label == "列表" }
+        val edit = applyPanelEntry("abc", 1, 2, entry)
+        assertEquals("a[list]\n[*]\n[*]\n[*]\n[/list]c", edit.text)
+    }
+
+    @Test
+    fun `骰子无选区插入占位词并选中它`() {
+        val entry = EXTRA_BBS_CODE_PANEL_ENTRIES.first { it.label == "骰子" }
+        val edit = applyPanelEntry("", 0, 0, entry)
+        assertEquals("[dice]1d100[/dice]", edit.text)
+        assertEquals("[dice]".length, edit.selectionStart)
+        assertEquals("[dice]1d100".length, edit.selectionEnd)
+    }
+
+    @Test
+    fun `段落标题包裹选区`() {
+        val entry = EXTRA_BBS_CODE_PANEL_ENTRIES.first { it.label == "段落标题" }
+        val edit = applyPanelEntry("abcdef", 1, 4, entry)
+        assertEquals("a[h]bcd[/h]ef", edit.text)
+    }
+}

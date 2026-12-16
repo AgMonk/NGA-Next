@@ -87,6 +87,13 @@ data class TopicReadUiState(
      * 一律发 `pid=<pid>&to=1` 让服务端 302 指页，落地后按 pid 滚过去。
      */
     val pendingPid: Long? = null,
+    /**
+     * 需求 5：定位目标楼层的 `pid`（to=1 落地 / 同帖 `locatePid` 置位）。
+     *
+     * 与 [pendingPid] 的区别：[pendingPid] 是一次性滚动标记，滚到位即清；本字段在目标所在页
+     * 保留，供楼层号高亮。翻页 / 刷新 / 筛选切换后不再包含该楼时清理（见 [retainedHighlightPid]）。
+     */
+    val highlightPid: Long? = null,
     /** 当前筛选视角；[TopicReadFilter.ALL] 时 `authorid` 不传。 */
     val filter: TopicReadFilter = TopicReadFilter.ALL,
     /** 筛选目标 uid（[TopicReadFilter.AUTHOR] 时是点中的作者，[ME] 时是当前登录 uid）。 */
@@ -150,29 +157,6 @@ data class TopicReadUiState(
 
     fun medalsOf(user: NgaUser?): List<MedalInfo> = userMeta.medalsOf(user)
 }
-
-/**
- * 5.8 单楼速览：`read.php?pid=` 取回的那一层。
- *
- * 数据只有一层楼 + 一个作者，所以不套 [TopicReadUiState]（那套带分页/筛选/缓存，
- * 速览弹窗一条都用不上）。
- */
-data class ReplyPeekState(
-    val pid: Long = 0,
-    val loading: Boolean = false,
-    val post: TopicPost? = null,
-    val user: NgaUser? = null,
-    /** 附件/正文相对图片路径的基址（`__GLOBAL._ATTACH_BASE_VIEW`）。 */
-    val attachBase: String? = null,
-    val error: String? = null,
-    /**
-     * 5.21 反查「这楼为什么不可见」的结论（`post.php` 的只读 prepare 失败文案）。
-     *
-     * 只在**读不到这层楼**时才去问一次；问不出结论（未登录 / 发言冷却 / 网络失败）
-     * 或该楼其实可回复时为 null，UI 回退到通用错误文案。
-     */
-    val reason: InvisibleReason? = null,
-)
 
 /**
  * 5.12 编辑历史弹窗：版本列表 + 选中版本的正文。
@@ -280,44 +264,104 @@ class TopicReadViewModel(
 
     private val _peek = MutableStateFlow<ReplyPeekState?>(null)
 
-    /** 非空即弹「单楼速览」；正文里点跨页 / 跨帖的 `[pid]` 时进来。 */
+    /** 非空即弹「回复内容」链式速览；正文里点 `[pid]` 的「+」按钮时进来。 */
     val peek: StateFlow<ReplyPeekState?> = _peek.asStateFlow()
+
+    /** 速览块 key 单调递增（同一个 pid 去重后由 [ReplyPeekState.lastInsertedKey] 定位）。 */
+    private var peekKeySeq = 0L
 
     /**
      * 速览一层楼：`read.php?pid=`（与当前页码、筛选视角无关）。
      *
      * 不写正文缓存：速览是一次性的旁路查询，落缓存只会让「同一 pid 两种数据源」不同步。
+     * 打开新速览会重置为单块；之后在弹窗里点其它 `[pid]` 的「+」由 [expandPeekAbove] 链式插入。
      */
     fun peekReply(pid: Long) {
         if (pid <= 0) return
-        _peek.value = ReplyPeekState(pid = pid, loading = true)
+        val key = ++peekKeySeq
+        _peek.value = ReplyPeekState(
+            blocks = listOf(ReplyPeekBlock(key = key, pid = pid, loading = true)),
+            lastInsertedKey = key,
+        )
+        loadPeekBlock(key, pid)
+    }
+
+    /** 在速览弹窗内点 `[pid]` 的「+」：把新块插到 [aboveKey] 块上方（同 pid 去重并定位）。 */
+    fun expandPeekAbove(aboveKey: Long, pid: Long) {
+        if (pid <= 0) return
+        val current = _peek.value ?: return
+        val candidateKey = peekKeySeq + 1
+        val result = insertPidPeekBlock(current.blocks, aboveKey, pid, candidateKey)
+        if (!result.inserted) {
+            _peek.value = current.copy(lastInsertedKey = result.targetKey)
+            return
+        }
+        peekKeySeq = candidateKey
+        _peek.value = ReplyPeekState(blocks = result.blocks, lastInsertedKey = result.targetKey)
+        loadPeekBlock(result.targetKey, pid)
+    }
+
+    /** 速览块加载失败后的重试。 */
+    fun retryPeek(key: Long) {
+        val current = _peek.value ?: return
+        val block = current.blocks.firstOrNull { it.key == key } ?: return
+        _peek.value = current.copy(
+            blocks = updatePidPeekBlock(current.blocks, key) {
+                it.copy(loading = true, error = null, reason = null)
+            },
+            lastInsertedKey = key,
+        )
+        loadPeekBlock(key, block.pid)
+    }
+
+    private fun loadPeekBlock(key: Long, pid: Long) {
         viewModelScope.launch {
             try {
                 val page = api.readReplyByPid(pid)
                 val post = pickPeekedPost(page.posts, pid)
-                _peek.value = ReplyPeekState(
-                    pid = pid,
-                    post = post,
-                    user = post?.let { page.users[it.authorid] },
-                    attachBase = page.attachBase,
-                    error = if (post == null) "该楼层不存在、审核中或已删除" else null,
-                    // 5.21：读不到这一层才去问服务端原因（能读到就没必要多打一次 prepare）
-                    reason = if (post == null) explainInvisible(pid) else null,
-                )
+                val user = post?.let { page.users[it.authorid] }
+                val reason = if (post == null) explainInvisible(pid) else null
+                updatePeekBlock(key) {
+                    it.copy(
+                        loading = false,
+                        post = post,
+                        user = user,
+                        groupName = page.groupNameOf(user),
+                        attachBase = page.attachBase,
+                        error = if (post == null) "该楼层不存在、审核中或已删除" else null,
+                        // 5.21：读不到这一层才去问服务端原因（能读到就没必要多打一次 prepare）
+                        reason = reason,
+                    )
+                }
             } catch (e: NgaApiException) {
-                _peek.value = ReplyPeekState(
-                    pid = pid,
-                    error = e.userMessage("速览失败"),
-                    reason = explainInvisible(pid),
-                )
+                val reason = explainInvisible(pid)
+                updatePeekBlock(key) {
+                    it.copy(loading = false, error = e.userMessage("速览失败"), reason = reason)
+                }
             } catch (e: Exception) {
-                _peek.value = ReplyPeekState(
-                    pid = pid,
-                    error = e.userMessage("速览失败"),
-                    reason = explainInvisible(pid),
-                )
+                val reason = explainInvisible(pid)
+                updatePeekBlock(key) {
+                    it.copy(loading = false, error = e.userMessage("速览失败"), reason = reason)
+                }
             }
         }
+    }
+
+    private fun updatePeekBlock(key: Long, transform: (ReplyPeekBlock) -> ReplyPeekBlock) {
+        val current = _peek.value ?: return
+        _peek.value = current.copy(blocks = updatePidPeekBlock(current.blocks, key, transform))
+    }
+
+    /**
+     * 通过 `read.php?pid=` 反查 pid 所属主题 tid（web-vite `fetchReplyLocation` 的安卓等价能力，
+     * 复用既有 `readReplyByPid`）；查不到返回 null，由调用方提示「楼层定位失败：…」。
+     */
+    suspend fun resolveReplyTid(pid: Long): Long? {
+        if (pid <= 0L) return null
+        val page = api.readReplyByPid(pid)
+        val post = pickPeekedPost(page.posts, pid) ?: page.posts.firstOrNull()
+        return post?.tid?.takeIf { it > 0L }
+            ?: page.header?.tid?.takeIf { it > 0L }
     }
 
     /**
@@ -507,7 +551,12 @@ class TopicReadViewModel(
             return
         }
         entered = true
-        _uiState.value = TopicReadUiState(tid = tid, loading = true, pendingPid = pid)
+        _uiState.value = TopicReadUiState(
+            tid = tid,
+            loading = true,
+            pendingPid = pid,
+            highlightPid = locatedHighlightPid(pid),
+        )
         load(tid = tid, page = 1, force = true, pidAnchor = pid)
     }
 
@@ -521,10 +570,15 @@ class TopicReadViewModel(
         val s = _uiState.value
         if (s.tid <= 0L || pid <= 0L || s.loading) return
         if (s.posts.any { it.pid == pid }) {
-            _uiState.value = s.copy(pendingPid = pid)
+            _uiState.value = s.copy(pendingPid = pid, highlightPid = locatedHighlightPid(pid))
             return
         }
-        _uiState.value = s.copy(loading = true, pendingPid = pid, error = null)
+        _uiState.value = s.copy(
+            loading = true,
+            pendingPid = pid,
+            highlightPid = locatedHighlightPid(pid),
+            error = null,
+        )
         load(tid = s.tid, page = 1, force = true, pidAnchor = pid)
     }
 
@@ -606,6 +660,8 @@ class TopicReadViewModel(
             page = 1,
             totalRows = 0,
             pendingFloor = null,
+            // 视角一换，楼层集合全变：目标高亮一并清掉
+            highlightPid = null,
             error = null,
             loading = true,
         )
@@ -615,7 +671,8 @@ class TopicReadViewModel(
     fun goto(page: Int) {
         val s = _uiState.value
         if (s.loading || page < 1) return
-        _uiState.value = s.copy(loading = true, error = null, pendingFloor = null)
+        // 翻页离开目标楼：清掉定位高亮（普通翻页不恢复；to=1 二次落地走 reloadAtAnchorPage，不清状态）
+        _uiState.value = s.copy(loading = true, error = null, pendingFloor = null, highlightPid = null)
         load(tid = s.tid, page = page, force = false)
     }
 
@@ -630,7 +687,7 @@ class TopicReadViewModel(
     fun gotoLast() {
         val s = _uiState.value
         if (!shouldGotoLast(s.loading, s.tid, s.isFiltered, s.page, s.totalPages)) return
-        _uiState.value = s.copy(loading = true, error = null, pendingFloor = null)
+        _uiState.value = s.copy(loading = true, error = null, pendingFloor = null, highlightPid = null)
         load(tid = s.tid, pageParam = "e", pageHint = s.totalPages.coerceAtLeast(1), force = false)
     }
 
@@ -642,7 +699,8 @@ class TopicReadViewModel(
     fun refresh() {
         val s = _uiState.value
         if (s.loading) return
-        _uiState.value = s.copy(loading = true, error = null)
+        // 手动刷新后不再维持定位高亮（回包含目标楼也不自动恢复，定位入口只在跳转时置位）
+        _uiState.value = s.copy(loading = true, error = null, highlightPid = null)
         load(tid = s.tid, page = s.page, force = true)
     }
 
@@ -659,10 +717,11 @@ class TopicReadViewModel(
         val target = floor.coerceAtLeast(0)
         val page = target / rows + 1
         if (page == s.page && s.posts.isNotEmpty()) {
-            _uiState.value = s.copy(pendingFloor = target)
+            // 普通按楼层号跳楼不视为定位：不置目标高亮，原有定位高亮一并退出
+            _uiState.value = s.copy(pendingFloor = target, highlightPid = null)
             return
         }
-        _uiState.value = s.copy(loading = true, error = null, pendingFloor = target)
+        _uiState.value = s.copy(loading = true, error = null, pendingFloor = target, highlightPid = null)
         load(tid = s.tid, page = page, force = false)
     }
 
@@ -810,6 +869,8 @@ class TopicReadViewModel(
         userMeta = page.userMeta.takeIf { it != TopicUserMeta() } ?: current.userMeta,
         // 作者 uid 每次请求都带回（`__T.authorid`），「只看楼主」在任何一页都拿得到
         topicAuthorId = page.header?.authorid?.takeIf { it > 0 } ?: current.topicAuthorId,
+        // 目标高亮：回包这一页仍含目标楼才保留，否则随翻页清掉
+        highlightPid = retainedHighlightPid(current.highlightPid, page.posts),
         // 投票是主题级的：本页没带（老缓存 / HTML 降级缺字段）就沿用上一页的
         vote = page.vote ?: current.vote,
     )
@@ -835,6 +896,19 @@ internal fun shouldSkipReadOpen(
     postsNonEmpty: Boolean,
     restoreRequested: Boolean,
 ): Boolean = entered && currentTid == tid && postsNonEmpty && !restoreRequested
+
+/**
+ * 需求 5：定位请求的目标 pid 是否可用于高亮；`pid <= 0`（主楼 / 非法）不置位。
+ */
+internal fun locatedHighlightPid(requestedPid: Long?): Long? =
+    requestedPid?.takeIf { it > 0L }
+
+/**
+ * 需求 5：回包后已有的高亮 pid 是否保留——当前页楼层里还能找到该 pid 才保留，
+ * 翻到不含目标楼的页 / 筛选重组后自然清掉；当前没有高亮则保持 null。
+ */
+internal fun retainedHighlightPid(current: Long?, posts: List<TopicPost>): Long? =
+    current?.takeIf { pid -> posts.any { it.pid == pid } }
 
 /**
  * 5.3 末页是否还要请求一次（抽成纯函数便于单测，VM 依赖 API / 缓存仓不便构造）。

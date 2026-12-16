@@ -1,13 +1,19 @@
 package com.nga.next.routes
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -22,17 +28,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.compose.AsyncImage
 import com.nga.next.app.AppContainer
+import com.nga.next.ui.common.LocalImage
 import com.nga.next.ui.post.BbCodeToolbar
 import com.nga.next.ui.post.applyBbCodeWrap
+import com.nga.next.viewmodel.SignatureEditState
 import com.nga.next.viewmodel.SignatureEditViewModel
+import com.nga.next.viewmodel.userMessage
+import com.nga.webapi.api.SignImage
+import com.nga.webapi.api.SignImageApi
 
 /**
  * 签名编辑页（2.4 / B5.3 写入部分）。
@@ -40,7 +55,7 @@ import com.nga.next.viewmodel.SignatureEditViewModel
  * 独立页面而不是弹窗（2026-12-15 用户口径）：正文输入框 + 与发帖/回复同一套 BBCode 工具条
  * （[BbCodeToolbar]，插入逻辑在 `ui\post\BbCodeToolbar.kt`）。
  *
- * **附件上传按用户要求暂不接入**：本页没有附件区、也没有禁用的附件按钮占位。
+ * **普通附件上传仍不接入**：本页只有 2.11 签名图片槽位（图片区上传 / 删除 / 插入），没有附件区。
  *
  * 保存走 `AccountApi.setSignature`，成功后回用户中心并刷新签名渲染（宿主在 [onSaved] 里
  * 消费服务端文案 + 缓存延迟说明）。
@@ -60,20 +75,32 @@ fun SignatureEditScreen(
             accountApi = container.accountApi,
             uid = uid,
             initialSignature = initialSignature,
+            signImageApi = SignImageApi(container.ngaClient),
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val outcome by vm.outcome.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     LaunchedEffect(Unit) { vm.load() }
     // 保存回执是一次性的：先提示再回用户中心（用户中心没有跨屏 Snackbar 通道，用 Toast 更直接）
-    val context = LocalContext.current
     LaunchedEffect(outcome) {
         outcome?.let {
             vm.consumeOutcome()
             android.widget.Toast.makeText(context, it.message, android.widget.Toast.LENGTH_LONG).show()
             onSaved(it.message)
         }
+    }
+
+    // 签名图片选择：image/*，经 LocalImage.read 校验 MIME / 15MB 后转 dataURL 交 VM 上传
+    var confirmDelete by remember { mutableStateOf<SignImage?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        LocalImage.read(context, uri, LocalImage.SIGN_IMAGE_MIMES)
+            .onSuccess { picked -> vm.uploadImage(LocalImage.toDataUrl(picked.mime, picked.bytes)) }
+            .onFailure { e ->
+                android.widget.Toast.makeText(context, e.userMessage("读取图片失败"), android.widget.Toast.LENGTH_SHORT).show()
+            }
     }
 
     // 输入框带选区状态（工具条要在光标处插入），文本真源仍在 VM 里
@@ -148,12 +175,127 @@ fun SignatureEditScreen(
                         vm.updateText(edit.text)
                     },
                 )
+                // 签名图片区（2.11）：列表 / 上传 / 删除 / 插入；权限不够时降级，不阻塞正文编辑
+                SignatureImageSection(
+                    vm = vm,
+                    state = state,
+                    onPickImage = { launcher.launch("image/*") },
+                    onConfirmDelete = { target -> confirmDelete = target },
+                )
                 Text(
                     text = "签名会显示在你发布的每个楼层下方；服务端缓存可能延迟数秒生效。" +
-                        "图片请用 [img] 外链（本页不提供附件上传）。",
+                        "签名图片从下方图片区插入，外链图片仍可用 [img]。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+
+    confirmDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("删除签名图片") },
+            text = { Text("确定删除 ${target.name} 吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.deleteImage(target.name)
+                        confirmDelete = null
+                    },
+                ) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
+        )
+    }
+}
+
+/**
+ * 签名图片区（2.11）。纯展示 + 动作回传；状态全部在 [SignatureEditViewModel]。
+ *
+ * - [SignatureEditState.imageUnavailable]：只显示降级提示，不出上传按钮；
+ * - [SignatureEditState.imageError]：错误文案 + 重试；
+ * - [SignatureEditState.imageBusy]：禁用上传 / 插入 / 删除按钮。
+ */
+@Composable
+private fun SignatureImageSection(
+    vm: SignatureEditViewModel,
+    state: SignatureEditState,
+    onPickImage: () -> Unit,
+    onConfirmDelete: (SignImage) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "签名图片",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "插入值为 [img].u/<文件名>[/img]；仅签名图片槽位，单张 ≤15MB",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        when {
+            state.imageUnavailable -> Text(
+                text = "当前账号无签名图片权限（权限不够），不影响签名正文编辑",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+
+            state.imageLoading -> CircularProgressIndicator(
+                modifier = Modifier.padding(8.dp).size(24.dp),
+                strokeWidth = 2.dp,
+            )
+
+            else -> {
+                state.imageError?.let { err ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { vm.loadImages() }) { Text("重试") }
+                    }
+                }
+
+                state.images.forEach { image ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AsyncImage(
+                            model = image.url,
+                            contentDescription = image.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(image.short, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                image.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            enabled = !state.imageBusy,
+                            onClick = { vm.insertSignImage(image.short) },
+                        ) { Text("插入") }
+                        TextButton(
+                            enabled = !state.imageBusy,
+                            onClick = { onConfirmDelete(image) },
+                        ) { Text("删除") }
+                    }
+                }
+
+                Button(enabled = !state.imageBusy, onClick = onPickImage) { Text("上传图片") }
             }
         }
     }

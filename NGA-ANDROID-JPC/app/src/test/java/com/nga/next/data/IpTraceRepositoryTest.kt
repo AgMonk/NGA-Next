@@ -149,6 +149,21 @@ class IpTraceRepositoryTest {
     }
 
     @Test
+    fun `连续两次查询 第二次命中新鲜轨迹 provider 不重复请求`() = runTest {
+        val dao = FakeDao()
+        var calls = 0
+        // provider 模拟生产 wiring：背后是共享 UserRepository 的缓存化 IP 查询；
+        // 这里只断言轨迹表这一层在 TTL 内不重复回源。
+        val repo = IpTraceRepository(dao) { calls++; "广西" }
+
+        assertEquals("广西", repo.lookup(42))
+        assertEquals("广西", repo.lookup(42))
+
+        assertEquals(1, calls)
+        assertEquals(1, dao.count())
+    }
+
+    @Test
     fun `并发同一 uid 只发一次请求 闸内二次判重`() = runTest {
         val dao = FakeDao()
         var calls = 0

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,8 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
@@ -58,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nga.bbscode.BbsCodeAlbum
 import com.nga.bbscode.BbsCodeCrypt
+import com.nga.bbscode.BbsCodeDice
 import com.nga.bbscode.BbsCodeMedia
 import com.nga.bbscode.BbsMediaKind
 import com.nga.bbscode.BbsNode
@@ -72,6 +78,8 @@ import com.nga.next.ui.image.LocalAttachBase
 import com.nga.next.ui.image.NgaImage
 import com.nga.next.ui.image.NgaImageUrl
 import com.nga.webapi.model.AttachItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * BBCode AST → Compose（渲染层 A，开发计划 §6.2）。
@@ -164,6 +172,7 @@ private data class InlineStyle(
     val code: Boolean = false,
     val quote: Boolean = false,
     val color: Color = Color.Unspecified,
+    val linkColor: Color = Color.Unspecified,
     val sizeFactor: Float = 1f,
     val baseline: BaselineShift? = null,
 )
@@ -189,7 +198,7 @@ private val BLOCK_TAGS = setOf(
  */
 private val INLINE_ONLY_TAGS = setOf(
     "bold", "italic", "underline", "strikethrough", "superscript", "subscript", "color", "size",
-    "font", "span", "url", "tid", "pid", "fid", "stid", "uid", "smile",
+    "font", "span", "url", "bbslink", "tid", "pid", "fid", "stid", "uid", "smile",
     "heading", "atUser", "urlreplace", "extendtop", "aligntobottom",
 )
 
@@ -242,13 +251,24 @@ fun BbCodeContent(
 val smileRevision = SmileSizes.revision
                     LaunchedEffect(smiles) { SmileSizes.resolve(appContext, smiles) }
                     val smileSizes = remember(smiles, smileRevision) { SmileSizes.sizesOf(smiles) }
-                    val inlineContent = remember(smileSizes, density) {
-                        smileInlineContents(smiles, smileSizes, density)
+                    val bodyStyle = MaterialTheme.typography.bodyMedium
+                    // `[pid]` 尾部「+」也用行内占位：方框按钮由 inlineContent 提供
+                    val pidPlusEnabled = context.onPidPlus != null
+                    val pidPlusPids = remember(block.nodes, pidPlusEnabled) {
+                        if (pidPlusEnabled) collectPidPlusPids(block.nodes) else emptySet()
+                    }
+                    val inlineContent = remember(smileSizes, density, pidPlusPids, linkColor, context.onPidPlus) {
+                        smileInlineContents(smiles, smileSizes, density) +
+                            pidPlusInlineContents(
+                                pids = pidPlusPids,
+                                linkColor = linkColor,
+                                fontSizeSp = bodyStyle.fontSize.value,
+                                onPidPlus = context.onPidPlus,
+                            )
                     }
                     // 表情比一行高时，段落行距必须跟着抬到同一高度：Compose 的行内图片只占位的
                     // 尺寸变了，行的 baseline 不会自动让出空间，不抬 lineHeight 就会压住下一行
                     // （实机验收：主楼日期被大表情盖住）。抬到「本段最高表情」即可，不用全段统一固定值。
-                    val bodyStyle = MaterialTheme.typography.bodyMedium
                     // 默认行高按字号 1.4 倍估算（M3 bodyMedium 的 fontSize 14sp → ≈19.6dp），
                     // 只用来判断「表情是否比一行高」；不需要精确值，也不必读可能为 Unspecified 的 lineHeight
                     val baseLineHeightDp = bodyStyle.fontSize.value * 1.4f
@@ -406,6 +426,7 @@ private fun appendInline(
             }
             is TagNode -> {
                 val link = if (node.name == "smile") null else BbCodeLinks.of(node)
+                val anonymous = if (node.name == "uid") BbCodeLinks.anonymousDisplayOf(node) else null
                 when {
                     // 表情：`[s::1]` / `[s:a2:干杯]` 归一成 `[smile=…]`，查表出图片；
                     // 查不到（新表情）降级成文字，避免整段正文消失
@@ -420,11 +441,35 @@ private fun appendInline(
                     // 块级标签落到行内上下文时只给占位：绝不能把 `[img]` 里的附件路径当文字打出来
                     // （`[align=center][img]…[/img][/align]` 早期就是这样漏出 `./mon_202608/…jpg` 的）
                     node.name in BLOCK_TAGS -> builder.append(INLINE_FALLBACK[node.name] ?: "")
-                    // 可点目标：url / tid / pid / uid / fid / 提及
-                    link != null -> builder.appendLink(
-                        text = BbCodeLinks.textOf(node),
-                        span = span,
+                    // `[pid]`：原楼层链接（递归渲染标签间富文本）+ 尾部方框「+」速览按钮
+                    // （对齐 web-vite `.bb-pid` / `.bb-pid-plus`）。
+                    node.name == "pid" && link is BbCodeLink.Floor -> {
+                        builder.appendLinkedNode(
+                            node = node,
+                            style = style,
+                            baseColor = baseColor,
+                            baseSizeSp = baseSizeSp,
+                            linkColor = linkColor,
+                            context = context,
+                            onClick = linkClickOf(link, context),
+                        )
+                        if (context.onPidPlus != null && link.pid > 0L) {
+                            builder.appendInlineContent(id = pidPlusId(link.pid), alternateText = " +")
+                        }
+                    }
+                    // 匿名 uid：无用户中心可跳，显示匿名化名（web-vite `case 'uid'` 同口径）
+                    anonymous != null -> {
+                        val span = style.toSpanStyle(baseColor, baseSizeSp)
+                        withStyleCompat(builder, span) { append(anonymous) }
+                    }
+                    // 其它可点目标：url / bbslink / tid / uid / fid / 提及（递归渲染标签间富文本）
+                    link != null -> builder.appendLinkedNode(
+                        node = node,
+                        style = style,
+                        baseColor = baseColor,
+                        baseSizeSp = baseSizeSp,
                         linkColor = linkColor,
+                        context = context,
                         onClick = linkClickOf(link, context),
                     )
                     // span 等透明容器：继续递归
@@ -435,41 +480,104 @@ private fun appendInline(
     }
 }
 
-/**
- * 拼一段可点文本。
- *
- * 用 Compose 的 [LinkAnnotation.Clickable]（1.7+）：`Text` 内部会把它做成可点区域，
- * 不需要 `ClickableText`（已废弃）或自己按字符偏移算命中。宿主没给回调就不挂注解，
- * 只留主题色，避免出现「看着像链接、点了没反应」。
- */
-private fun AnnotatedString.Builder.appendLink(
-    text: String,
-    span: SpanStyle,
+private fun pidPlusId(pid: Long): String = "bb-pid-plus-$pid"
+
+/** 递归收集需要渲染「+」按钮的 pid（与 appendInline 的判定一致）。 */
+private fun collectPidPlusPids(
+    nodes: List<BbsNode>,
+    out: MutableSet<Long> = linkedSetOf(),
+): Set<Long> {
+    for (node in nodes) {
+        if (node is TagNode) {
+            if (node.name == "pid") {
+                (BbCodeLinks.of(node) as? BbCodeLink.Floor)?.pid?.takeIf { it > 0 }?.let { out += it }
+            }
+            collectPidPlusPids(node.children, out)
+        }
+    }
+    return out
+}
+
+/** `[pid]` 尾部「+」方框按钮（对齐 web-vite `.bb-pid-plus` / 官方 `span.bb-pid` 尾随按钮）。 */
+private fun pidPlusInlineContents(
+    pids: Set<Long>,
     linkColor: Color,
+    fontSizeSp: Float,
+    onPidPlus: ((Long) -> Unit)?,
+): Map<String, InlineTextContent> {
+    if (pids.isEmpty() || onPidPlus == null) return emptyMap()
+    return pids.associate { pid ->
+        pidPlusId(pid) to InlineTextContent(
+            Placeholder(
+                width = 1.15f.em,
+                height = 1.15f.em,
+                placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+            ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(1.dp, linkColor, RoundedCornerShape(3.dp))
+                    .clickable { onPidPlus(pid) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+",
+                    color = linkColor,
+                    fontSize = (fontSizeSp * 0.85f).sp,
+                    lineHeight = (fontSizeSp * 0.85f).sp,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 渲染一个链接类标签：递归渲染标签间子节点（保留加粗/颜色/表情等富文本），
+ * 再给整段挂可点注解；子节点为空时退回 [BbCodeLinks.textOf] 的纯文本兜底。
+ *
+ * 对齐 web-vite `renderTag`：`url/tid/pid/fid/uid/bbslink` 均用 `renderNodes(node.children)` 作为
+ * 锚内容，而不是只取纯文本或把子内容丢掉。
+ */
+private fun AnnotatedString.Builder.appendLinkedNode(
+    node: TagNode,
+    style: InlineStyle,
+    baseColor: Color,
+    baseSizeSp: Float,
+    linkColor: Color,
+    context: BbCodeContext,
     onClick: (() -> Unit)?,
 ) {
-    if (text.isEmpty()) return
     val start = length
-    if (span != SpanStyle()) {
-        withStyleCompat(this, span) { append(text) }
-    } else {
-        append(text)
+    val linkStyle = style.copy(underline = true, linkColor = linkColor)
+    val prefix = if (node.name == "atUser") "@" else ""
+    if (prefix.isNotEmpty()) {
+        val span = linkStyle.toSpanStyle(baseColor, baseSizeSp)
+        withStyleCompat(this, span) { append(prefix) }
     }
-    if (onClick == null) {
-        if (span == SpanStyle()) addStyle(SpanStyle(color = linkColor), start, length)
-        return
+    if (node.children.isNotEmpty()) {
+        appendInline(this, node.children, linkStyle, baseColor, baseSizeSp, linkColor, context)
     }
-    addLink(
-        LinkAnnotation.Clickable(
-            tag = "bb-link-$start",
-            styles = TextLinkStyles(
-                style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+    if (length == start + prefix.length) {
+        val fallback = BbCodeLinks.textOf(node).let { if (prefix.isNotEmpty()) it.removePrefix(prefix) else it }
+        if (fallback.isNotEmpty()) {
+            val span = linkStyle.toSpanStyle(baseColor, baseSizeSp)
+            withStyleCompat(this, span) { append(fallback) }
+        }
+    }
+    val end = length
+    if (onClick != null && end > start) {
+        addLink(
+            LinkAnnotation.Clickable(
+                tag = "bb-link-$start",
+                styles = TextLinkStyles(),
+                linkInteractionListener = { onClick() },
             ),
-            linkInteractionListener = { onClick() },
-        ),
-        start,
-        length,
-    )
+            start,
+            end,
+        )
+    }
 }
 
 /** 目标 → 点击行为；宿主没提供对应回调时返回 null。 */
@@ -501,6 +609,7 @@ private fun InlineStyle.toSpanStyle(baseColor: Color, baseSizeSp: Float): SpanSt
     }
     val effectiveColor = when {
         color != Color.Unspecified -> color
+        linkColor != Color.Unspecified -> linkColor
         quote -> baseColor.copy(alpha = 0.72f)
         else -> Color.Unspecified
     }
@@ -554,7 +663,7 @@ private fun BlockTag(
         }
         "quote" -> QuoteBlock(tag, baseColor, context, textAlign)
         "collapse" -> CollapseBlock(tag, context, textAlign = textAlign)
-        "randomblock" -> CollapseBlock(tag, context, textAlign, title = "随机内容")
+        "randomblock" -> RandomBlockCarousel(tag, context, textAlign)
         "list" -> ListBlock(tag, context, textAlign)
         "code" -> CodeBlock(tag)
         "table" -> TableBlock(tag, context, textAlign)
@@ -565,11 +674,17 @@ private fun BlockTag(
         "lessernuke" -> NukeBlock(tag, context, textAlign)
         "crypt" -> CryptBlock(tag, context, textAlign)
         "fixsize", "style", "parentfitwidth" -> FixedBlock(tag, context)
-        "dice" -> Text(
-            text = "[骰子: ${tag.children.filterIsInstance<TextNode>().joinToString("") { it.content }}]",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        "dice" -> {
+            val expr = tagInnerText(tag)
+            val result = remember(expr, context.authorId, context.topicId, context.postId) {
+                BbsCodeDice.evaluate(expr, context.authorId, context.topicId, context.postId)
+            }
+            Text(
+                text = result.displayText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         else -> BbCodeContent(tag.children, context = context)
     }
 }
@@ -579,7 +694,8 @@ private fun BlockTag(
  *
  * 官方口径是**按地址后缀**而不是标签名分派（web-vite `mediaKindOf`）：附件扩展名跟标签
  * 长期混用，`[img]./mon_x.mp4[/img]` 真的存在，按标签名渲染会得到一张「加载失败的图片」。
- * `[attach]` 另外先查本楼附件表（落盘名 → 图片/下载行）。
+ * `[attach]` 先查本楼附件表；命中的图片附件**也只出附件行**（正文附件图由楼层
+ * AttachBlock 独立展示，这里不再渲染 NgaImage）。
  */
 @Composable
 private fun ImageOrMediaBlock(tag: TagNode, context: BbCodeContext) {
@@ -589,11 +705,19 @@ private fun ImageOrMediaBlock(tag: TagNode, context: BbCodeContext) {
         MediaCard(raw, kind, context)
         return
     }
-    val attach = if (tag.name == "attach") BbCodeAttaches.resolve(raw, context.attaches) else null
+    if (tag.name == "attach") {
+        when (val display = BbCodeAttaches.displayOf(raw, context.attaches)) {
+            is BbCodeAttaches.AttachDisplay.Resolved -> AttachFileRow(display.item)
+            is BbCodeAttaches.AttachDisplay.Placeholder -> Text(
+                text = display.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            is BbCodeAttaches.AttachDisplay.Path -> AttachPathRow(display.raw, display.name, context)
+        }
+        return
+    }
     when {
-        attach != null && attach.isImage && attach.source.isNotBlank() ->
-            NgaImage(url = attach.source, contentDescription = attach.displayName)
-        attach != null -> AttachFileRow(attach)
         // 纯数字的旧 aid：现代 attachs 表里没有 aid 字段，不猜地址，给占位
         raw.isEmpty() || raw.toLongOrNull() != null -> Text(
             text = "[图片]",
@@ -800,10 +924,38 @@ private fun AttachFileRow(attach: AttachItem) {
 }
 
 /**
- * 引用块（6.2）。
- *
- * 头行按官方固定形态解析（`[pid=tid,pid]Reply[/pid] Post by [uid=uid]用户名[/uid] (时间):`），
- * 作者名可点进用户中心，「查看原帖」跳回被引用的楼层；解析不出来时退回「引用」二字。
+ * 无 resolver 的纯路径附件行：图标 + 文件名，点击经 `onOpenUrl` 打开归一后的地址；
+ * 不把附件路径当图片渲染（对齐 web-vite `bb-attach` 链接口径）。
+ */
+@Composable
+private fun AttachPathRow(raw: String, name: String, context: BbCodeContext) {
+    val attachBase = LocalAttachBase.current
+    val url = remember(raw, attachBase) { NgaImageUrl.direct(raw, attachBase) ?: raw }
+    val open = context.onOpenUrl
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+            .clickable(enabled = open != null) { open?.invoke(url) }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Text(text = "📎 ", style = MaterialTheme.typography.bodyMedium)
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * 引用块（对齐 web-vite `case 'quote'`）：不再解析引用头，也不生成「用户名 + 时间 + 查看原帖」
+ * 特殊替换行；仅当 `[quote=xxx]` 的 value 非空时显示「引用 xxx」头行，正文直接按普通 BBCode
+ * 渲染全部子节点（引用来源信息作为普通行内链接/文本渲染）。
  */
 @Composable
 private fun QuoteBlock(
@@ -812,9 +964,7 @@ private fun QuoteBlock(
     context: BbCodeContext,
     textAlign: TextAlign? = null,
 ) {
-val header = remember(tag) { QuoteHeaders.parse(tag.children) }
-    // 2026-12-15 用户口径「引用框视觉不够显著」：对齐 web-vite `.bb-quote` 的观感——
-    // 1dp 边框 + 更实的底色 + 头行下分隔线（原来只有一层 0.45 透明底色，浅色主题下几乎看不见）
+    val head = remember(tag) { tag.params["value"]?.trim()?.takeIf { it.isNotEmpty() } }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -827,49 +977,128 @@ val header = remember(tag) { QuoteHeaders.parse(tag.children) }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val name = header?.authorName?.takeIf { it.isNotBlank() }
-        val uid = header?.authorUid
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        if (head != null) {
             Text(
-                text = name ?: "引用",
+                text = "引用 $head",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (name != null) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = if (name != null && uid != null && context.onOpenUser != null) {
-                    Modifier.clickable { context.onOpenUser.invoke(uid) }
-                } else {
-                    Modifier
-                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            header?.time?.let { time ->
-                Text(
-                    text = "  $time",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            val pid = header?.pid
-if (pid != null && context.onOpenFloor != null) {
-                Text(
-                    text = "  查看原帖",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { context.onOpenFloor.invoke(pid, header.tid) },
-                )
-            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         }
-        // 头行与正文之间的分隔线（web-vite `.bb-quote-head` 的 border-bottom 同款）
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         BbCodeContent(
-            // 头行后面的 `<br/><br/>` 会留下空行，去掉以免引用框顶上顶出一条空白
-            nodes = tag.children.drop(header?.bodyStart ?: 0).dropWhile { it is NewlineNode },
+            nodes = tag.children,
             context = context,
             textAlign = textAlign,
         )
     }
+}
+
+/**
+ * `[randomblock]` 轮播图（对齐官方网页顶部多图轮播观感）：
+ * - 自动轮播（每 3 秒切下一张，手动拖动后继续）+ 手动左右滑动（HorizontalPager）；
+ * - 右上角 `当前/总数` 角标 + 底部指示点（可点击切换）；
+ * - 点击图片走楼层图集查看器（`LocalImageOpener`，由宿主统一打开全屏查看器并支持左右翻页）；
+ * - 无图片时退回渲染子节点，不再折叠成「随机内容」。
+ */
+@Composable
+private fun RandomBlockCarousel(
+    tag: TagNode,
+    context: BbCodeContext,
+    textAlign: TextAlign? = null,
+) {
+    val attachBase = LocalAttachBase.current
+    val images = remember(tag, context.attaches, attachBase) {
+        randomBlockImageUrls(tag, context.attaches, attachBase)
+    }
+    if (images.isEmpty()) {
+        BbCodeContent(tag.children, context = context, textAlign = textAlign)
+        return
+    }
+    val pagerState = rememberPagerState(pageCount = { images.size })
+    val scope = rememberCoroutineScope()
+    if (images.size > 1) {
+        LaunchedEffect(pagerState, images.size) {
+            while (true) {
+                delay(RANDOM_BLOCK_INTERVAL_MS)
+                if (!pagerState.isScrollInProgress) {
+                    val next = (pagerState.currentPage + 1) % images.size
+                    pagerState.animateScrollToPage(next)
+                }
+            }
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth(),
+            ) { page ->
+                NgaImage(
+                    url = images[page],
+                    modifier = Modifier.fillMaxWidth(),
+                    contentDescription = "轮播图 ${page + 1}/${images.size}",
+                )
+            }
+            if (images.size > 1) {
+                Text(
+                    text = "${pagerState.currentPage + 1}/${images.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        if (images.size > 1) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(images.size) { index ->
+                    val selected = pagerState.currentPage == index
+                    Box(
+                        modifier = Modifier
+                            .size(if (selected) 8.dp else 6.dp)
+                            .background(
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(50),
+                            )
+                            .clickable { scope.launch { pagerState.animateScrollToPage(index) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private const val RANDOM_BLOCK_INTERVAL_MS = 3000L
+
+/** 收集 randomblock 内的图片地址并归一为可加载 URL（含 `[attach]` 附件表还原、去重保序）。 */
+internal fun randomBlockImageUrls(
+    tag: TagNode,
+    attaches: List<AttachItem>,
+    attachBase: String?,
+): List<String> {
+    val collected = LinkedHashSet(BbsCodeAlbum.imagesOf(tag))
+    for (name in BbsCodeAlbum.attachNamesOf(tag)) {
+        BbCodeAttaches.resolve(name, attaches)?.source
+            ?.takeIf { it.isNotBlank() }
+            ?.let { collected += it }
+    }
+    return collected.mapNotNull { raw ->
+        NgaImageUrl.direct(raw, attachBase)?.takeIf { url ->
+            val kind = BbsCodeMedia.kindOf(raw)
+            kind != BbsMediaKind.VIDEO && kind != BbsMediaKind.AUDIO
+        }
+    }.distinct()
 }
 
 @Composable

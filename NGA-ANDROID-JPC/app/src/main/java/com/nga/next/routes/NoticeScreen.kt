@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,14 +44,17 @@ import com.nga.next.ui.notice.NoticeRow
 import com.nga.next.viewmodel.NoticeUiState
 import com.nga.next.viewmodel.NoticeViewModel
 import com.nga.webapi.api.NoticeApi
+import com.nga.webapi.model.NOTICE_MISSING_TOPIC_MESSAGE
 import com.nga.webapi.model.NoticeBox
+import kotlinx.coroutines.launch
 
 /**
  * /notices（9.1–9.4）：对齐 nga-kot `NoticeActivity`——**单列表、无 tab**，
  * 三分类信箱在展示层合并并按时间倒序；下拉刷新重新拉取。
  *
- * - 行点击跳转：私信事件（type 10/11/12）走 [onOpenMessage]（mid=field 6），
- *   其余有 tid 的走 [onOpenTopic]（楼层定位 5.7 未做，v1 只到主题页）；
+ * - 链接跳转口径对齐 web-vite `NoticesDrawer.vue`：楼层按钮走 [onOpenTopicAtPid]
+ *   （tid+pid，`to=1` 定位）；「查看主题」走 [onOpenTopic]；「查看私信」走
+ *   [onOpenMessage]（mid=field 6，mid=0 进列表）；缺 tid 的楼层按钮弹出同口径提示；
  * - 行内「更多」菜单：9.4 关闭/开启该主题回复提醒（无读状态接口，两项由用户选）；
  * - 右上菜单：清空（二次确认），分本地水位推进 / 远程 `__act=del` 两档；
  * - 依赖在 VM 工厂自建（AppContainer 未加字段，导航挂载由 HomeScreen 统一合并）。
@@ -62,6 +66,7 @@ fun NoticeScreen(
     onBack: () -> Unit,
     onOpenTopic: (Long) -> Unit = {},
     onOpenMessage: (Long) -> Unit = {},
+    onOpenTopicAtPid: (Long, Long) -> Unit = { _, _ -> },
 ) {
     val vm: NoticeViewModel = viewModel(key = "notices") {
         NoticeViewModel(
@@ -74,6 +79,7 @@ fun NoticeScreen(
     val message by vm.message.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
     // 待二次确认的清空档位：null=未选中；false=只清本地；true=连远程一起清
     var pendingClear by remember { mutableStateOf<Boolean?>(null) }
@@ -151,6 +157,10 @@ fun NoticeScreen(
                                 item = item,
                                 onOpenTopic = onOpenTopic,
                                 onOpenMessage = onOpenMessage,
+                                onOpenTopicAtPid = onOpenTopicAtPid,
+                                onMissingTopic = {
+                                    scope.launch { snackbar.showSnackbar(NOTICE_MISSING_TOPIC_MESSAGE) }
+                                },
                                 onToggleNotice = vm::togglePostNotice,
                             )
                             HorizontalDivider()

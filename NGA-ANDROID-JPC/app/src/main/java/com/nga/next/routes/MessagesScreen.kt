@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -51,7 +53,11 @@ import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultMessageRepository
 import com.nga.next.data.DefaultSearchRepository
 import com.nga.next.data.displayTitle
+import com.nga.next.data.displayToken
 import com.nga.next.data.isSystemThread
+import com.nga.next.data.joinRecipients
+import com.nga.next.data.normalizeRecipients
+import com.nga.next.data.recipientKey
 import com.nga.next.viewmodel.MessageBlacklistUiState
 import com.nga.next.viewmodel.MessageBlacklistViewModel
 import com.nga.next.viewmodel.MessageListUiState
@@ -60,6 +66,7 @@ import com.nga.next.viewmodel.MessageThreadUiState
 import com.nga.next.viewmodel.MessageThreadViewModel
 import com.nga.webapi.api.MessageApi
 import com.nga.webapi.api.SearchApi
+import com.nga.webapi.model.MessageParticipant
 import com.nga.webapi.model.MessageThread
 import java.time.Instant
 import java.time.ZoneId
@@ -297,6 +304,7 @@ private fun NewMessageDialog(onDismiss: () -> Unit, onSend: (String, String, Str
     var subject by remember { mutableStateOf("") }
     var to by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
+    val recipients = normalizeRecipients(to)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建私信") },
@@ -308,6 +316,22 @@ private fun NewMessageDialog(onDismiss: () -> Unit, onSend: (String, String, Str
                     label = { Text("收件人（UID 或用户名，多个用逗号分隔）") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (recipients.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        recipients.forEach { recipient ->
+                            RecipientChip(
+                                label = recipient.displayToken(),
+                                onRemove = {
+                                    to = recipients.filterNot { it.recipientKey() == recipient.recipientKey() }
+                                        .joinRecipients()
+                                },
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = subject,
                     onValueChange = { subject = it },
@@ -325,6 +349,24 @@ private fun NewMessageDialog(onDismiss: () -> Unit, onSend: (String, String, Str
         confirmButton = { TextButton(onClick = { onSend(subject, content, to) }) { Text("发送") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+}
+
+/** 收件人 chip：展示 token + 移除入口（新建对话框已选用户用）。 */
+@Composable
+private fun RecipientChip(label: String, onRemove: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        TextButton(onClick = onRemove, contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Text("移除", color = MaterialTheme.colorScheme.error)
+        }
+    }
 }
 
 // ---------- 阅读页（9.5 阅读 + 9.6 回复 + 9.7 退出/删除） ----------
@@ -401,6 +443,13 @@ private fun MessageThreadContent(
                 )
 
                 is MessageThreadUiState.Loaded -> {
+                    ParticipantPanel(
+                        participants = s.participants,
+                        selfUid = selfUid,
+                        systemSession = s.isSystemSession,
+                        onInvite = { vm.invite(it) },
+                        onRemove = { vm.removeParticipant(it) },
+                    )
                     LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
                         if (s.hasPrev) item {
                             TextButton(onClick = { vm.gotoPage(s.page - 1) }) { Text("加载更早") }
@@ -475,6 +524,79 @@ private fun MessageRow(sender: String, content: String, time: Long) {
             )
         }
         Text(text = content, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * 会话参与者面板（9.6 邀请/移除）：展示当前参与用户（自己标注「我」），非自己可移除；
+ * 底部邀请输入框（UID/用户名，逗号或空格分隔）。系统会话禁用邀请（VM 兜底拦截）。
+ */
+@Composable
+private fun ParticipantPanel(
+    participants: List<MessageParticipant>,
+    selfUid: Long?,
+    systemSession: Boolean,
+    onInvite: (String) -> Unit,
+    onRemove: (Long) -> Unit,
+) {
+    var inviteText by remember { mutableStateOf("") }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(vertical = 8.dp),
+    ) {
+        if (participants.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                participants.forEach { p ->
+                    val isSelf = selfUid != null && p.uid == selfUid
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (isSelf) "${p.username}（我）" else p.username.ifBlank { "UID ${p.uid}" },
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        if (!isSelf) {
+                            TextButton(
+                                onClick = { onRemove(p.uid) },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) {
+                                Text("移除", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (systemSession) {
+            Text(
+                text = "系统会话不支持邀请",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = inviteText,
+                    onValueChange = { inviteText = it },
+                    placeholder = { Text("邀请参与者（UID 或用户名）") },
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    enabled = inviteText.isNotBlank(),
+                    onClick = {
+                        onInvite(inviteText)
+                        inviteText = ""
+                    },
+                ) { Text("邀请") }
+            }
+        }
     }
 }
 

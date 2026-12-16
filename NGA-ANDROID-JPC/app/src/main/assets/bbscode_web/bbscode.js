@@ -32,12 +32,19 @@
     var node = ev.target;
     // 逐层找 <a> / <img>
     while (node && node !== document.body) {
+      if (node.classList && node.classList.contains('bb-pid-plus')) {
+        ev.preventDefault();
+        var pid = node.getAttribute('data-pid');
+        if (window.android && android.onPidPlus) android.onPidPlus(pid);
+        return;
+      }
       if (node.tagName === 'A') {
         ev.preventDefault();
         if (isInternal(node)) {
           var tag = node.getAttribute('data-tag');
           var id = node.getAttribute('data-id');
-          if (window.android && android.onInternalLink) android.onInternalLink(tag, id);
+          var tid = node.getAttribute('data-tid') || '';
+          if (window.android && android.onInternalLink) android.onInternalLink(tag, id, tid);
         } else {
           var href = node.getAttribute('href');
           if (window.android && android.onExternalLink) android.onExternalLink(href);
@@ -74,4 +81,41 @@
     if (root) root.classList.toggle('dark', !!dark);
     document.documentElement.classList.toggle('dark', !!dark);
   };
+
+  // `[randomblock]` 轮播：自动 3 秒切换 + 指示点/左右按钮手动切换
+  function initCarousels() {
+    var list = document.querySelectorAll('.bb-carousel');
+    for (var i = 0; i < list.length; i++) {
+      (function (box) {
+        if (box.dataset.ready) return;
+        box.dataset.ready = '1';
+        var slides = box.querySelectorAll('.bb-carousel-slide');
+        var dots = box.querySelectorAll('.bb-carousel-dot');
+        var badge = box.querySelector('.bb-carousel-badge');
+        var count = slides.length;
+        if (count <= 1) return;
+        var idx = 0;
+        function show(next) {
+          idx = (next % count + count) % count;
+          for (var j = 0; j < count; j++) {
+            slides[j].classList.toggle('is-active', j === idx);
+            if (dots[j]) dots[j].classList.toggle('is-active', j === idx);
+          }
+          if (badge) badge.textContent = (idx + 1) + '/' + count;
+        }
+        box.addEventListener('click', function (ev) {
+          var t = ev.target;
+          if (t.classList && t.classList.contains('bb-carousel-prev')) { show(idx - 1); }
+          else if (t.classList && t.classList.contains('bb-carousel-next')) { show(idx + 1); }
+          else if (t.classList && t.classList.contains('bb-carousel-dot')) {
+            show(parseInt(t.getAttribute('data-index') || '0', 10));
+          }
+        });
+        var timer = setInterval(function () { show(idx + 1); }, 3000);
+        box.addEventListener('remove', function () { clearInterval(timer); });
+      })(list[i]);
+    }
+  }
+
+  initCarousels();
 })();

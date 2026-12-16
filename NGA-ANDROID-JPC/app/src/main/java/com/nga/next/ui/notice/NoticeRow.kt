@@ -24,8 +24,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nga.next.ui.components.NgaIcons
+import com.nga.webapi.model.NoticeFloorAction
+import com.nga.webapi.model.NoticeFloorTarget
 import com.nga.webapi.model.NoticeItem
 import com.nga.webapi.model.isPrivateMessageEvent
+import com.nga.webapi.model.noticeFloorActions
+import com.nga.webapi.model.noticeFloorTarget
+import com.nga.webapi.model.noticeMessageMid
+import com.nga.webapi.model.noticeMessageVisible
+import com.nga.webapi.model.noticeTopicVisible
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -33,30 +40,34 @@ import java.time.format.DateTimeFormatter
 /**
  * 提醒条目行（对齐 nga-kot `item_notice.xml`：动作描述 + 时间 + 类型图标/标签）。
  *
- * 为什么行内按类型区分图标与标签：基准旧 App 单列表不分组，只靠图标/文案区分来源；
- * 这里沿用同一套视觉口径——私信、回复、提及、点赞、其余系统/监视类各用一个现有 NgaIcons。
- *
- * 点击跳转沿用既有口径：私信事件（type 10/11/12）走 [onOpenMessage]（field 6=mid），
- * 其余有 tid 的走 [onOpenTopic]；行内「更多」菜单是 9.4 的主题级提醒开关。
+ * 链接按钮口径对齐 web-vite `NoticesDrawer.vue`：
+ * - 楼层按钮由 [noticeFloorActions] 按类型生成（文案 + 目标 pid），点击走
+ *   [onOpenTopicAtPid]（tid+pid，`to=1` 定位）；缺 tid 时回调 [onMissingTopic] 提示；
+ * - 「查看主题」：[noticeTopicVisible]（tid>0 且非私信组），点击 [onOpenTopic]；
+ * - 「查看私信」：[noticeMessageVisible]（bit=MSG），点击 [onOpenMessage]（mid=field 6，
+ *   mid=0 进列表）；
+ * - 行点击沿用既有口径：优先私信入口，其次主题入口；无可跳转入口时不可点。
  */
 @Composable
 fun NoticeRow(
     item: NoticeItem,
     onOpenTopic: (Long) -> Unit,
     onOpenMessage: (Long) -> Unit,
+    onOpenTopicAtPid: (Long, Long) -> Unit,
+    onMissingTopic: () -> Unit,
     onToggleNotice: (NoticeItem, Boolean) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val pm = item.isPrivateMessageEvent()
-    val clickable = when {
-        pm -> item.tid > 0
-        else -> item.tid > 0 && item.type != 9 && item.type != 16
-    }
+    val floors = noticeFloorActions(item)
+    val topicVisible = noticeTopicVisible(item)
+    val messageVisible = noticeMessageVisible(item)
+    val clickable = topicVisible || messageVisible
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = clickable) {
-                if (pm) onOpenMessage(item.tid) else onOpenTopic(item.tid)
+                if (messageVisible) onOpenMessage(noticeMessageMid(item)) else onOpenTopic(item.tid)
             }
             .padding(vertical = 10.dp, horizontal = 16.dp),
         verticalAlignment = Alignment.Top,
@@ -110,12 +121,31 @@ fun NoticeRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (clickable) {
-                Text(
-                    text = if (pm) "查看私信" else "查看主题",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            if (floors.isNotEmpty() || topicVisible || messageVisible) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    floors.forEach { action ->
+                        FloorLink(
+                            action = action,
+                            onClick = {
+                                when (val target = noticeFloorTarget(item, action.pid)) {
+                                    is NoticeFloorTarget.TopicPid ->
+                                        onOpenTopicAtPid(target.tid, target.pid)
+                                    NoticeFloorTarget.MissingTopic -> onMissingTopic()
+                                    NoticeFloorTarget.None -> Unit
+                                }
+                            },
+                        )
+                    }
+                    if (topicVisible) {
+                        LinkText("查看主题", onClick = { onOpenTopic(item.tid) })
+                    }
+                    if (messageVisible) {
+                        LinkText("查看私信", onClick = { onOpenMessage(noticeMessageMid(item)) })
+                    }
+                }
             }
         }
         // 9.4 开关入口只对「有关联主题」的条目给出（type 9 IP 变化、type 16 fid 级监视没有）
@@ -133,6 +163,21 @@ fun NoticeRow(
             }
         }
     }
+}
+
+@Composable
+private fun FloorLink(action: NoticeFloorAction, onClick: () -> Unit) {
+    LinkText(action.label, onClick = onClick)
+}
+
+@Composable
+private fun LinkText(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }
 
 /** 类型 → 图标（只用 NgaIcons 现有矢量，不新增图标资源）。 */

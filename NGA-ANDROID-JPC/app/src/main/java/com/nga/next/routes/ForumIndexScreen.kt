@@ -34,6 +34,8 @@ import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.components.SelfAvatar
 import com.nga.next.ui.forum.ForumFavorPanel
 import com.nga.next.ui.forum.ForumGroupList
+import com.nga.next.ui.forum.clampPrimaryTab
+import com.nga.next.ui.forum.nextResetEpoch
 import com.nga.next.viewmodel.BlockListViewModel
 import com.nga.next.viewmodel.ForumFavorViewModel
 import com.nga.next.viewmodel.ForumIndexUiState
@@ -81,7 +83,7 @@ fun ForumIndexScreen(
     val state by vm.uiState.collectAsStateWithLifecycle()
     // 收藏版面 tab 的数据源是 3.4/10.7 的 forum_favor2，和版面索引各走各的
     val favorVm: ForumFavorViewModel = viewModel(key = "forum-favor") {
-        ForumFavorViewModel { container.forumApi.favorList() }
+        ForumFavorViewModel(loadFavor = { container.forumApi.favorList() })
     }
     val favorState by favorVm.uiState.collectAsStateWithLifecycle()
 
@@ -94,6 +96,10 @@ fun ForumIndexScreen(
     // 一级 tab：0 = 收藏版面，1..n = 接口返回的各 ForumGroup；
     // 刷新后分组数可能变少，选中项夹回合法区间。
     var tabIndex by remember { mutableIntStateOf(0) }
+
+    // 复位纪元：每次切一级 tab（含切回收藏版面、分组之间互切）都递增一次；各分组的二级 tab
+    // 凭此纪元复位到子组 0，不保留上次停留的子组。
+    var groupResetEpoch by remember { mutableIntStateOf(0) }
 
     Scaffold(
         modifier = modifier,
@@ -146,7 +152,7 @@ fun ForumIndexScreen(
 
             is ForumIndexUiState.Success -> {
                 val groups = s.groups
-                val selected = tabIndex.coerceIn(0, groups.size)
+                val selected = clampPrimaryTab(tabIndex, groups.size + 1)
                 // 对齐旧 App TabLayout(tabMode=auto)：含收藏 tab 共 ≤3 个分组时固定均分，
                 // 分组多了才横向滚动（ScrollableTabRow），避免长组名把标题挤掉。
                 // tabs 内容直接作尾随 lambda 内联：接收者由 TabRow/ScrollableTabRow 的签名推断，
@@ -156,13 +162,13 @@ fun ForumIndexScreen(
                         TabRow(selectedTabIndex = selected) {
                             Tab(
                                 selected = selected == 0,
-                                onClick = { tabIndex = 0 },
+                                onClick = { tabIndex = 0; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
                                 text = { Text("收藏版面") },
                             )
                             groups.forEachIndexed { index, group ->
                                 Tab(
                                     selected = selected == index + 1,
-                                    onClick = { tabIndex = index + 1 },
+                                    onClick = { tabIndex = index + 1; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
                                     text = {
                                         Text(
                                             group.name.ifBlank { "分组 ${index + 1}" },
@@ -184,13 +190,13 @@ fun ForumIndexScreen(
                         ) {
                             Tab(
                                 selected = selected == 0,
-                                onClick = { tabIndex = 0 },
+                                onClick = { tabIndex = 0; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
                                 text = { Text("收藏版面") },
                             )
                             groups.forEachIndexed { index, group ->
                                 Tab(
                                     selected = selected == index + 1,
-                                    onClick = { tabIndex = index + 1 },
+                                    onClick = { tabIndex = index + 1; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
                                     text = {
                                         Text(
                                             group.name.ifBlank { "分组 ${index + 1}" },
@@ -208,12 +214,15 @@ fun ForumIndexScreen(
                             onRetry = { favorVm.load() },
                             onNeedLogin = onAccount,
                             rules = blockState.entries,
+                            onMoveForum = favorVm::moveForum,
+                            onResetOrder = favorVm::resetOrder,
                         )
                     } else {
                         ForumGroupList(
                             group = groups[selected - 1],
                             onOpenForum = onOpenForum,
                             rules = blockState.entries,
+                            groupEpoch = groupResetEpoch,
                         )
                     }
                 }

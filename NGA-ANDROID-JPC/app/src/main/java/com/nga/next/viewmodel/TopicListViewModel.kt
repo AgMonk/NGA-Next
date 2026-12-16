@@ -7,6 +7,7 @@ import com.nga.next.data.ForumHeaderInfo
 import com.nga.next.data.ForumHeaderRepository
 import com.nga.next.data.TopicListRepository
 import com.nga.next.ui.forum.forumHeaderInitialExpanded
+import com.nga.webapi.api.ForumApi
 import com.nga.webapi.api.TopicOrder
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.PrivilegePage
@@ -142,10 +143,15 @@ class TopicListViewModel(
      * 既有 fake / 单测不用改。
      */
     private val headerRepo: ForumHeaderRepository? = null,
-    /** 版头初始折叠（来自设置「版头折叠」，默认 true = 收起）。 */
-    private val headerCollapsedByDefault: () -> Boolean = { true },
+    /** 版头初始折叠（设置页已移除该选项，默认 false = 展开；保留参数便于单测注入）。 */
+    private val headerCollapsedByDefault: () -> Boolean = { false },
     /** 注入时钟，便于单测验证 6 小时 TTL。 */
     private val clock: () -> Long = { System.currentTimeMillis() },
+    /**
+     * 子版面屏蔽 / 合并写接口（`ForumApi.blockSubForumAdd/Del`）。为 null 时切换入口退化为
+     * 「不可配置」；既有 fake / 单测不传也能编译。
+     */
+    private val forumApi: ForumApi? = null,
 ) : ViewModel() {
 
     /** 版头内容内存缓存：翻页复用，用户点刷新（force）才重取。 */
@@ -297,6 +303,30 @@ class TopicListViewModel(
     /** 关闭权限弹窗：状态回到未打开。 */
     fun dismissPrivileges() {
         _privileges.value = null
+    }
+
+    /**
+     * 子版面屏蔽 / 合并切换（对齐 web-vite `SubForumsDialog.onSwitch`）。
+     *
+     * [merged] 是切换后的「合并显示中」新状态：`true` → 取消屏蔽（`blockSubForumDel`，恢复合并）；
+     * `false` → 屏蔽（`blockSubForumAdd`，不再合并显示）。服务端无已屏蔽列表读取契约，
+     * 成功后先在本地同步该条目状态，下次拉列表再由 bit 刷新。
+     *
+     * @return 服务端文案（如「操作成功 请刷新页面」）；异常向上抛，由 UI 兜可读文案。
+     */
+    suspend fun toggleSubForum(fid: Long, sub: SubForum, merged: Boolean): String {
+        val api = forumApi ?: return "当前环境不可配置子版面"
+        val msg = if (merged) {
+            api.blockSubForumDel(fid = fid, mirrorId = sub.mirrorId)
+        } else {
+            api.blockSubForumAdd(fid = fid, mirrorId = sub.mirrorId)
+        }
+        _uiState.value = _uiState.value.copy(
+            subForums = _uiState.value.subForums.map {
+                if (it.id == sub.id && it.mirrorId == sub.mirrorId) it.copy(mergedOverride = merged) else it
+            },
+        )
+        return msg
     }
 
     private fun load(page: Int, stid: Long?) {

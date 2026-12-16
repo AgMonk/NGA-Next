@@ -38,8 +38,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultFollowRepository
 import com.nga.next.data.DefaultSearchRepository
-import com.nga.next.ui.checkin.CheckInTabContent
-import com.nga.next.ui.checkin.MissionTabContent
+import com.nga.next.ui.checkin.CheckInMissionTabContent
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.data.DefaultItemRepository
@@ -78,13 +77,17 @@ private fun MePage(content: @Composable () -> Unit) {
 }
 
 /**
- * 「我的」tab 根页——对齐 nga-kot `MainMeFragment` 的 7 个分页容器（只有文字、可滚动）：
- * 签到 / 任务 / 关注动态 / 关注列表 / 屏蔽管理 / 道具商店 / 道具背包。
+ * 「我的」tab 根页——对齐 nga-kot `MainMeFragment` 的 6 个分页容器（只有文字、可滚动）：
+ * 签到与任务 / 关注动态 / 关注列表 / 屏蔽管理 / 道具商店 / 道具背包。
+ *
+ * 签到与任务原本是两个独立分页，2026-12-16 合并为同一页：同一可滚动页里先展示签到状态卡 /
+ * 签到按钮 / 自动签到开关，再展示任务列表 / 自动任务开关（[CheckInMissionTabContent]，不嵌套
+ * LazyColumn）；未登录提示、错误重试、加载态、刷新回读等行为与原两页保持一致。
  *
  * 顶栏对齐旧 App 的两份菜单：`user_center.xml`（个人中心入口，这里用 [NgaIcons.Person] 图标按钮）
  * + `common_menu.xml`（提醒 / 私信 / 收藏夹 / 找人，走 [NgaCommonMenuButton]）。
  *
- * 未登录不白屏：签到 / 任务 / 关注 / 屏蔽 / 道具商店 / 道具背包各页未登录时给 [MeLoginHint]；
+ * 未登录不白屏：签到任务 / 关注 / 屏蔽 / 道具商店 / 道具背包各页未登录时给 [MeLoginHint]；
  * 道具两页为只读浏览（B2.8 / B2.9），购买 / 使用等写操作按钮禁用并注明「暂不支持」。
  *
  * 本轮把本屏从「只点 tab」升级为「tab + 横向手势」双通道，对齐 Material3 `TabRow + HorizontalPager`
@@ -245,22 +248,12 @@ fun MeScreen(
                 // 只在 `MePage` 这一处定义，各分页内部不再各写一套 padding。
                 MePage {
                     when (MeTab.entries[page]) {
-                        MeTab.CHECK_IN -> if (loggedIn) {
-                            CheckInPanel(
+                        MeTab.CHECK_IN_MISSION -> if (loggedIn) {
+                            CheckInMissionPanel(
                                 state = checkInState,
                                 onSign = { checkInVm.sign() },
-                                onAutoCheckIn = { checkInVm.setAutoCheckIn(it) },
-                                onRetry = { checkInVm.refresh() },
-                                onNeedLogin = onNeedLogin,
-                            )
-                        } else {
-                            MeLoginHint(onNeedLogin = onNeedLogin)
-                        }
-
-                        MeTab.MISSION -> if (loggedIn) {
-                            MissionPanel(
-                                state = checkInState,
                                 onCompleteMission = { checkInVm.complete(it) },
+                                onAutoCheckIn = { checkInVm.setAutoCheckIn(it) },
                                 onAutoMission = { checkInVm.setAutoMission(it) },
                                 onRetry = { checkInVm.refresh() },
                                 onNeedLogin = onNeedLogin,
@@ -306,10 +299,13 @@ fun MeScreen(
     }
 }
 
-/** 7 个分页，顺序与 nga-kot `MainMeFragment.obtainFragmentStateContainers()` 一一对应。 */
-private enum class MeTab(val title: String) {
-    CHECK_IN("签到"),
-    MISSION("任务"),
+/**
+ * 6 个分页，顺序：签到与任务 / 关注动态 / 关注列表 / 屏蔽管理 / 道具商店 / 道具背包。
+ *
+ * 顺序与标题抽成可测的纯列表（[meTabTitles]），分页分流里只按枚举取值。
+ */
+internal enum class MeTab(val title: String) {
+    CHECK_IN_MISSION("签到与任务"),
     DYNAMICS("关注动态"),
     LIST("关注列表"),
     BLOCK("屏蔽管理"),
@@ -317,38 +313,16 @@ private enum class MeTab(val title: String) {
     INVENTORY("道具背包"),
 }
 
-/** 签到 tab 的状态分流：转圈 / 未登录 / 失败重试 / 正常嵌入块。 */
+/** 分页标题有序列表（供 JVM 单测核验合并后的 tab 顺序与数量）。 */
+internal fun meTabTitles(): List<String> = MeTab.entries.map { it.title }
+
+/** 签到与任务合并分页的状态分流：转圈 / 未登录 / 失败重试 / 正常嵌入块。 */
 @Composable
-private fun CheckInPanel(
+private fun CheckInMissionPanel(
     state: com.nga.next.viewmodel.CheckInUiState,
     onSign: () -> Unit,
-    onAutoCheckIn: (Boolean) -> Unit,
-    onRetry: () -> Unit,
-    onNeedLogin: () -> Unit,
-) {
-    when {
-        state.loading && state.status == null -> CenterLoading()
-
-        state.needLogin -> MeLoginHint(onNeedLogin = onNeedLogin)
-
-        state.error != null && state.status == null -> ErrorPanel(
-            message = state.error.orEmpty(),
-            onRetry = onRetry,
-        )
-
-        else -> CheckInTabContent(
-            state = state,
-            onSign = onSign,
-            onAutoCheckIn = onAutoCheckIn,
-        )
-    }
-}
-
-/** 任务 tab 的状态分流：复用签到 VM 的任务档（未登录外层已拦，这里只兜加载与失败）。 */
-@Composable
-private fun MissionPanel(
-    state: com.nga.next.viewmodel.CheckInUiState,
     onCompleteMission: (Long) -> Unit,
+    onAutoCheckIn: (Boolean) -> Unit,
     onAutoMission: (Boolean) -> Unit,
     onRetry: () -> Unit,
     onNeedLogin: () -> Unit,
@@ -363,9 +337,11 @@ private fun MissionPanel(
             onRetry = onRetry,
         )
 
-        else -> MissionTabContent(
+        else -> CheckInMissionTabContent(
             state = state,
+            onSign = onSign,
             onCompleteMission = onCompleteMission,
+            onAutoCheckIn = onAutoCheckIn,
             onAutoMission = onAutoMission,
         )
     }

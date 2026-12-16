@@ -99,7 +99,8 @@ class BbsCodeJsBridge(
 ) {
     interface Callbacks {
         fun onImageClick(url: String)
-        fun onInternalLink(tag: String, id: String)
+        fun onInternalLink(tag: String, id: String, tid: Long? = null)
+        fun onPidPlus(pid: String)
         fun onExternalLink(url: String)
         fun onHeightChanged()
     }
@@ -111,10 +112,17 @@ class BbsCodeJsBridge(
     }
 
     @JavascriptInterface
-    fun onInternalLink(tag: String?, id: String?) {
+    fun onInternalLink(tag: String?, id: String?, tid: String?) {
         val t = tag ?: return
         val i = id ?: return
-        main { callbacks.onInternalLink(t, i) }
+        val resolvedTid = tid?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+        main { callbacks.onInternalLink(t, i, resolvedTid) }
+    }
+
+    @JavascriptInterface
+    fun onPidPlus(pid: String?) {
+        val p = pid ?: return
+        main { callbacks.onPidPlus(p) }
     }
 
     @JavascriptInterface

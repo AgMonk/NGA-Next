@@ -5,8 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.nga.next.data.FavoriteRepository
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.FavoriteFolder
+import com.nga.webapi.model.FavoriteFolderGroup
 import com.nga.webapi.model.TopicListPage
 import com.nga.webapi.model.TopicSummary
+import com.nga.webapi.model.filterByGroup
+import com.nga.webapi.model.folderGroup
+import com.nga.webapi.model.folderGroups
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +22,8 @@ sealed interface FavoriteUiState {
     data class FolderList(
         val folders: List<FavoriteFolder>,
         val hasMore: Boolean = false,
+        /** 夹列表当前筛选分组（B3.6 分组 tab）；夹内主题分页不随分组切换重置。 */
+        val selectedGroup: FavoriteFolderGroup = FavoriteFolderGroup.ALL,
     ) : FavoriteUiState
 
     data class LoadingTopics(val folder: FavoriteFolder) : FavoriteUiState
@@ -36,6 +42,10 @@ sealed interface FavoriteUiState {
 
 /**
  * 收藏夹只读 VM（10.1/10.2）：夹列表加载 + 夹内显式翻页（与主题列表同一套交互口径）。
+ *
+ * B3.6：夹列表按 `type` 位分组 tab（全部 / 默认 / 公开 / 私密，分组口径见
+ * [FavoriteFolderGroup]）；分组只筛选夹列表，夹内主题分页沿用现有 `favorTopics` 链路，
+ * 切分组不翻页、不丢当前夹内状态。
  */
 class FavoriteViewModel(private val repo: FavoriteRepository) : ViewModel() {
 
@@ -47,6 +57,8 @@ class FavoriteViewModel(private val repo: FavoriteRepository) : ViewModel() {
     }
 
     fun loadFolders() {
+        // 进入 LoadingFolders 前先记下上次分组：重载后保留仍存在的组，已空（夹被删 / 改位）回落全部。
+        val retainedGroup = (_uiState.value as? FavoriteUiState.FolderList)?.selectedGroup
         _uiState.value = FavoriteUiState.LoadingFolders
         viewModelScope.launch {
             runCatching { repo.folders() }
@@ -54,12 +66,40 @@ class FavoriteViewModel(private val repo: FavoriteRepository) : ViewModel() {
                     if (page.folders.isEmpty()) {
                         _uiState.value = FavoriteUiState.Error("还没有收藏夹或尚未登录", needLogin = false)
                     } else {
-                        _uiState.value = FavoriteUiState.FolderList(page.folders, page.hasMore)
+                        val group = retainedGroup?.takeIf { candidate ->
+                            page.folders.any { it.folderGroup() == candidate }
+                        }
+                        _uiState.value = FavoriteUiState.FolderList(
+                            folders = page.folders,
+                            hasMore = page.hasMore,
+                            selectedGroup = group ?: FavoriteFolderGroup.ALL,
+                        )
                     }
                 }
                 .onFailure { _uiState.value = it.toFavoriteError() }
         }
     }
+
+    /**
+     * 切换夹列表分组 tab。目标组没有夹时不切（纯筛选态，不发请求、不动夹内分页）。
+     */
+    fun selectGroup(group: FavoriteFolderGroup) {
+        val current = _uiState.value as? FavoriteUiState.FolderList ?: return
+        if (current.selectedGroup == group) return
+        if (current.folders.none { it.folderGroup() == group }) return
+        _uiState.value = current.copy(selectedGroup = group)
+    }
+
+    /** 当前夹列表可见的分组 tab（纯函数，便于单测）。 */
+    val visibleGroups: List<FavoriteFolderGroup>
+        get() = ((_uiState.value as? FavoriteUiState.FolderList)?.folders ?: emptyList()).folderGroups()
+
+    /** 按当前分组筛出的夹（夹列表渲染用；夹内分页不经过这里）。 */
+    val filteredFolders: List<FavoriteFolder>
+        get() {
+            val current = _uiState.value as? FavoriteUiState.FolderList ?: return emptyList()
+            return current.folders.filterByGroup(current.selectedGroup)
+        }
 
     fun openFolder(folder: FavoriteFolder) {
         _uiState.value = FavoriteUiState.LoadingTopics(folder)

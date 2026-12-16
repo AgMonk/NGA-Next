@@ -1,6 +1,13 @@
 package com.nga.next.routes
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -27,6 +34,8 @@ import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.settings.GithubRelease
 import com.nga.next.ui.settings.checkOnStartup
 import com.nga.next.ui.account.AccountScreen
+import com.nga.next.ui.account.LoginWebViewScreen
+import com.nga.next.viewmodel.AccountViewModel
 import com.nga.next.ui.bbcode.NgaRoute
 import com.nga.next.ui.components.MainTab
 import com.nga.next.ui.components.NgaBottomBar
@@ -136,8 +145,39 @@ fun NgaAppRoot(container: AppContainer) {
     ) { padding ->
         // 底栏已经盖住导航栏区域，把它占掉的高度标记为「已消费」，避免内层再补一次底部留白
         Box(modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
-            saveableHolder.SaveableStateProvider(key = screen.routeKey()) {
-            when (val s = screen) {
+            // 统一路由转场：push 新页自右向左滑入，pop 当前页自左向右滑出返回上一页；
+            // 放在 SaveableStateProvider 外层，转场期间两页各用独立 routeKey 保存状态，列表滚动位置不丢。
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    val direction = routeDirection(
+                        initialKey = initialState.routeKey(),
+                        targetKey = targetState.routeKey(),
+                        initialDepth = initialState.depth(),
+                        targetDepth = targetState.depth(),
+                    )
+                    when (direction) {
+                        RouteDirection.PUSH -> (
+                            slideInHorizontally(tween(280)) { fullWidth -> fullWidth } +
+                                fadeIn(tween(180))
+                            ) togetherWith (
+                            slideOutHorizontally(tween(280)) { fullWidth -> -fullWidth / 4 } +
+                                fadeOut(tween(180))
+                            )
+                        RouteDirection.POP -> (
+                            slideInHorizontally(tween(280)) { fullWidth -> -fullWidth / 4 } +
+                                fadeIn(tween(180))
+                            ) togetherWith (
+                            slideOutHorizontally(tween(280)) { fullWidth -> fullWidth } +
+                                fadeOut(tween(180))
+                            )
+                        RouteDirection.NONE -> fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+                    }
+                },
+                label = "route-transition",
+            ) { target ->
+            saveableHolder.SaveableStateProvider(key = target.routeKey()) {
+            when (val s = target) {
 Screen.Me -> MeScreen(
                     container = container,
                     // tab 真值在根上：从本页任一入口跳走再返回，回到上次所在的 tab
@@ -157,7 +197,24 @@ Screen.Me -> MeScreen(
                     onBack = { screen = Screen.Home },
                     initialTab = s.tab,
                     onOpenBlockList = { screen = Screen.BlockList(s) },
+                    onOpenWebLogin = { screen = Screen.WebLogin(s) },
+                    onOpenEmojiConfig = { screen = Screen.EmojiConfig(s) },
                 )
+                is Screen.EmojiConfig -> EmojiConfigScreen(
+                    container = container,
+                    onBack = { screen = s.from },
+                )
+                // 账号管理页「网页登录」：独立二级路由整屏打开 WebView，登录成功自动入库并返回来源页
+                is Screen.WebLogin -> {
+                    val loginVm: AccountViewModel = viewModel { AccountViewModel(container.accountRepository) }
+                    LoginWebViewScreen(
+                        onCookies = { header ->
+                            loginVm.onCookies(header)
+                            screen = s.from
+                        },
+                        onClose = { screen = s.from },
+                    )
+                }
                 // B2.7 / B3.5 屏蔽列表管理页：从设置「增强功能」或主题列表顶部提示条进来
                 is Screen.BlockList -> BlockListScreen(
                     container = container,
@@ -214,7 +271,7 @@ is Screen.User -> UserScreen(
                     titleHint = s.titleHint,
                     onBack = { screen = s.from },
                     onNeedLogin = { screen = Screen.Account(s) },
-                    onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
+                    onOpenTopic = { tid, title -> screen = Screen.TopicRead(tid, s, title = title) },
                     onNotices = { screen = Screen.Notices(s) },
                     // 4.5 合集 / 版面入口：列表里的合集入口行、行内「合集·xxx」角标、面包屑与子版面 chip
                     // 都从这里跳；from 传当前列表，返回就回到上一层列表（合集套合集也能一路退）
@@ -227,6 +284,12 @@ is Screen.User -> UserScreen(
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
                     // B2.7：列表顶部「已屏蔽 N 条」提示条 → 屏蔽管理页（返回回到本列表）
                     onOpenBlockList = { screen = Screen.BlockList(s) },
+                    // 3.6 版面权限弹窗里的用户链接 → 用户中心（返回回到本列表）
+                    onOpenUser = { uid -> screen = Screen.User(uid, s) },
+                    // A01 长按主题：打开最后一页 / 弹窗选页 → 正文页指定页（返回回到本列表）
+                    onOpenTopicAtPage = { tid, page, title ->
+                        screen = Screen.TopicRead(tid, s, page = page, title = title)
+                    },
                 )
 is Screen.TopicRead -> TopicReadScreen(
                     container = container,
@@ -236,6 +299,8 @@ is Screen.TopicRead -> TopicReadScreen(
                     initialFloor = s.floor,
                     // 5.7：链接带的 pid 优先走 `pid + to=1` 定位（不信链接自带的 page）
                     initialPid = s.pid,
+                    // 需求 3：列表带入的标题占位；API 标题返回后以回包为准
+                    titlePlaceholder = s.title,
                     onBack = { screen = s.from },
                     onNeedLogin = { screen = Screen.Account(s) },
                     // 7.17「本版主题」：进该主题所在版面的列表，返回回到这篇主题
@@ -251,15 +316,25 @@ is Screen.TopicRead -> TopicReadScreen(
                     onOpenReply = { kind, tid, fid, pid ->
                         screen = Screen.Reply(tid = tid, fid = fid, pid = pid, kind = kind, from = s)
                     },
+                    // 12.11 第三方表情包上传：跳专门页，发布成功回正文页
+                    onOpenEmoteUpload = { t, f -> screen = Screen.EmoteUpload(t, f, s) },
                     // 8.9 / 8.17：楼层用户菜单进「TA 的主题 / TA 的回复」专门列表页
                     onOpenUserTopics = { uid -> screen = Screen.UserPostList(uid, UserPostTab.TOPICS, s) },
                     onOpenUserReplies = { uid -> screen = Screen.UserPostList(uid, UserPostTab.REPLIES, s) },
+                    // 7.17 本版回复：当前版面内的作者回复专门列表页
+                    onOpenForumReplies = { uid, fid ->
+                        screen = Screen.UserPostList(uid, UserPostTab.REPLIES, s, forumId = fid)
+                    },
                     // B1.5：正文页通用菜单的「主题历史」同样可点
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
                     // 12.3 编辑楼层：之前这个参数没接线（TopicReadScreen 的默认值是空 lambda），
                     // 自己楼层菜单里的「编辑」点了没反应、EditScreen 从 UI 走不进去。
                     // 主楼 pid = 0 是合法值（read.php 的 __T 不带 pid），EditScreen 按 tid+pid 走 prepareModify。
                     onEditPost = { tid, pid -> screen = Screen.Edit(tid, pid, s) },
+                    // 需求 2：`[pid]` 右侧「+」/ 跨页楼层速览 → 独立讨论路由页（替代旧弹窗）
+                    onOpenPidDiscussion = { pid, topicTitle ->
+                        screen = Screen.ReplyPeek(tid = s.tid, pid = pid, topicTitle = topicTitle, from = s)
+                    },
                 )
                 // B1.5 / A11 主题浏览历史：本地清单，点一条回到上次读到的页码 / 楼层
                 is Screen.TopicHistory -> {
@@ -293,11 +368,32 @@ is Screen.TopicRead -> TopicReadScreen(
                     onBack = { screen = s.from },
                     onPosted = { screen = s.from },
                 )
+                // 需求 2：`[pid]` 链式速览独立讨论路由页（顶栏仅返回，标题「<主题标题> 内的讨论」）
+                is Screen.ReplyPeek -> ReplyPeekScreen(
+                    container = container,
+                    tid = s.tid,
+                    initialPid = s.pid,
+                    topicTitle = s.topicTitle,
+                    onBack = { screen = s.from },
+                    onOpenPid = { tid, pid -> screen = Screen.TopicRead(tid, s, pid = pid) },
+                    onOpenUser = { uid -> screen = Screen.User(uid, s) },
+                    onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
+                    onOpenForum = { fid -> screen = Screen.TopicList(fid, null, s) },
+                )
+                // 12.11 第三方表情包上传：图片作为回复附件 + [code] JSON；发布成功回来源屏
+                is Screen.EmoteUpload -> EmoteUploadScreen(
+                    container = container,
+                    tid = s.tid,
+                    fid = s.fid,
+                    onBack = { screen = s.from },
+                    onPosted = { screen = s.from },
+                )
                 // 8.9 / 8.17 用户主题 / 回复列表（专门路由，user center 只留入口）
                 is Screen.UserPostList -> UserPostListScreen(
                     container = container,
                     uid = s.uid,
                     initialTab = s.tab,
+                    forumId = s.forumId,
                     onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
                 )
@@ -332,6 +428,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     container = container,
                     onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = Screen.TopicRead(tid, s) },
+                    onOpenTopicAtPid = { tid, pid -> screen = Screen.TopicRead(tid, s, pid = pid) },
                     onOpenMessage = { mid -> screen = Screen.Messages(s, mid) },
                 )
                 // 9.5–9.7 私信
@@ -357,6 +454,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     // 15.2 左上角头像 → 自己的用户中心
                     onOpenSelf = { uid -> screen = Screen.User(uid, Screen.Home) },
                 )
+            }
             }
             }
             // B1.8：剪贴板提示条盖在内容之上（不插进页面布局，切 tab 不会把列表顶下去）
@@ -430,8 +528,10 @@ private fun Screen.tab(): MainTab? = when (this) {
 private fun Screen.parent(): Screen? = when (this) {
     Screen.Home, Screen.Me -> null
     is Screen.Settings -> null
+    is Screen.EmojiConfig -> from
     is Screen.BlockList -> from
     is Screen.Account -> from
+    is Screen.WebLogin -> from
     is Screen.Search -> from
     is Screen.Favorites -> from
     is Screen.User -> from
@@ -446,7 +546,20 @@ is Screen.Post -> from
     is Screen.Edit -> from
     is Screen.SignatureEdit -> from
     is Screen.Reply -> from
+    is Screen.ReplyPeek -> from
+    is Screen.EmoteUpload -> from
     is Screen.UserPostList -> from
+}
+
+/** 从根页起的父链层级：用于判断路由切换是 push（层级变深）还是 pop（层级变浅）。 */
+private fun Screen.depth(): Int {
+    var depth = 0
+    var current: Screen? = parent()
+    while (current != null && depth < 64) {
+        depth++
+        current = current.parent()
+    }
+    return depth
 }
 
 /**
@@ -457,8 +570,10 @@ private fun Screen.routeKey(): String = when (this) {
     Screen.Home -> "home"
     Screen.Me -> "me"
     is Screen.Settings -> "settings"
+    is Screen.EmojiConfig -> "emoji-config"
     is Screen.BlockList -> "block-list"
     is Screen.Account -> "account"
+    is Screen.WebLogin -> "web-login"
     is Screen.Search -> "search"
     is Screen.Favorites -> "favorites"
     is Screen.User -> "user-$uid"
@@ -473,7 +588,9 @@ private fun Screen.routeKey(): String = when (this) {
     is Screen.Edit -> "edit-$tid-$pid"
     is Screen.SignatureEdit -> "signature-$uid"
     is Screen.Reply -> "reply-$tid-$pid"
-    is Screen.UserPostList -> "user-post-$uid-$tab"
+    is Screen.ReplyPeek -> "reply-peek-$tid-$pid"
+    is Screen.EmoteUpload -> "emote-upload-$tid"
+    is Screen.UserPostList -> "user-post-$uid-$tab-${forumId ?: 0}"
 }
 
 private sealed interface Screen {
@@ -485,11 +602,17 @@ private sealed interface Screen {
     /** 设置页；[tab] 是初始分页（B1.9 启动检查命中新版本时直接落「版本升级」）。 */
     data class Settings(val tab: Int = 1) : Screen
 
+    /** 表情包独立管理页（B7.5）；入口在设置「增强」tab，[from] 回来源屏。 */
+    data class EmojiConfig(val from: Screen = Settings()) : Screen
+
     /** 屏蔽列表管理页（B2.7 / B3.5）；[from] 回来源屏（设置或主题列表）。 */
     data class BlockList(val from: Screen = Settings()) : Screen
 
     /** 账号管理页（登录 / 导入 / 切号）；[from] 决定返回回到哪一屏。 */
     data class Account(val from: Screen = Home) : Screen
+
+    /** 账号管理页「网页登录」的独立路由：WebView 登录成功自动入库并返回 [from]。 */
+    data class WebLogin(val from: Screen = Settings()) : Screen
 
     /** 搜索（11.x）；[from] 决定返回回到哪一屏。 */
     data class Search(val from: Screen = Home) : Screen
@@ -529,6 +652,11 @@ private sealed interface Screen {
          * 有值时正文页走 `pid + to=1` 让服务端定位到 pid 所在页，**不信任链接自带的 page**。
          */
         val pid: Long? = null,
+        /**
+         * 需求 3：列表带入的主题标题占位（API `__T.subject` 返回前顶栏先用它）。
+         * 不参与 routeKey / 深度 / 转场；其他入口（通知 / 收藏 / 搜索）保持 null 兼容。
+         */
+        val title: String? = null,
     ) : Screen
 
     /** B1.5 / A11 主题浏览历史（本地 Room 表，只记最近 100 条）。 */
@@ -573,8 +701,36 @@ data class SignatureEdit(val uid: Long, val from: Screen, val initial: String? =
     ) : Screen
 
     /**
+     * 需求 2：`[pid]` 右侧「+」打开的链式速览独立路由页。
+     * [tid] 为来源主题（诊断用），[pid] 为入口楼层，[topicTitle] 为来源页顶栏已解析的主题标题
+     * （标题空白由页面兜底 `主题 <tid>`），[from] 决定返回回到正文页。
+     */
+    data class ReplyPeek(
+        val tid: Long,
+        val pid: Long,
+        val topicTitle: String,
+        val from: Screen,
+    ) : Screen
+
+    /**
+     * 12.11 第三方表情包上传：图片作为该主题回复的附件上传，正文写入 `[code]` 包裹的分类 JSON。
+     * [tid] 目标主题、[fid] 版面（prepare 会回解析值）；[from] 决定返回回到哪一屏。
+     */
+    data class EmoteUpload(
+        val tid: Long,
+        val fid: Long,
+        val from: Screen,
+    ) : Screen
+
+    /**
      * 8.9 / 8.17 用户发布的主题 / 回复过的主题：专门列表页（用户中心不再内嵌查这两类列表）。
      * [tab] 决定进页时的初始分页（主题 / 回复 / 最近主题）。
      */
-    data class UserPostList(val uid: Long, val tab: UserPostTab = UserPostTab.TOPICS, val from: Screen = Home) : Screen
+    data class UserPostList(
+        val uid: Long,
+        val tab: UserPostTab = UserPostTab.TOPICS,
+        val from: Screen = Home,
+        /** 7.17「本版回复」：非空时只查该版面内的回复。 */
+        val forumId: Long? = null,
+    ) : Screen
 }

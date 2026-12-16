@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -46,7 +47,11 @@ import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.bbcode.Smiles
 // 15.7 第三方表情包（远端索引 + 分类 JSON，失败静默回退官方表情）
 import com.nga.next.data.remote.RemoteAssets
+// 只读消费设置页表情包隐藏开关（MMKV）；本面板不回写。
+import com.nga.next.mmkv.SettingsStore
+import com.nga.next.mmkv.hiddenEmojiGroupKeysOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlinx.coroutines.launch
 
 /**
@@ -70,8 +75,6 @@ import kotlinx.coroutines.launch
  * 最终函数签名见 [PostEditor]。
  */
 
-/** 底部面板一个工具页（图标 + 标题）。 */
-private data class PostToolTab(val label: String, val icon: ImageVector)
 
 @Composable
 fun PostEditor(
@@ -150,17 +153,12 @@ fun PostEditor(
     }
 
     // ---- 底部面板 tab：表情 / 代码常驻；附件、分类按槽位有无挂出 ----
-    val tabs = buildList {
-        add(PostToolTab("表情", PostToolEmoji))
-        add(PostToolTab("代码", PostToolCode))
-        if (attachmentSlot != null || attachmentPanelSlot != null) {
-            add(PostToolTab("附件", PostToolAttachment))
-        }
-        if (categorySlot != null || categoryPanelSlot != null) {
-            add(PostToolTab("分类", PostToolCategory))
-        }
-    }
-    val pagerState = rememberPagerState(pageCount = { tabs.size })
+    // 顺序对齐旧 App `bottomToolFragments`：表情 → 代码 → 图片附件 → 分类。
+    val items = postToolBarItems(
+        attachmentAvailable = attachmentSlot != null || attachmentPanelSlot != null,
+        categoryAvailable = categorySlot != null || categoryPanelSlot != null,
+    )
+    val pagerState = rememberPagerState(pageCount = { items.size })
 
     fun updateContent(next: TextFieldValue) {
         contentField = next
@@ -278,24 +276,24 @@ fun PostEditor(
 
         // ---- 工具条一排图标 ----
         val scope = rememberCoroutineScope()
+        // 旧 App 展开 / 收起面板都会收起输入法（InputMethodUtils.hide），这里同源隐藏软键盘。
+        val keyboard = LocalSoftwareKeyboardController.current
+        // ---- 工具条一排图标：左为工具按钮，右为旧 App `iv_down` 收起按钮 ----
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            tabs.forEachIndexed { index, tab ->
+            items.forEachIndexed { index, item ->
                 val active = panelVisible && pagerState.currentPage == index
                 IconButton(onClick = {
-                    if (active) {
-                        onPanelVisibleChange(false)
-                    } else {
-                        onPanelVisibleChange(true)
-                        scope.launch { pagerState.animateScrollToPage(index) }
-                    }
+                    // 对齐旧 App：点按即展开并切到该页；重复点当前页不收起，收起只走右侧箭头。
+                    keyboard?.hide()
+                    onPanelVisibleChange(true)
+                    scope.launch { pagerState.animateScrollToPage(index) }
                 }) {
                     Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
+                        imageVector = toolIcon(item.id),
+                        contentDescription = item.label,
                         tint = if (active) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -304,31 +302,43 @@ fun PostEditor(
                     )
                 }
             }
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = {
+                keyboard?.hide()
+                onPanelVisibleChange(false)
+            }) {
+                Icon(
+                    imageVector = PostToolCollapse,
+                    contentDescription = "收起工具面板",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         // ---- 底部面板（可收起；收起不占布局）----
-        if (panelVisible && tabs.isNotEmpty()) {
+        if (panelVisible && items.isNotEmpty()) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             ScrollableTabRow(selectedTabIndex = pagerState.currentPage) {
-                tabs.forEachIndexed { index, tab ->
+                items.forEachIndexed { index, item ->
                     Tab(
                         selected = pagerState.currentPage == index,
                         onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                        text = { Text(tab.label) },
-                        icon = { Icon(tab.icon, contentDescription = null) },
+                        text = { Text(item.label) },
+                        icon = { Icon(toolIcon(item.id), contentDescription = null) },
                     )
                 }
             }
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.heightIn(max = 260.dp),
+                // 旧 App ViewPager2 固定 300dp
+                modifier = Modifier.heightIn(max = 300.dp),
             ) { page ->
-                when (tabs[page].label) {
-                    "表情" -> EmojiToolPage(onPick = ::insertText)
-                    "代码" -> BbsCodePanel(onPick = ::applyPanelEntry)
-                    "附件" -> attachmentPanelSlot?.invoke()
+                when (items[page].id) {
+                    PostToolId.Emoji -> EmojiToolPage(onPick = ::insertText)
+                    PostToolId.Code -> BbsCodePanel(onPick = ::applyPanelEntry)
+                    PostToolId.Attachment -> attachmentPanelSlot?.invoke()
                         ?: PanelPlaceholder("附件请在下方附件区上传后引用")
-                    "分类" -> categoryPanelSlot?.invoke()
+                    PostToolId.Category -> categoryPanelSlot?.invoke()
                         ?: PanelPlaceholder("本版面不支持选择分类")
                 }
             }
@@ -352,16 +362,27 @@ private fun PanelPlaceholder(text: String) {
 /** 表情工具页：分组 chips + 单组表情网格（官方 `[s:]` 表情 + 15.7 第三方表情包）。 */
 @Composable
 private fun EmojiToolPage(onPick: (String) -> Unit) {
-    val groups = remember { smileGroupsOf(Smiles.entries) }
+    // 只读读取设置页表情包开关（MMKV 逗号分隔 → 集合）；被关闭的分组在此过滤，本面板不回写。
+    val hiddenKeys = remember { hiddenEmojiGroupKeysOf(SettingsStore.hiddenEmojiGroupKeys) }
+    val groups = remember(hiddenKeys) {
+        enabledSmileGroups(smileGroupsOf(Smiles.entries), hiddenKeys)
+    }
     // 15.7：第三方表情包（远端索引 → 分类 JSON）。首次展开面板拉一次；
     // 开关关闭 / 拉取失败都返回空表，面板只剩官方分组，不弹错误、不白屏。
     val context = LocalContext.current
     var thirdParty by remember { mutableStateOf<List<ThirdPartyEmoteGroupView>>(emptyList()) }
     LaunchedEffect(Unit) {
         RemoteAssets.install(context)
-        thirdParty = thirdPartyEmoteGroupsOf(RemoteAssets.thirdPartyEmoteCategories())
+        thirdParty = enabledThirdPartyGroups(
+            thirdPartyEmoteGroupsOf(RemoteAssets.thirdPartyEmoteCategories()),
+            hiddenKeys,
+        )
     }
     var groupIndex by remember { mutableStateOf(0) }
+    // 过滤后当前选中分组可能已不存在，夹回第一组，避免落到空网格。
+    LaunchedEffect(groups.size, thirdParty.size) {
+        if (groupIndex >= groups.size + thirdParty.size) groupIndex = 0
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier
@@ -434,12 +455,11 @@ private val PostToolCode = privateVector(
         "M14.6,16.6l4.6,-4.6 -4.6,-4.6L16,6l6,6 -6,6 -1.4,-1.4z",
 )
 
-/** 附件（旧 App `ic_attachment_24`）。 */
-private val PostToolAttachment = privateVector(
-    "PostToolAttachment",
-    "M2,12.5C2,9.46 4.46,7 7.5,7H18c2.21,0 4,1.79 4,4s-1.79,4 -4,4H9.5C8.12,15 7,13.88 7,12.5" +
-        "S8.12,10 9.5,10H17v2H9.41c-0.55,0 -0.55,1 0,1H18c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2H7.5" +
-        "C5.57,9 4,10.57 4,12.5S5.57,16 7.5,16H17v2H7.5C4.46,18 2,15.54 2,12.5z",
+/** 图片附件（旧 App `ic_image_24`：相册占位图，不是回形针）。 */
+private val PostToolImage = privateVector(
+    "PostToolImage",
+    "M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2z" +
+        "M8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z",
 )
 
 /** 分类（旧 App `ic_topic_key_24`）。 */
@@ -448,3 +468,18 @@ private val PostToolCategory = privateVector(
     "M20,10V8h-4V4h-2v4h-4V4H8v4H4v2h4v4H4v2h4v4h2v-4h4v4h2v-4h4v-2h-4v-4H20z" +
         "M14,14h-4v-4h4V14z",
 )
+
+/** 收起面板（旧 App `ic_keyboard_double_arrow_down_24`，工具条右侧 `iv_down`）。 */
+private val PostToolCollapse = privateVector(
+    "PostToolCollapse",
+    "M18,6.41l-1.41,-1.41l-4.59,4.58l-4.59,-4.58l-1.41,1.41l6,6z" +
+        "M18,13l-1.41,-1.41l-4.59,4.58l-4.59,-4.58l-1.41,1.41l6,6z",
+)
+
+/** 工具标识 → 私有矢量图标（顺序与 [PostToolId] 一致）。 */
+private fun toolIcon(id: PostToolId): ImageVector = when (id) {
+    PostToolId.Emoji -> PostToolEmoji
+    PostToolId.Code -> PostToolCode
+    PostToolId.Attachment -> PostToolImage
+    PostToolId.Category -> PostToolCategory
+}

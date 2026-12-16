@@ -1,5 +1,5 @@
 /*
- * 6.2 / 6.8 的可点目标判定与引用头解析。
+ * 6.2 / 6.8 的可点目标判定（含链接标签子内容 / pid / 匿名 uid 口径）。
  *
  * 这些逻辑刻意做成纯 Kotlin（`BbCodeLinks.kt`），跳转语义才能在这里钉住，
  * 不用起模拟器去点。AST 用 BBSCODE 解析库真实解析出来，避免手搓节点跟解析层脱节。
@@ -8,10 +8,9 @@
 package com.nga.next.ui.bbcode
 
 import com.nga.bbscode.TagNode
-import com.nga.bbscode.TextNode
 import com.nga.bbscode.parse
+import com.nga.webapi.model.anonymousNameOf
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,6 +46,22 @@ class BbCodeLinksTest {
     }
 
     @Test
+    fun `匿名 uid 不挂用户链接 显示中文匿名名`() {
+        val hex = "#anony_d336230eb421f412160655e58c448a62"
+        val tag = firstTag("[uid=$hex]$hex[/uid]")
+        // 匿名串没有用户中心可跳（web-vite 865-870）：不产生可点目标
+        assertNull(BbCodeLinks.of(tag))
+        assertEquals(anonymousNameOf(hex), BbCodeLinks.textOf(tag))
+    }
+
+    @Test
+    fun `负 uid 匿名桶不挂用户链接`() {
+        val tag = firstTag("[uid=-3]匿名楼[/uid]")
+        assertNull(BbCodeLinks.of(tag))
+        assertEquals("匿名楼", BbCodeLinks.textOf(tag))
+    }
+
+    @Test
     fun `pid 实测形态是 pid,tid,page`() {
         assertEquals(BbCodeLink.Floor(tid = null, pid = 9001), link("[pid=9001]Reply[/pid]"))
         // read-47389174 的真实写法：第一段 pid、第二段 tid、第三段页码
@@ -77,50 +92,61 @@ class BbCodeLinksTest {
         assertTrue(BbCodeLinks.textOf(firstTag("[pid=9001][/pid]")).contains("9001"))
     }
 
-    // ---------- 引用头 ----------
+    // ---------- 链接标签子内容 / 回退（对齐 web-vite） ----------
 
     @Test
-    fun `实测引用头 带 b 包裹 也能取到 tid pid 用户名 时间`() {
-        // 原样取自 `NGA-WEB-API/kotlin/src/test/resources/nga/read-47389174-p1.json` 的 __R[0].content
-        val children = parse(
+    fun `pid 缺参数时回落标签间内容`() {
+        assertEquals(BbCodeLink.Floor(tid = null, pid = 9001), link("[pid]9001[/pid]"))
+        assertEquals(
+            BbCodeLink.Floor(tid = 47389174, pid = 878796110),
+            link("[pid]878796110,47389174,1[/pid]"),
+        )
+    }
+
+    @Test
+    fun `pid 无效或非正数不生成楼层链接`() {
+        assertNull(link("[pid=0]无效[/pid]"))
+        assertNull(link("[pid=-5]无效[/pid]"))
+        assertNull(link("[pid=abc]无效[/pid]"))
+        assertNull(link("[pid=123,0]无 tid[/pid]")?.let { (it as BbCodeLink.Floor).tid })
+        assertEquals(BbCodeLink.Floor(tid = null, pid = 123), link("[pid=123,0]无 tid[/pid]"))
+    }
+
+    @Test
+    fun `tid 缺参数时回落标签间内容`() {
+        assertEquals(BbCodeLink.Topic(42), link("[tid]42[/tid]"))
+        assertNull(link("[tid=0]无效[/tid]"))
+    }
+
+    @Test
+    fun `bbslink 两种形态都产生外链且保留标签间内容显示`() {
+        val withParam = firstTag("[bbslink=https://bbs.nga.cn/read.php?tid=1]看帖[/bbslink]")
+        assertEquals(BbCodeLink.Url("https://bbs.nga.cn/read.php?tid=1"), BbCodeLinks.of(withParam))
+        assertEquals("看帖", BbCodeLinks.textOf(withParam))
+        val innerOnly = firstTag("[bbslink]https://bbs.nga.cn/read.php?tid=2[/bbslink]")
+        assertEquals(BbCodeLink.Url("https://bbs.nga.cn/read.php?tid=2"), BbCodeLinks.of(innerOnly))
+        assertEquals("https://bbs.nga.cn/read.php?tid=2", BbCodeLinks.textOf(innerOnly))
+    }
+
+    @Test
+    fun `匿名 uid 展示名取自匿名映射而不是原始匿名串`() {
+        val hex = "#anony_d336230eb421f412160655e58c448a62"
+        val tag = firstTag("[uid=$hex]$hex[/uid]")
+        assertEquals(anonymousNameOf(hex), BbCodeLinks.anonymousDisplayOf(tag))
+        assertNull(BbCodeLinks.anonymousDisplayOf(firstTag("[uid=7]某人[/uid]")))
+    }
+
+    @Test
+    fun `quote 保留全部子节点且 value 参数可作引用头`() {
+        val quoteTag = firstTag(
             "[quote][pid=878796110,47389174,1]Reply[/pid] [b]Post by [uid=1679055]苍白的小猪[/uid] " +
-                "(2026-08-18 11:07):[/b]<br/><br/>[s:ac:羞]现在都没啥人发了[/quote]<br/><br/>杠精太多",
-        ).children.filterIsInstance<TagNode>().first().children
-        val header = QuoteHeaders.parse(children)
-        assertNotNull(header)
-        header!!
-        assertEquals(47389174L, header.tid)
-        assertEquals(878796110L, header.pid)
-        assertEquals(1679055L, header.authorUid)
-        assertEquals("苍白的小猪", header.authorName)
-        assertEquals("2026-08-18 11:07", header.time)
-        // 头行整块（含那个 [b]）都被吃掉：正文里不应再出现 pid 标签或「Post by」字样
-        val body = children.drop(header.bodyStart)
-        assertTrue(body.none { it is TagNode && it.name == "pid" })
-        assertTrue(body.none { it is TextNode && it.content.contains("Post by") })
-    }
-
-    @Test
-    fun `旧式引用头 只有 uid 也能识别`() {
-        val children = parse("[quote][uid=7]某人[/uid] (2024-01-02 03:04):\n正文[/quote]")
-            .children.filterIsInstance<TagNode>().first().children
-        val header = QuoteHeaders.parse(children)
-        assertNotNull(header)
-        assertEquals(7L, header!!.authorUid)
-        assertNull(header.pid)
-    }
-
-    @Test
-    fun `纯文字引用不当作引用头`() {
-        val children = parse("[quote]这就是一段普通引用，没有头行[/quote]")
-            .children.filterIsInstance<TagNode>().first().children
-        assertNull(QuoteHeaders.parse(children))
-    }
-
-    @Test
-    fun `引用正文里的 by 不被误判成头行`() {
-        val children = parse("[quote]stand by me[/quote]")
-            .children.filterIsInstance<TagNode>().first().children
-        assertNull(QuoteHeaders.parse(children))
+                "(2026-08-18 11:07):[/b]<br/><br/>正文[/quote]",
+        )
+        // 解析层不再剥离引用头：所有子节点都在，由渲染层按普通 BBCode 渲染
+        assertTrue(quoteTag.children.isNotEmpty())
+        assertEquals(BbCodeLink.Floor(tid = 47389174, pid = 878796110), BbCodeLinks.of(quoteTag.children.filterIsInstance<TagNode>().first()))
+        val withValue = parse("[quote=某人]正文[/quote]").children.filterIsInstance<TagNode>().first()
+        assertEquals("某人", withValue.params["value"])
+        assertTrue(withValue.children.isNotEmpty())
     }
 }

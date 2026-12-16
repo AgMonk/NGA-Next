@@ -36,46 +36,35 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.UnameDecoder
-import com.nga.next.ui.account.LoginWebViewScreen
 import com.nga.next.ui.user.UserAvatar
 import com.nga.next.viewmodel.AccountViewModel
 
 /**
  * 「账号管理」分页（对齐 nga-kot `AccountManagerFragment`）：账号列表 + 切换 + 删除 + 添加。
  *
- * 复用说明：账号层（[AccountViewModel] / `AccountRepository`）与网页登录页
- * [LoginWebViewScreen] 都是现成的，这里只把列表与两种登录入口搬到设置容器内；
- * 不改 `ui/account/AccountScreen.kt`，需要的行内布局在本文件内复制一份，两边各自维护。
+ * 网页登录不再内嵌 [com.nga.next.ui.account.LoginWebViewScreen]：点「网页登录」走宿主新路由
+ * （[onOpenWebLogin] → `Screen.WebLogin`），登录成功由 WebView 页自动回调入库并返回本页；
+ * 粘贴 Cookie 仍走页内弹窗。账号层（[AccountViewModel] / `AccountRepository`）复用现成实现。
  *
  * 头像现状：账号表只存 Cookie 三元组与展示用户名，没有头像串；非当前账号的头像要逐个查
  * `ucp get` 才有，本轮先落用户名首字占位头像，真实头像待后续接入。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccountManagerTab(container: AppContainer) {
+fun AccountManagerTab(
+    container: AppContainer,
+    /** 打开网页登录新路由；未接路由时给空 lambda。 */
+    onOpenWebLogin: () -> Unit = {},
+) {
     val vm: AccountViewModel = viewModel { AccountViewModel(container.accountRepository) }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
-    var showWebLogin by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbar.showSnackbar(it) }
-    }
-
-    // 网页登录是整屏替换：与账号页同一做法，进入即清掉旧会话 Cookie 再打开官方登录表单；
-    // 这里只调用现有入口，不改其内部实现（主开发在收尾登录页灰屏回归）。
-    if (showWebLogin) {
-        LoginWebViewScreen(
-            onCookies = { header ->
-                vm.onCookies(header)
-                showWebLogin = false
-            },
-            onClose = { showWebLogin = false },
-        )
-        return
     }
 
     // 不套内层 `Scaffold`：本页已经在 `SettingsScreen` 的 Scaffold 与 tab 行之内，
@@ -115,7 +104,7 @@ fun AccountManagerTab(container: AppContainer) {
             ) {
                 OutlinedButton(
                     modifier = Modifier.weight(1f),
-                    onClick = { showWebLogin = true },
+                    onClick = onOpenWebLogin,
                 ) { Text("网页登录") }
                 OutlinedButton(
                     modifier = Modifier.weight(1f),

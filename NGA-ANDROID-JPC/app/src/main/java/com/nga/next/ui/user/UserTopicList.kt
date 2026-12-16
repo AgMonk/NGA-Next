@@ -33,7 +33,7 @@ internal fun UserTopicRow(topic: TopicSummary, onClick: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = topic.subject.ifBlank { "(无标题)" },
+            text = topic.displaySubject.ifBlank { "(无标题)" },
             style = MaterialTheme.typography.bodyLarge,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

@@ -8,8 +8,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,7 +44,6 @@ import com.nga.next.data.DefaultTopicListRepository
 import com.nga.next.viewmodel.SearchContent
 import com.nga.next.viewmodel.TopicSearchState
 import com.nga.next.viewmodel.userMessage
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -55,7 +52,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,18 +72,15 @@ import com.nga.next.ui.common.rememberFloatActionsVisible
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.bbcode.BbCodeLite
-import com.nga.next.ui.bbcode.BbCodeContext
-import com.nga.next.ui.forum.ForumHeaderCard
+import com.nga.next.ui.forum.PrivilegeDialog
+import com.nga.next.ui.forum.SubForumsDialog
 import com.nga.next.ui.forum.TopicListFloatActions
 import com.nga.next.ui.forum.isStaleTopicTime
 import com.nga.next.ui.forum.topicTimeLabel
-import com.nga.next.viewmodel.PrivilegeUiState
 import com.nga.next.viewmodel.TopicListUiState
 import com.nga.next.viewmodel.TopicListViewModel
 // B2.7 / B3.5 屏蔽体系（本机规则，只影响显示）
-import com.nga.next.data.BlockEntry
 import com.nga.next.data.BlockMode
-import com.nga.next.data.matchForum
 import com.nga.next.data.matchTopic
 import com.nga.next.ui.block.BlockedTopicPlaceholderRow
 import com.nga.next.ui.block.BlockedTopicsBanner
@@ -116,7 +109,11 @@ fun TopicListScreen(
     titleHint: String? = null,
     onBack: () -> Unit,
     onNeedLogin: () -> Unit,
-    onOpenTopic: (Long) -> Unit = {},
+    /**
+     * 需求 3：`(tid, 标题占位)`；标题由列表行归一为纯文本后带入，供正文页首帧占位，
+     * API 标题返回后以回包为准。无标题入口传 null。
+     */
+    onOpenTopic: (Long, String?) -> Unit = { _, _ -> },
     /**
      * 4.5 合集 / 版面入口：`(fid, stid, name)`。合集走 `stid`（`fid` 可能为 0 / 父版面号），
      * 普通版面走 `fid`；`name` 是入口显示名，合集必传（顶栏 titleHint）。
@@ -135,13 +132,23 @@ fun TopicListScreen(
     onOpenUrl: (String) -> Unit = {},
     /** B3.5：顶部「已屏蔽 N 个主题」提示条的「点击管理」入口（宿主挂 `Screen.BlockList`）。 */
     onOpenBlockList: () -> Unit = {},
+    /** 4.x 权限页里的用户名链接：跳站内用户中心（宿主挂 `Screen.User`）。 */
+    onOpenUser: (Long) -> Unit = {},
+    /**
+     * 9.x 长按主题：按指定页码打开正文（宿主挂 `Screen.TopicRead(tid, s, page = page)`）。
+     * 末页直达与「弹窗选页」都走这条；普通点按仍走 [onOpenTopic]。
+     * 需求 3：第三参为列表行标题占位，口径同 [onOpenTopic]。
+     */
+    onOpenTopicAtPage: (tid: Long, page: Int, title: String?) -> Unit = { _, _, _ -> },
 ) {
     val vm: TopicListViewModel = viewModel(key = "topic-list-$fid-$stid") {
         TopicListViewModel(
             repo = DefaultTopicListRepository(container.topicListApi),
             // 6.18 版头：列表只给 `__F.topped_topic`，标题/正文再取一次 `read.php?tid=`
             headerRepo = com.nga.next.data.DefaultForumHeaderRepository(container.topicReadApi),
-            headerCollapsedByDefault = { com.nga.next.mmkv.SettingsStore.forumHeaderCollapsed },
+            // 设置页已移除「版头默认折叠」选项：版头初始统一展开，仍可手动收起/展开。
+            headerCollapsedByDefault = { false },
+            forumApi = container.forumApi,
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -167,8 +174,12 @@ fun TopicListScreen(
     var showSearchDialog by remember { mutableStateOf(false) }
     // 右下角页码 chip：跳页弹窗（复用现有 PageJumpDialog）
     var showJumpDialog by remember { mutableStateOf(false) }
-    // A01 长按列表行：直接弹跳页框（含「直达末页」按钮），不用先滚到右下角点 chip
-    var rowJumpDialog by remember { mutableStateOf(false) }
+    // 2.x 顶栏「子版面」弹窗（对齐 web-vite SubForumsDialog）
+    var showSubForums by remember { mutableStateOf(false) }
+    // 子版面屏蔽 / 合并切换中的条目 mirrorId（开关禁用防连点）
+    var switchingMirrorId by remember { mutableStateOf<Long?>(null) }
+    // 9.x 长按主题「弹窗选择页数」：记录待打开的主题；null 表示弹窗未打开
+    var pagePickTarget by remember { mutableStateOf<TopicSummary?>(null) }
     val context = LocalContext.current
     // 4.13 行内收藏已整体移除（2026-12-15 用户口径：列表行不要收藏按钮，收藏走正文页/收藏夹）。
     // 10.7 版面收藏：fid 与合集（stid）分开收藏，键就是当前视图的那个 id
@@ -245,7 +256,7 @@ fun TopicListScreen(
         when (val target = topicEntryTargetOf(topic)) {
             is TopicEntryTarget.Collection -> onOpenForum(target.fid, target.stid, target.name)
             is TopicEntryTarget.Forum -> onOpenForum(target.fid, null, target.name)
-            is TopicEntryTarget.Topic -> onOpenTopic(target.tid)
+            is TopicEntryTarget.Topic -> onOpenTopic(target.tid, listRowTitlePlain(topic.displaySubject))
         }
     }
     // 行内「合集·xxx」角标：进该行所属的合集 / 版面（见 [parentEntryOf]）
@@ -255,6 +266,33 @@ fun TopicListScreen(
             is TopicEntryTarget.Forum -> onOpenForum(target.fid, null, target.name)
             // parentEntryOf 不会给 Topic，但 sealed 分支要写全
             is TopicEntryTarget.Topic, null -> Unit
+        }
+    }
+
+    // 2.x 子版面弹窗：名称点击进该子版面 / 合集；合集（key 前缀 t / 位 16）走 stid 通道
+    val openSubForum: (SubForum) -> Unit = { sub ->
+        if (sub.isCollection) onOpenForum(0L, sub.id, sub.name) else onOpenForum(sub.id, null, sub.name)
+    }
+
+    // 2.x 子版面屏蔽 / 合并切换：成功后 VM 本地同步条目状态，服务端文案走轻提示
+    val toggleSubForum: (SubForum, Boolean) -> Unit = { sub, merged ->
+        val targetFid = if (collectionView) state.parentForumFid ?: fid else fid
+        switchingMirrorId = sub.mirrorId
+        scope.launch {
+            val msg = runCatching { vm.toggleSubForum(targetFid, sub, merged) }
+                .getOrElse { it.userMessage("操作失败") }
+            switchingMirrorId = null
+            snackbar.showSnackbar(msg)
+        }
+    }
+
+    // 9.x 长按普通主题：按设置直达末页或弹窗选页；合集 / 版面入口行、单页主题不响应长按。
+    val longPressTopic: (TopicSummary) -> Unit = { topic ->
+        when (val action = resolveLongPressAction(topic, SettingsStore.topicLongPressMode)) {
+            LongPressAction.None -> Unit
+            is LongPressAction.LastPage ->
+                onOpenTopicAtPage(topic.tid, action.pages, listRowTitlePlain(topic.displaySubject))
+            is LongPressAction.ChoosePage -> pagePickTarget = topic
         }
     }
 
@@ -309,14 +347,24 @@ fun TopicListScreen(
                                 },
                                 onClick = { dismiss(); reloadTop { vm.toggleDigest(stid = stid) } },
                             )
-// 分享组（2026-12-15 用户口径：按所在页面给复制 BBCode / 官方链接 + 系统分享）
-                            // 合集页同样有这三项——分享项挂在**页面级**，不是只挂 fid 分支。
+                            // 2.x 版头：`__F.topped_topic` 是版头主题 tid，点击直接跳主题详情页；
+                            // 列表内不再展开版头正文（附加信息入口收进「更多」菜单）。
+                            val headerTid = state.forumHeaderTid
                             DropdownMenuItem(
-                                text = { Text(if (collectionView) "分享合集" else "分享版面") },
-                                onClick = {
-                                    dismiss()
-                                    ShareLinks.share(context, forumLink, if (collectionView) "分享合集" else "分享版面")
+                                text = { Text("版头") },
+                                enabled = headerTid != null,
+                                onClick = { dismiss(); headerTid?.let { onOpenTopic(it, null) } },
+                            )
+                            // 2.x 子版面：打开合并显示设置弹窗（对齐 web-vite `SubForumsDialog`）。
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (state.subForums.isEmpty()) "子版面"
+                                        else "子版面（${state.subForums.size}）",
+                                    )
                                 },
+                                enabled = state.subForums.isNotEmpty(),
+                                onClick = { dismiss(); showSubForums = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("复制官方链接") },
@@ -401,21 +449,35 @@ fun TopicListScreen(
                 },
             )
         }
-        // A01 长按列表行：同一个跳页框，「末页」由 PageJumpDialog 自带入口覆盖
-        if (rowJumpDialog) {
+        // 9.x 长按主题「弹窗选择打开的页数」：上界是该主题估算总页数（不是列表页数）
+        pagePickTarget?.let { target ->
             PageJumpDialog(
-                current = state.page.coerceAtLeast(1),
-                total = state.totalPages,
-                onDismiss = { rowJumpDialog = false },
+                current = 1,
+                total = target.estimatedPages,
+                onDismiss = { pagePickTarget = null },
                 onJump = { page ->
-                    rowJumpDialog = false
-                    goPage { vm.goto(page, stid = stid) }
+                    val tid = target.tid
+                    pagePickTarget = null
+                    onOpenTopicAtPage(tid, page, listRowTitlePlain(target.displaySubject))
                 },
+            )
+        }
+        // 2.x 子版面合并显示设置弹窗（对齐 web-vite SubForumsDialog）
+        if (showSubForums) {
+            SubForumsDialog(
+                subForums = state.subForums,
+                switchingMirrorId = switchingMirrorId,
+                onOpen = { sub ->
+                    showSubForums = false
+                    openSubForum(sub)
+                },
+                onToggle = toggleSubForum,
+                onDismiss = { showSubForums = false },
             )
         }
         // 3.6 版面权限（`view_privilege`）：来源 `nuke.php?__lib=view_privilege&__act=view&fid=`
         privileges?.let { p ->
-            PrivilegeDialog(state = p, onDismiss = vm::dismissPrivileges)
+            PrivilegeDialog(state = p, onDismiss = vm::dismissPrivileges, onOpenUser = onOpenUser)
         }
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
             // B3.5 被屏蔽主题提示条：只统计当前页命中数（不查全站），点击进管理页
@@ -459,31 +521,14 @@ fun TopicListScreen(
                     }
                 }
 
-                // 3.7 版面内「子版面 / 合集」面包屑 + 3.3 子版面列表（只读展示）：
-                // 合集页显示「父版面 › 合集名」，父版面可点回版面列表；普通版面只挂子版面 chip 行。
-                ForumCrumbs(
-                    parentName = state.forumName,
-                    collectionName = state.collectionName,
-                    parentFid = state.parentForumFid,
-                    subForums = state.subForums,
-                    onOpenForum = onOpenForum,
-                    blockEntries = blockState.entries,
-                )
-
-                // 6.18 版头：`__F.topped_topic` → 再取一次主楼，折叠框渲染完整 BBCode。
-                // 取不到时整块不出现（版头是附加信息，不占高度、不报错）。
-                state.forumHeader?.let { header ->
-                    ForumHeaderCard(
-                        header = header,
-                        expanded = state.forumHeaderExpanded,
-                        onToggle = vm::toggleForumHeader,
-                        onOpenTopic = onOpenTopic,
-                        bbContext = BbCodeContext(
-                            onOpenUrl = { url -> onOpenUrl(url) },
-                            onOpenTopic = { tid -> onOpenTopic(tid) },
-                            // 版头里 `[fid=]` 只带 fid，没有合集 stid 与名称：按「纯版面」跳
-                            onOpenForum = { fid -> onOpenForum(fid, null, null) },
-                        ),
+                // 3.7 合集面包屑（最小导航）：父版面可点回版面列表；版头 / 子版面入口已收进
+                // 顶栏「更多」菜单（版头跳主题详情、子版面进合并设置弹窗），列表内不再占行。
+                if (state.collectionName != null) {
+                    CollectionCrumbs(
+                        parentName = state.forumName,
+                        collectionName = state.collectionName,
+                        parentFid = state.parentForumFid,
+                        onOpenForum = onOpenForum,
                     )
                 }
 
@@ -513,22 +558,24 @@ fun TopicListScreen(
                                         dimmed = true,
                                     )
                                     BlockMode.BANNER -> BlockedTopicPlaceholderRow(
-                                        title = BbCodeLite.unescapeHtml(topic.subject),
+                                        title = BbCodeLite.unescapeHtml(topic.displaySubject),
                                     )
-                                    null -> TopicRow(
-                                        topic = topic,
-                                        zebra = index % 2 == 1,
-                                        onClick = { openRow(topic) },
-                                        // 行内「合集·xxx」角标：点它进所属合集（合集 id 可靠来源是 topic_misc 字段 2）
-                                        onOpenParent = openCollectionOfRow,
-                                        // A01 长按直达末页 / 跳页：只有多页时才有意义；
-                                        // 开关继承旧 App `GlobalProperty.showPagerDialog`（设置 → 显示与渲染）
-                                        onLongClick = if (state.totalPages > 1 && SettingsStore.showPagerDialog) {
-                                            { rowJumpDialog = true }
-                                        } else {
-                                            null
-                                        },
-                                    )
+                                    null -> {
+                                        // 9.x 长按：仅普通主题行且多页才挂；合集 / 版面入口行、单页主题不响应长按。
+                                        val longClick: (() -> Unit)? =
+                                            when (resolveLongPressAction(topic, SettingsStore.topicLongPressMode)) {
+                                                LongPressAction.None -> null
+                                                else -> { { longPressTopic(topic) } }
+                                            }
+                                        TopicRow(
+                                            topic = topic,
+                                            zebra = index % 2 == 1,
+                                            onClick = { openRow(topic) },
+                                            // 行内「合集·xxx」角标：点它进所属合集（合集 id 可靠来源是 topic_misc 字段 2）
+                                            onOpenParent = openCollectionOfRow,
+                                            onLongClick = longClick,
+                                        )
+                                    }
                                 }
                                 HorizontalDivider()
                             }
@@ -698,7 +745,7 @@ private fun TopicRow(
     topic: TopicSummary,
     zebra: Boolean,
     onClick: () -> Unit,
-    /** A01 长按楼层行：弹「跳页 / 直达末页」选择器（`totalPages <= 1` 时宿主不传，避免弹一个只有一页的框）。 */
+    /** 9.x 长按主题：直达末页 / 弹窗选页（单页主题、合集 / 版面入口行宿主不传，不挂长按）。 */
     onLongClick: (() -> Unit)? = null,
     /**
      * 4.5 行内「合集·xxx」角标点击：进该行所属合集。`topic.stid <= 0` 时宿主也可传，
@@ -731,7 +778,7 @@ private fun TopicRow(
             Text(
                 // 标题是纯文本场景：服务端会夹多层 HTML 实体（`&amp;` / `&#10;` / `&nbsp;`），
                 // 复用正文那套「解到不动点」的解码（只解实体、不碰 BBCode 标签），见 `BbCodeLite.unescapeHtml`。
-                text = BbCodeLite.unescapeHtml(topic.subject).ifBlank { "(无标题)" },
+                text = BbCodeLite.unescapeHtml(topic.displaySubject).ifBlank { "(无标题)" },
                 modifier = Modifier.weight(1f),
 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
@@ -938,16 +985,16 @@ internal fun topicEntryTargetOf(topic: TopicSummary): TopicEntryTarget {
     // 位 15「合集入口」：tid 即合集号（见上），合集名用这一行的标题（父版面名是 `parent[2]`，不能当合集名）
     if (topic.type and COLLECTION_ENTRY_BIT != 0) {
         val stid = topic.stid.takeIf { it > 0L } ?: topic.tid
-        return TopicEntryTarget.Collection(stid = stid, fid = topic.parentFid ?: 0L, name = topic.subject)
+        return TopicEntryTarget.Collection(stid = stid, fid = topic.parentFid ?: 0L, name = topic.displaySubject)
     }
     if (topic.stid > 0L) {
         return TopicEntryTarget.Collection(
             stid = topic.stid,
             fid = topic.parentFid ?: 0L,
-            name = topic.parentName ?: topic.subject,
+            name = topic.parentName ?: topic.displaySubject,
         )
     }
-    if (topic.fid != 0L) return TopicEntryTarget.Forum(topic.fid, topic.subject)
+    if (topic.fid != 0L) return TopicEntryTarget.Forum(topic.fid, topic.displaySubject)
     // 既没有合集 id 也没有版面 id：退回原行为，至少能点开看看
     return TopicEntryTarget.Topic(topic.tid)
 }
@@ -965,180 +1012,86 @@ private const val COLLECTION_ENTRY_BIT = 1 shl 15
 internal fun parentEntryOf(topic: TopicSummary): TopicEntryTarget? {
     val name = topic.parentName
     if (topic.stid > 0L) {
-        return TopicEntryTarget.Collection(stid = topic.stid, fid = topic.parentFid ?: 0L, name = name ?: topic.subject)
+        return TopicEntryTarget.Collection(stid = topic.stid, fid = topic.parentFid ?: 0L, name = name ?: topic.displaySubject)
     }
     val fid = topic.parentFid ?: 0L
-    if (fid != 0L) return TopicEntryTarget.Forum(fid = fid, name = name ?: topic.subject)
+    if (fid != 0L) return TopicEntryTarget.Forum(fid = fid, name = name ?: topic.displaySubject)
     return null
 }
 
-// ==================== 3.7 面包屑 + 3.3 子版面 ====================
+/** 长按主题的解析结果；[None] 表示该行不响应长按。 */
+internal sealed interface LongPressAction {
+    data object None : LongPressAction
+    /** 直达末页：[pages] 是该主题估算总页数。 */
+    data class LastPage(val pages: Int) : LongPressAction
+    /** 弹窗选择页码：[pages] 是可选上界。 */
+    data class ChoosePage(val pages: Int) : LongPressAction
+}
 
 /**
- * 版面内「子版面 / 合集」面包屑与子版面列表（只读展示）。
+ * 长按主题行为纯函数（需求 9）：
+ * - 合集 / 版面入口行 → [LongPressAction.None]；
+ * - 单页主题（估算页数 ≤ 1）→ [LongPressAction.None]，普通点按即可；
+ * - 多页：[mode] 为「弹窗选择」→ [LongPressAction.ChoosePage]，否则（默认「打开最后一页」）→ [LongPressAction.LastPage]。
  *
- * - 合集页：`__F.name` 是**父版面名**、`__F.set_topic_subject` 才是合集名
- *   （`TopicListApi.md` §4.2，用 `__F.name` 当合集名会把面包屑写成「游戏专版/合集 › 游戏专版/合集」）；
- * - 子版面：`__F.sub_forums`（`[id,name,?,mirrorId,bit]`，`bit & 16` 表示它本身是合集）；
- * - 两者都没有时**整块不出现**，不占列表高度。
+ * 页数上界取主题自身估算总页数，**不是**列表页数（旧实现错跳当前列表页码，已修正）。
+ */
+internal fun resolveLongPressAction(
+    topic: TopicSummary,
+    mode: String,
+    chooseMode: String = SettingsStore.TOPIC_LONG_PRESS_CHOOSE,
+): LongPressAction {
+    if (topicEntryTargetOf(topic) !is TopicEntryTarget.Topic) return LongPressAction.None
+    val pages = topic.estimatedPages
+    if (pages <= 1) return LongPressAction.None
+    return if (mode == chooseMode) LongPressAction.ChoosePage(pages) else LongPressAction.LastPage(pages)
+}
+
+// ==================== 3.7 合集面包屑（最小导航） ====================
+
+/**
+ * 合集面包屑：`__F.name` 是**父版面名**、`__F.set_topic_subject` 才是合集名
+ * （`TopicListApi.md` §4.2）；父版面可点回版面列表。
+ *
+ * 版头 / 子版面入口已收进顶栏「更多」菜单，列表内只保留这条合集父级导航；普通版面不出现。
  */
 @Composable
-private fun ForumCrumbs(
+private fun CollectionCrumbs(
     parentName: String?,
     collectionName: String?,
     parentFid: Long?,
-    subForums: List<SubForum>,
     onOpenForum: (Long, Long?, String) -> Unit,
-    /** B2.7：子版面 chip 也按屏蔽规则三态处理（HIDE 不渲染 / COLLAPSE 置灰不可点 / BANNER 显示「已屏蔽」）。 */
-    blockEntries: List<BlockEntry> = emptyList(),
 ) {
-    if (collectionName == null && subForums.isEmpty()) return
-    Column(
+    if (collectionName == null) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (collectionName != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                if (!parentName.isNullOrBlank()) {
-                    Text(
-                        text = parentName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        modifier = Modifier.clickable(enabled = parentFid != null && parentFid != 0L) {
-                            if (parentFid != null && parentFid != 0L) {
-                                onOpenForum(parentFid, null, parentName)
-                            }
-                        },
-                    )
-                    Text(
-                        text = "›",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = collectionName,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-            }
-        }
-        if (subForums.isNotEmpty()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                Text(
-                    text = "子版面",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-                subForums.forEach { sub ->
-                    // B2.7 子版面 chip：合集用 stid 通道匹配，普通版面用 fid；三种方式分别处理
-                    val mode = blockEntries.matchForum(
-                        fid = if (sub.isCollection) null else sub.id,
-                        stid = if (sub.isCollection) sub.id else null,
-                        name = sub.name,
-                    )?.mode
-                    if (mode != BlockMode.HIDE) {
-                        val dimmed = mode == BlockMode.COLLAPSE
-                        Text(
-                            text = if (mode == BlockMode.BANNER) "已屏蔽" else sub.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (dimmed || mode == BlockMode.BANNER) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable(enabled = mode == null) {
-                                    // 子版面自己可能是合集（bit & 16）：那种只能走 stid 通道
-                                    if (sub.isCollection) {
-                                        onOpenForum(0L, sub.id, sub.name)
-                                    } else {
-                                        onOpenForum(sub.id, null, sub.name)
-                                    }
-                                }
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
+        if (!parentName.isNullOrBlank()) {
+            Text(
+                text = parentName,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                modifier = Modifier.clickable(enabled = parentFid != null && parentFid != 0L) {
+                    if (parentFid != null && parentFid != 0L) {
+                        onOpenForum(parentFid, null, parentName)
                     }
-                }
-            }
+                },
+            )
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+        Text(
+            text = collectionName,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
     }
 }
 
-// ==================== 3.6 版面权限 ====================
-
-/**
- * 版面权限对话框（`nuke.php?__lib=view_privilege&__act=view&fid=`，只读）。
- *
- * 服务端回的是**一小段 HTML**（`data` 为 HTML 字符串数组），契约层已按 `h4.til` 拆成
- * 「标题 + 正文」，这里只做纯文本展示：错态原样透出服务端文案（如「56:版面ID…不存在」），
- * 空态给一句可读提示，都不崩。
- */
-@Composable
-private fun PrivilegeDialog(state: PrivilegeUiState, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (state.parentOfCollection) "父版面权限" else "版面权限") },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // 合集自身没有权限页：这里查的是 `__F.fid` 指向的父版面，必须明说，
-                // 否则用户会以为查的是合集。
-                if (state.parentOfCollection) {
-                    Text(
-                        text = "合集没有独立的权限页，这里显示它所属父版面的权限。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                when {
-                    state.loading -> Text("正在读取版面权限…", style = MaterialTheme.typography.bodySmall)
-                    state.error != null -> Text(
-                        text = state.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    state.empty -> Text(
-                        text = "服务端没有返回权限说明",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        state.page?.sections?.forEach { section ->
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = section.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                if (section.body.isNotBlank()) {
-                                    Text(
-                                        text = section.body,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
-}

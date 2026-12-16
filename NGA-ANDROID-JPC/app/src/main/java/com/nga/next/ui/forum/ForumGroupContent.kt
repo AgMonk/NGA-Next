@@ -22,6 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,8 +54,10 @@ import com.nga.webapi.model.ForumSubGroup
  *
  * 分支：子组数 > 1 才挂二级 tab（2 个用 `TabRow` 均分，≥3 个用 `ScrollableTabRow`）；
  * 子组数 = 1 时不显示死 tab，直接渲染唯一子组网格；子组为空时给空态文案、不进 pager 分支，
- * 不会出现 `pageCount = 0`。二级选中态以 [ForumGroup.id] 为 key 记忆，切一级 tab（换 group）
- * 自动复位到 0。
+ * 不会出现 `pageCount = 0`。二级选中态随一级分组 [ForumGroup.id] 变化自动复位到 0。
+ *
+ * 复位纪元 [groupEpoch]：一级 tab 切换（含切回收藏版面）时由宿主递增；纪元或分组 id 变化时，
+ * 二级选中态与 pager 一起强制复位到子组 0，不保留上次停留的子组。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +67,8 @@ fun ForumGroupList(
     onOpenForum: (Long, Long?, String) -> Unit,
     /** B2.7 本地屏蔽规则；命中隐藏方式的版面不出现在网格里。 */
     rules: List<BlockEntry> = emptyList(),
+    /** 15 重置纪元：变化即把二级选中态复位到子组 0。 */
+    groupEpoch: Int = 0,
 ) {
     val subs = group.subGroups
 
@@ -94,16 +100,33 @@ fun ForumGroupList(
         return
     }
 
-    // 二级 tab 选中态：key 用 group.id，换一级分组时复位到 0；分组数变少则夹回合法区间。
-    val selectedTab = rememberSaveable(key = group.id) { mutableIntStateOf(0) }
-    val safeIndex = selectedTab.intValue.coerceIn(0, subs.lastIndex)
+    // 二级 tab 选中态：group.id 与 groupEpoch 都是 remember 输入——换一级分组或复位纪元变化时
+    // 丢弃保存态、回到子组 0；分组数变少则夹回合法区间。
+    val selectedTab = rememberSaveable(group.id, groupEpoch) { mutableIntStateOf(0) }
+    val safeIndex = clampTabIndex(selectedTab.intValue, subs.size)
     val pagerState = rememberPagerState(initialPage = safeIndex, pageCount = { subs.size })
 
-    // Tab 点击 ↔ 横向滑动翻页双向同步（沿用 UserScreen / MessagesScreen 既有写法）
+    // 上一次的分组 id / 纪元，驱动复位判定（口径见 [shouldResetSecondary]）。
+    var resetAnchor by remember { mutableStateOf(group.id to groupEpoch) }
+
+    // 一级分组切换 / 纪元复位：二级选中态与 pager 一起归位到子组 0。
+    // pagerState 跨一级切换保留（remember 不随 group 重建），必须显式 scrollToPage(0)，
+    // 否则 pager 还留在旧组的页，与复位后的高亮错位。
+    LaunchedEffect(group.id, groupEpoch) {
+        if (shouldResetSecondary(group.id, groupEpoch, resetAnchor.first, resetAnchor.second)) {
+            selectedTab.intValue = 0
+            pagerState.scrollToPage(0)
+        }
+        resetAnchor = group.id to groupEpoch
+    }
+
+    // 滑动翻页 → 回写高亮；点 tab → 直接 snap 到目标页：非相邻也直达，不用动画，
+    // 避免动画途中 currentPage 经过中间页被回写、反过来打断跳转（沿用 UserScreen /
+    // MessagesScreen 的 snap 写法）。
     LaunchedEffect(pagerState.currentPage) { selectedTab.intValue = pagerState.currentPage }
     LaunchedEffect(selectedTab.intValue) {
         if (pagerState.currentPage != selectedTab.intValue) {
-            pagerState.animateScrollToPage(selectedTab.intValue)
+            pagerState.scrollToPage(selectedTab.intValue)
         }
     }
 
