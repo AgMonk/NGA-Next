@@ -54,7 +54,7 @@ class HtmlEntitiesTest {
     fun `未知实体原样保留`() {
         val out = decodeHtmlEntities("&unknown; 普通文本")
         assertEquals("&unknown; 普通文本", out)
-        assertFalse("不应残留 &#10;：[$out]", "&#10;" in out)
+        assertTrue("&#10;" !in out, "不应残留 &#10;：[$out]")
     }
 
     @Test

@@ -17,9 +17,9 @@ class BbsCodeHtmlTest {
 
     // ---------- 附件（6.13） ----------
 
-    /** `[attach]` 命中附件表：图片给 <img>，文件给下载行，认不出才降级占位。 */
+    /** `[attach]` 命中附件表：图片也只出附件行（不出 <img>），文件出下载行，认不出降级占位。 */
     @Test
-    fun `attach resolved by app table`() {
+    fun `attach resolved by app table renders file row not image`() {
         val resolver = object : HtmlAttachResolver {
             override fun attach(raw: String): HtmlAttach? = when (raw.trim()) {
                 "img.jpg" -> HtmlAttach(
@@ -39,8 +39,11 @@ class BbsCodeHtmlTest {
         }
         val options = HtmlRenderOptions(attachResolver = resolver)
 
+        // 命中的图片附件：附件行 / 链接，绝不输出 <img>
         val imgHtml = renderBbsCodeHtml(parse("[attach]img.jpg[/attach]").children, options)
-        assertTrue(imgHtml.contains("""<img class="bb-img" src="https://img.nga.cn/attachments/mon/a.jpg">"""), imgHtml)
+        assertFalse(imgHtml.contains("<img"), imgHtml)
+        assertTrue(imgHtml.contains("""class="bb-link bb-attach""""), imgHtml)
+        assertTrue(imgHtml.contains("捕获.PNG"), imgHtml)
 
         val fileHtml = renderBbsCodeHtml(parse("[attach]doc.zip[/attach]").children, options)
         assertTrue(fileHtml.contains("""class="bb-link bb-attach""""), fileHtml)
@@ -48,20 +51,52 @@ class BbsCodeHtmlTest {
         assertTrue(fileHtml.contains("(2.0 MB)"), fileHtml)
         assertFalse(fileHtml.contains("<img"), fileHtml)
 
-        // 认不出 → 不猜地址，走原有的占位分支
+        // 认不出 → 不猜地址，走附件占位分支
         val missHtml = renderBbsCodeHtml(parse("[attach]未知.bin[/attach]").children, options)
-        assertTrue(missHtml.contains("[图片]"), missHtml)
+        assertTrue(missHtml.contains("[附件"), missHtml)
         assertFalse(missHtml.contains("<img"), missHtml)
     }
 
-    /** 没有注入解析器时行为不变：`[attach]路径` 仍按图片 URL 处理。 */
+    /** 没有注入解析器时：`[attach]路径` 出附件链接 / 占位，不猜图片（不出 <img>）。 */
     @Test
-    fun `attach without resolver keeps old behaviour`() {
+    fun `attach without resolver renders attach link not image`() {
         val html = render("[attach]./mon_202301/a.jpg[/attach]", rewriter = object : HtmlUrlRewriter {
             override fun image(raw: String): String? = "https://img.nga.cn/attachments/" + raw.removePrefix("./")
             override fun smile(node: TagNode): String? = null
         })
-        assertTrue(html.contains("""<img class="bb-img" src="https://img.nga.cn/attachments/mon_202301/a.jpg">"""), html)
+        assertFalse(html.contains("<img"), html)
+        assertTrue(html.contains("""class="bb-link bb-attach""""), html)
+        assertTrue(html.contains("a.jpg"), html)
+    }
+
+    // ---------- 骰子 ----------
+
+    @Test
+    fun `dice renders roll expression breakdown and total`() {
+        val html = renderBbsCodeHtml(
+            parse("[dice]2d6+3[/dice]").children,
+            HtmlRenderOptions(authorId = 1L, topicId = 2L, postId = 3L),
+        )
+        assertTrue(html.contains("ROLL : 2d6+3="), html)
+        assertTrue(html.contains("+d6("), html)
+        assertTrue(html.contains("<b>"), html)
+        // 不再残留旧的纯占位文案 `[骰子: ...]`
+        assertFalse(html.contains("[骰子:"), html)
+    }
+
+    @Test
+    fun `dice invalid expression degrades to muted placeholder`() {
+        val html = renderBbsCodeHtml(parse("[dice]abc[/dice]").children, HtmlRenderOptions())
+        assertTrue(html.contains("""[骰子: abc]"""), html)
+        assertFalse(html.contains("ROLL :"), html)
+    }
+
+    @Test
+    fun `dice seed metadata changes deterministic result`() {
+        val a = renderBbsCodeHtml(parse("[dice]1d100[/dice]").children, HtmlRenderOptions(postId = 1L))
+        val b = renderBbsCodeHtml(parse("[dice]1d100[/dice]").children, HtmlRenderOptions(postId = 2L))
+        assertTrue(a.contains("<b>26</b>"), a)
+        assertTrue(b.contains("<b>30</b>"), b)
     }
 
     // ---------- 行内 ----------
@@ -165,20 +200,45 @@ class BbsCodeHtmlTest {
     // ---------- 引用 / 折叠 / 列表 / 代码 ----------
 
     @Test
-    fun `quote with author line`() {
+    fun `quote plain body without special header`() {
         val html = render("[quote]Reply to 楼主 by 某人[/quote]正文")
         assertTrue(html.contains("""<blockquote class="bb-quote">"""))
-        assertTrue(html.contains("""class="bb-quote-from">Reply to 楼主 by 某人</div>"""))
+        // 对齐 web-vite：无 value 不生成引用头，子内容按普通 BBCode 完整保留渲染
+        assertFalse(html.contains("bb-quote-from"))
+        assertTrue(html.contains("Reply to 楼主 by 某人"))
         assertTrue(html.endsWith("正文"))
+        val withValue = render("[quote=某人]引用正文[/quote]")
+        assertTrue(withValue.contains("""<div class="bb-quote-head">引用 某人</div>"""))
+        assertTrue(withValue.contains("引用正文"))
     }
 
     @Test
-    fun `collapse details summary`() {
+    fun `collapse details summary and randomblock carousel`() {
         val html = render("[collapse=点我看]内容[/collapse]")
         assertTrue(html.contains("""<details class="bb-collapse"><summary>点我看</summary>"""))
         assertTrue(html.contains("内容</details>"))
-        // randomblock 标题固定
-        assertTrue(render("[randomblock]x[/randomblock]").contains("<summary>随机内容</summary>"))
+        // randomblock 无图片时退回子内容；有图时输出轮播
+        assertTrue(render("[randomblock]x[/randomblock]").contains("x"))
+        val carousel = render("[randomblock][img]https://img.nga.cn/a.jpg[/img][img]https://img.nga.cn/b.jpg[/img][/randomblock]")
+        assertTrue(carousel.contains("""class="bb-carousel""""))
+        assertTrue(carousel.contains("bb-carousel-slide"))
+        assertTrue(carousel.contains("bb-carousel-dot"))
+        assertTrue(carousel.contains("https://img.nga.cn/a.jpg"))
+        assertTrue(carousel.contains("https://img.nga.cn/b.jpg"))
+    }
+
+    @Test
+    fun `link tags render rich inner children and bbslink`() {
+        val urlHtml = render("[url=https://a.com][b]粗体[/b]链接[/url]")
+        assertTrue(urlHtml.contains("""<a class="bb-link" href="https://a.com"><b>粗体</b>链接</a>"""))
+        val tidHtml = render("[tid=42][i]主题[/i][/tid]")
+        assertTrue(tidHtml.contains("""data-tag="tid" data-id="42"><i>主题</i></a>"""))
+        val pidHtml = render("[pid=9001][b]回复[/b][/pid]")
+        assertTrue(pidHtml.contains("""data-tag="pid" data-id="9001"><b>回复</b></a>"""))
+        val bbsHtml = render("[bbslink=https://bbs.nga.cn/read.php?tid=1][b]看帖[/b][/bbslink]")
+        assertTrue(bbsHtml.contains("""<a class="bb-link" href="https://bbs.nga.cn/read.php?tid=1"><b>看帖</b></a>"""))
+        val fallbackTid = render("[tid=42][/tid]")
+        assertTrue(fallbackTid.contains("""data-tag="tid" data-id="42">[tid=42]</a>"""))
     }
 
     @Test

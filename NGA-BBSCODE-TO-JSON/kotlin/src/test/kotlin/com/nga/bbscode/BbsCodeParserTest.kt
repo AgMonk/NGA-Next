@@ -177,6 +177,14 @@ class BbsCodeParserTest {
     @Test
     fun `pid无等号`() = assertEquals("123,456", tag("[pid123,456]回复[/pid]").params["value"])
 
+    @Test
+    fun `bbslink解析为带参数链接标签并保留子内容`() {
+        val t = tag("[bbslink=https://bbs.nga.cn/read.php?tid=1]看帖[/bbslink]")
+        assertEquals("bbslink", t.name)
+        assertEquals("https://bbs.nga.cn/read.php?tid=1", t.params["value"])
+        assertEquals("看帖", t.children.filterIsInstance<TextNode>().joinToString("") { it.content })
+    }
+
     // ===== 11. 换行 =====
     @Test
     fun `br转换换行节点`() {

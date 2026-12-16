@@ -57,7 +57,7 @@ private const val DECODE_ROUNDS = 4
 
 private val NAMED_ENTITY_RE = Regex("""&([a-zA-Z][a-zA-Z0-9]{1,31});""")
 
-private val NUMERIC_ENTITY_RE = Regex("""&#(?:x([0-9a-fA-F]+)|(\d+));""")
+private val NUMERIC_ENTITY_RE = Regex("""&#(?:[xX]([0-9a-fA-F]+)|(\d+));""")
 
 /**
  * 常见命名实体表（对齐 web-vite `NAMED_ENTITIES`）。`&amp;` 不在表里：它由上面的循环单独处理。

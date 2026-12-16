@@ -51,6 +51,12 @@ data class HtmlRenderOptions(
     val urlRewriter: HtmlUrlRewriter? = null,
     /** 不注入就把 `[attach]` 按占位文本处理（纯解析场景/单测可省）。 */
     val attachResolver: HtmlAttachResolver? = null,
+    /** 骰子种子元数据：作者 ID（默认 0；三者皆 0 时骰子降级显示，不崩）。 */
+    val authorId: Long = 0L,
+    /** 骰子种子元数据：主题 ID。 */
+    val topicId: Long = 0L,
+    /** 骰子种子元数据：楼层 / 回复 ID。 */
+    val postId: Long = 0L,
 )
 
 /**
@@ -246,7 +252,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             "size" -> span("font-size:" + cssSize(arg), tag)
             "font" -> span("font-family:'" + esc(arg ?: "") + "'", tag)
             "span" -> wrap("span", tag)
-            "url" -> renderUrl(tag, arg)
+            "url", "bbslink" -> renderUrl(tag, arg)
             "urlreplace" -> sb.append(childrenInline(tag))
             "atUser" -> {
                 // `[@用户名]` / `[at=用户名]`：两种形态内容位置不同，取值统一走 atUserName
@@ -255,7 +261,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             "smile" -> renderSmile(tag)
             "quote" -> renderQuote(tag)
             "collapse" -> renderCollapse(tag, label = tag.params["value"] ?: "折叠内容")
-            "randomblock" -> renderCollapse(tag, label = "随机内容")
+            "randomblock" -> renderRandomBlock(tag)
             "list" -> renderList(tag)
             "code" -> {
                 val code = tag.children.filterIsInstance<TextNode>().joinToString("") { it.content }
@@ -269,8 +275,15 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             "lessernuke" -> renderNuke(tag)
             "crypt" -> sb.append("""<span class="bb-muted">[加密内容]</span>""")
             "dice" -> {
-                val v = tag.children.filterIsInstance<TextNode>().joinToString("") { it.content }
-                sb.append("""<span class="bb-muted">[骰子: """).append(esc(v.trim())).append("]</span>")
+                val expr = tagInnerText(tag)
+                val result = BbsCodeDice.evaluate(expr, options.authorId, options.topicId, options.postId)
+                if (result.valid) {
+                    sb.append("""<span class="bb-dice">ROLL : """)
+                        .append(esc(result.expression)).append('=').append(esc(result.breakdown))
+                        .append("=<b>").append(result.total).append("</b></span>")
+                } else {
+                    sb.append("""<span class="bb-muted">[骰子: """).append(esc(result.expression)).append("]</span>")
+                }
             }
             "align" -> {
                 val v = (arg ?: tag.rawParams?.removePrefix("=") ?: "").trim().lowercase()
@@ -309,21 +322,45 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
     // ---------- 链接 ----------
 
     private fun renderUrl(tag: TagNode, arg: String?) {
-        val href = (arg ?: tag.children.filterIsInstance<TextNode>().joinToString("") { it.content }.trim())
-        val inner = if (arg == null) childrenInline(tag) else esc(
-            tag.children.filterIsInstance<TextNode>().joinToString("") { it.content }.trim().ifEmpty { href },
-        )
+        // 对齐 web-vite：`raw = value || textOf(children)`；锚内容渲染完整子节点（保留富文本），
+        // 子节点为空时才退回 href 文本兜底。
+        val innerText = tagInnerText(tag)
+        val href = (tagValue(tag) ?: innerText).trim()
+        var inner = if (tag.children.isNotEmpty()) childrenInline(tag) else ""
+        if (inner.isEmpty()) {
+            val fallback = innerText.trim().ifEmpty { href }
+            inner = esc(fallback)
+        }
         sb.append("<a class=\"bb-link\" href=\"").append(esc(href)).append("\">").append(inner).append("</a>")
     }
 
     private fun renderInternalLink(tag: TagNode) {
-        val id = (tag.params["value"] ?: tag.rawParams?.removePrefix("=") ?: "").trim()
-        val inner = tag.children.filterIsInstance<TextNode>().joinToString("") { it.content }.trim()
-            .ifEmpty { "[${tag.name}=$id]" }
+        // 对齐 web-vite：tid/pid 取值回落子节点文本；锚内容渲染完整子节点（保留富文本）
+        val tagValueRaw = tag.params["value"] ?: tag.rawParams?.removePrefix("=") ?: ""
+        val rawId = when (tag.name) {
+            "tid", "pid" -> (tagValue(tag) ?: tagInnerText(tag)).trim()
+            else -> tagValueRaw.trim()
+        }
+        val parts = if (tag.name == "pid") rawId.split(',').map { it.trim() } else emptyList()
+        val pid = parts.getOrNull(0)?.toLongOrNull()
+        // `[pid]` 无效 / <=0 对齐 web-vite：不生成链接，只渲染标签间纯内容
+        if (tag.name == "pid" && (pid == null || pid <= 0L)) {
+            if (tag.children.isNotEmpty()) sb.append(childrenInline(tag)) else sb.append(esc(tagInnerText(tag)))
+            return
+        }
+        val id = if (tag.name == "pid") pid.toString() else rawId
+        val tid = if (tag.name == "pid") parts.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L } else null
+        var inner = if (tag.children.isNotEmpty()) childrenInline(tag) else ""
+        if (inner.isEmpty()) inner = esc("[${tag.name}=$rawId]")
         sb.append("<a class=\"bb-link nga-int\"")
             .append(attr("data-tag", tag.name))
             .append(attr("data-id", id))
-            .append(">").append(esc(inner)).append("</a>")
+        if (tid != null) sb.append(attr("data-tid", tid.toString()))
+        sb.append(">").append(inner).append("</a>")
+        if (tag.name == "pid") {
+            // 对齐 web-vite `.bb-pid-plus`：尾部方框「+」按钮，点击走速览回调
+            sb.append("""<span class="bb-pid-plus" data-pid=""").append(esc(id)).append(""">+</span>""")
+        }
     }
 
     // ---------- 表情 / 图片 ----------
@@ -346,30 +383,59 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             renderMediaElement(raw, mediaKind)
             return
         }
-        // `[attach]` 先问附件表：命中的图片给 <img>，命中的文件给下载行，认不出才降级
+        // `[attach]` 一律走附件行 / 链接：命中附件表的图片也不输出 `<img>`
+        // （正文附件图由楼层 AttachBlock 独立展示，这里只保留文件入口）。
         if (kind == "attach") {
-            val resolved = options.attachResolver?.attach(raw)
-            if (resolved != null) {
-                val label = esc(resolved.label)
-                val size = resolved.sizeText?.takeIf { it.isNotBlank() }?.let { " (" + esc(it) + ")" } ?: ""
-                if (resolved.isImage && resolved.url != null) {
-                    sb.append("<img class=\"bb-img\" src=\"").append(esc(resolved.url)).append("\">")
-                } else if (resolved.url != null) {
-                    sb.append("<a class=\"bb-link bb-attach\" href=\"").append(esc(resolved.url))
-                        .append("\">📎 ").append(label).append(size).append("</a>")
-                } else {
-                    sb.append("<span class=\"bb-attach\">📎 ").append(label).append(size).append("</span>")
-                }
-                return
-            }
+            renderAttach(raw)
+            return
         }
         val url = options.urlRewriter?.image(raw)
         when {
-            raw.isEmpty() -> sb.append("""<span class="bb-muted">[""").append(if (kind == "img") "图片" else "附件").append("]</span>")
+            raw.isEmpty() -> sb.append("""<span class="bb-muted">[图片]</span>""")
             // 纯数字是 aid（需要 __R.attachs 表映射，此处降级占位，不猜 URL）
             raw.toLongOrNull() != null && url == null -> sb.append("""<span class="bb-muted">[附件 #""").append(esc(raw)).append("]</span>")
             url == null -> sb.append("""<span class="bb-muted">[图片]</span>""")
             else -> sb.append("<img class=\"bb-img\" src=\"").append(esc(url)).append("\">")
+        }
+    }
+
+    /**
+     * `[attach]` 正文渲染：图标 + 文件名（+ 大小），不猜图片。
+     *
+     * - 命中附件表：用解析出的地址 / 展示名 / 大小；`isImage` 也走附件行，不出 `<img>`；
+     * - 无 resolver / 认不出：纯路径给附件链接（href 取归一后的地址，拿不到就用原路径），
+     *   空串与纯数字 aid 给占位；任何分支都不把附件路径当图片渲染。
+     */
+    private fun renderAttach(raw: String) {
+        val resolved = options.attachResolver?.attach(raw)
+        val needle = raw.trim()
+        val isAid = needle.toLongOrNull() != null
+        val label: String
+        val sizeSuffix: String
+        val href: String?
+        if (resolved != null) {
+            label = esc(resolved.label)
+            sizeSuffix = resolved.sizeText?.takeIf { it.isNotBlank() }?.let { " (" + esc(it) + ")" } ?: ""
+            href = resolved.url
+        } else {
+            label = esc(BbsCodeMedia.nameOf(needle))
+            sizeSuffix = ""
+            // 纯数字 aid 现代附件表映射不了，不猜地址；解析器已装配但查不到（未知 token）同样不猜；
+            // 纯路径才给归一后的链接
+            val resolverMissed = options.attachResolver != null
+            href = if (isAid || resolverMissed) null else options.urlRewriter?.image(raw) ?: needle.takeIf { it.isNotBlank() }
+        }
+        when {
+            needle.isEmpty() -> sb.append("""<span class="bb-muted">[附件]</span>""")
+            resolved == null && options.attachResolver != null ->
+                sb.append("""<span class="bb-muted">[附件: """).append(label).append("]</span>")
+            isAid && href == null ->
+                sb.append("""<span class="bb-muted">[附件 #""").append(esc(needle)).append("]</span>")
+            href != null ->
+                sb.append("<a class=\"bb-link bb-attach\" href=\"").append(esc(href))
+                    .append("\">📎 ").append(label).append(sizeSuffix).append("</a>")
+            else ->
+                sb.append("<span class=\"bb-attach\">📎 ").append(label).append(sizeSuffix).append("</span>")
         }
     }
 
@@ -436,15 +502,61 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
 
     // ---------- 引用 / 折叠 / 列表 / 表格 ----------
 
+    /**
+     * 引用块对齐 web-vite `case 'quote'`：仅 `value` 非空时显示「引用 xxx」头行，正文按普通
+     * BBCode 渲染全部子节点，不再生成「用户名+时间+查看原帖」特殊头行。
+     */
     private fun renderQuote(tag: TagNode) {
-        val first = tag.children.filterIsInstance<TextNode>().firstOrNull()?.content?.trim()
-        val hasAuthor = first != null && (first.startsWith("Reply") || first.startsWith("@"))
         sb.append("""<blockquote class="bb-quote">""")
-        if (hasAuthor) sb.append("""<div class="bb-quote-from">""").append(esc(first)).append("</div>")
+        val head = tagValue(tag)
+        if (!head.isNullOrEmpty()) {
+            sb.append("""<div class="bb-quote-head">引用 """).append(esc(head)).append("</div>")
+        }
         val mark = sb.length
-        renderFloatCollapse(if (hasAuthor) tag.children.dropWhile { it is TextNode } else tag.children)
+        renderFloatCollapse(tag.children)
         if (sb.length == mark) sb.append("""<span class="bb-muted">[引用]</span>""")
         sb.append("</blockquote>")
+    }
+
+    /**
+     * `[randomblock]`：按顶部多图轮播渲染（对齐官方网页观感）；无图片时退回渲染子节点。
+     * 轮播切换/指示点/自动播放由壳页 `bbscode.js` 处理，点击图片沿用图片桥。
+     */
+    private fun renderRandomBlock(tag: TagNode) {
+        val rawImages = LinkedHashSet(BbsCodeAlbum.imagesOf(tag))
+        for (name in BbsCodeAlbum.attachNamesOf(tag)) {
+            options.attachResolver?.attach(name)?.url?.let { rawImages += it }
+        }
+        val images = rawImages.mapNotNull { options.urlRewriter?.image(it) ?: it }.filter { it.isNotBlank() }
+        if (images.isEmpty()) {
+            val mark = sb.length
+            renderFloatCollapse(tag.children)
+            if (sb.length == mark) sb.append("""<span class="bb-muted">[随机内容]</span>""")
+            return
+        }
+        sb.append("""<div class="bb-carousel" data-count=""").append(images.size).append("\" data-index=\"0\">")
+        sb.append("""<div class="bb-carousel-track">""")
+        images.forEachIndexed { index, url ->
+            sb.append("""<img class="bb-img bb-carousel-slide""")
+            if (index == 0) sb.append(" is-active")
+            sb.append("\" src=\"").append(esc(url)).append("\" alt=\"轮播图 ${index + 1}/${images.size}\">")
+        }
+        sb.append("</div>")
+        if (images.size > 1) {
+            sb.append("""<button type="button" class="bb-carousel-prev" aria-label="上一张">‹</button>""")
+            sb.append("""<button type="button" class="bb-carousel-next" aria-label="下一张">›</button>""")
+        }
+        sb.append("""<span class="bb-carousel-badge">1/""").append(images.size).append("</span>")
+        if (images.size > 1) {
+            sb.append("""<div class="bb-carousel-dots">""")
+            images.indices.forEach { i ->
+                sb.append("""<button type="button" class="bb-carousel-dot""")
+                if (i == 0) sb.append(" is-active")
+                sb.append("\" data-index=\"").append(i).append("\" aria-label=\"第 ").append(i + 1).append(" 张\"></button>")
+            }
+            sb.append("</div>")
+        }
+        sb.append("</div>")
     }
 
     private fun renderCollapse(tag: TagNode, label: String) {

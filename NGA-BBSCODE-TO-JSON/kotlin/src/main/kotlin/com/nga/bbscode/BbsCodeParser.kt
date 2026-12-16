@@ -89,6 +89,7 @@ object TagRegistry {
 
         // 链接
         TagConfig("url"),
+        TagConfig("bbslink"),
         TagConfig("attach"),
         TagConfig("urlreplace", rawContent = true),
 
