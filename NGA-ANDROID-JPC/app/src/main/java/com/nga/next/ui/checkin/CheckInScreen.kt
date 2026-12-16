@@ -49,7 +49,8 @@ import com.nga.webapi.model.MissionInfo
  * - 「自动签到 / 自动任务」是**按账号**的开关，后台 Worker 在启动与每日定时执行（14.2）；
  * - 每次写操作后都重载，任务列表跟着服务端走（签到会推进任务计数）。
  *
- * 入口挂在账号页（[com.nga.next.ui.account.AccountScreen]），不动共享的首页路由表。
+ * 入口挂在「我的 → 签到与任务」分页（旧整页账号路由 `AccountScreen` 已随登录路由一并废弃），
+ * 不动共享的首页路由表。
  *
  * 「我的」合并分页把签到状态卡 / 签到按钮 / 自动签到开关与任务列表 / 自动任务开关放进
  * 同一个可滚动页（[CheckInMissionTabContent]），复用本文件私有行组件，不嵌套 LazyColumn。

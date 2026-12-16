@@ -1,6 +1,10 @@
 package com.nga.next.routes
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -24,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.input.pointer.pointerInput
+import com.nga.next.ui.bbcode.BbCodeLite
 import com.nga.next.ui.bbcode.ReplyTemplate
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -49,7 +54,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -58,7 +65,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -118,11 +127,13 @@ import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.common.rememberFloatActionsVisible
 import com.nga.next.ui.read.InPageSearchBar
+import com.nga.next.ui.read.TopicBookmarkDrawer
 import com.nga.next.ui.read.TopicReadEndDrawer
 import com.nga.next.ui.read.searchInPage
 import com.nga.next.ui.read.TopicReadFloatingControls
 import com.nga.next.viewmodel.TopicReadUiState
 import com.nga.next.viewmodel.TopicReadViewModel
+import com.nga.next.viewmodel.TopicBookmarkViewModel
 import com.nga.next.viewmodel.TopicReadFilter
 import com.nga.webapi.api.SearchApi
 import com.nga.webapi.model.MedalInfo
@@ -170,6 +181,18 @@ fun TopicReadScreen(
      */
     initialPid: Long? = null,
     /**
+     * 宿主分配的入口序号：每次从列表 / 链接新点进来都不同，作为二级页的 `from` 返回时原样带回。
+     *
+     * 视图 VM 按 tid 常驻 Activity：序号变了才是「重新点进来」，要按入口参数（点按主题时设置 /
+     * 历史恢复 / 指定页）重新定位；序号没变是「从二级页返回重挂」，保持当前页（bug②）。
+     */
+    entryId: Long = 0L,
+    /**
+     * 编辑成功返回刷新令牌（宿主每次编辑保存后递增）：变化时对当前页 force 重拉，
+     * 同一次进入的普通返回重挂不会重复刷新。
+     */
+    refreshId: Long = 0L,
+    /**
      * 需求 3：API 标题未返回前的占位标题（从主题列表点进来时带入该行主题标题）。
      *
      * 仅作首帧占位：`state.title` 非空后仍以 API 回包为准（见 [resolveTopicTitle]）；
@@ -187,12 +210,12 @@ fun TopicReadScreen(
     /** 6.2 正文里的 `[tid=…]`：同屏打开另一个主题（由宿主路由表提供）。 */
 onOpenTopic: (Long) -> Unit = {},
     /** 12.3 编辑楼层：`(tid, pid)` 交给宿主挂 `Screen.Edit`（主楼 `pid = 0`）。 */
-    onEditPost: (Long, Long) -> Unit = { _, _ -> },
+    onEditPost: (Long, Long, Boolean) -> Unit = { _, _, _ -> },
     /**
      * 7.18 回复 / 引用 / 评论：跳独立编辑页（`kind, tid, fid, pid`）。
      * 2026-12-15 用户口径：弹窗改成专门页面（参照旧 App `PostActivity`）。
      */
-    onOpenReply: (QuickReplyKind, Long, Long, Long) -> Unit = { _, _, _, _ -> },
+    onOpenReply: (QuickReplyKind, Long, Long, Long, Boolean) -> Unit = { _, _, _, _, _ -> },
     /** 12.11 第三方表情包上传：`(tid, fid)` 交给宿主挂 `Screen.EmoteUpload`（入口在顶部更多菜单）。 */
     onOpenEmoteUpload: (Long, Long) -> Unit = { _, _ -> },
     /** 8.9 该用户发布的主题：跳专门列表页（用户中心不再内嵌查这类列表）。 */
@@ -218,6 +241,11 @@ onOpenTopic: (Long) -> Unit = {},
             history = container.topicHistoryRepository,
         )
     }
+    // A02 / B4.2 楼层书签：本地 Room 表 `topic_bookmark`，抽屉列表 / 收藏 / 删除 / 清空。
+    val bookmarkVm: TopicBookmarkViewModel = viewModel(key = "topic-bookmark-$tid") {
+        TopicBookmarkViewModel(container.bookmarkRepository)
+    }
+    val bookmarkState by bookmarkVm.uiState.collectAsStateWithLifecycle()
     val state by vm.uiState.collectAsStateWithLifecycle()
     // 5.12 编辑历史 / 5.13 举报：两个独立弹窗状态（都不进正文缓存）
     val editHistoryState by vm.editHistory.collectAsStateWithLifecycle()
@@ -233,11 +261,34 @@ onOpenTopic: (Long) -> Unit = {},
     // 12.3 编辑入口只挂在自己的楼层上：登录态变化时要重算菜单，所以订阅 activeUid
     val selfUid by container.accountRepository.activeUid
         .collectAsStateWithLifecycle(initialValue = container.accountRepository.cachedUid)
+    /** 当前登录用户是否本帖楼主（`__T.authorid`）：最近附件仅楼主本人可用。 */
+    val isTopicOwner = selfUid != null && state.topicAuthorId > 0L && selfUid == state.topicAuthorId
     // 7.9 作者签名：设置开关控制，默认关
     val showSignature = remember { SettingsStore.showSignature }
     val listState = rememberLazyListState()
     // E：正文页浮动按钮组按滚动方向显隐（与列表页共用同一个判定）
     val floatActionsVisible = rememberFloatActionsVisible(listState)
+    // ---- 左右滑翻页动画（对齐旧 App ViewPager 手感）----
+    // - 拖动时内容跟手位移（越界带阻力），抬手未过阈值 / 该方向没有页 → 回弹；
+    // - 真正翻页后新页从对应侧滑入：下一页自右（+width → 0），上一页自左（-width → 0）。
+    val pageShift = remember { Animatable(0f) }
+    var pageDragOffset by remember { mutableFloatStateOf(0f) }
+    var readPaneWidthPx by remember { mutableIntStateOf(0) }
+    var lastSlidePage by rememberSaveable { mutableIntStateOf(state.page) }
+    var lastSlideTid by rememberSaveable { mutableLongStateOf(tid) }
+    // 换主题（首次进入 / 站内跳另一帖）不播；页号没变（刷新 / 筛选重置）不播；返回重挂由 rememberSaveable 记住上次页号 → dir = 0。
+    LaunchedEffect(state.page, tid) {
+        val sameTopic = lastSlideTid == tid
+        val dir = if (sameTopic) pageSlideDir(lastSlidePage, state.page) else 0f
+        lastSlidePage = state.page
+        lastSlideTid = tid
+        if (dir != 0f && readPaneWidthPx > 0) {
+            pageShift.snapTo(dir * readPaneWidthPx)
+            pageShift.animateTo(0f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
+        } else {
+            pageShift.snapTo(0f)
+        }
+    }
     // 5.20 不可见楼层占位：按 lou 槽位补齐（筛选视角的分页是过滤后的偏移，不补）
     val slots = remember(state.posts, state.page, state.rowsPage, state.totalRows, state.isFiltered) {
         uiFloorSlots(
@@ -258,6 +309,10 @@ var showFloorJump by remember { mutableStateOf(false) }
     // 右侧书签/速览抽屉（对齐 nga-kot `activity_reply_list.xml` 的 end 抽屉）；
     // 打开态只是本页临时 UI 状态，不进 ViewModel、不进缓存。
     var drawerOpen by remember { mutableStateOf(false) }
+    // A02 / B4.2 楼层书签抽屉：与「目录」速览抽屉并列，开关书签列表/收藏/清空。
+    var bookmarkDrawerOpen by remember { mutableStateOf(false) }
+    // 书签清空二次确认弹窗：null = 未确认。
+    var pendingBookmarkClear by remember { mutableStateOf(false) }
     // 10.3 / 10.9：收藏本帖 / 收藏本楼共用一个选夹对话框
     val favoritePicker = rememberFavoritePicker(
         repository = container.favoriteRepository,
@@ -283,7 +338,7 @@ var showFloorJump by remember { mutableStateOf(false) }
     // 未登录同样由 requireLoginFor 拦一道，与楼层菜单里的回复同口径。
     val onFabReply: () -> Unit = {
         requireLoginFor("回复") {
-            onOpenReply(QuickReplyKind.REPLY, tid, state.fid, 0L)
+            onOpenReply(QuickReplyKind.REPLY, tid, state.fid, 0L, isTopicOwner)
         }
     }
 
@@ -409,13 +464,17 @@ var showFloorJump by remember { mutableStateOf(false) }
         onPidPlus = { pid -> onOpenPidDiscussion(pid, currentTopicTitle) },
     )
 
-    LaunchedEffect(tid, initialPage, initialFloor, initialPid) {
+    LaunchedEffect(refreshId) {
+        vm.refreshOnReturn(refreshId)
+    }
+
+    LaunchedEffect(tid, initialPage, initialFloor, initialPid, entryId) {
         // 5.7：链接带 pid 时走定位通道（`pid + to=1`），优先级高于历史恢复的 page/floor
         when {
-            initialPid != null && initialPid > 0 -> vm.openAtPid(tid, initialPid)
+            initialPid != null && initialPid > 0 -> vm.openAtPid(tid, initialPid, entryId = entryId)
             initialPage != null -> {
                 // 从主题历史页显式进入：恢复参数原样使用，不受「打开模式」设置影响
-                vm.open(tid, startPage = initialPage, startFloor = initialFloor ?: 0)
+                vm.open(tid, startPage = initialPage, startFloor = initialFloor ?: 0, entryId = entryId)
             }
             SettingsStore.topicClickPageMode == SettingsStore.TOPIC_CLICK_LAST_READ -> {
                 // 行为设置「上次看到的页数」：读浏览历史恢复 lastPage/lastFloor；
@@ -427,10 +486,11 @@ var showFloorJump by remember { mutableStateOf(false) }
                     tid,
                     startPage = history?.lastPage?.coerceAtLeast(1) ?: 1,
                     startFloor = history?.lastFloor ?: 0,
+                    entryId = entryId,
                 )
             }
             // 「总是打开第一页」及其它模式：从第 1 页开始
-            else -> vm.open(tid, startPage = 1, startFloor = 0)
+            else -> vm.open(tid, startPage = 1, startFloor = 0, entryId = entryId)
         }
     }
 
@@ -629,6 +689,11 @@ var showFloorJump by remember { mutableStateOf(false) }
                                 text = { Text("目录") },
                                 onClick = { dismiss(); drawerOpen = true },
                             )
+                            // A02 / B4.2 楼层书签抽屉：本地收藏的楼层列表，点条目跳楼定位
+                            DropdownMenuItem(
+                                text = { Text("楼层书签") },
+                                onClick = { dismiss(); bookmarkDrawerOpen = true },
+                            )
                             // 5.19 声望等级表（同 `custom_level`）：楼层里显示「等级名」的地方，
                             // 用户常问「这个等级怎么来的」，所以给一张按门槛分档的表。
                             // 游客 / 无自定义等级时弹窗内是空态文案，不做禁用（否则用户不知道为什么点不了）。
@@ -740,20 +805,48 @@ var showFloorJump by remember { mutableStateOf(false) }
                 else -> CompositionLocalProvider(LocalAttachBase provides state.attachBase) {
 LazyColumn(
                         // r1（2026-12-15 用户口径）：主题内左右滑翻页，等价旧 App 的 ViewPager——
-                        // 右滑上一页、左滑下一页；只在有对应页时翻，越界不提示（避免误触噪声）
+                        // 右滑上一页、左滑下一页；只在有对应页时翻，越界不提示（避免误触噪声）。
+                        // 2026-12-17：拖动跟手（越界带阻力）、抬手未翻页回弹；翻页后新页自对应侧滑入
+                        // （方向与滑入由 pageSlideDir 决定，见上方 pageShift）。
                         modifier = Modifier
                             .fillMaxSize()
+                            .onSizeChanged { readPaneWidthPx = it.width }
+                            .graphicsLayer {
+                                translationX = pageShift.value + pageDragOffset
+                                // 跟手拖动时轻微淡出，贴近 ViewPager 翻页的观感
+                                val width = readPaneWidthPx.coerceAtLeast(1).toFloat()
+                                alpha = 1f - (kotlin.math.abs(pageDragOffset) / (width * 2f)).coerceIn(0f, 0.2f)
+                            }
                             .pointerInput(tid, state.page, state.hasPrev, state.hasNext, state.loading) {
                                 if (state.loading) return@pointerInput
                                 val threshold = 72.dp.toPx()
                                 var dragX = 0f
                                 detectHorizontalDragGestures(
                                     onDragStart = { dragX = 0f },
-                                    onHorizontalDrag = { _, delta -> dragX += delta },
+                                    onHorizontalDrag = { _, delta ->
+                                        dragX += delta
+                                        pageDragOffset = swipeFollowOffset(dragX, state.hasPrev, state.hasNext)
+                                    },
+                                    onDragCancel = {
+                                        dragX = 0f
+                                        scope.launch {
+                                            animate(pageDragOffset, 0f, animationSpec = tween(180)) { v, _ ->
+                                                pageDragOffset = v
+                                            }
+                                        }
+                                    },
                                     onDragEnd = {
-                                        when {
-                                            dragX > threshold && state.hasPrev -> vm.prev()
-                                            dragX < -threshold && state.hasNext -> vm.next()
+                                        val flip = resolveSwipeFlip(dragX, threshold, state.hasPrev, state.hasNext)
+                                        dragX = 0f
+                                        when (flip) {
+                                            -1 -> vm.prev()
+                                            1 -> vm.next()
+                                        }
+                                        // 没翻页 → 回弹；翻页了 → 也先回正，等新页到包后由 LaunchedEffect 播滑入
+                                        scope.launch {
+                                            animate(pageDragOffset, 0f, animationSpec = tween(180)) { v, _ ->
+                                                pageDragOffset = v
+                                            }
                                         }
                                     },
                                 )
@@ -794,12 +887,31 @@ LazyColumn(
                                     // 12.3 编辑：只给自己的楼层挂入口（别人的楼服务端必回权限不足）
                                     selfUid = selfUid,
                                     onEditPost = { post ->
-                                        requireLoginFor("编辑") { onEditPost(post.tid.takeIf { it > 0 } ?: state.tid, post.pid) }
+                                        requireLoginFor("编辑") {
+                                            onEditPost(
+                                                post.tid.takeIf { it > 0 } ?: state.tid,
+                                                post.pid,
+                                                isTopicOwner,
+                                            )
+                                        }
                                     },
                                     bbContext = bbContext,
                                     onFavoriteFloor = { post ->
                                         requireLogin {
                                             favoritePicker.open(post.tid, post.pid, "收藏本楼到")
+                                        }
+                                    },
+                                    onBookmarkFloor = { post ->
+                                        requireLogin {
+                                            bookmarkVm.add(
+                                                tid = post.tid.takeIf { it > 0 } ?: state.tid,
+                                                pid = post.pid,
+                                                lou = post.lou,
+                                                page = state.page,
+                                                title = currentTopicTitle,
+                                                summary = post.content,
+                                            )
+                                            scope.launch { snackbar.showSnackbar("已加入书签") }
                                         }
                                     },
                                     onReply = { kind, post ->
@@ -809,6 +921,7 @@ LazyColumn(
                                                 post.tid.takeIf { it > 0 } ?: state.tid,
                                                 state.fid,
                                                 post.pid,
+                                                isTopicOwner,
                                             )
                                         }
                                     },
@@ -877,7 +990,7 @@ LazyColumn(
                 onReply = onFabReply,
             )
         }
-        // 右侧书签/速览抽屉：本页楼层速览 + 收藏夹入口（楼层书签缺口见抽屉文件头注释）
+        // 右侧目录抽屉：本页楼层速览 + 收藏夹入口；楼层书签列表见并列的 [TopicBookmarkDrawer]
         TopicReadEndDrawer(
             open = drawerOpen,
             posts = state.posts,
@@ -889,6 +1002,40 @@ LazyColumn(
             onDismiss = { drawerOpen = false },
             onSearch = { inPageSearchOpen = true },
         )
+        // A02 / B4.2 楼层书签抽屉：本地收藏的本主题楼层，点条目跳楼定位，行内删除 / 右上角清空。
+        val bookmarkEntries = bookmarkState.entries.filter { it.tid == tid }
+        TopicBookmarkDrawer(
+            open = bookmarkDrawerOpen,
+            bookmarks = bookmarkEntries,
+            currentPost = null,
+            onAdd = {},
+            onRemove = { entry -> bookmarkVm.remove(entry.tid, entry.pid) },
+            onClear = { pendingBookmarkClear = true },
+            onOpen = { entry ->
+                if (entry.pid > 0L) {
+                    openFloor(entry.pid)
+                } else {
+                    scope.launch { listState.animateScrollToItem(0) }
+                }
+            },
+            onDismiss = { bookmarkDrawerOpen = false },
+        )
+        if (pendingBookmarkClear) {
+            AlertDialog(
+                onDismissRequest = { pendingBookmarkClear = false },
+                title = { Text("清空书签") },
+                text = { Text("将清空本主题收藏的楼层书签，且不可恢复。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingBookmarkClear = false
+                        bookmarkVm.clearAll()
+                    }) { Text("清空") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingBookmarkClear = false }) { Text("取消") }
+                },
+            )
+        }
         }
     }
 }
@@ -941,6 +1088,8 @@ private fun FloorCard(
     onOpenForumReplies: (Long, Long) -> Unit = { _, _ -> },
     /** 10.9 收藏本楼（`pid` 为 0 的楼层只能收主楼，交给调用方判断）。 */
     onFavoriteFloor: (TopicPost) -> Unit = {},
+    /** A02 / B4.2 加入楼层书签（本地表，不写服务端）。 */
+    onBookmarkFloor: (TopicPost) -> Unit = {},
     /** 7.18 回复 / 引用 / 评论（kind + 楼层）：跳独立编辑页，页面状态由宿主持有。 */
     onReply: (QuickReplyKind, TopicPost) -> Unit = { _, _ -> },
     /** 5.12 编辑历史（服务端只允许作者/版主，权限不足时展示服务端文案）。 */
@@ -1206,7 +1355,7 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
 
         if (post.subject.isNotBlank()) {
             Text(
-                text = post.subject,
+                text = BbCodeLite.unescapeHtml(post.subject),
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 2.dp),
@@ -1350,6 +1499,14 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         onClick = {
                             showActionMenu = false
                             onFavoriteFloor(post)
+                        },
+                    )
+                    // A02 / B4.2 加入楼层书签：只写本地表，不碰服务端
+                    DropdownMenuItem(
+                        text = { Text(if (post.pid > 0) "书签本楼" else "书签本帖") },
+                        onClick = {
+                            showActionMenu = false
+                            onBookmarkFloor(post)
                         },
                     )
                     // 需求 6：评论（贴条）从操作行收进更多菜单；主楼同样合法——主楼 pid 在本模型里

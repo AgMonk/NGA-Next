@@ -91,7 +91,13 @@ class PostViewModelTest {
         override suspend fun deleteAttachment(name: String, tid: Long, pid: Long): String =
             throw UnsupportedOperationException("PostViewModelTest 不用 deleteAttachment")
 
-        override suspend fun recentAttach(tid: Long): List<AttachItem> = emptyList()
+        override suspend fun recentAttach(tid: Long): List<AttachItem> {
+            recentCalls += tid
+            return recentItems
+        }
+
+        var recentItems: List<AttachItem> = emptyList()
+        val recentCalls = mutableListOf<Long>()
     }
 
     private fun key(name: String, gray: Boolean = false) = PostApi.TopicKey(name = name, gray = gray, bit = null)
@@ -226,5 +232,24 @@ class PostViewModelTest {
         assertTrue(opt.anonymous)
         assertTrue(opt.replyOnce)
         assertFalse(opt.followPush)
+    }
+
+    @Test
+    fun `recent attach loads once for new topic with tid zero`() = runTest {
+        // 12.6 最近附件：新帖页也保留该档（不被错误移除），新帖 tid 传 0；幂等不重复请求
+        val repo = FakePostRepository()
+        repo.recentItems = listOf(AttachItem(url = "mon_1/a.jpg", size = 10))
+        val vm = PostViewModel(repo, fid = -993945)
+        advanceUntilIdle()
+
+        vm.loadRecentAttach()
+        advanceUntilIdle()
+        vm.loadRecentAttach() // 已加载，不再打接口
+        advanceUntilIdle()
+
+        assertEquals(listOf(0L), repo.recentCalls)
+        assertEquals(1, vm.recentAttach.value.size)
+        assertTrue(vm.recentAttachLoaded.value)
+        assertEquals(null, vm.recentAttachError.value)
     }
 }

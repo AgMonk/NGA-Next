@@ -129,8 +129,10 @@ interface TopicReadCacheDao {
         TopicHistoryEntity::class,
         IpTraceEntity::class,
         PostDraftEntity::class,
+        TopicBookmarkEntity::class,
+        EmojiHistoryEntity::class,
     ],
-    version = 5,
+    version = 7,
     exportSchema = true,
 )
 abstract class NgaDatabase : RoomDatabase() {
@@ -140,6 +142,8 @@ abstract class NgaDatabase : RoomDatabase() {
     abstract fun topicHistoryDao(): TopicHistoryDao
     abstract fun ipTraceDao(): IpTraceDao
     abstract fun postDraftDao(): PostDraftDao
+    abstract fun bookmarkDao(): TopicBookmarkDao
+    abstract fun emojiHistoryDao(): EmojiHistoryDao
 
     companion object {
         private const val NAME = "nga-next.db"
@@ -238,9 +242,68 @@ abstract class NgaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5 → v6：新增 `topic_bookmark` 表（楼层书签，分包 B / A02 / B4.2）。
+         *
+         * 复合主键 `(tid, pid)`：同一主题的同一楼层再次收藏覆盖更新；一个主题可收藏多楼。
+         * 只建新表，不动既有六张表；`fallbackToDestructiveMigration` 仍在，正常升级走这条手写迁移。
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `topic_bookmark` (
+                        `tid` INTEGER NOT NULL,
+                        `pid` INTEGER NOT NULL,
+                        `lou` INTEGER NOT NULL,
+                        `page` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `created_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`tid`, `pid`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_topic_bookmark_tid` ON `topic_bookmark` (`tid`)")
+            }
+        }
+
+        /**
+         * v6 → v7：新增 `emoji_history` 表（表情使用历史，对齐旧 App `EmojiHistory`）。
+         *
+         * 官方表情 / 第三方表情两类条目按 `code` 主键累计次数与最近使用时间；只建新表，
+         * 不动既有六张表。`fallbackToDestructiveMigration` 仍在，正常升级走这条手写迁移。
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `emoji_history` (
+                        `code` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `insert_snippet` TEXT NOT NULL,
+                        `render_url` TEXT NOT NULL,
+                        `use_count` INTEGER NOT NULL,
+                        `last_used` INTEGER NOT NULL,
+                        PRIMARY KEY(`code`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_emoji_history_use_count` ON `emoji_history` (`use_count`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_emoji_history_last_used` ON `emoji_history` (`last_used`)")
+            }
+        }
+
         fun create(context: Context): NgaDatabase =
             Room.databaseBuilder(context.applicationContext, NgaDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }

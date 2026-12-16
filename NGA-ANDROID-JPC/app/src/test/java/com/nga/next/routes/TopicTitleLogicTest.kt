@@ -39,6 +39,34 @@ class TopicTitleLogicTest {
         assertEquals("主题 9", resolveTopicTitle(apiTitle = "", placeholder = "   ", tid = 9L))
     }
 
+    @Test
+    fun `顶栏 API 标题解码 HTML 实体`() {
+        assertEquals(
+            "标题&副标题",
+            resolveTopicTitle(apiTitle = "标题&amp;副标题", placeholder = "占位", tid = 42L),
+        )
+        assertEquals(
+            "don't",
+            resolveTopicTitle(apiTitle = "don&#39;t", placeholder = null, tid = 42L),
+        )
+    }
+
+    @Test
+    fun `顶栏占位标题解码 HTML 实体`() {
+        assertEquals(
+            "列表占位&标题",
+            resolveTopicTitle(apiTitle = "", placeholder = "列表占位&amp;标题", tid = 42L),
+        )
+    }
+
+    @Test
+    fun `顶栏标题摘除残留 BBCode 标签`() {
+        assertEquals(
+            "加粗标题",
+            resolveTopicTitle(apiTitle = "[b]加粗[/b]标题", placeholder = null, tid = 42L),
+        )
+    }
+
     // ---- listRowTitlePlain：实体解码 + BBCode 标签剥离 ----
 
     @Test

@@ -1,14 +1,14 @@
 package com.nga.next.routes
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,9 +26,11 @@ import com.nga.next.app.AppContainer
 import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
 import com.nga.next.ui.common.NgaSectionTopBar
-import com.nga.next.ui.post.AttachmentSection
+import com.nga.next.ui.post.AttachmentPanel
 import com.nga.next.ui.post.PostEditor
+import com.nga.next.ui.post.attachBbCode
 import com.nga.next.ui.post.recentAttachBbCode
+import com.nga.next.ui.post.removeAttachReferences
 import com.nga.next.ui.post.PostOptionsDialog
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.next.viewmodel.QuickReplyKind
@@ -46,6 +48,11 @@ import kotlinx.coroutines.launch
  * 编辑器 / 工具条 / 表情 / BBS 代码 / 草稿 / 字节计数 / 预览由 [PostEditor] 承接；
  * 回复 / 引用的选项（匿名 / 同步动态）由 [PostOptionsDialog] 承接，贴条不展示选项。
  *
+ * 对照旧 App `PostActivity` 的 reply 模式补齐（2026-12-17）：
+ * - 标题输入框（旧 App `et_title` 恒显示，提交带 `post_subject`）；
+ * - 附件面板三档：本次上传 / 已有附件 / 最近附件（prepare 的 `auth`/`attach_url`/`attachs` 驱动）；
+ * - 话题标签仅发新主题可用（回复页不显示该工具按钮）。
+ *
  * @param pid 目标楼层（主楼 / 右下角回复按钮传 0）
  * @param kind 回复 / 引用 / 评论
  */
@@ -57,8 +64,11 @@ fun ReplyScreen(
     fid: Long,
     pid: Long,
     kind: QuickReplyKind,
+    /** 最近附件仅本帖楼主本人可用（楼主 != 自己时附件面板不出现「最近附件」tab，也不发请求）。 */
+    recentEnabled: Boolean = false,
     onBack: () -> Unit,
-    onPosted: () -> Unit,
+    /** 发布成功回传服务端解析出的新楼层 pid（解析不到为 null）；宿主据此 `to=1` 定位跳到该回复。 */
+    onPosted: (Long?) -> Unit,
 ) {
     // 草稿：reply:<kind>:<tid>:<pid>
     // 必须带 kind：主楼（pid=0）的「回复」和「评论（贴条）」pid 都是 0，只按 tid+pid 存会把
@@ -71,45 +81,70 @@ fun ReplyScreen(
 
     val vm: QuickReplyViewModel = viewModel(key = "reply-$tid-$pid-$kind") {
         // 提交成功 → VM 已失效该主题缓存；删草稿后回正文，正文自己按 force 重拉
-        QuickReplyViewModel.factory(container, tid, fid) {
+        QuickReplyViewModel.factory(container, tid, fid) { newPid ->
             scope.launch { draftRepository.delete(draftKey) }
-            onPosted()
+            onPosted(newPid)
         }
     }
     val state by vm.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(pid, kind) { vm.open(pid, kind) }
 
-    // 受控正文（回复无标题；预填晚到由 PostEditor 内部 LaunchedEffect 回填）
+    // 受控标题 / 正文（prepare 预填晚到由下方 LaunchedEffect 回填）
+    var title by remember { mutableStateOf(state.title) }
     var content by remember { mutableStateOf(state.prefilled) }
     var preview by remember { mutableStateOf(false) }
     var panelVisible by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
     var optionsState by remember { mutableStateOf(AppPostOptions()) }
 
-    // 12.6 最近附件：回复页也提供复用入口（官方 web JS 只在回复/编辑模式出这一行，
-    // 新主题发布页不显示——所以这里显式开、PostScreen 不传）。
+    // 附件三档（12.4 本次上传 / 已有附件 + 12.6 最近附件）
+    val pendingList by vm.pendingAttachments.collectAsStateWithLifecycle()
+    val existingList by vm.existingAttachments.collectAsStateWithLifecycle()
+    val attachBusy by vm.attachmentBusy.collectAsStateWithLifecycle()
     val recentList by vm.recentAttach.collectAsStateWithLifecycle()
     val recentLoading by vm.recentAttachLoading.collectAsStateWithLifecycle()
     val recentLoaded by vm.recentAttachLoaded.collectAsStateWithLifecycle()
     val recentError by vm.recentAttachError.collectAsStateWithLifecycle()
+        // 删除已有附件成功后 VM 给出的引用清理路径
+    val removedAttachPath by vm.removedAttachPath.collectAsStateWithLifecycle()
     // 待插入正文的附件片段；PostEditor 消费后清位（同 12.13 通道）
     var pendingInsert by remember { mutableStateOf<String?>(null) }
 
-    // 草稿回填：仅当正文为空且草稿存在时覆盖；否则保留服务端预填脚手架 / 引用块
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbar.showSnackbar(it)
+            vm.consumeMessage()
+        }
+    }
+    LaunchedEffect(removedAttachPath) {
+        removedAttachPath?.let {
+            content = removeAttachReferences(content, it)
+            vm.consumeRemovedAttachPath()
+        }
+    }
+    
+    // 草稿回填：仅当标题与正文都为空且草稿存在时覆盖；否则保留服务端预填脚手架 / 引用块
     LaunchedEffect(draftKey) {
         val draft = draftRepository.load(draftKey)
-        if (draft != null && draftApplies("", content, draft)) content = draft.content
+        if (draft != null && draftApplies(title, content, draft)) {
+            title = draft.title
+            content = draft.content
+        }
+    }
+    LaunchedEffect(state.title) {
+        if (title.isBlank() && state.title.isNotBlank()) title = state.title
     }
     LaunchedEffect(state.prefilled) {
         if (content.isBlank() && state.prefilled.isNotBlank()) content = state.prefilled
     }
-    LaunchedEffect(content, draftKey) {
+    LaunchedEffect(title, content, draftKey) {
         delay(800)
-        draftRepository.save(draftKey, "", content)
+        draftRepository.save(draftKey, title, content)
     }
 
-    val title = when (kind) {
+    val barTitle = when (kind) {
         QuickReplyKind.REPLY -> "回复"
         QuickReplyKind.QUOTE -> "引用"
         QuickReplyKind.COMMENT -> "评论（贴条）"
@@ -117,16 +152,17 @@ fun ReplyScreen(
     val isComment = kind == QuickReplyKind.COMMENT
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             NgaSectionTopBar(
-                title = title,
+                title = barTitle,
                 onBack = onBack,
                 actions = {
                     if (!isComment) {
                         TextButton(onClick = { showOptions = true }) { Text("选项") }
                     }
                     TextButton(
-                        onClick = { vm.submit(content) },
+                        onClick = { vm.submit(content, title) },
                         enabled = !state.preparing && !state.submitting,
                     ) {
                         Text(if (state.submitting) "发布中…" else "发布")
@@ -135,54 +171,31 @@ fun ReplyScreen(
             )
         },
     ) { padding ->
+        // 边距统一由 PostEditor 的 8dp 提供（旧 App activity_post.xml 左右 8dp），外层不再叠加留白
         Column(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .imePadding(),
         ) {
             state.error?.let { err ->
                 Text(
                     text = err,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                )
-            }
-
-            // 12.6 最近附件：贴条（COMMENT）不带附件，只有回复/引用出这一块。
-            // 放在编辑器**上方**：回复页编辑器是定高的大输入框，挂在下面会被挤出屏幕
-            // （真机 1080×2400 实测：附件入口落在可视区之外，等于没有入口）。
-            if (!isComment) {
-                AttachmentSection(
-                    pending = emptyList(),
-                    existing = emptyList(),
-                    busy = state.submitting,
-                    onPick = { _, _, _ -> },
-                    onRemovePending = {},
-                    onDeleteExisting = {},
-                    // 回复页没有「已上传附件」列表（附件随楼层发布在别处），
-                    // 所以「添加附件 / 插入正文 / 删除」都不出现，只留最近附件复用入口
-                    uploadEnabled = false,
-                    recentEnabled = true,
-                    recentAttach = recentList,
-                    recentAttachLoading = recentLoading,
-                    recentAttachLoaded = recentLoaded,
-                    recentAttachError = recentError,
-                    onRecentAttachLoad = vm::loadRecentAttach,
-                    onInsertRecent = { item, size ->
-                        pendingInsert = recentAttachBbCode(item, size)
-                    },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
 
             PostEditor(
-                title = "",
-                onTitleChange = {},
+                title = title,
+                onTitleChange = { title = it },
                 content = content,
                 onContentChange = { content = it },
-                showTitle = false,
+                // 旧 App 回复 / 引用 / 贴条同用 activity_post.xml，et_title 始终可见；
+                // 标题仅发新主题必填，回复页可留空（标注可选，空标题不下发 post_subject）
+                showTitle = true,
+                titleLabel = "标题（可选）",
                 contentLabel = if (isComment) "贴条内容（最多 420 字符）" else "正文（支持 BBCode）",
                 chargeHint = state.costInfo.takeIf { it.isNotBlank() },
                 warnings = listOfNotNull(state.warning.takeIf { it.isNotBlank() }),
@@ -193,6 +206,31 @@ fun ReplyScreen(
                 enabled = !state.preparing && !state.submitting,
                 pendingInsert = pendingInsert,
                 onPendingInsertConsumed = { pendingInsert = null },
+                // 话题标签仅在发新主题（PostScreen）提供，回复页不挂分类槽位 → 工具条不显示该按钮
+                attachmentPanelSlot = {
+                    // 附件三档：本次上传 / 已有附件 / 最近附件（对齐旧 App PostAttachmentFragment + 12.6）
+                    AttachmentPanel(
+                        pending = pendingList,
+                        existing = existingList,
+                        busy = attachBusy || state.submitting,
+                        onPick = vm::addAttachment,
+                        onRemovePending = vm::removePending,
+                        onDeleteExisting = vm::deleteExisting,
+                        onInsert = { url, isImg, size ->
+                            pendingInsert = attachBbCode(url, isImg, size)
+                        },
+                        uploadEnabled = true,
+                        recentEnabled = recentEnabled,
+                        recentAttach = recentList,
+                        recentAttachLoading = recentLoading,
+                        recentAttachLoaded = recentLoaded,
+                        recentAttachError = recentError,
+                        onRecentAttachLoad = if (recentEnabled) vm::loadRecentAttach else null,
+                        onInsertRecent = { item, size ->
+                            pendingInsert = recentAttachBbCode(item, size)
+                        },
+                    )
+                },
             )
 
             if (state.preparing) {
@@ -200,6 +238,7 @@ fun ReplyScreen(
                     text = "正在读取楼层内容…",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         }

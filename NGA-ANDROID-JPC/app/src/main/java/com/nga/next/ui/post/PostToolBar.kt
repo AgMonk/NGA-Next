@@ -22,8 +22,8 @@ enum class PostToolId(val label: String) {
     /** 图片 / 附件面板（旧 App `PostAttachmentFragment` / `ic_image_24`）。 */
     Attachment("附件"),
 
-    /** 主题分类面板（旧 App `PostTopicKeyFragment` / `ic_topic_key_24`）。 */
-    Category("分类"),
+    /** 话题标签 / 主题分类面板（旧 App `PostTopicKeyFragment` / `ic_topic_key_24`）。 */
+    Category("话题标签"),
 }
 
 /** 一个工具按钮：标识 + 展示名。 */

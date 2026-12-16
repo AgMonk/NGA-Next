@@ -34,9 +34,12 @@ internal fun listRowTitlePlain(raw: String?): String {
  * 1. API `state.title` 非空 → 用 API 标题（回包为准，占位只用于未返回前）；
  * 2. 否则外部占位 [placeholder] 非空 → 用占位；
  * 3. 都为空 → `主题 $tid`。
+ *
+ * 入选标题与列表行同一套归一（[listRowTitlePlain]：解 HTML 实体 + 摘残留 BBCode 标签），
+ * 避免详情页顶栏把 `&amp;` / `&#39;` 之类实体直接印出来（Bug⑥，tid=48072644）。
  */
 internal fun resolveTopicTitle(apiTitle: String, placeholder: String?, tid: Long): String {
-    apiTitle.takeIf { it.isNotBlank() }?.let { return it }
-    placeholder?.takeIf { it.isNotBlank() }?.let { return it }
+    listRowTitlePlain(apiTitle).takeIf { it.isNotBlank() }?.let { return it }
+    placeholder?.let { listRowTitlePlain(it) }.takeIf { !it.isNullOrBlank() }?.let { return it }
     return "主题 $tid"
 }

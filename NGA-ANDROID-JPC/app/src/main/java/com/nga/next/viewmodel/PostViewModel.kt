@@ -3,9 +3,11 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.PostRepository
+import com.nga.next.ui.post.attachmentExtAllowed
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.webapi.api.PostApi
 import com.nga.webapi.core.NgaApiException
+import com.nga.webapi.model.AttachItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,6 +93,10 @@ class PostViewModel(
 
     /** 上传附件（12.4）：成功后入列（本地移除只影响提交串，不影响服务端临时文件）。 */
     fun addAttachment(fileName: String, bytes: ByteArray, contentType: String) {
+        if (!attachmentExtAllowed(fileName)) {
+            _message.value = "不支持的附件格式：$fileName（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）"
+            return
+        }
         if (uploading.value) return
         uploading.value = true
         viewModelScope.launch {
@@ -118,6 +124,40 @@ class PostViewModel(
     /** 从提交列表移除（临时文件由服务端数分钟后自动清理）。 */
     fun removeAttachment(item: PostApi.UploadedAttachment) {
         _attachments.value = _attachments.value - item
+    }
+
+    // 12.6 最近附件：新主题页与回复 / 编辑同样提供「最近附件」档（新帖 tid 传 0）。
+    // 四态口径与 EditViewModel / QuickReplyViewModel 一致：显式点开才请求、失败可重试。
+    private val _recentAttach = MutableStateFlow<List<AttachItem>>(emptyList())
+    val recentAttach: StateFlow<List<AttachItem>> = _recentAttach.asStateFlow()
+
+    private val _recentAttachLoading = MutableStateFlow(false)
+    val recentAttachLoading: StateFlow<Boolean> = _recentAttachLoading.asStateFlow()
+
+    private val _recentAttachLoaded = MutableStateFlow(false)
+    val recentAttachLoaded: StateFlow<Boolean> = _recentAttachLoaded.asStateFlow()
+
+    private val _recentAttachError = MutableStateFlow<String?>(null)
+    val recentAttachError: StateFlow<String?> = _recentAttachError.asStateFlow()
+
+    /** 拉最近附件（幂等：加载中/已成功不重复请求；失败清 loaded 以便重试）。新帖 tid=0。 */
+    fun loadRecentAttach() {
+        if (_recentAttachLoading.value || _recentAttachLoaded.value) return
+        _recentAttachLoading.value = true
+        _recentAttachError.value = null
+        viewModelScope.launch {
+            runCatching { repo.recentAttach(0L) }
+                .onSuccess {
+                    _recentAttach.value = it
+                    _recentAttachLoaded.value = true
+                }
+                .onFailure {
+                    _recentAttach.value = emptyList()
+                    _recentAttachError.value = it.userMessage()
+                    _recentAttachLoaded.value = false
+                }
+            _recentAttachLoading.value = false
+        }
     }
 
     private var preparedAttachUrl: String? = null

@@ -140,8 +140,9 @@ private fun StoreRowCard(row: StorageRepository.StoreRow) {
                 )
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+            // 只展示中文说明：表名 / 目录名等英文标识（row.location）属于排障信息，不给用户看
             Text(
-                text = "${row.location} · ${row.ttlHint}",
+                text = row.ttlHint,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

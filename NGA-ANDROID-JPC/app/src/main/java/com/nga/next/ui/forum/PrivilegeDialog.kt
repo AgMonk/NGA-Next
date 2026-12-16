@@ -3,7 +3,12 @@ package com.nga.next.ui.forum
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,7 +39,11 @@ fun PrivilegeDialog(
         title = { Text(if (state.parentOfCollection) "父版面权限" else "版面权限") },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 权限页正文可能很长（版主名单 / 多条规则）：弹窗内容区可滚动，避免底部被裁掉
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // 合集自身没有权限页：这里查的是 __F.fid 指向的父版面，必须明说，
@@ -81,10 +90,14 @@ fun PrivilegeDialog(
     )
 }
 
-/** 权限正文片段：纯文本原样渲染，用户链接高亮且可点。 */
+/** 权限正文片段：纯文本原样渲染，用户链接高亮且可点；同一段内按行内流式排布（版主名单不逐个换行）。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PartsText(parts: List<PrivilegePart>, onOpenUser: (Long) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    FlowRow(
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         parts.forEach { part ->
             when (part) {
                 is PrivilegePart.Text -> Text(

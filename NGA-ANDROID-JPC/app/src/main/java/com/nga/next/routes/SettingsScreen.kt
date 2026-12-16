@@ -66,6 +66,13 @@ fun SettingsScreen(
      * 默认 1（账号，与旧 App 一致）。
      */
     initialTab: Int = 1,
+    /**
+     * 未登录引导跳入（`Screen.Settings.from != null`）时置 true：本页的 tab 记忆来自上次停留
+     * （SaveableStateHolder），这里无视记忆直接落到 [initialTab]，保证一定看到「设置-账号」。
+     */
+    forceInitialTab: Boolean = false,
+    /** 顶栏显示返回箭头（二级页压栈进入时）；作为底栏 tab 根页进入时为 false（旧 App 设置页无返回键）。 */
+    showBack: Boolean = false,
     /** B2.7 / B3.5：打开屏蔽列表管理页（宿主路由到 `Screen.BlockList`）。 */
     onOpenBlockList: () -> Unit = {},
     /** 账号页「网页登录」走新路由打开（宿主路由到 `Screen.WebLogin`），不再内嵌 WebView 屏。 */
@@ -83,7 +90,18 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { savedIndex = it }
+        snapshotFlow { pagerState.settledPage }.collect { index ->
+            savedIndex = index
+            // 滑到「缓存」分页（索引 4）时补刷一次占用，覆盖设置页内 tab 切换、子树不重挂的场景。
+            if (index == 4) vm.refresh()
+        }
+    }
+
+    // 登录引导跳入：pagerState 会被 rememberSaveable 恢复到上次停留的分页，这里强制落回初始分页。
+    LaunchedEffect(Unit) {
+        if (forceInitialTab && pagerState.currentPage != initialTab) {
+            pagerState.scrollToPage(initialTab)
+        }
     }
 
     LaunchedEffect(state.message) {
@@ -93,10 +111,21 @@ fun SettingsScreen(
         }
     }
 
+    // 进入设置页（含从正文/列表返回重挂）重新拉一次占用快照：VM 跨路由保留，init 只跑一次，
+    // 否则浏览产生新缓存后切回缓存 tab 仍显示上次的旧值。
+    LaunchedEffect(Unit) { vm.refresh() }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("设置") },
+                navigationIcon = {
+                    if (showBack) {
+                        IconButton(onClick = onBack) {
+                            Icon(NgaIcons.ArrowBack, contentDescription = "返回")
+                        }
+                    }
+                },
                 actions = {
                     IconButton(onClick = { vm.refresh() }) {
                         Icon(NgaIcons.Refresh, contentDescription = "刷新缓存占用")

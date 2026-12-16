@@ -164,6 +164,31 @@ class EditViewModelTest {
     }
 
     @Test
+    fun `reply floor edit allows blank subject while main floor requires it`() = runTest {
+        // 回复楼层（pid != 0）：标题可空，正常提交
+        val replyRepo = FakePostRepository()
+        val replyVm = EditViewModel(replyRepo, tid = 44276715, pid = 835170143)
+        advanceUntilIdle()
+        replyVm.updateSubject("")
+        replyVm.updateContent("改后正文")
+        replyVm.submit()
+        advanceUntilIdle()
+        assertEquals("", replyRepo.sendCalls.single().subject)
+        assertTrue(replyVm.uiState.value is EditUiState.Success)
+
+        // 主题主楼（pid == 0）：标题仍不能为空
+        val topicRepo = FakePostRepository()
+        val topicVm = EditViewModel(topicRepo, tid = 44276715, pid = 0L)
+        advanceUntilIdle()
+        topicVm.updateSubject("")
+        topicVm.updateContent("改后正文")
+        topicVm.submit()
+        advanceUntilIdle()
+        assertTrue(topicRepo.sendCalls.isEmpty())
+        assertEquals("标题不能为空", topicVm.message.value)
+    }
+
+    @Test
     fun `append mode blocks subject edit and sends modify_append`() = runTest {
         val repo = FakePostRepository()
         // 超时楼：content 空（只填追加）、contentOrg 只读、modify_append=1
@@ -298,8 +323,10 @@ class EditViewModelTest {
         val repo = FakePostRepository()
         val vm = EditViewModel(repo, tid = 44276715, pid = 835170143)
         advanceUntilIdle()
-        // 编辑态只有隐藏可用；这里只验证 VM 把选项透传到仓库，禁用项过滤由弹窗 / 接口层负责
-        vm.setOptions(AppPostOptions(hidden = true))
+        // 编辑态只有隐藏可用：即使调用方传入其余三项，VM 也会按编辑态规则归 false
+        vm.setOptions(
+            AppPostOptions(hidden = true, anonymous = true, replyOnce = true, followPush = true),
+        )
         vm.updateContent("改后正文")
 
         vm.submit()
@@ -308,6 +335,9 @@ class EditViewModelTest {
         val opt = repo.sendCalls.single().options
         requireNotNull(opt)
         assertTrue(opt.hidden)
+        assertFalse(opt.anonymous)
+        assertFalse(opt.replyOnce)
+        assertFalse(opt.followPush)
     }
 
     // ---------- 最近附件（12.6） ----------

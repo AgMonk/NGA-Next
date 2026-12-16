@@ -22,7 +22,7 @@ class PostToolBarTest {
             listOf(PostToolId.Emoji, PostToolId.Code, PostToolId.Attachment, PostToolId.Category),
             items.map { it.id },
         )
-        assertEquals(listOf("表情", "代码", "附件", "分类"), items.map { it.label })
+        assertEquals(listOf("表情", "代码", "附件", "话题标签"), items.map { it.label })
     }
 
     @Test
@@ -75,9 +75,9 @@ class PostToolBarTest {
 
     @Test
     fun `合并清单含基础条目与旧 App 补充条目`() {
-        assertEquals(13, BBS_CODE_PANEL_ENTRIES.size)
+        assertEquals(12, BBS_CODE_PANEL_ENTRIES.size)
         assertEquals(3, EXTRA_BBS_CODE_PANEL_ENTRIES.size)
-        assertEquals(16, ALL_BBS_CODE_PANEL_ENTRIES.size)
+        assertEquals(15, ALL_BBS_CODE_PANEL_ENTRIES.size)
     }
 
     @Test
@@ -90,7 +90,7 @@ class PostToolBarTest {
     fun `旧顺序之外的既有能力条目追加在后并保持原相对顺序`() {
         val ordered = orderedBbsCodeEntries(ALL_BBS_CODE_PANEL_ENTRIES)
         val leftover = ordered.drop(BBS_CODE_OLD_APP_ORDER.size).map { it.label }
-        assertEquals(listOf("对齐", "代码", "图片", "附件"), leftover)
+        assertEquals(listOf("对齐", "代码", "图片"), leftover)
     }
 
     @Test
@@ -130,5 +130,62 @@ class PostToolBarTest {
         val entry = EXTRA_BBS_CODE_PANEL_ENTRIES.first { it.label == "段落标题" }
         val edit = applyPanelEntry("abcdef", 1, 4, entry)
         assertEquals("a[h]bcd[/h]ef", edit.text)
+    }
+
+    // ---------- 长按选择器：纯函数与条目挂载 ----------
+
+    @Test
+    fun `骰子片段按点数面数拼接`() {
+        assertEquals("[dice]3d20[/dice]", diceSnippet(count = 3, range = 20))
+    }
+
+    @Test
+    fun `骰子点数或面数非法返回 null`() {
+        assertEquals(null, diceSnippet(count = 0, range = 100))
+        assertEquals(null, diceSnippet(count = 1, range = 0))
+        assertEquals(null, diceSnippet(count = -2, range = 6))
+    }
+
+    @Test
+    fun `颜色开标签带 hex`() {
+        assertEquals("[color=#ff0000]", colorColorTag("#ff0000"))
+    }
+
+    @Test
+    fun `颜色条目挂颜色选择器长按`() {
+        val entry = BBS_CODE_PANEL_ENTRIES.first { it.label == "颜色" }
+        assertEquals(BbsCodeLongAction.ColorPicker, entry.longAction)
+    }
+
+    @Test
+    fun `骰子条目挂骰子选择器长按`() {
+        val entry = EXTRA_BBS_CODE_PANEL_ENTRIES.first { it.label == "骰子" }
+        assertEquals(BbsCodeLongAction.DicePicker, entry.longAction)
+    }
+
+    @Test
+    fun `代码面板条目均带独立图标（icon 加文字）`() {
+        // 对齐旧 App PostBbsCodeModel.icon：颜色/字号/引用/折叠/链接/删除线/粗体/下划线/斜体/段落标题/列表/骰子
+        val expected = mapOf(
+            "颜色" to BbCodeIcon.Color,
+            "字号" to BbCodeIcon.Size,
+            "引用" to BbCodeIcon.Quote,
+            "折叠" to BbCodeIcon.Collapse,
+            "链接" to BbCodeIcon.Link,
+            "删除线" to BbCodeIcon.Strike,
+            "加粗" to BbCodeIcon.Bold,
+            "下划线" to BbCodeIcon.Underline,
+            "斜体" to BbCodeIcon.Italic,
+            "段落标题" to BbCodeIcon.Header,
+            "列表" to BbCodeIcon.List,
+            "骰子" to BbCodeIcon.Dice,
+        )
+        ALL_BBS_CODE_PANEL_ENTRIES.forEach { entry ->
+            val want = expected[entry.label]
+            if (want != null) assertEquals("${entry.label} 图标", want, entry.icon)
+            // 非旧 App 条目也必须有明确图标（不得落到默认占位）
+            else assertTrue("${entry.label} 缺图标", entry.icon != BbCodeIcon.Quote || entry.label == "引用")
+        }
+        assertEquals(ALL_BBS_CODE_PANEL_ENTRIES.size, ALL_BBS_CODE_PANEL_ENTRIES.map { it.icon }.toSet().size)
     }
 }

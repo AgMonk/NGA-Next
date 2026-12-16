@@ -38,7 +38,8 @@ class ForumFavorViewModelTest {
     private fun vm(
         loader: suspend () -> List<FavorGroup>,
         store: FakeOrderStore = FakeOrderStore(),
-    ) = ForumFavorViewModel(loader, store)
+        selfUid: Long? = 1000L,
+    ) = ForumFavorViewModel(loader, store, selfUidProvider = { selfUid })
 
     @Test
     fun `按分组 index 排序后铺平`() = runTest(main.dispatcher) {
@@ -72,6 +73,41 @@ class ForumFavorViewModelTest {
         val state = vm.uiState.value as ForumFavorUiState.Error
         assertTrue(state.needLogin)
         assertEquals("收藏版面需要登录后查看", state.message)
+    }
+
+    @Test
+    fun `未登录时直接提示登录 不发请求`() = runTest(main.dispatcher) {
+        var calls = 0
+        val vm = vm(
+            loader = {
+                calls += 1
+                listOf(FavorGroup(0, listOf(favor(7, "网事杂谈"))))
+            },
+            selfUid = null,
+        )
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as ForumFavorUiState.Error
+        assertTrue(state.needLogin)
+        assertEquals("收藏版面需要登录后查看", state.message)
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `uid 不大于 0 同样视为未登录且不发请求`() = runTest(main.dispatcher) {
+        var calls = 0
+        val vm = vm(loader = { calls += 1; emptyList() }, selfUid = 0L)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as ForumFavorUiState.Error
+        assertTrue(state.needLogin)
+        assertEquals(0, calls)
+
+        // 未登录态点「重试」（load）也不能把请求放出去
+        vm.load()
+        advanceUntilIdle()
+        assertEquals(0, calls)
+        assertTrue((vm.uiState.value as ForumFavorUiState.Error).needLogin)
     }
 
     @Test

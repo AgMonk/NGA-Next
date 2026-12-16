@@ -238,6 +238,25 @@ class TopicReadViewModel(
     private var entered = false
 
     /**
+     * 上一次进入本主题时宿主给的入口序号（见 [open] 的 `entryId`）。
+     *
+     * 视图按 tid 在 Activity 级 ViewModelStore 里常驻：从列表再点同一个主题时 VM 还活着，
+     * 只有序号变了才说明这是「重新点进来」，必须按当前入口参数（行为设置 / 历史恢复）重新定位，
+     * 不能沿用上次停在 VM 里的页；序号不变才是「从二级页返回重挂」，保持当前页（bug②）。
+     */
+    private var lastEntryId = 0L
+
+    /** 宿主返回刷新令牌：编辑 / 回复成功回到正文页时递增，同令牌只强制刷新一次。 */
+    private var lastRefreshId = 0L
+
+    /** 编辑成功等场景返回正文页：令牌变化时按当前页 force 重拉（保留当前页码）。 */
+    fun refreshOnReturn(refreshId: Long) {
+        if (refreshId <= 0L || refreshId == lastRefreshId) return
+        lastRefreshId = refreshId
+        refresh()
+    }
+
+    /**
      * 7.7：给当前页楼层的作者拉 IP 属地。**串行**逐个查（并发会撞 `ucp` 限流），
      * 命中缓存时立即回填。调用方负责按设置开关决定要不要调。
      */
@@ -516,15 +535,19 @@ class TopicReadViewModel(
      *
      * [startPage] / [startFloor] 来自「主题历史」恢复（B1.5 / A11）：从历史条目进来时上次读到第几页、
      * 第几楼；普通入口传默认值即从第 1 页开始。
+     *
+     * [entryId] 是宿主给**每次从列表 / 链接新点进来**分配的递增序号（从二级页返回时沿路由原样带回）：
+     * 同序号 = 同一次进入的返回重挂，跳过保持当前页（bug②）；不同序号 = 重新点进来，
+     * 必须按本次入口参数（点按主题时设置 / 历史恢复 / 指定页）重新定位，否则会沿用上次留在 VM 里的页。
      */
-    fun open(tid: Long, startPage: Int = 1, startFloor: Int = 0) {
+    fun open(tid: Long, startPage: Int = 1, startFloor: Int = 0, entryId: Long = 0L) {
         val targetPage = startPage.coerceAtLeast(1)
         val s = _uiState.value
-        val restoreRequested = targetPage > 1 || startFloor > 0
-        // 同实例回退（二级页返回）：已加载过本主题且本次没带历史恢复参数，保持当前页/楼层与
-        // 已加载列表，不重拉、不重新定位；历史恢复参数只在首次进入生效一次。
-        if (shouldSkipReadOpen(entered, s.tid, tid, s.posts.isNotEmpty(), restoreRequested)) return
+        // 同一次进入（同一 entryId）从二级页返回：已加载过本主题且有内容，保持当前页/楼层与已加载列表，
+        // 不重拉、不重新定位；重新点进来（entryId 变了）则按本次参数重置。
+        if (shouldSkipReadOpen(entered, s.tid, tid, s.posts.isNotEmpty(), lastEntryId, entryId)) return
         entered = true
+        lastEntryId = entryId
         _uiState.value = TopicReadUiState(
             tid = tid,
             loading = true,
@@ -539,18 +562,20 @@ class TopicReadViewModel(
      *
      * 同主题且已有内容时只做页内定位；否则发一次 `pid + to=1` 让服务端指页
      * （见 [load] 的 [pidAnchor]），拿到 302 的 page 后再按正常口径读那一页。
+     * [entryId] 口径同 [open]：只有同一次进入的返回重挂才走页内定位，重新点进来要重新定位。
      */
-    fun openAtPid(tid: Long, pid: Long) {
+    fun openAtPid(tid: Long, pid: Long, entryId: Long = 0L) {
         if (pid <= 0L) {
-            open(tid)
+            open(tid, entryId = entryId)
             return
         }
         val s = _uiState.value
-        if (entered && s.tid == tid && s.posts.isNotEmpty()) {
+        if (entered && s.tid == tid && s.posts.isNotEmpty() && lastEntryId == entryId) {
             locatePid(pid)
             return
         }
         entered = true
+        lastEntryId = entryId
         _uiState.value = TopicReadUiState(
             tid = tid,
             loading = true,
@@ -886,7 +911,12 @@ internal fun pickPeekedPost(posts: List<TopicPost>, pid: Long): TopicPost? =
     posts.firstOrNull { it.pid == pid }
 
 /**
- * 正文页重复进入是否跳过本次 open：已进入过 + 同一 tid + 列表非空 + 未带历史恢复参数。
+ * 正文页重复进入是否跳过本次 open：已进入过 + 同一 tid + 列表非空 + **同一次进入**（[lastEntryId] == [entryId]）。
+ *
+ * - 同一次进入（同一 entryId）：从二级页返回时保持当前页/楼层与列表，不按路由保留的初始参数重新定位；
+ * - 不同 entryId：宿主重新从列表 / 链接点进来，必须按新的入口参数重置（否则「点按主题时」设置、
+ *   主题历史恢复、长按指定页都会被上次停在 VM 里的页盖掉）。
+ *
  * 抽成纯函数便于单测——VM 依赖 API / 缓存仓，不便在纯 JVM 环境构造。
  */
 internal fun shouldSkipReadOpen(
@@ -894,8 +924,9 @@ internal fun shouldSkipReadOpen(
     currentTid: Long,
     tid: Long,
     postsNonEmpty: Boolean,
-    restoreRequested: Boolean,
-): Boolean = entered && currentTid == tid && postsNonEmpty && !restoreRequested
+    lastEntryId: Long = 0L,
+    entryId: Long = 0L,
+): Boolean = entered && currentTid == tid && postsNonEmpty && lastEntryId == entryId
 
 /**
  * 需求 5：定位请求的目标 pid 是否可用于高亮；`pid <= 0`（主楼 / 非法）不置位。

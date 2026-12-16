@@ -36,7 +36,7 @@ import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultPostRepository
 import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
-import com.nga.next.ui.post.AttachmentSection
+import com.nga.next.ui.post.AttachmentPanel
 import com.nga.next.ui.post.PostEditor
 import com.nga.next.ui.post.PostOptionsDialog
 import com.nga.next.ui.post.PostOptions as AppPostOptions
@@ -64,6 +64,8 @@ fun EditScreen(
     container: AppContainer,
     tid: Long,
     pid: Long,
+    /** 最近附件仅本帖楼主本人可用（楼主 != 自己时附件面板不出现「最近附件」tab，也不发请求）。 */
+    recentEnabled: Boolean = false,
     onBack: () -> Unit,
     onSaved: (Long?) -> Unit = {},
 ) {
@@ -118,6 +120,12 @@ fun EditScreen(
         if (content.isBlank()) content = vm.content
     }
 
+    // 删已有附件成功后 VM 会清掉正文里该附件的引用，按修订号回填受控输入框
+    val contentRevision by vm.contentRevision.collectAsStateWithLifecycle()
+    LaunchedEffect(contentRevision) {
+        if (contentRevision > 0) content = vm.content
+    }
+
     LaunchedEffect(draftKey) {
         val draft = draftRepository.load(draftKey)
         if (draft != null && draftApplies(title, content, draft)) {
@@ -138,14 +146,25 @@ fun EditScreen(
             TopAppBar(
                 title = { Text("编辑") },
                 navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                actions = {
+                    val s = state
+                    if (s is EditUiState.Ready) {
+                        TextButton(onClick = { showOptions = true }) { Text("选项") }
+                        Button(
+                            onClick = vm::submit,
+                            // 仅主题主楼（pid=0）编辑要求标题非空；回复楼层 / 续写态标题可空
+                            enabled = content.isNotBlank() &&
+                                (s.appendMode != null || pid != 0L || title.isNotBlank()),
+                        ) { Text(if (s.appendMode != null) "追加" else "保存") }
+                    }
+                },
             )
         },
     ) { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (val s = state) {
@@ -218,9 +237,9 @@ fun EditScreen(
                         } else {
                             "正文（支持 BBCode）"
                         },
-                        attachmentSlot = {
+                        attachmentPanelSlot = {
                             // 12.4：超时楼附件「可增不可删」——上传照常，删除被拒时服务端原话透出
-                            AttachmentSection(
+                            AttachmentPanel(
                                 pending = pending,
                                 existing = existing,
                                 busy = attBusy,
@@ -230,13 +249,13 @@ fun EditScreen(
                                 onInsert = { url, isImg, size ->
                                     pendingInsert = attachBbCode(url, isImg, size)
                                 },
-                                // 12.6：编辑表单提供「最近附件」入口；新主题发布页复用本组件时 recentEnabled 默认关
-                                recentEnabled = true,
+                                uploadEnabled = true,
+                                recentEnabled = recentEnabled,
                                 recentAttach = recentList,
                                 recentAttachLoading = recentLoading,
-                    recentAttachLoaded = recentLoaded,
+                                recentAttachLoaded = recentLoaded,
                                 recentAttachError = recentError,
-                                onRecentAttachLoad = vm::loadRecentAttach,
+                                onRecentAttachLoad = if (recentEnabled) vm::loadRecentAttach else null,
                                 onInsertRecent = { item, size ->
                                     // BBCode 走接口层 AttachSnippet.bbCode（12.6），不自己拼字符串
                                     pendingInsert = recentAttachBbCode(item, size)
@@ -248,13 +267,6 @@ fun EditScreen(
                         panelVisible = panelVisible,
                         onPanelVisibleChange = { panelVisible = it },
                         enabled = true,
-                        actions = {
-                            TextButton(onClick = { showOptions = true }) { Text("选项") }
-                            Button(
-                                onClick = vm::submit,
-                                enabled = content.isNotBlank(),
-                            ) { Text(if (s.appendMode != null) "追加" else "保存") }
-                        },
                     )
                 }
             }

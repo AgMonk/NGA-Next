@@ -89,8 +89,12 @@ fun ForumFavorPanel(
         ) {
             Text(state.message, color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(onClick = onRetry) { Text("重试") }
-                if (state.needLogin) TextButton(onNeedLogin) { Text("去登录") }
+                // 未登录是确定态：只引导去登录页，不给无意义的「重试」
+                if (state.needLogin) {
+                    TextButton(onClick = onNeedLogin) { Text("去登录") }
+                } else {
+                    TextButton(onClick = onRetry) { Text("重试") }
+                }
             }
         }
 

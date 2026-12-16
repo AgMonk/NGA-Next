@@ -17,6 +17,10 @@ import com.nga.next.data.DefaultCheckInRepository
 import com.nga.next.data.DefaultFavoriteRepository
 import com.nga.next.data.DefaultPostDraftRepository
 import com.nga.next.data.DefaultTopicHistoryRepository
+import com.nga.next.data.DefaultTopicBookmarkRepository
+import com.nga.next.data.TopicBookmarkRepository
+import com.nga.next.data.DefaultEmojiHistoryRepository
+import com.nga.next.data.EmojiHistoryRepository
 import com.nga.next.data.DefaultUserRepository
 import com.nga.next.data.PostDraftRepository
 import com.nga.next.data.UserRepository
@@ -34,6 +38,7 @@ import com.nga.next.network.NgaClients
 import com.nga.next.ui.webview.BbsCodeWebViewPool
 import com.nga.next.worker.AutoCheckInWorker
 import com.nga.next.worker.CacheCleanupWorker
+import com.nga.next.worker.NoticeNotifyWorker
 import com.nga.webapi.api.AccountApi
 import com.tencent.mmkv.MMKV
 import com.nga.webapi.api.FavoriteApi
@@ -86,6 +91,16 @@ class AppContainer(context: Context) {
     /** B1.5 / A11 主题浏览历史（本地 Room 表 `topic_history`，只记最近 100 条）。 */
     val topicHistoryRepository: TopicHistoryRepository by lazy {
         DefaultTopicHistoryRepository(database.topicHistoryDao())
+    }
+
+    /** A02 / B4.2 楼层书签（本地 Room 表 `topic_bookmark`，按 `(tid, pid)` 收藏楼层，上限 100 条）。 */
+    val bookmarkRepository: TopicBookmarkRepository by lazy {
+        DefaultTopicBookmarkRepository(database.bookmarkDao())
+    }
+
+    /** 表情使用历史（本地 Room 表 `emoji_history`，最常 / 最近分组）。 */
+    val emojiHistoryRepository: EmojiHistoryRepository by lazy {
+        DefaultEmojiHistoryRepository(database.emojiHistoryDao())
     }
 
     /**
@@ -207,6 +222,10 @@ class NgaApp : Application(), SingletonImageLoader.Factory {
         // 两条都要求联网，且在 `AutoCheckInStore` 里没开自动签到的账号集合为空时直接退出。
         AutoCheckInWorker.enqueueOnStart(this)
         AutoCheckInWorker.enqueueDaily(this)
+        // A18 提醒通知：启动补跑一次 + 24h 周期兜底；是否真推送由 Worker 内部读
+        // SettingsStore.noticeNotifyEnabled 门控（默认关），未登录 / 开关关时 Worker 直接收尾。
+        NoticeNotifyWorker.enqueueOnStart(this)
+        NoticeNotifyWorker.enqueueDaily(this)
         // 预热 BBCode 引擎设置（首次读取触发 MMKV 文件加载，避免主线程偶发 IO）
         SettingsStore.bbcodeEngine
     }

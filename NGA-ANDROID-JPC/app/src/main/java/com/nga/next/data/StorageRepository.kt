@@ -123,7 +123,7 @@ open class StorageRepository(
                 rows = 0,
                 bytes = usage.imageBytes,
                 clearable = true,
-                ttlHint = "Coil 磁盘缓存，上限 256 MB，超出按 LRU 淘汰",
+                ttlHint = "图片磁盘缓存，上限 256 MB，超出上限按最近最少使用淘汰",
             ),
         )
     }

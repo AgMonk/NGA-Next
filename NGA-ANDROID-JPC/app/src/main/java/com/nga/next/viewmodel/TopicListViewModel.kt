@@ -169,15 +169,18 @@ class TopicListViewModel(
      * [fallbackTitle] 是入口格上的显示名：合集（`stid` 有值、`fid` 为 0）拿不到版面名，
      * 不传就会在顶栏显示「版面 0」（2026-12-15 真机踩到）。
      */
-    fun open(fid: Long, stid: Long? = null, fallbackTitle: String? = null) {
+    fun open(fid: Long, stid: Long? = null, fallbackTitle: String? = null, digestOnly: Boolean = false) {
         val current = _uiState.value
         // 同一路由实例回退：VM 已持有同一版面/合集的数据时，重复 open() 不重置页码、不清列表
         // （页面 LaunchedEffect 重入会再调一次 open；下拉刷新走 refresh()，不走这里）。
-        if (current.fid == fid && current.items.isNotEmpty() && current.page > 0) return
+        if (current.fid == fid && current.items.isNotEmpty() && current.page > 0 &&
+            current.digestOnly == digestOnly
+        ) return
         _uiState.value = TopicListUiState(
             fid = fid,
             forumName = fallbackTitle,
             loading = true,
+            digestOnly = digestOnly,
         )
         // 切版面后旧权限弹窗不能残留
         _privileges.value = null

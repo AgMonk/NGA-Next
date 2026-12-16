@@ -352,18 +352,20 @@ private fun smileInlineContents(
 
 // ========== 切块 ==========
 
-private sealed interface Block {
+internal sealed interface Block {
     data class Inline(val nodes: List<BbsNode>) : Block
     data class Tag(val node: TagNode) : Block
 }
 
 /** 连续行内节点合成一段；块级标签单独成块。 */
-private fun splitBlocks(nodes: List<BbsNode>): List<Block> {
+internal fun splitBlocks(nodes: List<BbsNode>): List<Block> {
     val result = mutableListOf<Block>()
     val run = mutableListOf<BbsNode>()
     fun flush() {
         if (run.isNotEmpty()) {
-            result += Block.Inline(run.toList())
+            // 纯换行 / 空白段落不单独成块：否则相邻块级图片之间会被夹一个空行，图片间隔被拉大。
+            val cleaned = cleanInlineNewlines(run)
+            if (cleaned.hasVisibleInline()) result += Block.Inline(cleaned)
             run.clear()
         }
     }
@@ -382,6 +384,39 @@ private fun splitBlocks(nodes: List<BbsNode>): List<Block> {
     }
     flush()
     return result
+}
+
+/** 段内是否存在可见内容（非纯换行、非空白文本、含行内标签）。 */
+private fun List<BbsNode>.hasVisibleInline(): Boolean = any {
+    when (it) {
+        is TextNode -> it.content.isNotBlank()
+        is NewlineNode -> false
+        is TagNode -> true
+    }
+}
+
+/**
+ * 清理行内段首尾的换行，并把段内连续换行压缩为一个。
+ *
+ * 不清理的话，段首/段尾的 `<br/>` 会被 Compose Text 算成独立空行；这些空行还会继承被
+ * 表情抬升的大行距（见 [BbCodeContent] 的 lineHeight 逻辑），一行正文被撑成上百 dp 的空白
+ * （Bug③：tid=48109291 第 6 楼正文与配图之间大面积留白）。段内合法的单个换行保留。
+ */
+private fun cleanInlineNewlines(run: List<BbsNode>): List<BbsNode> {
+    val out = ArrayList<BbsNode>(run.size)
+    var prevNewline = false
+    for (node in run) {
+        if (node is NewlineNode) {
+            if (!prevNewline) out += node
+            prevNewline = true
+        } else {
+            out += node
+            prevNewline = false
+        }
+    }
+    while (out.isNotEmpty() && out.first() is NewlineNode) out.removeAt(0)
+    while (out.isNotEmpty() && out.last() is NewlineNode) out.removeAt(out.lastIndex)
+    return out
 }
 
 // ========== 行内渲染 ==========
@@ -1109,22 +1144,28 @@ private fun CollapseBlock(
     title: String? = null,
 ) {
     var expanded by remember(tag) { mutableStateOf(false) }
+    val label = title ?: tag.params["value"] ?: "折叠内容"
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = if (expanded) "▼ " else "▶ ",
-            modifier = Modifier.clickable { expanded = !expanded },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        val label = title ?: tag.params["value"] ?: "折叠内容"
-        if (!expanded) {
+        // 三角与标题同一行（对齐 WebView 引擎 `details/summary` 的 marker 排布），整行可点切换。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (expanded) "▼" else "▶",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = label,
-                modifier = Modifier.clickable { expanded = true },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
-        } else {
+        }
+        if (expanded) {
             BbCodeContent(tag.children, context = context, textAlign = textAlign)
         }
     }

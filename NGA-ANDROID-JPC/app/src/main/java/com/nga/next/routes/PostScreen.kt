@@ -1,5 +1,6 @@
 package com.nga.next.routes
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,11 +34,12 @@ import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultPostRepository
 import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
-import com.nga.next.ui.post.AttachmentSection
+import com.nga.next.ui.post.AttachmentPanel
 import com.nga.next.ui.post.PostEditor
 import com.nga.next.ui.post.PostOptionsDialog
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.next.ui.post.attachBbCode
+import com.nga.next.ui.post.recentAttachBbCode
 import com.nga.next.viewmodel.PostUiState
 import com.nga.next.viewmodel.PostViewModel
 import com.nga.webapi.api.PostApi
@@ -71,6 +71,11 @@ fun PostScreen(
     val message by vm.message.collectAsStateWithLifecycle()
     val attachments by vm.attachments.collectAsStateWithLifecycle()
     val uploading by vm.uploading.collectAsStateWithLifecycle()
+    // 12.6 最近附件：新帖页同样保留最近附件档（不被错误移除）
+    val recentList by vm.recentAttach.collectAsStateWithLifecycle()
+    val recentLoading by vm.recentAttachLoading.collectAsStateWithLifecycle()
+    val recentLoaded by vm.recentAttachLoaded.collectAsStateWithLifecycle()
+    val recentError by vm.recentAttachError.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
     // 受控输入（宿主持有 state，编辑器内部只在外部值晚到时回填）
@@ -131,14 +136,22 @@ fun PostScreen(
             TopAppBar(
                 title = { Text("发新主题") },
                 navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                actions = {
+                    if (state is PostUiState.Ready) {
+                        TextButton(onClick = { showOptions = true }) { Text("选项") }
+                        Button(
+                            onClick = vm::submit,
+                            enabled = title.isNotBlank() && content.isNotBlank(),
+                        ) { Text("发布") }
+                    }
+                },
             )
         },
     ) { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (val s = state) {
@@ -173,31 +186,16 @@ fun PostScreen(
                         showTitle = true,
                         titleLabel = "标题",
                         contentLabel = "正文（支持 BBCode）",
-                        categorySlot = {
+                        categoryPanelSlot = {
                             // 分类（12.5）：灰底=强制；名称自带 [xx] 形态，直接拼在标题前
-                            if (s.keys.isNotEmpty()) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    var keyMenuOpen by remember { mutableStateOf(false) }
-                                    OutlinedButton(onClick = { keyMenuOpen = true }) {
-                                        Text(vm.selectedKey?.name ?: if (s.keys.any { it.gray }) "分类（必选）" else "分类（可选）")
-                                    }
-                                    DropdownMenu(expanded = keyMenuOpen, onDismissRequest = { keyMenuOpen = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text("不选分类") },
-                                            onClick = { keyMenuOpen = false; vm.selectKey(null) },
-                                        )
-                                        s.keys.forEach { key ->
-                                            DropdownMenuItem(
-                                                text = { Text(key.name + if (key.gray) "（必选）" else "") },
-                                                onClick = { keyMenuOpen = false; vm.selectKey(key) },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            CategoryPickerPanel(
+                                keys = s.keys,
+                                selected = vm.selectedKey,
+                                onSelect = vm::selectKey,
+                            )
                         },
-                        attachmentSlot = {
-                            AttachmentSection(
+                        attachmentPanelSlot = {
+                            AttachmentPanel(
                                 pending = attachments,
                                 existing = emptyList(),
                                 busy = uploading,
@@ -206,6 +204,16 @@ fun PostScreen(
                                 onDeleteExisting = {},
                                 onInsert = { url, isImg, size ->
                                     pendingInsert = attachBbCode(url, isImg, size)
+                                },
+                                uploadEnabled = true,
+                                recentEnabled = true,
+                                recentAttach = recentList,
+                                recentAttachLoading = recentLoading,
+                                recentAttachLoaded = recentLoaded,
+                                recentAttachError = recentError,
+                                onRecentAttachLoad = vm::loadRecentAttach,
+                                onInsertRecent = { item, size ->
+                                    pendingInsert = recentAttachBbCode(item, size)
                                 },
                             )
                         },
@@ -216,13 +224,6 @@ fun PostScreen(
                         panelVisible = panelVisible,
                         onPanelVisibleChange = { panelVisible = it },
                         enabled = true,
-                        actions = {
-                            TextButton(onClick = { showOptions = true }) { Text("选项") }
-                            Button(
-                                onClick = vm::submit,
-                                enabled = title.isNotBlank() && content.isNotBlank(),
-                            ) { Text("发布") }
-                        },
                     )
                 }
             }
@@ -241,5 +242,50 @@ fun PostScreen(
             },
             onDismiss = { showOptions = false },
         )
+    }
+}
+
+/** 底部分类面板：分类列表点选（对齐旧 App `PostTopicKeyFragment`）；灰底分类标注必选。 */
+@Composable
+private fun CategoryPickerPanel(
+    keys: List<PostApi.TopicKey>,
+    selected: PostApi.TopicKey?,
+    onSelect: (PostApi.TopicKey?) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        CategoryRow(
+            label = "不选分类",
+            selected = selected == null,
+            onClick = { onSelect(null) },
+        )
+        keys.forEach { key ->
+            CategoryRow(
+                label = key.name + if (key.gray) "（必选）" else "",
+                selected = selected == key,
+                onClick = { onSelect(key) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        )
+        if (selected) Text("✓", color = MaterialTheme.colorScheme.primary)
     }
 }

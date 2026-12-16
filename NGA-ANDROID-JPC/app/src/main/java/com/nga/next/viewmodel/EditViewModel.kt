@@ -3,6 +3,8 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.PostRepository
+import com.nga.next.ui.post.attachmentExtAllowed
+import com.nga.next.ui.post.optionEnabled
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.bbscode.decodeHtmlEntities
 import com.nga.webapi.api.PostApi
@@ -84,6 +86,10 @@ class EditViewModel(
     /** 附件操作中标记（上传/删除共用，按钮禁用）。 */
     val attachmentBusy = MutableStateFlow(false)
 
+    /** 正文被 VM 改写（删附件清引用）后的修订号；宿主据此回填受控输入框。 */
+    private val _contentRevision = MutableStateFlow(0)
+    val contentRevision: StateFlow<Int> = _contentRevision.asStateFlow()
+
     /** 发帖选项（弹窗确认后回写；编辑态禁用项已由弹窗过滤，默认全关）。 */
     var options: AppPostOptions = AppPostOptions()
         private set
@@ -110,13 +116,17 @@ class EditViewModel(
 
     fun isAppendAtEnd(): Boolean = appendAtEnd
 
-    /** 回写发帖选项（编辑态弹窗已禁用匿名 / 单贴 / 同步动态）。 */
+    /** 回写发帖选项（编辑态只有隐藏可用：匿名 / 单贴 / 同步动态一律按禁用归 false）。 */
     fun setOptions(value: AppPostOptions) {
-        options = value
+        options = optionEnabled(value, isNewTopic = false, isEditing = true)
     }
 
     /** 上传新附件（12.4）：modify 的 auth/attachUrl 来自 prepare 响应。 */
     fun addAttachment(fileName: String, bytes: ByteArray, contentType: String) {
+        if (!attachmentExtAllowed(fileName)) {
+            _message.value = "不支持的附件格式：$fileName（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）"
+            return
+        }
         if (attachmentBusy.value) return
         val r = ready ?: return
         attachmentBusy.value = true
@@ -151,6 +161,9 @@ class EditViewModel(
             runCatching { repo.deleteAttachment(item.name, tid, pid) }
                 .onSuccess {
                     _existingAttachments.value = _existingAttachments.value - item
+                    // 对齐旧 App ON_DELETED_ATTACHMENT：删除成功后把正文里该附件的所有引用一并移除
+                    content = com.nga.next.ui.post.removeAttachReferences(content, item.attachurl)
+                    _contentRevision.value += 1
                     _message.value = it.ifBlank { "已删除" }
                 }
                 .onFailure { _message.value = it.userMessage() }
@@ -199,7 +212,8 @@ class EditViewModel(
         val s = subject.trim()
         val c = content.trim()
         when {
-            r.appendMode == null && s.isEmpty() -> _message.value = "标题不能为空"
+            // 标题非空仅约束主题主楼（编辑主题标题）；回复楼层 / 续写态标题可空（与旧 App 一致，非新主题不强制标题）
+            r.appendMode == null && pid == 0L && s.isEmpty() -> _message.value = "标题不能为空"
             c.isEmpty() -> _message.value =
                 if (r.appendMode != null) "要追加的内容不能为空" else "正文不能为空"
 
@@ -208,11 +222,13 @@ class EditViewModel(
                 viewModelScope.launch {
                     runCatching {
                         val att = _pendingAttachments.value
+                        // 编辑态只有「隐藏」可用，禁用项提交前再收敛一次
+                        val sanitized = optionEnabled(options, isNewTopic = false, isEditing = true)
                         val apiOptions = PostApi.PostOptions(
-                            hidden = options.hidden,
-                            anonymous = options.anonymous,
-                            replyOnce = options.replyOnce,
-                            followPush = options.followPush,
+                            hidden = sanitized.hidden,
+                            anonymous = sanitized.anonymous,
+                            replyOnce = sanitized.replyOnce,
+                            followPush = sanitized.followPush,
                         )
                         repo.sendModify(
                             tid,

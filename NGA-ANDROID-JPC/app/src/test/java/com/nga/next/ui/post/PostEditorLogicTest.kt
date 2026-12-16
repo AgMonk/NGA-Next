@@ -94,8 +94,8 @@ class PostEditorLogicTest {
     }
 
     @Test
-    fun `面板共 13 个常用条目`() {
-        assertEquals(13, BBS_CODE_PANEL_ENTRIES.size)
+    fun `面板共 12 个常用条目`() {
+        assertEquals(12, BBS_CODE_PANEL_ENTRIES.size)
     }
 
     @Test

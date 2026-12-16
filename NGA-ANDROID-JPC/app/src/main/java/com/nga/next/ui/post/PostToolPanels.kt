@@ -1,9 +1,12 @@
 package com.nga.next.ui.post
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -11,16 +14,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.nga.next.data.EMOJI_KIND_IMG
+import com.nga.next.data.EmojiHistoryEntry
 import com.nga.next.data.remote.ThirdPartyEmoteCategory
 import com.nga.next.data.remote.ThirdPartyEmoteItem
 import com.nga.next.ui.bbcode.Smiles
@@ -60,6 +67,34 @@ fun byteCountGbk(text: String): Int = text.sumOf { gbkByteCountOfChar(it) }
 fun postLengthHint(text: String): String =
     "已输入 ${text.length} 字（GBK ${byteCountGbk(text)} 字节）"
 
+/** 颜色选择项：展示名 + 插入值（hex）。 */
+data class BbsColorChoice(val name: String, val hex: String)
+
+/** 常用文字颜色（旧 App 走远端色板，本端内置 NGA 常用色；hex 直插 BBCode）。 */
+val BBS_COLOR_CHOICES: List<BbsColorChoice> = listOf(
+    BbsColorChoice("红", "#ff0000"),
+    BbsColorChoice("橙", "#ff8c00"),
+    BbsColorChoice("黄", "#ffd700"),
+    BbsColorChoice("绿", "#008000"),
+    BbsColorChoice("青", "#00ced1"),
+    BbsColorChoice("蓝", "#1e90ff"),
+    BbsColorChoice("紫", "#9932cc"),
+    BbsColorChoice("粉", "#ff69b4"),
+    BbsColorChoice("棕", "#8b4513"),
+    BbsColorChoice("灰", "#808080"),
+    BbsColorChoice("黑", "#000000"),
+    BbsColorChoice("白", "#ffffff"),
+)
+
+/** 颜色开标签 `[color=<hex>]`。 */
+fun colorColorTag(hex: String): String = "[color=$hex]"
+
+/**
+ * 骰子片段 `[dice]${count}d${range}[/dice]`；count / range 需 >= 1，任一非法返回 null。
+ */
+fun diceSnippet(count: Int, range: Int): String? =
+    if (count >= 1 && range >= 1) "[dice]${count}d${range}[/dice]" else null
+
 // ============================================================================
 // BBS 代码面板：条目 → 包裹动作映射（纯数据 + 纯函数，可单测）
 // ============================================================================
@@ -80,50 +115,84 @@ sealed interface BbCodePanelAction {
     data class Raw(val snippet: String) : BbCodePanelAction
 }
 
-/** 面板一个条目：展示名 + 点击后的包裹动作。 */
+/** 条目长按动作（对齐旧 App `PostBbsCodeModel.onLongClick`）：颜色选色块 / 骰子选点数面数。 */
+sealed interface BbsCodeLongAction {
+    /** 长按弹出颜色选择网格。 */
+    data object ColorPicker : BbsCodeLongAction
+
+    /** 长按弹出骰子点数 / 面数输入。 */
+    data object DicePicker : BbsCodeLongAction
+}
+
+/** 代码面板条目图标标识（对齐旧 App `PostBbsCodeModel.icon` 的矢量，见 `BbsCodeIcons.kt`）。 */
+enum class BbCodeIcon {
+    Color, Size, Quote, Collapse, Link, Strike, Bold, Underline, Italic, Header, List, Dice,
+    Align, Code, Image,
+}
+
+/**
+ * 面板一个条目：展示名 + 图标 + 点击后的包裹动作；[longAction] 非空时长按弹出对应选择器
+ * （旧 App 同时把可长按条目的文字加粗斜体作为提示）。
+ */
 data class BbCodePanelEntry(
     val label: String,
     val action: BbCodePanelAction,
+    val longAction: BbsCodeLongAction? = null,
+    /** 图标（旧 App 每个条目 `drawableTop` 图标 + 下方文字）。 */
+    val icon: BbCodeIcon = BbCodeIcon.Quote,
 )
 
 /**
  * 面板条目表（纯数据，可单测）。
  *
  * 顺序对齐旧 App `PostBbsCodeModel` 与 web-vite `BB_CODE_COMPLETION` 的常用项：
- * 加粗 / 斜体 / 下划线 / 删除线 / 颜色 / 字号 / 对齐 / 引用 / 代码 / 折叠 / 链接 / 图片 / 附件。
+ * 加粗 / 斜体 / 下划线 / 删除线 / 颜色 / 字号 / 对齐 / 引用 / 代码 / 折叠 / 链接 / 图片。
+ *
+ * 注：旧 App `PostBbsCodeModel` 没有「附件」按钮——附件 BBCode 由附件面板点击附件条目时自动
+ * 插入（`attachBbCode`），不需要用户手输 `[attach]…[/attach]`，故条目表不含「附件」。
  */
 val BBS_CODE_PANEL_ENTRIES: List<BbCodePanelEntry> = listOf(
-    BbCodePanelEntry("加粗", BbCodePanelAction.Wrap(BbCodeWrap.Bold)),
-    BbCodePanelEntry("斜体", BbCodePanelAction.Wrap(BbCodeWrap.Italic)),
-    BbCodePanelEntry("下划线", BbCodePanelAction.Wrap(BbCodeWrap.Underline)),
-    BbCodePanelEntry("删除线", BbCodePanelAction.Wrap(BbCodeWrap.Strike)),
-    BbCodePanelEntry("颜色", BbCodePanelAction.Custom("[color=red]", "[/color]", "红色文字")),
-    BbCodePanelEntry("字号", BbCodePanelAction.Custom("[size=100%]", "[/size]", "文字大小")),
-    BbCodePanelEntry("对齐", BbCodePanelAction.Custom("[align=center]", "[/align]", "对齐段落")),
-    BbCodePanelEntry("引用", BbCodePanelAction.Wrap(BbCodeWrap.Quote)),
-    BbCodePanelEntry("代码", BbCodePanelAction.Wrap(BbCodeWrap.Code)),
-    BbCodePanelEntry("折叠", BbCodePanelAction.Wrap(BbCodeWrap.Collapse)),
-    BbCodePanelEntry("链接", BbCodePanelAction.Wrap(BbCodeWrap.Link)),
-    BbCodePanelEntry("图片", BbCodePanelAction.Wrap(BbCodeWrap.Image)),
-    BbCodePanelEntry("附件", BbCodePanelAction.Custom("[attach]", "[/attach]", "附件名")),
+    BbCodePanelEntry("加粗", BbCodePanelAction.Wrap(BbCodeWrap.Bold), icon = BbCodeIcon.Bold),
+    BbCodePanelEntry("斜体", BbCodePanelAction.Wrap(BbCodeWrap.Italic), icon = BbCodeIcon.Italic),
+    BbCodePanelEntry("下划线", BbCodePanelAction.Wrap(BbCodeWrap.Underline), icon = BbCodeIcon.Underline),
+    BbCodePanelEntry("删除线", BbCodePanelAction.Wrap(BbCodeWrap.Strike), icon = BbCodeIcon.Strike),
+    BbCodePanelEntry(
+        "颜色",
+        BbCodePanelAction.Custom("[color=red]", "[/color]", "红色文字"),
+        BbsCodeLongAction.ColorPicker,
+        icon = BbCodeIcon.Color,
+    ),
+    BbCodePanelEntry("字号", BbCodePanelAction.Custom("[size=100%]", "[/size]", "文字大小"), icon = BbCodeIcon.Size),
+    BbCodePanelEntry("对齐", BbCodePanelAction.Custom("[align=center]", "[/align]", "对齐段落"), icon = BbCodeIcon.Align),
+    BbCodePanelEntry("引用", BbCodePanelAction.Wrap(BbCodeWrap.Quote), icon = BbCodeIcon.Quote),
+    BbCodePanelEntry("代码", BbCodePanelAction.Wrap(BbCodeWrap.Code), icon = BbCodeIcon.Code),
+    BbCodePanelEntry("折叠", BbCodePanelAction.Wrap(BbCodeWrap.Collapse), icon = BbCodeIcon.Collapse),
+    BbCodePanelEntry("链接", BbCodePanelAction.Wrap(BbCodeWrap.Link), icon = BbCodeIcon.Link),
+    BbCodePanelEntry("图片", BbCodePanelAction.Wrap(BbCodeWrap.Image), icon = BbCodeIcon.Image),
 )
 
 /**
  * 旧 App `PostBbsCodeModel` 有、既有面板缺的补充条目。
  *
- * 不改动 [BBS_CODE_PANEL_ENTRIES] 既有 13 条（既有单测钉住其数量与映射），追加在独立清单里，
+ * 不改动 [BBS_CODE_PANEL_ENTRIES] 既有 12 条（既有单测钉住其数量与映射），追加在独立清单里，
  * 与基础条目合并后按 [BBS_CODE_OLD_APP_ORDER] 排到旧 App 对应位置。
  */
 val EXTRA_BBS_CODE_PANEL_ENTRIES: List<BbCodePanelEntry> = listOf(
     // 旧 App HEADER：[h] 段落标题
-    BbCodePanelEntry("段落标题", BbCodePanelAction.Custom("[h]", "[/h]", "标题文字")),
+    BbCodePanelEntry("段落标题", BbCodePanelAction.Custom("[h]", "[/h]", "标题文字"), icon = BbCodeIcon.Header),
     // 旧 App LIST：整段列表骨架，光标落到骨架之后
     BbCodePanelEntry(
         "列表",
         BbCodePanelAction.Raw("[list]\n[*]\n[*]\n[*]\n[/list]"),
+        icon = BbCodeIcon.List,
     ),
-    // 旧 App DICE：[dice]1d100[/dice]（长按选点数 / 面数的弹窗本端未接，见回报未覆盖点）
-    BbCodePanelEntry("骰子", BbCodePanelAction.Custom("[dice]", "[/dice]", "1d100")),
+    // 旧 App DICE：长按选点数 / 面数，确认插 [dice]${count}d${range}[/dice]。
+    BbCodePanelEntry(
+        "骰子",
+        BbCodePanelAction.Custom("[dice]", "[/dice]", "1d100"),
+        BbsCodeLongAction.DicePicker,
+        icon = BbCodeIcon.Dice,
+    ),
 )
 
 /**
@@ -269,7 +338,8 @@ fun enabledThirdPartyGroups(
 // ============================================================================
 
 /**
- * 表情网格面板：每格 48dp 方块，点击把官方表情码 [onPick] 出去。
+ * 表情网格面板：4 列等宽格子，预览图按格撑满（对齐旧 App `fragment_post_emoji_tab.xml` 4 列 +
+ * `item_emoji_preview.xml` 64dp 起步的尺寸），点击把官方表情码 [onPick] 出去。
  * 图地址走 [Smiles.urlOf] 查表，查不到由图片组件降级占位。
  */
 @Composable
@@ -279,10 +349,10 @@ fun EmojiGridPanel(
     modifier: Modifier = Modifier,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(48.dp),
+        columns = GridCells.Fixed(4),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 240.dp),
+            .heightIn(max = 280.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -292,7 +362,8 @@ fun EmojiGridPanel(
             }
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
                     .clickable { onPick(code) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -300,7 +371,7 @@ fun EmojiGridPanel(
                     model = url,
                     contentDescription = code,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.fillMaxSize().padding(4.dp),
                 )
             }
         }
@@ -344,61 +415,146 @@ fun thirdPartyEmoteGroupsOf(categories: List<ThirdPartyEmoteCategory>): List<Thi
  */
 fun thirdPartyEmoteBbCode(img: String): String = "[img]" + img.trim() + "[/img]"
 
-/** 第三方表情网格：图直连 `img.nga.cn/attachments/`，点击插入 `[img]` 串。 */
+/** 第三方表情网格：图直连 `img.nga.cn/attachments/`，点击回调条目与拼好的 `[img]` 串。 */
 @Composable
 fun ThirdPartyEmojiGridPanel(
     items: List<ThirdPartyEmoteItem>,
-    onPick: (String) -> Unit,
+    onPick: (ThirdPartyEmoteItem, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(48.dp),
+        columns = GridCells.Fixed(4),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 240.dp),
+            .heightIn(max = 280.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items(items, key = { it.img }) { item ->
             val url = remember(item.img) { NgaImageUrl.direct(item.img) }
+            val snippet = thirdPartyEmoteBbCode(item.img)
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clickable { onPick(thirdPartyEmoteBbCode(item.img)) },
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clickable { onPick(item, snippet) },
                 contentAlignment = Alignment.Center,
             ) {
                 AsyncImage(
                     model = url,
                     contentDescription = item.name ?: item.img,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.fillMaxSize().padding(4.dp),
                 )
             }
         }
     }
 }
 
-/** BBS 代码面板：条目按 [FlowRow] 铺开，顺序对齐旧 App，点击把条目回调出去。 */
+/**
+ * 历史表情网格：「最常使用 / 最近使用」分组内的混合条目（官方 `[s:...]` + 第三方附件表情）。
+ *
+ * 渲染：官方条目的 [EmojiHistoryEntry.renderUrl] 已是查表 URL；第三方存附件相对路径，
+ * 经 [NgaImageUrl.direct] 转直连。点击把可直接插入正文的 `snippet` 回传宿主。
+ */
+@Composable
+fun EmojiHistoryGridPanel(
+    entries: List<EmojiHistoryEntry>,
+    onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(4),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 280.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        items(entries, key = { it.code }) { entry ->
+            val url = remember(entry.kind, entry.renderUrl) {
+                when (entry.kind) {
+                    EMOJI_KIND_IMG -> NgaImageUrl.direct(entry.renderUrl)
+                    else -> entry.renderUrl
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clickable { onPick(entry.snippet) },
+                contentAlignment = Alignment.Center,
+            ) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = entry.snippet,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(4.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * BBS 代码面板（复刻旧 App `PostBbsCodeFragment` + `item_post_bbs_code.xml` + `BbsCodeAdapter`）：
+ * 4 列网格，每个按钮 **上图标 + 下文字**（旧 App `drawableTop` 图标 32dp + 名称），整格可点；
+ * 可长按条目（颜色 / 骰子）文字加粗斜体提示长按能力，长按弹对应选择器。
+ */
 @Composable
 fun BbsCodePanel(
     onPick: (BbCodePanelEntry) -> Unit,
     modifier: Modifier = Modifier,
+    onLongPick: (BbCodePanelEntry) -> Unit = {},
     entries: List<BbCodePanelEntry> = orderedBbsCodeEntries(ALL_BBS_CODE_PANEL_ENTRIES),
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        entries.forEach { entry ->
-            TextButton(onClick = { onPick(entry) }) {
-                Text(text = entry.label, style = MaterialTheme.typography.labelLarge)
+    Column(modifier = modifier.fillMaxWidth()) {
+        // 网格占用除说明外的全部可用高度并在内部滚动；说明独占底部一行，不再被挤压到网格按钮上
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(entries, key = { it.label }) { entry ->
+                val longClickable = entry.longAction != null
+                // 直接 combinedClickable 承载整格；内部只有 Icon/Text，不套可点击子级，长按不被吞
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .combinedClickable(
+                            onClick = { onPick(entry) },
+                            onLongClick = { if (longClickable) onLongPick(entry) },
+                        )
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = bbsCodeIcon(entry.icon),
+                            contentDescription = entry.label,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Text(
+                            text = entry.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (longClickable) FontWeight.Bold else FontWeight.Normal,
+                            fontStyle = if (longClickable) FontStyle.Italic else FontStyle.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
+        Text(
+            text = "点按插入代码；长按「颜色」「骰子」可选颜色 / 点数面数",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        )
     }
-    Text(
-        text = "点按将代码插入光标处两端",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-    )
 }

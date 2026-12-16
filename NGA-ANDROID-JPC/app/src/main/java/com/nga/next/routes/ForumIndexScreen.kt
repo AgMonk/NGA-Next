@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -81,9 +82,16 @@ fun ForumIndexScreen(
         ForumIndexViewModel(container.forumIndexRepository)
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
-    // 收藏版面 tab 的数据源是 3.4/10.7 的 forum_favor2，和版面索引各走各的
-    val favorVm: ForumFavorViewModel = viewModel(key = "forum-favor") {
-        ForumFavorViewModel(loadFavor = { container.forumApi.favorList() })
+    // 收藏版面 tab 的数据源是 3.4/10.7 的 forum_favor2，和版面索引各走各的。
+    // key 里带当前账号：未登录建的是「需要登录」VM（不发请求），登录 / 切号后换成新 VM 重新拉取。
+    val activeUid by container.accountRepository.activeUid.collectAsState(
+        initial = container.accountRepository.cachedUid,
+    )
+    val favorVm: ForumFavorViewModel = viewModel(key = "forum-favor-${activeUid ?: 0}") {
+        ForumFavorViewModel(
+            loadFavor = { container.forumApi.favorList() },
+            selfUidProvider = { activeUid },
+        )
     }
     val favorState by favorVm.uiState.collectAsStateWithLifecycle()
 

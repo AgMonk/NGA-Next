@@ -107,6 +107,8 @@ fun TopicListScreen(
     stid: Long? = null,
     /** 入口格上的显示名，顶栏在服务端还没回版面名时先用它（合集 fid=0 必传，否则显示「版面 0」）。 */
     titleHint: String? = null,
+    /** 4.3 / 4.7：精华区独立路由（[Screen.TopicList.digest]），进入即 `digestOnly = true`，不复用普通列表状态。 */
+    digest: Boolean = false,
     onBack: () -> Unit,
     onNeedLogin: () -> Unit,
     /**
@@ -123,6 +125,8 @@ fun TopicListScreen(
      * 这样从合集再进合集也能一路返回。
      */
     onOpenForum: (Long, Long?, String?) -> Unit = { _, _, _ -> },
+    /** 4.3 / 4.7 精华区：压入独立路由（不是切换当前列表状态），返回时原列表页码/排序/滚动位置不变。 */
+    onOpenDigest: (Long, Long?, String?) -> Unit = { _, _, _ -> },
     onNotices: () -> Unit = {},
     /** 12.1 发新帖：宿主挂 `Screen.Post(fid)`（合集页不发新帖，按钮隐藏）。 */
     onComposeTopic: (Long) -> Unit = {},
@@ -141,7 +145,7 @@ fun TopicListScreen(
      */
     onOpenTopicAtPage: (tid: Long, page: Int, title: String?) -> Unit = { _, _, _ -> },
 ) {
-    val vm: TopicListViewModel = viewModel(key = "topic-list-$fid-$stid") {
+    val vm: TopicListViewModel = viewModel(key = "topic-list-$fid-$stid-${if (digest) "digest" else "normal"}") {
         TopicListViewModel(
             repo = DefaultTopicListRepository(container.topicListApi),
             // 6.18 版头：列表只给 `__F.topped_topic`，标题/正文再取一次 `read.php?tid=`
@@ -296,14 +300,14 @@ fun TopicListScreen(
         }
     }
 
-    LaunchedEffect(fid, stid) {
+    LaunchedEffect(fid, stid, digest) {
         // 只判 `page == 0` 不够：本屏是同一个调用点复用，`viewModel(key=…)` 在进程内可能命中
         // 一个**别的版面留下的** VM（state.fid 与本次目标不一致、page 已经不是 0），
         // 这时守卫会直接跳过 open()，页面就永远停在「版面 0 / 这个版面没有可显示的主题」。
         // 2026-12-15 模拟器实测：从列表点「子版面 chip」「行内合集角标」进版面必现。
         // 正确判据是「当前 VM 的状态是不是就是这次要看的版面」。
-        if (state.fid != fid || state.page == 0) {
-            vm.open(fid = fid, stid = stid, fallbackTitle = titleHint)
+        if (state.fid != fid || state.page == 0 || state.digestOnly != digest) {
+            vm.open(fid = fid, stid = stid, fallbackTitle = titleHint, digestOnly = digest)
         }
     }
 
@@ -319,7 +323,8 @@ fun TopicListScreen(
         topBar = {
             // 与正文页同一套顶栏（`ui/common/NgaSectionTopBar.kt`）：左箭头返回 + 标题缩字号两行 + 右侧图标组
             NgaSectionTopBar(
-                title = state.title,
+                // 对齐旧 App ForumRecommendFragment：精华区顶栏标题前缀「[精]」
+                title = if (state.digestOnly) "[精]${state.title}" else state.title,
                 onBack = onBack,
                 actions = {
                     // 旧 App `common_menu.xml`：提醒入口提到顶栏直接可见；菜单内不再重复「提醒」行。
@@ -342,10 +347,12 @@ fun TopicListScreen(
                                 onClick = { dismiss(); reloadTop { vm.cycleOrder() } },
                             )
                             DropdownMenuItem(
-                                text = {
-                                    Text(if (state.digestOnly) "✓ 精华区（已开）" else "精华区")
+                                text = { Text(if (state.digestOnly) "精华区（当前）" else "精华区") },
+                                enabled = !state.digestOnly,
+                                onClick = {
+                                    dismiss()
+                                    if (!state.digestOnly) onOpenDigest(fid, stid, state.title)
                                 },
-                                onClick = { dismiss(); reloadTop { vm.toggleDigest(stid = stid) } },
                             )
                             // 2.x 版头：`__F.topped_topic` 是版头主题 tid，点击直接跳主题详情页；
                             // 列表内不再展开版头正文（附加信息入口收进「更多」菜单）。

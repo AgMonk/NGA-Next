@@ -118,6 +118,19 @@ class TopicListViewModelTest {
     }
 
     @Test
+    fun `精华区独立入口 open(digestOnly=true) 直接按精华模式拉第一页`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7, digestOnly = true)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.digestOnly)
+        assertEquals(1, vm.uiState.value.page)
+        val call = repo.listCalls.single()
+        assertTrue(call.digest)
+        assertEquals(1, call.page)
+    }
+
+    @Test
     fun `合集精华 同样走仓库的 stid 分支`() = runTest(main.dispatcher) {
         val vm = TopicListViewModel(repo)
         vm.open(fid = 510567, stid = 47206901)

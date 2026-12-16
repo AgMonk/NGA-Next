@@ -35,10 +35,15 @@ sealed interface ForumFavorUiState {
  *
  * `loadFavor` 用函数注入而不是塞 `ForumApi`，单测可以直接喂假数据；顺序存储走接口注入，
  * 单测用内存 fake，不碰 MMKV。
+ *
+ * 未登录短路：[selfUidProvider] 返回 null / <=0 时直接落 [ForumFavorUiState.Error]（needLogin），
+ * **不发 `forum_favor2` 请求**——该接口对游客必然失败，没必要打一次再做错误映射。
+ * 登录态变化由宿主换 VM key（参考 `FavoriteScreen` 的 `favorite-${uid}` 写法）重新拉取。
  */
 class ForumFavorViewModel(
     private val loadFavor: suspend () -> List<FavorGroup>,
     orderStore: FavoriteForumOrderStore? = null,
+    private val selfUidProvider: () -> Long? = { null },
 ) : ViewModel() {
 
     /** 顺序存储：生产用 [FavoriteForumOrderPrefs]；单测传内存 fake。 */
@@ -55,6 +60,12 @@ class ForumFavorViewModel(
     }
 
     fun load() {
+        val uid = selfUidProvider()
+        if (uid == null || uid <= 0) {
+            // 未登录：不发请求，直接提示去登录
+            _uiState.value = ForumFavorUiState.Error("收藏版面需要登录后查看", needLogin = true)
+            return
+        }
         _uiState.value = ForumFavorUiState.Loading
         viewModelScope.launch {
             runCatching { loadFavor() }

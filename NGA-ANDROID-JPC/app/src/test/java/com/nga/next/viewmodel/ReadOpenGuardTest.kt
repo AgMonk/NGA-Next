@@ -5,72 +5,63 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 正文页重复进入守卫（[shouldSkipReadOpen]）：同一路由实例内从二级页返回时，open() 只恢复滚动、
- * 不按默认参数重新定位；历史恢复（带页码/楼层）只在首次进入生效一次。
+ * 正文页重复进入守卫（[shouldSkipReadOpen]）：同一路由实例内从二级页返回时，open() 保持
+ * 当前页/楼层与已加载列表，不按路由保留的初始参数重新定位；初始/历史恢复参数只在首次进入生效一次。
  */
 class ReadOpenGuardTest {
 
     @Test
     fun `未进入过 即使同 tid 也不跳过`() {
         assertFalse(
-            shouldSkipReadOpen(
-                entered = false,
-                currentTid = 1,
-                tid = 1,
-                postsNonEmpty = true,
-                restoreRequested = false,
-            ),
+            shouldSkipReadOpen(entered = false, currentTid = 1, tid = 1, postsNonEmpty = true),
         )
     }
 
     @Test
-    fun `已进入 同 tid 有内容 无恢复参数 跳过`() {
+    fun `已进入 同 tid 有内容 跳过`() {
         assertTrue(
-            shouldSkipReadOpen(
-                entered = true,
-                currentTid = 1,
-                tid = 1,
-                postsNonEmpty = true,
-                restoreRequested = false,
-            ),
+            shouldSkipReadOpen(entered = true, currentTid = 1, tid = 1, postsNonEmpty = true),
         )
     }
 
     @Test
     fun `tid 不同 不跳过`() {
         assertFalse(
-            shouldSkipReadOpen(
-                entered = true,
-                currentTid = 1,
-                tid = 2,
-                postsNonEmpty = true,
-                restoreRequested = false,
-            ),
+            shouldSkipReadOpen(entered = true, currentTid = 1, tid = 2, postsNonEmpty = true),
         )
     }
 
     @Test
     fun `列表为空 不跳过`() {
         assertFalse(
+            shouldSkipReadOpen(entered = true, currentTid = 1, tid = 1, postsNonEmpty = false),
+        )
+    }
+
+    @Test
+    fun `已进入过同 tid 有内容 即使带恢复参数也跳过`() {
+        // 初始/历史恢复参数只在首次进入生效；同实例返回重挂不再被它覆盖当前页。
+        assertTrue(
+            shouldSkipReadOpen(entered = true, currentTid = 1, tid = 1, postsNonEmpty = true),
+        )
+    }
+
+    @Test
+    fun `同一次进入（入口序号相同）从二级页返回 跳过`() {
+        assertTrue(
             shouldSkipReadOpen(
-                entered = true,
-                currentTid = 1,
-                tid = 1,
-                postsNonEmpty = false,
-                restoreRequested = false,
+                entered = true, currentTid = 1, tid = 1, postsNonEmpty = true,
+                lastEntryId = 7L, entryId = 7L,
             ),
         )
     }
 
     @Test
-    fun `带历史恢复参数 不跳过`() {
+    fun `重新从列表点进同一主题（入口序号不同） 不跳过 按设置重新定位`() {
         assertFalse(
             shouldSkipReadOpen(
-                entered = true,
-                currentTid = 1,
-                tid = 1,
-                postsNonEmpty = true,
-                restoreRequested = true,
+                entered = true, currentTid = 1, tid = 1, postsNonEmpty = true,
+                lastEntryId = 7L, entryId = 8L,
             ),
         )
     }

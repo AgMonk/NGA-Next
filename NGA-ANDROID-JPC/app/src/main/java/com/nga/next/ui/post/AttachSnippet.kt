@@ -65,6 +65,37 @@ fun attachBbCode(url: String, isImg: Boolean, size: AttachSize): String =
     }
 
 /**
+ * 从正文移除对某附件的全部引用（对齐旧 App `ON_DELETED_ATTACHMENT`：删已有附件成功后，
+ * 把正文里所有该附件的 `[img]…[/img]` / `[attach]…[/attach]` 引用删掉）。
+ *
+ * 口径：
+ * - 先剥除路径上已有的旧尺寸后缀，再按五档尺寸 + 原图路径分别生成标签串移除；
+ * - 图片按五档 `[img]`，非图片只按原图路径 `[attach]`（尺寸后缀对附件无意义）；
+ * - 未命中任何引用时原样返回；不折叠多余空行（留给用户自己整理）。
+ */
+fun removeAttachReferences(content: String, relativePath: String): String {
+    val base = LEGACY_SIZE_SUFFIXES.fold(
+        relativePath.removePrefix("./").removePrefix("/"),
+    ) { acc, suffix -> acc.removeSuffix(suffix) }
+    var out = content
+    AttachSize.entries.forEach { size ->
+        val path = "./" + base + size.suffix
+        out = out.replace("[img]$path[/img]", "")
+    }
+    out = out.replace("[attach]./$base[/attach]", "")
+    return out
+}
+
+/** 允许上传的附件扩展名（对齐旧 App `PostAttachmentUploadFragment` 白名单）。 */
+val ALLOWED_ATTACHMENT_EXTENSIONS: Set<String> = setOf("jpg", "jpeg", "png", "gif", "mp3", "mp4", "zip")
+
+/** 附件文件名后缀是否在白名单；无扩展名、大小写差异归一后判断。 */
+fun attachmentExtAllowed(fileName: String): Boolean {
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    return ext in ALLOWED_ATTACHMENT_EXTENSIONS
+}
+
+/**
  * 在选区（start..end）处替换插入 [snippet]，光标落到插入内容之后。
  *
  * 口径：

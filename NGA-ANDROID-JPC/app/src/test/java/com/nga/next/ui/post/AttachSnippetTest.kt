@@ -3,6 +3,8 @@ package com.nga.next.ui.post
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -109,6 +111,61 @@ class AttachSnippetTest {
         val next = insertSnippetAtSelection(TextFieldValue("abc", TextRange.Zero), "[s::1]")
         assertEquals("[s::1]abc", next.text)
         assertEquals("[s::1]".length, next.selection.start)
+    }
+
+    // ---------- removeAttachReferences ----------
+
+    @Test
+    fun `移除图片五档 img 引用`() {
+        val content = listOf(
+            "[img]./mon_x/a.jpg[/img]",
+            "[img]./mon_x/a.jpg.medium.jpg[/img]",
+            "[img]./mon_x/a.jpg.thumb.jpg[/img]",
+            "[img]./mon_x/a.jpg.thumb_s.jpg[/img]",
+            "[img]./mon_x/a.jpg.thumb_ss.jpg[/img]",
+        ).joinToString("")
+        assertEquals("", removeAttachReferences(content, "mon_x/a.jpg"))
+    }
+
+    @Test
+    fun `移除原图 attach 引用`() {
+        val content = "[attach]./mon_x/a.pdf[/attach]"
+        assertEquals("", removeAttachReferences(content, "mon_x/a.pdf"))
+    }
+
+    @Test
+    fun `路径带旧后缀时仍能命中正文其他尺寸档`() {
+        val content = "[img]./mon_x/a.jpg.medium.jpg[/img]保留文字"
+        val out = removeAttachReferences(content, "./mon_x/a.jpg.thumb_s.jpg")
+        assertEquals("保留文字", out)
+    }
+
+    @Test
+    fun `未命中引用原样返回`() {
+        val content = "正文里没有这张图 [img]./mon_x/other.jpg[/img]"
+        assertEquals(content, removeAttachReferences(content, "mon_x/a.jpg"))
+    }
+
+    @Test
+    fun `只移除目标附件保留其他附件引用`() {
+        val content = "[img]./mon_x/a.jpg[/img][attach]./mon_x/b.pdf[/attach]"
+        assertEquals("[attach]./mon_x/b.pdf[/attach]", removeAttachReferences(content, "mon_x/a.jpg"))
+    }
+
+    @Test
+    fun `白名单内后缀放行（大小写归一）`() {
+        assertTrue(attachmentExtAllowed("cat.jpg"))
+        assertTrue(attachmentExtAllowed("photo.JPEG"))
+        assertTrue(attachmentExtAllowed("sound.mp3"))
+        assertTrue(attachmentExtAllowed("archive.ZIP"))
+    }
+
+    @Test
+    fun `白名单外后缀拒绝`() {
+        assertFalse(attachmentExtAllowed("doc.pdf"))
+        assertFalse(attachmentExtAllowed("evil.exe"))
+        assertFalse(attachmentExtAllowed("noext"))
+        assertFalse(attachmentExtAllowed("txt"))
     }
 
     @Test

@@ -101,6 +101,17 @@ object SettingsStore {
             kv.encode(KEY_SHOW_SIGNATURE, value)
         }
 
+    /**
+     * 后台提醒通知（分包 A）：Worker 是否把水位之后的新提醒推成系统通知。默认**关**。
+     *
+     * 开关只决定后台 Worker 是否推送；提醒页本身的展示不受影响。设置页开关 UI 入口留后续分包。
+     */
+    var noticeNotifyEnabled: Boolean
+        get() = kv.decodeBool(KEY_NOTICE_NOTIFY_ENABLED, false)
+        set(value) {
+            kv.encode(KEY_NOTICE_NOTIFY_ENABLED, value)
+        }
+
 /**
      * 长按主题列表行是否弹「跳转页码」（A01）。
      *
@@ -207,6 +218,7 @@ object SettingsStore {
     private const val KEY_AUTO_MISSION_UIDS = "auto_mission_uids"
     private const val KEY_AUTO_CHECK_IN_LAST_REPORT = "auto_check_in_last_report"
     private const val KEY_SHOW_SIGNATURE = "show_signature"
+    private const val KEY_NOTICE_NOTIFY_ENABLED = "notice_notify_enabled"
     private const val KEY_SHOW_PAGER_DIALOG = "show_pager_dialog"
         private const val KEY_AVATAR_SHAPE = "avatar_shape"
     private const val DEFAULT_AVATAR_SHAPE = "circle"
