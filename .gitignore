@@ -37,3 +37,14 @@ venv/
 **/.kotlin/
 # 多 Agent 工作区（仓库内，避免跨目录授权）
 worktrees/
+
+# JVM 崩溃转储（gradle / 测试进程 native OOM 产物，禁止入库）
+hs_err_pid*.log
+replay_pid*.log
+
+# 本地临时产物（截图/审计脚本/dump，不入库）
+NGA-ANDROID-JPC/.tmp/
+NGA-ANDROID-JPC/.workbuddy/
+.workbuddy/
+.sessions/
+/.tmp/
