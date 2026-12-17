@@ -21,7 +21,7 @@
 | 10 | 获取用户备注 `remarkGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导；版主专属（bot 返回权限不够） |
 | 11 | 添加用户备注 `remarkAdd` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 版主专属，bot 无权限 |
 | 12 | 删除用户备注 `remarkDel` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 版主专属，bot 无权限 |
-| 13 | 游戏资料 `getGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
+| 13 | 游戏资料 `getGameInfo` / `authYs4funGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 已覆盖） | 静态推导；回包字段未实测 |
 | 14 | 创建个人版面 `userForumCreate` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
 | 15 | 最近访问记录 `userLogRecent` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 管理权限，静态推导 |
 
@@ -178,8 +178,8 @@ curl -sS \
 
 - 请求 `GET /nuke.php?func=ucp&uid=<UID>`，**不传 `__output`**（该形态靠 HTML 判断，补上反而可能拿 JSON 信封）；响应按 GB18030 整包解码。
 - 提取 `var __UCPUSER ={...};` 用**花括号配平**扫描（跳过字符串内的 `{`/`}`，处理 `\"` 转义），不能用 `.+;` 正则——签名里会出现 `;`、`}`。
-- 取 `ipLoc` 字段；页面缺 `__UCPUSER`（异常页/游客化）时**回退** `ucp get`（`__lib=ucp&__act=get&__output=11`，吃 8 次/90s 限流），逐楼批量场景不应依赖兜底。
-- 客户端策略：Android 正文页（7.7）按设置开关启用，**串行逐个查** + 进程内内存缓存 + `null` 结果也记一次（不再重复请求），限流（503）**不落缓存**以便下次重试；实现见 `data/IpLocationStore.kt`。
+- 取 `ipLoc` 字段；只有页面**缺 `__UCPUSER`**（异常页/游客化）或 HTML 请求失败时**回退** `ucp get`（`__lib=ucp&__act=get&__output=11`，吃 8 次/90s 限流），逐楼批量场景不应依赖兜底。`[实测]` 2026-12-17：页面已解析出 `__UCPUSER` 但无 `ipLoc`/为空串时代表该用户无属地，直接返回 `null`，**不再**回退 JSON——否则会对同一用户连续发两次查询并白耗限流窗口（web-vite `fetchIpLoc` 同口径）。
+- 客户端策略：Android 正文页（7.7）按设置开关启用，**串行逐个查** + 持久缓存（`ip_trace` 3h 命中 / `cache_entry` scope=`user`）；实现见 `data/IpTraceRepository.kt` + `data/UserRepository.kt`。`[实测]` 2026-12-17：`__UCPUSER` 与 JSON `ucp get` 字段集一致（本次实测 `uid=41318649` 两者 33 个键完全相同，仅 `more_info` 对象/数组、`medal`/`userForum` 类型差异由 `UserDetail` 反序列化兜底），Android 的 `ipLocationCached` 因此直接以 `infoHtml` 一次请求同时写入 `ip` 与资料缓存——正文页查过属地的作者点进用户中心直接命中资料缓存，不再并发/重复发 `ucp get`，轨迹表也只留一条。
 - **同一请求可顺带取用户名**（`[实测]` 2026-12-10）：`__UCPUSER.username` 即当前登录视角下该 uid 的用户名（例：`uid=67264989` → `DTPOfD`、`uid=666120` → `Vincero`），故「只有 uid 的站内页面」（如 `/user/:uid/topics`）用它回填面包屑，不必额外调 `ucp get`；游客视角该字段被匿名化为 `UID<uid>`/`UID:<uid>`，此类占位串应视为查询失败。实现见 `api/user.ts: fetchUcpUsername`（按 uid 进程内缓存 + 在途复用）。
 
 ---
@@ -465,7 +465,7 @@ curl -sS -X POST \
 
 ---
 
-## 13. 游戏资料 `getGameInfo` `[权威]`（Kotlin 未覆盖）
+## 13. 游戏资料 `getGameInfo` / `authYs4funGameInfo` `[权威]`（Kotlin 已覆盖）
 
 **来源**：`[权威]` `bbscodeSpec.js:230-245,341-345`（`ubbcode.skzyArmory.get`：`__NUKE.doRequest2('u','nuke.php?__lib=auth_ys4fun&__act=get_game_info&__output=3','uid',uid,'key',key,'game_id',128)`）；回调取 `d.data[0]` 中的 `current_hero_info_list`。
 **请求**：`POST /nuke.php?__lib=auth_ys4fun&__act=get_game_info&__output=3`，表单字段 `uid`、`key`、`game_id`。
@@ -493,6 +493,12 @@ curl -sS -X POST \
 ```
 **响应结构示意（静态推导，未实测）**：`data[0]` 为资料对象，包含 `current_hero_info_list`（`bbscodeSpec.js:242-250`）；列表元素字段未完整展开，待确认。
 **错误**：JS 用 `try/catch` 包住 `d.data[0]` 读取并 `console.log`（`bbscodeSpec.js:239-246`），未显式调用 `doRequestIfErr`；通用 `error` 形态仍按 `lib.js:367-377`。
+
+**Kotlin 实现（15.6）**：
+- 方法：`UserApi.authYs4funGameInfo(uid: Long, key: String, gameId: Int = 128): GameInfo`；请求 `/nuke.php?__lib=auth_ys4fun&__act=get_game_info&__output=3`，表单字段 `uid` / `key` / `game_id`（`__lib`/`__act`/`__output` 在 query，与 JS URL 串一致）。
+- 模型：`model/GameInfo.kt`（`GameInfo` + `GameHero`）；已知字段具名承载，`data[0]` 原始 JSON 保留在 `raw`，缺字段 / 多键 / 坏角色条目容错不崩。
+- 测试：`api/GameInfoApiTest.kt` 5 条——query 与表单字段断言、数组与数字键对象两种角色列表、错误信封抛 `ApiError`、缺 `data[0]` 抛 `ParseError`、缺字段 / 坏条目容错。
+- 未实测风险：成功回包字段全集、`key` 来源、`game_id` 其它取值；真机闭环前按静态推导口径使用。
 
 ---
 

@@ -565,4 +565,45 @@ class PostApiTest {
         assertNull(server.last!!.form["attachments"])
         assertNull(server.last!!.form["attachments_check"])
     }
+
+    // ---------- 发帖提示（12.7 get_post_hint，PostApi.md §8） ----------
+
+    @Test
+    fun `get post hint returns cached hint text and sends fid with output 8`() = runBlocking {
+        // 缓存文本：首行过期时间戳（unix 秒），其后成对——模式行 + 提示文案行
+        server.respondJson(
+            """
+            {"data":{"0":"1735689600\n敏感词\n该内容可能违规，请确认后再发布"},"time":1}
+            """.trimIndent(),
+        )
+        val hint = api.getPostHint(fid = 650)
+        val req = server.last!!
+        assertEquals("GET", req.method)
+        assertEquals("/nuke.php", req.path)
+        assertTrue(req.query.contains("__lib=log_post"))
+        assertTrue(req.query.contains("__act=get_post_hint"))
+        assertTrue(req.query.contains("__output=8"))
+        assertTrue(req.query.contains("fid=650"))
+
+        assertTrue(hint.startsWith("1735689600"))
+        assertTrue(hint.contains("敏感词"))
+        assertTrue(hint.contains("该内容可能违规"))
+    }
+
+    @Test
+    fun `get post hint missing data degrades to empty string`() = runBlocking {
+        // 无 data（error 信封）：官方置空字符串（post.js:3533-3535），不抛
+        server.respondJson("""{"error":{"0":"权限不够"},"time":1}""")
+        assertEquals("", api.getPostHint(fid = 650))
+
+        // data 是空数组：取不到 data[0] → 空串
+        server.respondJson("""{"data":[],"time":1}""")
+        assertEquals("", api.getPostHint(fid = 650))
+    }
+
+    @Test
+    fun `get post hint request failure returns empty string silently`() = runBlocking {
+        server.respondStatus(403, """{"error":["1:未登录"]}""")
+        assertEquals("", api.getPostHint(fid = 650))
+    }
 }

@@ -22,6 +22,8 @@ private const val ANONY_T2 =
 /** `#anony_<hex>` → 中文匿名名；非匿名串原样返回。 */
 fun anonymousNameOf(username: String?): String? {
     if (username.isNullOrEmpty() || !username.startsWith(ANONYMOUS_PREFIX)) return username
+    // 6 位换算最远取到下标 17（前缀 7 + 11 个 hex 字符），过短直接判失败，避免 substring 越界。
+    if (username.length < ANONYMOUS_PREFIX.length + 11) return null
     val out = StringBuilder()
     // 每轮前进 2 位：第 1、4 位只取 1 个 hex 位查天干地支表，其余取 2 个 hex 位查姓氏表
     var i = ANONYMOUS_PREFIX.length - 1

@@ -91,6 +91,12 @@ curl -sS \
 
 `[实测]` 要点：①`__R` 是**数字键对象**（键 `"0"`），不是数组——静态推导示例需按此修正，Kotlin `ReplyListBody` 的数字键别名与实测吻合；②`alterinfo` 等字段值可能含**未转义制表符**（D3），JSON.parse 前必须转义；③响应顶层含 `encode:"GBK"` 字段（静态推导未记录）；④`postdate` 为格式化字符串、`postdatetimestamp` 为 unix 时间戳；⑤**计数字段语义**（Kotlin `ReplyInfo.kt:106-127`）：`score`=**赞数**（agreeCount）、`score_2`=**踩数**（disagreeCount，疑似仅版主可见）、`recommend`=**推荐分**（recommendScore，**不是赞数**，实测不随赞踩变化）；⑥附件登记后 `__R[0]` 出现 `attachs` 字段（对象：`attachurl/size/type/subid/url_utf8_org_name/dscp/path/name/ext/thumb/hash`）。
 
+`[实测] 2026-12-17` 补充（贴条/评论 pid，样本 `tid=47523310` 的评论 `pid=890379335`）：
+
+- `read.php?pid=<贴条pid>&__output=8&__inchst=UTF8` **能返回一行占位**：`pid` 为贴条 pid、`lou=0`、`subject="对主题发表了一条评论"`，但 **`content` 为空/缺失**（不能据此渲染贴条正文）；加 `tid=` 也一样。
+- **无 `__output` 的 HTML 形态** `read.php?tid=<tid>&pid=<贴条pid>&__inchst=UTF8`（非 `to=1`）页面只有一行 `pid<贴条pid>Anchor`，`<p id='postcontent0'>` 里是贴条 BBCode 正文，`postArg.proc` 的第 11 参即该贴条 pid——贴条正文需要从该 HTML 形态补取并映射回占位行。
+- 因此 `readReplyByPid` 必须在 JSON 成功但命中行 `content` 为空时再兜底请求一次无 `__output` HTML，否则贴条回填会被「JSON 成功但空正文」静默跳过。
+
 **`attachs` 的客户端归一（`[实测]` 2026-12-14，Kotlin `model/Attachment.kt`）**：
 
 - **三形态**：缺失 / `null` / **空对象 `{}`**（没挂附件时的常态）都当空列表；数字键对象按数值键排序；数组原序。
@@ -263,7 +269,7 @@ curl -sS \
 - **表情 BBCode 形态（`[实测]` 2026-12-09）**：正文表情以**分组命名**为主（如 `[s:a2:干杯]`），并非旧数字形态；code → 图片 URL 映射由官方 `bbscode.js` 表驱动（提取版见 `NGA-BBSCODE-SMILES/data/groups.json`，url 基址 `img4.nga.cn/ngabbs/post/smile/...`）。
 - **游客响应会对 `__U` 做匿名化（`[实测]` 2026-12-09）**：不带 Cookie（未登录）请求时 `__U` 照常返回、字段骨架完整，但 `username` 统一为 `UID:<uid>` 占位串、`avatar` 为空串（登录态返回真实用户名与头像路径），因此**"无头像"不能与"游客匿名化"混为一谈**：客户端渲染头像时应以 `avatar` 非空为唯一判据，不要把空 `avatar` 画成占位头像；匿名楼层（负 uid 桶）仍走 `#anony_` → 中文匿名名映射。
 - **正文换行是 HTML 标签而非 BBCode（`[实测]` 2026-12-10）**：`__R[n].content` 里的换行统一写成 **`<br/>`**（HTML 空标签，NGA 渲染流程先转 HTML 再转 BBCode），并非 `[br]` 之类的 BBCode 语法；`[quote]`、`[img]`、`[s:…]` 等其他标签仍是 BBCode 原生形态。**任何"展示 BBCode 源码"的地方都要把 `<br\s*/?>` 还原成 `\n`**，否则用户会看到满屏 `<br/>` 字面量（web-vite 源码弹窗即按此处理，见 `TopicReplyItem.vue: sourceForDisplay()`）；正常渲染正文时由 BBCode 解析链在预处理阶段统一换行。
-- **不可见楼层是"空槽位"，不占 `__R`（`[实测]` 2026-12-10）**：`tid=48045991` 第 3 页 `__R` 只有 19 条、`lou` 从 40 连续到 54 后直接跳到 56，而 `__ROWS=1399` 恰为最大 `lou`（1398）+1、`__PAGE={总页数 70, 当前页 3, 每页 20}` 仍按 20 槽位算。即：审核中/审核不通过/隐藏/已删的楼层**不返回行，但楼层号槽位保留**，`lou` 是主题内的绝对槽位（主楼 #0），不是本页序号；分页也按槽位推进。客户端按 `[(page-1)*rowsPage, min(page*rowsPage-1, __ROWS-1)]` 生成槽位、缺行补"不可见楼层"占位即可，无需再请求。注意 `authorid`/`opt=512` 等筛选视角的分页是**过滤后的偏移**，与 `lou` 槽位不对应，不能套用该规则。**补充（2026-12-11）**：`read.php?pid=<不可见 pid>` 仍会返回 `__T`（tid/fid/标题）与 `__ROWS`，只是 `__R` 无行——可据此取到定位信息，再用 `post.php` 的 `action=reply` prepare 向服务端问「为什么不可见」（实测 `58:此回复被锁定`，方法见 `PostApi.md` 末节）。web-vite 已在**锚点定位失败**与 **`[pid]` 回复弹窗取不到回复**两处接入（`api/replyDiagnosis.ts`）；占位块本身只有 `lou`、没有 pid，不能在那里诊断。
+- **不可见楼层是"空槽位"，不占 `__R`（`[实测]` 2026-12-10）**：`tid=48045991` 第 3 页 `__R` 只有 19 条、`lou` 从 40 连续到 54 后直接跳到 56，而 `__ROWS=1399` 恰为最大 `lou`（1398）+1、`__PAGE={总页数 70, 当前页 3, 每页 20}` 仍按 20 槽位算。即：审核中/审核不通过/隐藏/已删的楼层**不返回行，但楼层号槽位保留**，`lou` 是主题内的绝对槽位（主楼 #0），不是本页序号；分页也按槽位推进。客户端按 `[(page-1)*rowsPage, min(page*rowsPage-1, __ROWS-1)]` 生成槽位、缺行补"不可见楼层"占位即可，无需再请求。注意 `authorid`/`opt=512` 等筛选视角的分页是**过滤后的偏移**，与 `lou` 槽位不对应，不能套用该规则（**2026-12-17 实测更正**：筛选视角仍按绝对 `lou` 槽位分页，页内缺行同样按槽位补占位；`tid=37938704&authorid=64830256` page1 lou 0,2..19、page2 lou 20,21、`__ROWS=22`；`tid=47523310&authorid=39841854` page1 `__ROWS=6`、缺 lou 3；详见 `00-conventions.md` §9.60）。**补充（2026-12-11）**：`read.php?pid=<不可见 pid>` 仍会返回 `__T`（tid/fid/标题）与 `__ROWS`，只是 `__R` 无行——可据此取到定位信息，再用 `post.php` 的 `action=reply` prepare 向服务端问「为什么不可见」（实测 `58:此回复被锁定`，方法见 `PostApi.md` 末节）。web-vite 已在**锚点定位失败**与 **`[pid]` 回复弹窗取不到回复**两处接入（`api/replyDiagnosis.ts`）；占位块本身只有 `lou`、没有 pid，不能在那里诊断。
 
 错误：官方读取页面加载器在 HTTP 非 200 或 `X-NGA-CONTENT-TYPE: short-message` 时解析 `<!--msginfostart-->...<!--msginfoend-->` 展示；`msgcodestart=15` 会写 `guestJs` 并重试一次；`[权威]` `loaderRead.js:705-732`。
 
@@ -989,7 +995,7 @@ web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代�
 
 **客户端实现**（`NGA-ANDROID-JPC`）：
 - 契约层 `com.nga.webapi.model.floorSlots(posts, slotRange)` / `floorSlotRange(page, rowsPage, totalRows)`，`TopicPage.floorSlots()` 是便捷方法；
-- App 层 `ui/floor/FloorSlots.kt` 的 `uiFloorSlots(..., isFiltered)`：**筛选视角不补占位**（分页是过滤后的偏移）；`ui/floor/HiddenFloor.kt` 是占位块（左侧 3dp 竖条 + 45° 斜纹 + 「该楼层当前不可见，可能状态为： 审核中、审核不通过、隐藏」，对齐 web-vite `.floor-hidden`）；
+- App 层 `ui/floor/FloorSlots.kt` 的 `uiFloorSlots(posts, slotRange)`：**所有视角（含筛选视角）统一按绝对 `lou` 槽位补占位**（2026-12-17 更正）；`ui/floor/HiddenFloor.kt` 是占位块（左侧 3dp 竖条 + 45° 斜纹 + 「该楼层当前不可见，可能状态为： 审核中、审核不通过、隐藏」，对齐 web-vite `.floor-hidden`）；
 - 楼层跳转改按**槽位下标**滚动（并补上投票块占的那个 item 偏移），所以跳到不可见楼层会停在占位块上。
 
 ---

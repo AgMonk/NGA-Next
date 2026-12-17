@@ -15,8 +15,8 @@
 | 5 | 主题分类 `topicKey` | GET | `/nuke.php` 或缓存 JS | `[权威]` + `[次要]` | JS 用 `raw=1`，Kotlin 用 `__output=8` |
 | 6 | 最近附件 `getRecentAttach` | POST | `/nuke.php` | `[权威]` + `[次要]` | `__output=3` |
 | 7 | PHP rawurlencode `phpRawurlencode` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=3` |
-| 8 | 发帖提示 `getPostHint` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=1` |
-| 9 | 发帖验证码 `perCheck` | POST | `/nuke.php` | `[待确认]`（JS 代码被注释） | 不作官方契约 |
+| 8 | 发帖提示 `getPostHint` | GET | `/nuke.php` | `[权威]` + `[次要]` Kotlin 已覆盖 | JS `raw=1`；Kotlin `__output=8` |
+| 9 | 发帖验证码 `perCheck` | POST | `/nuke.php` | `[待确认]`（JS 代码被注释，不实现） | 不作官方契约 |
 
 公共鉴权：浏览器由 Cookie 自动携带；示例统一使用占位符 `ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>`（`00-conventions.md:31-44,173-176`）。`__inchst` 在 UTF-8 页面由 JS 自动补 `UTF-8`（`[权威]` `lib.js:1195-1200`），Kotlin 固定 `UTF8`（`[次要]` `QueryParameterInterceptor.kt:18`）。
 
@@ -343,34 +343,37 @@ curl -sS -X POST \
 
 ---
 
-## 8. 发帖提示 `getPostHint` `[权威]`（Kotlin 未覆盖）
+## 8. 发帖提示 `getPostHint` `[权威]` `[次要]`（Kotlin 已覆盖，12.7）
 
-**来源**：`[权威]` `post.js:3487-3542`。
-**请求**：`GET /nuke.php?__lib=log_post&__act=get_post_hint&raw=1&fid=<fid>`。
-**`__output`**：`[权威]` JS 使用 `raw=1`，未传 `__output`；待确认。
+**来源**：`[权威]` `post.js:3487-3542`；`[次要]` `PostApi.kt#getPostHint`。
+**触发条件**（官方 `post.js:3488`）：`fid && (fbit & P._bit.if_hint) && (opt&8)==0`；`P._bit.if_hint = 65536`（`post.js:17`）。客户端在发布前先拉一次，命中则弹窗二次确认。
+**请求**：官方 JS 为 `GET /nuke.php?__lib=log_post&__act=get_post_hint&raw=1&fid=<fid>`；Kotlin 归一为 `GET /nuke.php?__lib=log_post&__act=get_post_hint&__output=8&__inchst=UTF8&fid=<fid>`。
+**`__output`**：`[权威]` JS 使用 `raw=1`；`[次要]` Kotlin `8`（与 `topicKey` 同口径，未单独实测）。
 
 | 名称 | 类型 | 必填 | 位置 | 枚举/取值 | 单位 | 说明 | 来源 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
-| `__lib` | string | 是 | query | `log_post` | — | 模块分发 | `[权威]` `post.js:3530` | 静态推导 |
+| `__lib` | string | 是 | query | `log_post` | — | 模块分发（注意：不是 `post`；以官方 `post.js:3530` 为准） | `[权威]` `post.js:3530` | 静态推导 |
 | `__act` | string | 是 | query | `get_post_hint` | — | 动作 | `[权威]` `post.js:3530` | 静态推导 |
-| `raw` | int | 否 | query | `1` | — | JS 旧式输出参数 | `[权威]` `post.js:3530` | 静态推导 |
+| `raw` / `__output` | int | 否 | query | JS `raw=1`；Kotlin `__output=8` | — | 旧式输出参数 / Kotlin 归一输出 | `[权威]` `post.js:3530`；`[次要]` `PostApi.kt` | 静态推导 |
 | `fid` | long | 是 | query | 版面 ID | — | 版面 bit 含 `if_hint` 时才请求 | `[权威]` `post.js:3488,3530` | 静态推导 |
 
-**请求示例（静态推导）**：
+**请求示例（Kotlin 形态，静态推导）**：
 ```bash
 curl -sS \
   -H 'Cookie: ngaPassportUid=<UID>; ngaPassportUrlencodedUname=<URLENCODED_NAME>; ngaPassportCid=<CID>' \
   -H 'Referer: https://bbs.nga.cn' \
-  'https://bbs.nga.cn/nuke.php?__lib=log_post&__act=get_post_hint&raw=1&fid=<FID>'
+  'https://bbs.nga.cn/nuke.php?__lib=log_post&__act=get_post_hint&__output=8&fid=<FID>'
 ```
-**响应结构示意（静态推导，未实测）**：JS 取 `d.data[0]` 作为提示文本；无 `data` 时置空字符串（`post.js:3531-3535`）。
+**响应结构示意（静态推导，未实测）**：JS 取 `d.data[0]` 作为缓存文本；无 `data` 时置空字符串（`post.js:3531-3535`）。
+**缓存文本格式**（`post.js:3491-3503`）：按换行切分，首行 `x[0]` 是过期时间戳（unix 秒，`(x[0]|0) > __NOW` 判活）；其后按成对下标取规则——`x[i]` 匹配模式、`x[i+1]` 提示文案。模式以 `/` 开头时去掉首尾 `/` 作为正则体；否则把 ASCII 字符转义为 `\xHH`（制表符 9 → `\t`），非 ASCII 保留，再编译正则。匹配顺序：先主题标题，再正文（正文先剥掉 `[url]/[img]/[flash]` 标签内的 URL）；命中弹窗「提示信息：… 是否继续？」。
+**Kotlin 口径**：`suspend fun getPostHint(fid: Long): String` 返回 `data[0]` 原文；缺 `data` / 空 `data` / 请求失败**静默返回空串**（辅助提示，不阻塞发帖）。解析与逐条匹配在 Android 层 `PostHint.kt` 完成。
 **错误**：该调用未显式调用 `doRequestIfErr`，无 `data` 时按空提示处理。
 
 ---
 
-## 9. 发帖验证码 `perCheck` `[待确认]`
+## 9. 发帖验证码 `perCheck` `[待确认]`（注释死代码，不实现）
 
-**来源**：`[待确认]` `post.js:3366-3441`（整段被 `/* ... */` 注释，非当前生效调用）；Kotlin 无对应接口。
+**来源**：`[待确认]` `post.js:3366-3441`（整段被 `/* ... */` 注释，非当前生效调用）；Kotlin 无对应接口。**裁决（2026-12-17，12.7）**：`per_check` 验证码获取 / 发送短信分支与 `per_check_code` 输入链路在官方 JS 中均为注释死代码，web-vite 与旧 App（nga-kot）也无对应实现；本仓库不造验证码接口与 UI，仅落地 §8 发帖提示。`per_check_code` 发帖字段（`post.js:3665`）随表单保留，但客户端不会设置该字段。
 **请求**：注释代码中为 `POST /nuke.php?__lib=post&__act=per_check&raw=3`，发送验证码时 body 带 `opt=1`。
 **`__output`**：注释代码用 `raw=3`，未传 `__output`；待确认。
 
@@ -403,7 +406,7 @@ curl -sS -X POST \
 - ~~`attachUpload`：~~ **`[实测]` 上传成功**：`attach_url` 来自 prepare 响应（`img8.nga.cn/attach.php`）、`attachment_file1`（JS 形态）有效；PNG 自动转 JPG。`attachment_file0`（Kotlin）未单独实测。
 - `attachDel`：JS `__lib=del_attach&__act=del_attach` 与 Kotlin `func=delattach` 冲突。`[实测]` JS 形态完整闭环可用；**`aid` 必须为上传响应 `name` 全名（短 `aid` 无效）**；游离附件受修改时限约束；Kotlin `func=delattach` 形态未测。
 - ~~`topicKey`：`raw=1` 与 `__output=8` 的响应形态差异待确认；缓存脚本路径是否可直接消费待确认。~~ **`[实测]`（9.15 节，2026-12-08）**：Kotlin 形态 `__lib=topic_key&__act=get&__output=8&fid=650` 有效，返回版面主题分类数组（结构见 #5）；`raw=1` 形态与缓存脚本路径仍未实测。
-- `getRecentAttach`、`phpRawurlencode`、`getPostHint`、`perCheck`：响应字段仅从 JS 使用方式反推，字段全集待确认；`perCheck` 当前为注释代码，不作为已确认官方接口。
+- `getRecentAttach`、`phpRawurlencode`：响应字段仅从 JS 使用方式反推，字段全集待确认。`getPostHint` 已由 Kotlin 覆盖（§8，返回 `data[0]` 原文，未实测回包样本）；`perCheck` 为注释死代码，不作为已确认官方接口、不实现。
 - ~~所有写操作（`sendPost`、`attachUpload`、`attachDel`、`perCheck`）未执行实测~~。`[实测]` **`sendPost` 的 reply 与 modify 已在授权主题中实测成功**；`attachUpload`/`attachDel`/`perCheck` 仍未实测。
 - `[实测]` 编辑备份产生条件（2026-12-07 两轮验证）：**发布后约 5 分钟内编辑不产生备份**（43 秒后编辑，0/45 秒复查均无备份）；**距发布/上次编辑超过约 5 分钟后编辑立即产生备份**（10 分钟后编辑，`edit_history` 即时返回新备份）。备份内容为**编辑前版本**，正文前缀 `[beforeeditby]<uid>` 标记编辑者（如 v1→v2 无备份、v2→v3 备份了 v2）。精确阈值未测。
 

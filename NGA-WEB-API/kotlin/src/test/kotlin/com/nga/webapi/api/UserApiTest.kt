@@ -191,6 +191,34 @@ class UserApiTest {
         assertEquals("本版回复过的主题", page.items[0].subject)
     }
 
+    /** NGA 正式版面大量是负 fid（大漩涡 -7 等），本版筛选不能按 `> 0` 丢掉。 */
+    @Test
+    fun `userReplies forum scope accepts negative fid`() = runBlocking {
+        server.respondJson("""
+            {"data":{"__ROWS":2,"__T":[
+              {"tid":2,"fid":-7,"subject":"本版回复过的主题","author":"别人","authorid":777,"type":0,
+               "replies":5,"postdate":1700000000,"lastpost":1700001000,"digest":0,"tpcurl":""}
+            ],"__T__ROWS":1,"__F":[],"__CU":[]},"time":1}
+        """.trimIndent())
+
+        api.userReplies(uid = 666120, fid = -7L)
+
+        val req = server.last!!
+        assertTrue(req.query, req.query.contains("fid=-7"))
+    }
+
+    @Test
+    fun `forum scope omits missing fid zero`() = runBlocking {
+        server.respondJson("""
+            {"data":{"__ROWS":2,"__T":[],"__T__ROWS":0,"__F":[],"__CU":[]},"time":1}
+        """.trimIndent())
+
+        api.userTopics(uid = 666120, fid = 0L)
+
+        val req = server.last!!
+        assertFalse(req.query, req.query.contains("fid="))
+    }
+
     /** 全站回复：不传 `fid` 参数（旧口径，避免给检索请求白挂一个版面限定）。 */
     @Test
     fun `userReplies without forum omits fid`() = runBlocking {
@@ -411,6 +439,17 @@ class UserApiTest {
 
         assertEquals("广西", api.ipLocation(39841854))
         assertEquals(2, server.requests)
+    }
+
+    /** HTML 已正常解析出 `__UCPUSER` 但无 `ipLoc` = 该用户无属地；不能再去打一次 JSON `ucp get`。 */
+    @Test
+    fun `ipLocation 有 __UCPUSER 但无 ipLoc 时不再回退 JSON`() = runBlocking {
+        server.respond(
+            """<html><script>var __UCPUSER ={"uid":39841854,"username":"某用户"};</script></html>""",
+        )
+
+        assertNull(api.ipLocation(39841854))
+        assertEquals(1, server.requests)
     }
 
     // ---------- 用户备注（§10–12，成功结构未确认，解析按容错口径钉住） ----------

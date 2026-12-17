@@ -28,8 +28,7 @@ fun floorSlotRange(page: Int, rowsPage: Int, totalRows: Int): IntRange {
  * 本页应覆盖 `[(page-1)*rowsPage, min(page*rowsPage-1, rows-1)]` 的连续 lou，缺哪一格补哪一格，
  * 免得楼层号「跳号」让人以为少加载了一页。
  *
- * ⚠️ 只在**无筛选**（全部楼层）时可用：只看作者 / 只看楼主的分页是**过滤后的偏移**，与 lou 槽位
- * 不对应，硬套会凭空造出占位（见 web-vite `TopicReadView.vue` 的 `floorSlots`）。
+ * 不区分视角：只看作者 / 只看匿名同样按绝对 `lou` 槽位分页（每页 20 槽），页内缺行同样补占位。
  */
 fun floorSlots(posts: List<TopicPost>, slotRange: IntRange): List<FloorSlot> {
     if (slotRange.isEmpty()) return posts.map { FloorSlot(it.lou, it) }

@@ -13,11 +13,11 @@
 | 3 | UI 资源 `ui` | GET | `/common_res/js_commonui.js` | `[权威]` + `[次要]` | 含 `__AVATAR_LIST` |
 | 4 | 表情包脚本 `bbscodeSpec` | GET | `/ngabbs/nga_classic/js_bbscode_smiles.js` | `[权威]`（Kotlin 未覆盖） | 静态脚本 |
 | 5 | BBCode Markdown 脚本 `bbscodeMd` | GET | `/common_res/js_bbscode_md.js` | `[权威]`（Kotlin 未覆盖） | 静态脚本 |
-| 6 | 合并数据脚本 `combine` | GET | `/proxy/cache_attach/js_combine_data.js` | `[权威]`（Kotlin 未覆盖） | 静态脚本 |
+| 6 | 合并数据脚本 `combine` | GET | `/proxy/cache_attach/js_combine_data.js` | `[权威]`（Android 已覆盖） | 静态脚本 |
 | 7 | Service Worker 脚本 `service` | GET | `/js_service.js` | `[权威]`（Kotlin 未覆盖） | 非数据 API |
 | 7.1 | 官方主题色板 `js_color` | GET | `/ngabbs/nga_classic/js_color*.js` | `[权威]`（Kotlin 未覆盖） | **已实测**（4 套官方配色） |
 | 8 | B 站视频转换 `urlConvBili` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
-| 9 | 游戏信息 `authYs4funGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
+| 9 | 游戏信息 `authYs4funGameInfo` | POST | `/nuke.php` | `[权威]`（Kotlin 已覆盖） | `__output=3`；回包字段未实测 |
 | 10 | 头像编辑信息 `setAvatarGet` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `raw=3`；**已实测** |
 | 11 | 签名图片编辑信息 `setSignGetEdit` | GET | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | `__output=3` |
 | 12 | 用户图片上传/列表/删除 `userImage` | POST | `<uploadbase>` | `[权威]`（Kotlin 未覆盖） | 头像 `upload` 分支 + `uupload`/`uget` + delete **全部已实测** |
@@ -165,7 +165,7 @@ curl -sS 'https://img4.nga.cn/common_res/js_bbscode_md.js?120439'
 
 ---
 
-## 6. 合并数据脚本 `combine` `[权威]`（Kotlin 未覆盖）
+## 6. 合并数据脚本 `combine` `[权威]`（Android 已覆盖）
 
 **来源**：`[权威]` `scripts.json:13`（`https://img4.nga.cn/proxy/cache_attach/js_combine_data.js`）、`README.md:36`（动态合并脚本）、`combine.js:4,7`（同目录下的图标/头衔基础路径）。
 **请求**：`GET https://img4.nga.cn/proxy/cache_attach/js_combine_data.js`。
@@ -182,6 +182,12 @@ curl -sS 'https://img4.nga.cn/proxy/cache_attach/js_combine_data.js'
 ```
 **响应结构示意（静态推导，未实测）**：`combine.js` 定义 `__UICON_BASE`、`__UFIMG_BASE` 等路径常量（`combine.js:4,7`）；完整数据变量待确认。
 **错误**：无标准错误信封。
+
+**Android 实现（15.8）**：
+- 仓库：`data/remote/CombineDataRepository.kt`（缓存优先、TTL 6h、远端失败回退过期快照、冷启动返回 null 不抛；缓存键 `combine_data`）；门面 `RemoteAssets.combineData(force = false)`。
+- 解析：`data/remote/CombineData.kt` 只提取 `var __X = '...'` 字符串常量（`__UICON_BASE` / `__UFIMG_BASE` 等）；`__UFICON`/`__USICON`/`__UFIMGS`/`__USIMGS` 资产表与 `__UFIMG` 函数体未做语义解析（字段全集待确认，避免过度实现）。
+- 测试：`data/remote/CombineDataTest.kt` 12 条——样例常量提取、双引号 / 多余空白 / 缺常量 / 坏脚本 / 空串、`resolveBaseUrl` 相对 / 绝对 / 协议相对、仓库命中 / 过期快照回退 / 冷启动 null / force 直拉 / 坏脚本不缓存。
+- 未实测风险：远端脚本实际变量全集、5 分钟缓存戳是否生效；本地解析口径基于归档 `data/combine.js`。
 
 ---
 
@@ -277,7 +283,7 @@ curl -sS -X POST \
 
 ---
 
-## 9. 游戏信息 `authYs4funGameInfo` `[权威]`（Kotlin 未覆盖）
+## 9. 游戏信息 `authYs4funGameInfo` `[权威]`（Kotlin 已覆盖）
 
 **来源**：`[权威]` `bbscodeSpec.js:341-345`。
 **请求**：`POST /nuke.php?__lib=auth_ys4fun&__act=get_game_info&__output=3`；`uid`、`key`、`game_id` 由 `doRequest2` 放入 body。
@@ -304,6 +310,8 @@ curl -sS -X POST \
 ```
 **响应结构示意（静态推导，未实测）**：JS 回调 `d.data` 用于渲染游戏信息（`bbscodeSpec.js:337-340`）；字段全集待确认。
 **错误**：按公共规则；未实测。
+
+**Kotlin 实现（15.6）**：`UserApi.authYs4funGameInfo(uid, key, gameId = 128)`，模型 `model/GameInfo.kt`；测试 `api/GameInfoApiTest.kt`（请求字段、两种角色列表形态、错误信封、缺 `data[0]`、缺字段容错，共 5 条）。详细口径见 `UserApi.md` §13；成功回包字段全集与 `key` 来源未实测。
 
 ---
 

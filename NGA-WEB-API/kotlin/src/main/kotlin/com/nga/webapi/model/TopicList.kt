@@ -202,6 +202,12 @@ data class TopicSummary(
     val hitPid: Long?
         get() = (hitReply as? JsonObject)?.get("pid")?.jsonPrimitive?.content?.toLongOrNull()
 
+    /** 回复搜索命中的回复时间（`__P.postdate`，unix 秒）；非回复搜索行为 null。 */
+    val hitPostdate: Long?
+        get() = (hitReply as? JsonObject)?.get("postdate")?.let { el ->
+            runCatching { el.jsonPrimitive.content.toLongOrNull() }.getOrNull()
+        }
+
     /** 回复搜索命中的正文（完整 BBCode 原文，含 `<br>`/`[quote]`，按 BBCode 渲染）。 */
     val hitContent: String?
         get() = (hitReply as? JsonObject)?.get("content")?.jsonPrimitive?.content

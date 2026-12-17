@@ -6,6 +6,7 @@ import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import com.nga.webapi.core.UcpUserHtml
 import com.nga.webapi.core.requireOk
+import com.nga.webapi.model.GameInfo
 import com.nga.webapi.model.OldName
 import com.nga.webapi.model.TopicListPage
 import com.nga.webapi.model.TopicSummary
@@ -107,7 +108,11 @@ class UserApi(private val client: NgaClient) {
      */
     suspend fun ipLocation(uid: Long): String? = withContext(Dispatchers.IO) {
         if (uid <= 0) return@withContext null
-        val fromHtml = runCatching {
+        // HTML 页面只要成功解析出 `__UCPUSER`，就以它的 `ipLoc` 为准（缺失/空串 = 该用户无属地）。
+        // 不能把「有 __UCPUSER 但没 ipLoc」也当成解析失败去回退 `info(uid)`（JSON `ucp get`）：
+        // 那会对同一个用户白白多发一次吃 8 次/90s 限流的资料请求；只有页面缺 `__UCPUSER`
+        // （异常页/游客化）或 HTML 请求失败时才回退 JSON 形态。
+        val htmlUser = runCatching {
             val html = client.getRaw(
                 PATH,
                 params = mapOf("func" to "ucp", "uid" to uid.toString()),
@@ -115,12 +120,12 @@ class UserApi(private val client: NgaClient) {
             )
             UcpUserHtml.extract(html)
                 ?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
-                .let { it as? JsonObject }
-                ?.get("ipLoc")
-                ?.let { (it as? JsonPrimitive)?.content }
-                ?.takeIf { it.isNotBlank() }
+                as? JsonObject
         }.getOrNull()
-        fromHtml ?: runCatching { info(uid).ipLoc.takeIf { it.isNotBlank() } }.getOrNull()
+        if (htmlUser != null) {
+            return@withContext (htmlUser["ipLoc"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+        }
+        runCatching { info(uid).ipLoc.takeIf { it.isNotBlank() } }.getOrNull()
     }
 
     /**
@@ -153,28 +158,40 @@ class UserApi(private val client: NgaClient) {
     /**
      * 用户发布的主题（8.9）：`thread.php?authorid=<UID>[&fid=<FID>]`。
      *
-     * [fid] 非空且 >0 时限定当前版面（7.17「本版主题」复用此口径）；省略 = 全站发言。
+     * [fid] 非空且非 0 时限定当前版面（7.17「本版主题」复用此口径；NGA 正式版面大量为负）；省略 = 全站发言。
      * 契约依据：web-vite `api/topicList.ts#fetchAuthorTopics`（`authorid&fid&searchpost` 组合）、
      * nga-kot `TopicListArgument`（`fid` 查询参数解析）。
      */
-    suspend fun userTopics(uid: Long, page: Int = 1, fid: Long? = null): TopicListPage =
-        listPage(authorParams(uid, page, fid, searchReply = false))
+    suspend fun userTopics(
+        uid: Long,
+        page: Int = 1,
+        fid: Long? = null,
+        recommend: Boolean = false,
+    ): TopicListPage =
+        listPage(authorParams(uid, page, fid, searchReply = false, recommend = recommend))
 
     /**
      * 用户回复过的主题（8.17）：`thread.php?searchpost=1&authorid=<UID>[&fid=<FID>]`。
      *
-     * [fid] 非空且 >0 时即 7.17「本版回复」：只查该作者在当前版面内的回复；省略 = 全站回复。
+     * [fid] 非空且非 0 时即 7.17「本版回复」：只查该作者在当前版面内的回复；省略 = 全站回复。
      */
     suspend fun userReplies(uid: Long, page: Int = 1, fid: Long? = null): TopicListPage =
         listPage(authorParams(uid, page, fid, searchReply = true))
 
-    /** 作者检索查询参数拼装：`searchpost` 仅回复检索带；`fid` 只在有效版面号时附带。 */
-    private fun authorParams(uid: Long, page: Int, fid: Long?, searchReply: Boolean): Map<String, String> =
+    /** 作者检索查询参数拼装：`searchpost` 仅回复检索带；`fid` 只在有效版面号时附带；`recommend=1` 为精华。 */
+    private fun authorParams(
+        uid: Long,
+        page: Int,
+        fid: Long?,
+        searchReply: Boolean,
+        recommend: Boolean = false,
+    ): Map<String, String> =
         buildMap {
             if (searchReply) put("searchpost", "1")
             put("authorid", uid.toString())
             put("page", page.toString())
-            if (fid != null && fid > 0) put("fid", fid.toString())
+            if (fid != null && fid != 0L) put("fid", fid.toString())
+            if (recommend) put("recommend", "1")
         }
 
     /**
@@ -327,6 +344,43 @@ class UserApi(private val client: NgaClient) {
         )
         val env = Envelope.parse(raw).requireOk(raw)
         env.textAt(0)?.takeIf { it.isNotBlank() } ?: "操作成功"
+    }
+
+    /**
+     * §13 游戏资料 `authYs4funGameInfo`（`UserApi.md` §13 / `ResourceApi.md` §9）。
+     *
+     * 请求：`POST /nuke.php?__lib=auth_ys4fun&__act=get_game_info&__output=3`，
+     * 表单字段 `uid` / `key` / `game_id`（JS 固定 `game_id=128`；出处 `bbscodeSpec.js:341-345`）。
+     *
+     * ⚠️ 成功响应结构未实测：解析按容错口径（[GameInfo] 缺字段不崩）；信封错误
+     * （未登录 / 权限不够等）走 [Envelope.requireOk] 抛 [NgaApiException.ApiError]。
+     *
+     * @param uid 用户 ID；JS 先 `uid|0`，为 0 时不发请求（调用方仍需自行判空）
+     * @param key 游戏标识 key（来源待确认）
+     * @param gameId 游戏 ID，JS 默认 `128`；其它取值待确认
+     */
+    suspend fun authYs4funGameInfo(
+        uid: Long,
+        key: String,
+        gameId: Int = 128,
+    ): GameInfo = withContext(Dispatchers.IO) {
+        val raw = client.postRaw(
+            PATH,
+            params = mapOf(
+                "__lib" to "auth_ys4fun",
+                "__act" to "get_game_info",
+                "__output" to "3",
+            ),
+            form = mapOf(
+                "uid" to uid.toString(),
+                "key" to key,
+                "game_id" to gameId.toString(),
+            ),
+            decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
+        )
+        val env = Envelope.parse(raw).requireOk(raw)
+        GameInfo.parse(env.objectAt(0))
+            ?: throw NgaApiException.ParseError("game info 缺 data[0]：$raw")
     }
 
     private companion object {

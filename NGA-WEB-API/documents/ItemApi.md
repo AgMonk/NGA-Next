@@ -15,16 +15,16 @@
 | 4 | 购买道具 `buy` | POST | `/nuke.php` | `[权威]` + `[次要]` | `[实测]`（9.9）对 type=3（对人）报"只能购买时当场使用"——只买不用禁令证实；对 type=1/2 等低价值道具 P1 小额补测 |
 | 5 | 使用道具 `use` | POST | `/nuke.php` | `[权威]` + `[次要]` | `[实测]`（9.9）对人道具 arg=uid，成功后双方均收到 0:11 系统消息 |
 | 6 | 商店列表（旧式）`storeList` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
-| 7 | 创建道具 `create` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
-| 8 | 兑换码操作 `code` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
-| 9 | 挂售道具 `storeSell` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 7 | 创建道具 `create` | POST | `/nuke.php` | `[权威]`（Kotlin 已覆盖） | 写操作，未执行实测 |
+| 8 | 兑换码操作 `code` | POST | `/nuke.php` | `[权威]`（Kotlin 已覆盖） | 写操作，未执行实测 |
+| 9 | 挂售道具 `storeSell` | POST | `/nuke.php` | `[权威]`（Kotlin 已覆盖） | 写操作，未执行实测 |
 | 10 | 道具类型列表 `listType` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 静态推导 |
 | 11 | 设置堆叠数量 `setCount` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
-| 12 | 堆叠/拆分 `stack` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
-| 13 | 出售道具 `sell` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 12 | 堆叠/拆分 `stack` | POST | `/nuke.php` | `[权威]`（Kotlin 已覆盖） | 写操作，未执行实测 |
+| 13 | 出售道具 `sell` | POST | `/nuke.php` | `[权威]`（Kotlin 已覆盖） | 写操作，未执行实测 |
 | 14 | 赠送道具 `give` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | bot 库存为空，未发起 |
 | 15 | 购买并使用 `buyAndUse` | POST | `/nuke.php` | `[权威]`（Kotlin 以 `use`+`type` 覆盖） | `[实测]`（9.10）对在售"变叔叔术"报"暂停销售 等待补货"；换在售商品可绕过只买不用禁令，P1 继续补测 |
-| 16 | 解锁库存 `unlock` | POST | `/nuke.php` | `[权威]`（Kotlin 未覆盖） | 写操作，未执行实测 |
+| 16 | 解锁库存 `unlock` | POST | `/nuke.php` | `[权威]`（Kotlin 已覆盖：ItemApi.unlock） | 写操作，未执行实测 |
 
 ---
 
@@ -259,7 +259,7 @@ curl -sS -X POST \
 
 ---
 
-## 7. 创建道具 `create` `[权威]`（Kotlin 未覆盖）
+## 7. 创建道具 `create` `[权威]`（Kotlin 已覆盖：`ItemApi.create`）
 
 **来源**：`[权威]` `userItem.js:803-815`（`_get('new',{type,sub_type,uid,count,price})`；`price` 缺省补 `0`）。
 **请求**：`POST /nuke.php?func=item&act=new&raw=3`，表单字段同上。
@@ -294,7 +294,7 @@ curl -sS -X POST \
 
 ---
 
-## 8. 兑换码操作 `code` `[权威]`（Kotlin 未覆盖）
+## 8. 兑换码操作 `code` `[权威]`（Kotlin 已覆盖：`ItemApi.codeUse` / `ItemApi.codeExchange`）
 
 **来源**：`[权威]` `userItem.js:817-847`（`codeUse`：`code/use/arg`；`code`：`id[/multi/count]` 或 `code`）。
 **请求**：`POST /nuke.php?func=item&act=code&raw=3`，表单字段按调用形态变化。
@@ -328,7 +328,7 @@ curl -sS -X POST \
 
 ---
 
-## 9. 挂售道具 `storeSell` `[权威]`（Kotlin 未覆盖）
+## 9. 挂售道具 `storeSell` `[权威]`（Kotlin 已覆盖：`ItemApi.storeSell`）
 
 **来源**：`[权威]` `userItem.js:856-863`（`_get('store_sell',{id,price,use_repu})`；`price` 缺省 `0`）。
 **请求**：`POST /nuke.php?func=item&act=store_sell&raw=3`，表单 `id/price/use_repu`。
@@ -413,7 +413,7 @@ curl -sS -X POST \
 
 ---
 
-## 12. 堆叠/拆分 `stack` `[权威]`（Kotlin 未覆盖）
+## 12. 堆叠/拆分 `stack` `[权威]`（Kotlin 已覆盖：`ItemApi.stack` / `ItemApi.split`）
 
 **来源**：`[权威]` `userItem.js:884-890`（`_get('stack',{id,count})`）、`userItem.js:1002-1016`（`count=0` 用于堆叠相同道具）。
 **请求**：`POST /nuke.php?func=item&act=stack&raw=3`，表单 `id/count`。
@@ -442,7 +442,7 @@ curl -sS -X POST \
 
 ---
 
-## 13. 出售道具 `sell` `[权威]`（Kotlin 未覆盖）
+## 13. 出售道具 `sell` `[权威]`（Kotlin 已覆盖：`ItemApi.sell`）
 
 **来源**：`[权威]` `userItem.js:896-902`（`_get('sell',{id,price})`；`price` 缺省 `0`）。
 **请求**：`POST /nuke.php?func=item&act=sell&raw=3`，表单 `id/price`。
@@ -573,7 +573,7 @@ curl -sS -X POST \
 
 ---
 
-## 16. 解锁库存 `unlock` `[权威]`（Kotlin 未覆盖）
+## 16. 解锁库存 `unlock` `[权威]`（Kotlin 已覆盖：`ItemApi.unlock`）
 
 **来源**：`[权威]` `userItem.js:960-962`（有 `uid` 传 `uid`，否则传空对象）。
 **请求**：`POST /nuke.php?func=item&act=unlock&raw=3`，表单可含 `uid`。

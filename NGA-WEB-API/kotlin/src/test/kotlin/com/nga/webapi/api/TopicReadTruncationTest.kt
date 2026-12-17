@@ -97,6 +97,28 @@ class TopicReadTruncationTest {
     }
 
     @Test
+    fun `贴条 JSON 占位正文为空时 回落无输出 HTML 取回正文`() = runBlocking {
+        val html = sampleHtml()
+        val target = TopicHtmlParser.parse(html, tid = 48101003, pageHint = "1").posts.first()
+        val pid = target.pid
+        val placeholder = """{"error":0,"data":{"__T":{"tid":48101003,"fid":-576177,"subject":"凡人修仙传204集"},"__ROWS":1,"__R__ROWS_PAGE":20,"__PAGE":1,"__R":{"0":{"pid":$pid,"lou":0,"authorid":0,"subject":"对主题发表了一条评论","content":""}},"__U":{}}}"""
+        server.respondBytesFn { exchange ->
+            val q = exchange.requestURI.rawQuery.orEmpty()
+            if (q.contains("__output=8")) {
+                placeholder.toByteArray(Charsets.UTF_8) to "text/javascript; charset=UTF-8"
+            } else {
+                html.toByteArray(NgaCharset.GB18030) to "text/html; charset=GBK"
+            }
+        }
+        val page = api.readReplyByPid(pid)
+
+        assertEquals(1, page.posts.size)
+        assertEquals(pid, page.posts.single().pid)
+        assertTrue("贴条正文要从 HTML 页补回", page.posts.single().content.isNotBlank())
+        assertEquals(target.content, page.posts.single().content)
+    }
+
+    @Test
     fun `JSON 一直截断时 降级成 HTML 页`() = runBlocking {
         val broken = """{"error":0,"data":{"__T":{"tid":48101003,"subj"""
         var jsonCalls = 0

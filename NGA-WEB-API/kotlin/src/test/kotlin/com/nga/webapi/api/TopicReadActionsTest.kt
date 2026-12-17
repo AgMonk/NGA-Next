@@ -233,4 +233,54 @@ class TopicReadActionsTest {
         assertNull(server.last!!.form["pid"])
         assertEquals("48045991", server.last!!.form["tid"])
     }
+
+    @Test
+    fun `点赞 带 raw=3 与 __output=11 并解析 delta`() = runBlocking {
+        server.respondJson(
+            """{"data":{"0":"你对这个帖子表示支持","1":1,"2":4},"time":1700000000}""",
+        )
+
+        val result = api.rateReply(tid = 48045991, pid = 890503131, value = 1)
+
+        val req = server.last!!
+        assertEquals("POST", req.method)
+        assertEquals("/nuke.php", req.path)
+        assertTrue(req.query, req.query.contains("__lib=topic_recommend"))
+        assertTrue(req.query, req.query.contains("__act=add"))
+        assertTrue(req.query, req.query.contains("value=1"))
+        assertTrue(req.query, req.query.contains("tid=48045991"))
+        assertTrue(req.query, req.query.contains("pid=890503131"))
+        assertTrue(req.query, req.query.contains("raw=3"))
+        assertTrue(req.query, req.query.contains("__output=11"))
+        assertTrue(req.query, req.query.contains("__inchst=UTF8"))
+        assertEquals("你对这个帖子表示支持", result.message)
+        assertEquals(1, result.delta)
+    }
+
+    @Test
+    fun `点踩 的取消响应回负数增量 主楼也传 pid=0`() = runBlocking {
+        server.respondJson(
+            """{"data":{"0":"你取消了对这个帖子的反对","1":-1,"2":18},"time":1700000000}""",
+        )
+
+        val result = api.rateReply(tid = 48045991, pid = 0, value = -1)
+
+        val req = server.last!!
+        assertTrue(req.query, req.query.contains("value=-1"))
+        assertTrue(req.query, req.query.contains("pid=0"))
+        assertEquals("你取消了对这个帖子的反对", result.message)
+        assertEquals(-1, result.delta)
+    }
+
+    @Test
+    fun `赞踩业务错误按官方文案抛出`() = runBlocking {
+        // 登录失效时 `__output=11` 返回 error 数组形态（2026-12-10 web-vite 实测）
+        server.respondJson("""{"error":["你必须先登录论坛"]}""")
+
+        val e = runCatching { api.rateReply(tid = 48045991, pid = 890503131, value = 1) }
+            .exceptionOrNull()
+
+        assertTrue(e is NgaApiException.ApiError)
+        assertEquals("你必须先登录论坛", (e as NgaApiException.ApiError).detail)
+    }
 }

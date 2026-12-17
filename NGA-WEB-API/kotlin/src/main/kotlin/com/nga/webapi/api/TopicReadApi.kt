@@ -129,22 +129,28 @@ class TopicReadApi(private val client: NgaClient) {
                     ),
                     decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
                 )
-                return parsePage(raw, tid = 0, pageHint = null)
+                val page = parsePage(raw, tid = 0, pageHint = null)
+                // 贴条（comment）本身也是 pid，但 JSON 通道对贴条行只返回占位
+                // （pid/lou=0/subject="对主题发表了一条评论"/content 为空）；正文只在
+                // 无 __output 的 HTML 页 `postcontent` 里。命中贴条占位时走非 to=1 HTML 兜底补齐。
+                val target = page.posts.firstOrNull { it.pid == pid }
+                if (target != null && target.content.isBlank()) {
+                    runCatching { replyHtml(pid) }
+                        .getOrNull()
+                        ?.posts
+                        ?.firstOrNull { it.pid == pid && it.content.isNotBlank() }
+                        ?.let { filled ->
+                            return page.copy(posts = page.posts.map { if (it.pid == pid) filled else it })
+                        }
+                }
+                return page
             } catch (e: NgaApiException.ParseError) {
                 lastJsonError = e
             }
         }
 
         val html = try {
-            val raw = client.getRaw(
-                PATH,
-                params = mapOf("pid" to pid.toString(), "__inchst" to "UTF8"),
-                decode = DecodeMode.GB18030,
-            )
-            if (!raw.contains("postArg") || !raw.contains("__CURRENT_TID")) {
-                throw NgaApiException.ParseError("read.php HTML 降级（页面不完整，len=${raw.length}）")
-            }
-            TopicHtmlParser.parse(raw, tid = 0, pageHint = null)
+            replyHtml(pid)
         } catch (e: NgaApiException.ParseError) {
             throw NgaApiException.ParseError(
                 "read.php?pid=$pid JSON 截断（重试 $JSON_ATTEMPTS 次）且 HTML 降级失败：" +
@@ -153,6 +159,19 @@ class TopicReadApi(private val client: NgaClient) {
             )
         }
         return html
+    }
+
+    /** 非 `to=1` 的 HTML 单帖页（`read.php?pid=<pid>` 无 `__output`）：贴条正文只在这个形态里。 */
+    private suspend fun replyHtml(pid: Long): TopicPage {
+        val raw = client.getRaw(
+            PATH,
+            params = mapOf("pid" to pid.toString(), "__inchst" to "UTF8"),
+            decode = DecodeMode.GB18030,
+        )
+        if (!raw.contains("postArg") || !raw.contains("__CURRENT_TID")) {
+            throw NgaApiException.ParseError("read.php HTML 降级（页面不完整，len=${raw.length}）")
+        }
+        return TopicHtmlParser.parse(raw, tid = 0, pageHint = null)
     }
 
     /**
@@ -300,6 +319,43 @@ class TopicReadApi(private val client: NgaClient) {
         )
         return Envelope.parse(raw).requireOk(raw).textAt(0).orEmpty()
     }
+
+    /**
+     * 7.17 赞 / 踩单条回复（`TopicReadApi.md` §9 / §10，`__lib=topic_recommend&__act=add`）。
+     *
+     * 服务端是 **toggle** 语义：同一 `value` 再次请求即取消。
+     * - `value = 1` 赞、`value = -1` 踩；
+     * - 响应 `data[1]` 是本次变化量（+1 生效 / -1 取消），`data[2]` 语义未确认不取；
+     * - 必须显式带 `raw=3` + `__output=11`，否则返回 HTML 包裹或非 JSON。
+     *
+     * @throws NgaApiException.ApiError 业务错误（如「不能支持或反对自己发布的帖子」「你必须先登录论坛」）
+     */
+    suspend fun rateReply(tid: Long, pid: Long, value: Int): RateResult {
+        require(tid > 0L) { "tid 必须大于 0" }
+        require(value == 1 || value == -1) { "value 只能是 1（赞）或 -1（踩）" }
+        val raw = client.postRaw(
+            path = NUKE_PATH,
+            params = mapOf(
+                "__lib" to "topic_recommend",
+                "__act" to "add",
+                "value" to value.toString(),
+                "tid" to tid.toString(),
+                "pid" to pid.toString(),
+                "raw" to "3",
+                "__output" to "11",
+                "__inchst" to "UTF8",
+            ),
+            decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
+        )
+        val env = Envelope.parse(raw).requireOk(raw)
+        return RateResult(
+            message = env.textAt(0)?.takeIf { it.isNotBlank() } ?: "操作成功",
+            delta = env.textAt(1)?.toIntOrNull() ?: 0,
+        )
+    }
+
+    /** 赞 / 踩响应：提示文案 + 本次变化量（+1 生效 / -1 取消）。 */
+    data class RateResult(val message: String, val delta: Int)
 
     /** JSON 形态（`__output=8`）：正常通道。 */
     private suspend fun readTopicJson(

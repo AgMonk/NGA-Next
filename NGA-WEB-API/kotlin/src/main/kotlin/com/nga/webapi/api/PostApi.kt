@@ -516,6 +516,36 @@ class PostApi(private val client: NgaClient) {
     }
 
     /**
+     * 发帖提示（12.7，`get_post_hint`，PostApi.md §8）：仅版面 bit 含 `if_hint`（65536，
+     * 官方 `post.js:17`）时生效，发帖前拉取提示规则表；命中后前端弹「提示信息：… 是否继续？」。
+     *
+     * `GET /nuke.php?__lib=log_post&__act=get_post_hint&__output=8&fid=<fid>`
+     * （官方 JS 用 `raw=1`，Kotlin 同其他端点归一为 `__output=8`；`__lib` 以官方 `post.js:3530`
+     * 为准是 `log_post`，不是 `post`）。回包 `data[0]` 是缓存文本：首行过期时间戳（unix 秒），
+     * 其后成对出现——奇数行匹配模式、下一行为提示文案。无 `data` / 缺字段 / 请求失败一律静默
+     * 返回空串：辅助提示，不阻塞发帖（与 [recentAttach] / [topicKeys] 同口径）。
+     *
+     * 验证码 `per_check` / `per_check_code` 在官方 `post.js:3366-3441` 整段被 `/* … */` 注释，
+     * 属死代码，本层不提供对应接口。
+     */
+    suspend fun getPostHint(fid: Long): String = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = client.getRaw(
+                "/nuke.php",
+                params = mapOf(
+                    "__lib" to "log_post",
+                    "__act" to "get_post_hint",
+                    "__output" to "8",
+                    "__inchst" to "UTF8",
+                    "fid" to fid.toString(),
+                ),
+                decode = DecodeMode.UTF8_STRICT_THEN_GB18030,
+            )
+            Envelope.parse(raw).textAt(0)
+        }.getOrNull().orEmpty()
+    }
+
+    /**
      * 发新主题（12.2）。`subject` 由调用方拼好分类前缀（本层不做拼接）；
      * `attachmentsRaw`/`checkRaw` 非空时原样回传（12.4 上传响应）。
      * 失败（发言间隔 39:/内容 2048:）返回 `success=false` + 服务端原文。
