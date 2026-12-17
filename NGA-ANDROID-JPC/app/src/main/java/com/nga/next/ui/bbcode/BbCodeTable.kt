@@ -41,6 +41,13 @@ object TableSpec {
 
     /** 合并跨度上限（防 `colspan=999` 把网格撑爆）。 */
     const val MAX_SPAN = 99
+
+    /**
+     * 旧版网页表格最小布局宽（dp）：官方 `css_default.css` 对 `.ubbcode .tablecontainer .tablespacer`
+     * 固定 `width: 60em`（约 960 CSS px），所有旧帖版头表格都按这条宽表容器横滑。
+     * 表格含 `td width` 百分比或内在宽超过屏宽时，按此宽度做列宽基准，再交给外层横滑。
+     */
+    const val LEGACY_TABLE_MIN_WIDTH_DP = 960f
 }
 
 /** 归一化后的单元格。 */
@@ -165,7 +172,11 @@ internal fun longestLineWidth(nodes: List<BbsNode>, charWidthDp: Float): Float {
                 }
             }
             is NewlineNode -> flush()
-            is TagNode -> line += longestLineWidth(node.children, charWidthDp)
+            is TagNode -> when (node.name) {
+                // 图片 / 表情 / 随机块里的地址是资源路径，不是正文文字；按最小图宽计入，不参与行文本估宽
+                "img", "smile", "attach", "randomblock" -> Unit
+                else -> line += longestLineWidth(node.children, charWidthDp)
+            }
         }
     }
     flush()
@@ -181,8 +192,10 @@ internal fun countImages(nodes: List<BbsNode>): Int {
     for (node in nodes) {
         when (node) {
             is TagNode -> {
-                if (node.name == "img" || node.name == "smile" || node.name == "attach") n++
-                n += countImages(node.children)
+                when (node.name) {
+                    "img", "smile", "attach", "randomblock" -> n++
+                    else -> n += countImages(node.children)
+                }
             }
             else -> Unit
         }
@@ -193,11 +206,12 @@ internal fun countImages(nodes: List<BbsNode>): Int {
 /**
  * 列宽分配（纯函数，无 Compose / Android 依赖）。
  *
- * 规则：
- * 1. 每列内在宽 `w_i = max(最长行文本 + 图片×40dp + 内边距, MIN_COLUMN_WIDTH_DP)`，封顶 MAX；
- * 2. 若 `Σw_i > availableWidthDp` → **宽表**：列宽取 `w_i`（不压成窄条），表宽 = Σw_i，外层横滑；
- * 3. 否则表铺满可用宽：显式 `width=P%` 的列按 P 占目标宽，其余按内在宽分配余量，每列落在
- *    `[MIN, MAX]`，封顶后的溢出退回未封顶列重分。
+ * 对齐官方网页 `css_default.css` 的旧帖表格口径：
+ * 1. 表格最小布局宽为 `60em`（[TableSpec.LEGACY_TABLE_MIN_WIDTH_DP] = 960dp）；含 `td width`
+ *    百分比或内在宽超屏时表格至少这么宽，外层 `horizontalScroll` 横滑（官方 `.tablespacer`）；
+ * 2. `td width=10/80/10`（百分比总和≈100）严格按百分比分列宽；总和不足 100 的
+ *    `td width=1` 只当作百分比下限，剩余宽度按内容内在宽补齐（官方七列等宽横滑版头）；
+ * 3. 无百分比时按内容内在宽比例铺满目标宽；任何列不低于 [TableSpec.MIN_COLUMN_WIDTH_DP]。
  *
  * @param availableWidthDp 当前可用屏宽（Compose 侧从 `BoxWithConstraints` 取）。
  * @param charWidthDp 纯文本单字估算宽（默认 [TableSpec.DEFAULT_CHAR_WIDTH_DP]，测试可注入）。
@@ -220,35 +234,75 @@ fun layoutColumns(
         }
     }
 
-    val minWidth = FloatArray(n) {
-        maxOf(intrinsic[it].coerceAtMost(TableSpec.MAX_COLUMN_WIDTH_DP), TableSpec.MIN_COLUMN_WIDTH_DP)
+    val pref = FloatArray(n) {
+        intrinsic[it].coerceIn(TableSpec.MIN_COLUMN_WIDTH_DP, TableSpec.MAX_COLUMN_WIDTH_DP)
     }
-    val totalMin = minWidth.sum()
+    val totalMin = pref.sum()
+    val hasPercent = percent.any { it > 0f }
+    val percentSum = percent.sum()
+    val target = (if (hasPercent || totalMin > availableWidthDp) {
+        maxOf(availableWidthDp, TableSpec.LEGACY_TABLE_MIN_WIDTH_DP)
+    } else {
+        availableWidthDp
+    }).coerceAtLeast(n * TableSpec.MIN_COLUMN_WIDTH_DP)
 
-    // 宽表：列宽保留内在最小宽，不压缩；表宽超过可用宽部分交给外层横滑。
-    if (totalMin > availableWidthDp) {
-        return TableWidths(minWidth.toList(), totalMin, wide = true)
+    val widths = FloatArray(n)
+    val autoCols = (0 until n).filter { percent[it] <= 0f }
+    when {
+        hasPercent && autoCols.isEmpty() && percentSum >= 99.5f -> {
+            // 完整百分比列（如版头 td width10/80/10）：严格按百分比分配
+            val sum = percent.sum().coerceAtLeast(0.01f)
+            for (i in 0 until n) widths[i] = target * percent[i] / sum
+        }
+        hasPercent && autoCols.isEmpty() -> {
+            // 百分比总和不足 100（如七个 td width1）：百分比只是下限，余量按内在宽补
+            val floors = FloatArray(n) { target * percent[it] / 100f }
+            val rest = maxOf(0f, target - floors.sum())
+            val weightSum = pref.sum().coerceAtLeast(0.01f)
+            for (i in 0 until n) widths[i] = floors[i] + rest * pref[i] / weightSum
+        }
+        hasPercent -> {
+            // 百分比列 + 自动列：百分比列按份额，自动列按内在宽分剩余
+            var used = 0f
+            for (i in 0 until n) {
+                if (percent[i] > 0f) {
+                    widths[i] = target * percent[i] / 100f
+                    used += widths[i]
+                }
+            }
+            val rest = maxOf(0f, target - used)
+            val weightSum = autoCols.sumOf { pref[it].toDouble() }.coerceAtLeast(0.01).toFloat()
+            for (i in autoCols) widths[i] = rest * pref[i] / weightSum
+        }
+        else -> {
+            val weightSum = pref.sum().coerceAtLeast(0.01f)
+            for (i in 0 until n) widths[i] = target * pref[i] / weightSum
+        }
     }
 
-    // 非宽表：表铺满屏宽。显式百分比列按百分比占目标宽，其余按内在宽分配余量。
-    val weight = FloatArray(n) { i ->
-        if (percent[i] > 0f) percent[i] else intrinsic[i].coerceAtLeast(1f)
-    }
-    val weightSum = weight.sum().coerceAtLeast(1f)
-    val slack = availableWidthDp - totalMin
-    var final = FloatArray(n) { minWidth[it] + slack * weight[it] / weightSum }
+    enforceMinColumnWidth(widths, target, TableSpec.MIN_COLUMN_WIDTH_DP)
+    return TableWidths(widths.toList(), widths.sum(), wide = widths.sum() > availableWidthDp + 0.5f)
+}
 
-    // 封顶 MAX：超出部分退回未封顶列重分，两轮兜住极端分布。
-    repeat(2) {
-        val capped = FloatArray(n) { final[it].coerceAtMost(TableSpec.MAX_COLUMN_WIDTH_DP) }
-        val overflow = final.sum() - capped.sum()
-        final = capped
-        if (overflow <= 0f) return@repeat
-        val open = weight.indices.filter { final[it] < TableSpec.MAX_COLUMN_WIDTH_DP - 0.01f }
-        if (open.isEmpty()) return@repeat
-        val openWeight = open.sumOf { weight[it].toDouble() }.coerceAtLeast(1.0)
-        for (i in open) final[i] += (overflow * weight[i] / openWeight).toFloat()
+/** 把低于最小列宽的列抬到 [minWidth]，超出部分按其余列可压缩余量等比扣回，保持总宽目标。 */
+private fun enforceMinColumnWidth(widths: FloatArray, target: Float, minWidth: Float) {
+    var changed = true
+    while (changed) {
+        changed = false
+        val deficit = widths.indices.sumOf { i ->
+            if (widths[i] < minWidth) (minWidth - widths[i]).toDouble() else 0.0
+        }.toFloat()
+        if (deficit <= 0.01f) break
+        for (i in widths.indices) if (widths[i] < minWidth) widths[i] = minWidth
+        val reducible = widths.indices.sumOf { i -> maxOf(0f, widths[i] - minWidth).toDouble() }.toFloat()
+        if (reducible <= 0.01f) break
+        val excess = maxOf(0f, widths.sum() - target)
+        val take = minOf(deficit, excess, reducible)
+        if (take <= 0.01f) break
+        for (i in widths.indices) {
+            val room = widths[i] - minWidth
+            if (room > 0.01f) widths[i] -= take * (room / reducible)
+        }
+        changed = true
     }
-
-    return TableWidths(final.toList(), availableWidthDp, wide = false)
 }

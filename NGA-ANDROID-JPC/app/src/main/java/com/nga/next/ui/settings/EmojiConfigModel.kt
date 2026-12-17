@@ -129,6 +129,22 @@ fun toggleEmojiGroupHidden(key: String, enabled: Boolean, hiddenKeys: Set<String
 }
 
 /**
+ * 一键全开：把当前列出的全部表情分组 key 从隐藏集合移除（其它未列出的键保持不动）。
+ */
+fun enableAllEmojiGroups(keys: Collection<String>, hiddenKeys: Set<String>): Set<String> =
+    hiddenKeys - keys.toSet()
+
+/**
+ * 一键全关：把当前列出的全部表情分组 key 加入隐藏集合（其它未列出的键保持不动）。
+ */
+fun disableAllEmojiGroups(keys: Collection<String>, hiddenKeys: Set<String>): Set<String> =
+    hiddenKeys + keys.toSet()
+
+/** 当前列出的分组里已启用的数量（管理页顶部摘要行用）。 */
+fun enabledEmojiGroupCount(keys: Collection<String>, hiddenKeys: Set<String>): Int =
+    keys.count { it !in hiddenKeys }
+
+/**
  * 把官方 / 第三方分组归成独立页面的「包 → 分组」结构：官方包在前、第三方包在后；
  * 某一侧为空就不出包（与旧 App 只列存在的包一致）。
  */

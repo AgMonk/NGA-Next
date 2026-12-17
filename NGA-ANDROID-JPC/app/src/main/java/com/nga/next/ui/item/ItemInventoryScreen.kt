@@ -31,17 +31,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nga.next.ui.me.MeLoginHint
 import com.nga.next.viewmodel.ItemInventoryViewModel
+import com.nga.next.viewmodel.ItemUseLogic
 import com.nga.webapi.model.InventoryItem
 import com.nga.webapi.model.itemTypeLabel
 
 /**
- * 道具背包页（B2.9 只读浏览 + 13.4 写操作）。
+ * 道具背包页（B2.9 浏览 + 使用）。
  *
  * 四态：首屏转圈 / 未登录 / 错误+重试 / 内容（含空列表）。条目按状态位拆成「可用」
- * 与「不可用」两段；条目点击弹出详情，详情内提供 13.4 写操作入口：堆叠（同类合并）、
- * 拆分、出售、挂售、解锁库存；页面顶部提供兑换码入口。
+ * 与「不可用」两段；条目点击弹出详情，详情内仅提供「使用」。
  *
- * 购买 / 使用 / 赠送按钮不在本页（13.2 / 13.3 已裁决排除）。写操作进行中防重复提交，
+ * 写操作仅支持使用库存道具；写操作进行中防重复提交，
  * 成功后 VM 重拉背包，失败 / 成功回执走底部 Snackbar。
  */
 @Composable
@@ -49,6 +49,8 @@ fun ItemInventoryScreen(
     vm: ItemInventoryViewModel,
     onNeedLogin: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 当前登录用户 uid：使用弹窗里徽章固定对自己 / 「填自己」用。 */
+    selfUid: Long? = null,
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -65,19 +67,6 @@ fun ItemInventoryScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    onClick = { dialog = InventoryDialog.CodeInput },
-                    enabled = !state.busy,
-                ) { Text("使用兑换码") }
-            }
-
             when {
                 state.loading -> ItemCenterLoading()
 
@@ -115,7 +104,6 @@ fun ItemInventoryScreen(
                     }
                 }
             }
-        }
 
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
@@ -124,90 +112,26 @@ fun ItemInventoryScreen(
         InventoryDetailDialog(
             item = item,
             busy = state.busy,
-            onStack = { dialog = InventoryDialog.StackConfirm(item) },
-            onSplit = { dialog = InventoryDialog.SplitInput(item) },
-            onSell = { dialog = InventoryDialog.SellInput(item) },
-            onStoreSell = { dialog = InventoryDialog.StoreSellInput(item) },
-            onUnlock = { dialog = InventoryDialog.UnlockConfirm(item) },
+            onUse = { dialog = InventoryDialog.UseInput(item) },
             onDismiss = { detail = null },
         )
     }
 
     when (val current = dialog) {
-        is InventoryDialog.StackConfirm -> ItemConfirmDialog(
-            title = "堆叠合并",
-            text = "将背包内与「${current.item.displayName}」同类的道具全部合并为这一张（数量累加）；合并后原独立 ID 不可复原。",
-            confirmLabel = "合并",
+        is InventoryDialog.UseInput -> ItemUseArgDialog(
+            title = "使用道具",
+            itemName = current.item.displayName,
+            type = current.item.type,
+            typeLabel = itemTypeLabel(current.item.type),
+            description = current.item.meta?.description.orEmpty(),
+            willConsume = ItemUseLogic.willConsume(current.item.bit),
+            selfUid = selfUid,
             enabled = !state.busy,
-            onConfirm = {
-                vm.stack(current.item.id)
+            confirmLabel = "使用",
+            onConfirm = { arg ->
+                vm.use(current.item.id, arg)
                 dialog = null
                 detail = null
-            },
-            onDismiss = { dialog = null },
-        )
-
-        is InventoryDialog.SplitInput -> ItemNumberInputDialog(
-            title = "拆分数目",
-            hint = "从「${current.item.displayName}」拆出多少张独立道具（当前持有 ×${current.item.count}）",
-            initial = "1",
-            min = 1,
-            fallback = 1,
-            enabled = !state.busy,
-            onConfirm = { count ->
-                vm.split(current.item.id, count)
-                dialog = null
-                detail = null
-            },
-            onDismiss = { dialog = null },
-        )
-
-        is InventoryDialog.SellInput -> ItemNumberInputDialog(
-            title = "出售道具",
-            hint = "出售「${current.item.displayName}」的价格（留空按 0）",
-            initial = "0",
-            min = 0,
-            fallback = 0,
-            enabled = !state.busy,
-            onConfirm = { price ->
-                vm.sell(current.item.id, price)
-                dialog = null
-                detail = null
-            },
-            onDismiss = { dialog = null },
-        )
-
-        is InventoryDialog.StoreSellInput -> ItemStoreSellDialog(
-            title = "挂售到商店",
-            initialPrice = "0",
-            useRepuInit = false,
-            enabled = !state.busy,
-            onConfirm = { price, useRepu ->
-                vm.storeSell(current.item.id, price, useRepu)
-                dialog = null
-                detail = null
-            },
-            onDismiss = { dialog = null },
-        )
-
-        is InventoryDialog.UnlockConfirm -> ItemConfirmDialog(
-            title = "解锁库存",
-            text = "解锁「${current.item.displayName}」？被锁定的道具解锁后才可堆叠 / 拆分 / 出售。",
-            confirmLabel = "解锁",
-            enabled = !state.busy,
-            onConfirm = {
-                vm.unlock(uid = null)
-                dialog = null
-                detail = null
-            },
-            onDismiss = { dialog = null },
-        )
-
-        InventoryDialog.CodeInput -> ItemCodeDialog(
-            enabled = !state.busy,
-            onConfirm = { code, arg ->
-                vm.codeUse(code, arg)
-                dialog = null
             },
             onDismiss = { dialog = null },
         )
@@ -216,16 +140,12 @@ fun ItemInventoryScreen(
     }
 }
 
-/** 背包条目操作弹窗：详情 + 13.4 写操作入口。 */
+/** 背包条目操作弹窗：详情 + 使用入口。 */
 @Composable
 private fun InventoryDetailDialog(
     item: InventoryItem,
     busy: Boolean,
-    onStack: () -> Unit,
-    onSplit: () -> Unit,
-    onSell: () -> Unit,
-    onStoreSell: () -> Unit,
-    onUnlock: () -> Unit,
+    onUse: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -269,16 +189,12 @@ private fun InventoryDetailDialog(
         },
         confirmButton = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onStack, enabled = !busy) { Text("堆叠") }
-                    TextButton(onClick = onSplit, enabled = !busy) { Text("拆分") }
-                    TextButton(onClick = onSell, enabled = !busy) { Text("出售") }
-                    TextButton(onClick = onStoreSell, enabled = !busy) { Text("挂售") }
+                if (ItemUseLogic.canUse(item.type)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = onUse, enabled = !busy && item.available) { Text("使用") }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!item.available) {
-                        TextButton(onClick = onUnlock, enabled = !busy) { Text("解锁库存") }
-                    }
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
             }
@@ -286,7 +202,7 @@ private fun InventoryDetailDialog(
     )
 }
 
-/** 背包卡片行：图标 + 名称 / 数量 / 大类 / 状态标记 / 说明；点击弹出详情与写操作入口。 */
+/** 背包卡片行：图标 + 名称 / 数量 / 大类 / 状态标记 / 说明；点击弹出详情与使用入口。 */
 @Composable
 private fun InventoryCard(item: InventoryItem, onClick: () -> Unit) {
     Card(
@@ -348,23 +264,8 @@ private fun InventoryCard(item: InventoryItem, onClick: () -> Unit) {
 
 /** 背包条目操作弹窗状态。 */
 private sealed interface InventoryDialog {
-    /** 堆叠：同类合并（count=0）。 */
-    data class StackConfirm(val item: InventoryItem) : InventoryDialog
-
-    /** 拆分：输入拆出数量。 */
-    data class SplitInput(val item: InventoryItem) : InventoryDialog
-
-    /** 出售：输入价格（默许 0）。 */
-    data class SellInput(val item: InventoryItem) : InventoryDialog
-
-    /** 挂售：价格 + use_repu 开关。 */
-    data class StoreSellInput(val item: InventoryItem) : InventoryDialog
-
-    /** 解锁库存：二次确认。 */
-    data class UnlockConfirm(val item: InventoryItem) : InventoryDialog
-
-    /** 兑换码：code + 可选 arg。 */
-    data object CodeInput : InventoryDialog
+    /** 使用：按大类填写目标参数（act=use）。 */
+    data class UseInput(val item: InventoryItem) : InventoryDialog
 }
 
 /** 展示名：元信息名称缺失时回退大类文案。 */

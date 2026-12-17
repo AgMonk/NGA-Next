@@ -4,10 +4,10 @@ import com.nga.webapi.model.NoticeBox
 import com.nga.webapi.model.NoticeItem
 
 /**
- * 提醒通知（分包 A）的纯逻辑：不触 Android / MMKV / WorkManager，便于 JVM 单测覆盖。
+ * 提醒消息与通知的纯逻辑：不触 Android / MMKV / WorkManager，便于 JVM 单测覆盖。
  *
- * 与展示层 [com.nga.next.viewmodel.NoticeViewModel] 同一套水位口径：
- * 水位 = 已处理条目的最大时间戳，之后只通知 `time > 水位` 的条目；空列表不推进水位。
+ * 只有一个清空水位，且只由用户执行「清空」推进；查询结果统一与已有数据合并，
+ * 后台轮询按「水位之后且不在本地已读表中」判定未读并推送通知。
  */
 
 /**
@@ -30,6 +30,43 @@ data class NoticeNotifyEntry(
  */
 fun noticeKey(item: NoticeItem): String =
     "${item.type}-${item.time}-${item.tid}-${item.pid}"
+
+/**
+ * 将一次查询结果与当前已有数据合并（三分类分别按 [noticeKey] 去重）：
+ * - 已有条目保留，查询结果中同 key 的条目覆盖旧值；
+ * - 每个分类合并后按时间倒序；
+ * - 服务端标量 `unread` / `lasttime` 取本次查询结果。
+ */
+fun mergeNoticeBox(existing: NoticeBox, fetched: NoticeBox): NoticeBox {
+    fun mergeBucket(old: List<NoticeItem>, new: List<NoticeItem>): List<NoticeItem> {
+        val byKey = LinkedHashMap<String, NoticeItem>()
+        old.forEach { byKey[noticeKey(it)] = it }
+        new.forEach { byKey[noticeKey(it)] = it }
+        return byKey.values.sortedByDescending { it.time }
+    }
+    return NoticeBox(
+        reply = mergeBucket(existing.reply, fetched.reply),
+        message = mergeBucket(existing.message, fetched.message),
+        system = mergeBucket(existing.system, fetched.system),
+        unread = fetched.unread,
+        lasttime = fetched.lasttime,
+    )
+}
+
+/**
+ * 轮询层判定需要推送通知的未读条目：
+ * 水位之后（`time > watermark`）且不在本地已读表中，按 [noticeKey] 去重并按时间倒序。
+ */
+fun unreadNoticeItems(
+    box: NoticeBox,
+    watermark: Long,
+    readKeys: Collection<String>,
+): List<NoticeItem> {
+    val readSet = readKeys.toHashSet()
+    return newNoticeItems(box, watermark)
+        .filter { noticeKey(it) !in readSet }
+        .distinctBy { noticeKey(it) }
+}
 
 /**
  * 平铺 reply + message + system 三分类信箱，按水位过滤后按时间倒序。
@@ -75,3 +112,35 @@ fun buildNoticeEntries(items: List<NoticeItem>): List<NoticeNotifyEntry> {
  */
 fun maxNoticeTime(items: List<NoticeItem>): Long =
     items.maxOfOrNull { it.time } ?: 0L
+
+/**
+ * 系统通知的展示摘要：把一批新未读提醒合并成**一条**通知的内容。
+ *
+ * - 只有一条时直接用该条的标题 / 正文；
+ * - 多条时标题带「N 条新消息」，正文取最新一条（[entries] 已按时间倒序），
+ *   展开文本逐行列出每条「标题：正文」（正文为空或与标题相同时只列标题）；
+ * - 空列表返回空摘要（调用方不应发通知）。
+ */
+data class NoticeNotifyDigest(
+    val title: String,
+    val text: String,
+    val bigText: String,
+)
+
+fun buildNoticeDigest(entries: List<NoticeNotifyEntry>): NoticeNotifyDigest {
+    if (entries.isEmpty()) return NoticeNotifyDigest(title = "", text = "", bigText = "")
+    val latest = entries.first()
+    if (entries.size == 1) {
+        val body = latest.body.ifBlank { latest.title }
+        return NoticeNotifyDigest(title = latest.title, text = body, bigText = body)
+    }
+    val title = "NGA 提醒（${entries.size} 条新消息）"
+    val text = latest.body.ifBlank { latest.title }
+    val bigText = entries.joinToString("\n") { entry ->
+        when {
+            entry.body.isBlank() || entry.body == entry.title -> entry.title
+            else -> "${entry.title}：${entry.body}"
+        }
+    }
+    return NoticeNotifyDigest(title = title, text = text, bigText = bigText)
+}

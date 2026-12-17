@@ -47,7 +47,6 @@ import com.nga.next.ui.checkin.CheckInMissionTabContent
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.data.DefaultItemRepository
-import com.nga.next.ui.item.ItemCreateDialog
 import com.nga.next.ui.item.ItemInventoryScreen
 import com.nga.next.ui.item.ItemStoreScreen
 import com.nga.next.ui.me.MeBlockContent
@@ -61,7 +60,6 @@ import com.nga.next.viewmodel.CheckInUiState
 import com.nga.next.viewmodel.CheckInViewModel
 import com.nga.next.viewmodel.FollowTab
 import com.nga.next.viewmodel.FollowViewModel
-import com.nga.next.viewmodel.ItemCreateViewModel
 import com.nga.next.viewmodel.ItemInventoryViewModel
 import com.nga.next.viewmodel.ItemStoreViewModel
 import com.nga.next.viewmodel.MeBlockViewModel
@@ -127,6 +125,8 @@ fun MeScreen(
     onOpenMessages: () -> Unit = {},
     onOpenFavorites: () -> Unit = {},
     onFindUser: () -> Unit = {},
+    /** B1.5 / A11：通用菜单「主题历史」入口（宿主挂 `Screen.TopicHistory`）。 */
+    onTopicHistory: (() -> Unit)? = null,
     /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
@@ -166,7 +166,7 @@ fun MeScreen(
     }
     val blockMessage by blockVm.message.collectAsStateWithLifecycle()
 
-    // 道具商店 / 背包（B2.8 / B2.9，只读浏览）：只接列表与详情，写操作按钮禁用 +「暂不支持」。
+    // 道具商店 / 背包（B2.8 / B2.9 + 13.2 购买 / 使用 / 购买并使用）：写操作结果由各页 Snackbar 回执。
     val itemStoreVm: ItemStoreViewModel = viewModel(key = "me-item-store") {
         ItemStoreViewModel(
             repo = DefaultItemRepository(ItemApi(container.ngaClient)),
@@ -179,16 +179,6 @@ fun MeScreen(
             selfUid = { container.accountRepository.cachedUid },
         )
     }
-    // 13.6 创建道具（管理员接口 act=new；普通账号会被服务端「权限不够」拦下，表单本身不限制）。
-    val itemCreateVm: ItemCreateViewModel = viewModel(key = "me-item-create") {
-        ItemCreateViewModel.factory(
-            itemApi = ItemApi(container.ngaClient),
-            selfUid = { container.accountRepository.cachedUid },
-        )
-    }
-    val itemCreateState by itemCreateVm.state.collectAsStateWithLifecycle()
-    var showItemCreate by remember { mutableStateOf(false) }
-
     // 屏蔽用户里「纯用户名」的存量 token 需要 UID 才能进用户中心，
     // 用正文页 @ 用户同一套 `SearchApi.resolveUidByUsername` 反查（这里只做依赖装配）。
     val searchRepository = remember { DefaultSearchRepository(SearchApi(container.ngaClient)) }
@@ -247,6 +237,7 @@ fun MeScreen(
                         onMessages = onOpenMessages,
                         onFavorites = onOpenFavorites,
                         onFindUser = onFindUser,
+                        onTopicHistory = onTopicHistory,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
                     )
@@ -279,6 +270,7 @@ fun MeScreen(
                                     blockVm = blockVm,
                                     itemStoreVm = itemStoreVm,
                                     itemInventoryVm = itemInventoryVm,
+                                    selfUid = container.accountRepository.cachedUid,
                                     onNeedLogin = onNeedLogin,
                                     onOpenTopic = onOpenTopic,
                                     onOpenUser = onOpenUser,
@@ -286,7 +278,6 @@ fun MeScreen(
                                     resolveUid = { name ->
                                         runCatching { searchRepository.resolveUidByUsername(name) }.getOrNull()
                                     },
-                                    onOpenCreate = { showItemCreate = true },
                                     onSign = { checkInVm.sign() },
                                     onCompleteMission = { checkInVm.complete(it) },
                                     onAutoCheckIn = { checkInVm.setAutoCheckIn(it) },
@@ -324,6 +315,7 @@ fun MeScreen(
                             blockVm = blockVm,
                             itemStoreVm = itemStoreVm,
                             itemInventoryVm = itemInventoryVm,
+                            selfUid = container.accountRepository.cachedUid,
                             onNeedLogin = onNeedLogin,
                             onOpenTopic = onOpenTopic,
                             onOpenUser = onOpenUser,
@@ -331,7 +323,6 @@ fun MeScreen(
                             resolveUid = { name ->
                                 runCatching { searchRepository.resolveUidByUsername(name) }.getOrNull()
                             },
-                            onOpenCreate = { showItemCreate = true },
                             onSign = { checkInVm.sign() },
                             onCompleteMission = { checkInVm.complete(it) },
                             onAutoCheckIn = { checkInVm.setAutoCheckIn(it) },
@@ -342,23 +333,6 @@ fun MeScreen(
                 }
             }
         }
-    }
-
-    // 13.6 创建道具表单弹窗（道具商店分页「创建道具」按钮打开）。
-    if (showItemCreate) {
-        ItemCreateDialog(
-            state = itemCreateState,
-            onTypeChange = itemCreateVm::updateType,
-            onSubTypeChange = itemCreateVm::updateSubType,
-            onUidChange = itemCreateVm::updateUid,
-            onCountChange = itemCreateVm::updateCount,
-            onPriceChange = itemCreateVm::updatePrice,
-            onSubmit = itemCreateVm::submit,
-            onDismiss = {
-                showItemCreate = false
-                itemCreateVm.consumeReceipt()
-            },
-        )
     }
 }
 
@@ -439,12 +413,12 @@ private fun MePageContent(
     blockVm: MeBlockViewModel,
     itemStoreVm: ItemStoreViewModel,
     itemInventoryVm: ItemInventoryViewModel,
+    selfUid: Long?,
     onNeedLogin: () -> Unit,
     onOpenTopic: (Long) -> Unit,
     onOpenUser: (Long) -> Unit,
     onMessage: (String) -> Unit,
     resolveUid: suspend (String) -> Long?,
-    onOpenCreate: () -> Unit,
     onSign: () -> Unit,
     onCompleteMission: (Long) -> Unit,
     onAutoCheckIn: (Boolean) -> Unit,
@@ -493,10 +467,14 @@ private fun MePageContent(
         MeTab.STORE -> ItemStoreScreen(
             vm = itemStoreVm,
             onNeedLogin = onNeedLogin,
-            onOpenCreate = onOpenCreate,
+            selfUid = selfUid,
         )
 
-        MeTab.INVENTORY -> ItemInventoryScreen(vm = itemInventoryVm, onNeedLogin = onNeedLogin)
+        MeTab.INVENTORY -> ItemInventoryScreen(
+                            vm = itemInventoryVm,
+                            onNeedLogin = onNeedLogin,
+                            selfUid = selfUid,
+                        )
     }
 }
 

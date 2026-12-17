@@ -10,12 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/**
- * 道具商店页状态（B2.8，只读浏览）。
- *
- * 四态由 [loading] / [items] / [error] / [needLogin] 组合：首屏转圈、内容、空列表、错误+重试。
- * 商店只提供列表与详情浏览，**购买 / 购买并使用不在本 VM 提供动作**（写操作本轮排除）。
- */
+/** 道具商店页状态（B2.8 浏览 + 13.2 购买 / 购买并使用）。 */
 data class ItemStoreUiState(
     val loading: Boolean = true,
     val items: List<StoreItem> = emptyList(),
@@ -25,14 +20,18 @@ data class ItemStoreUiState(
     val selectedType: Int = 0,
     val error: String? = null,
     val needLogin: Boolean = false,
+    /** 写操作进行中（全局防重复提交）。 */
+    val busy: Boolean = false,
+    /** 当前正在操作的商店条目 ID。 */
+    val busyId: Long? = null,
 )
 
 /**
  * 道具商店 VM（B2.8）。
  *
- * 仅调用仓库的只读分页接口；筛选切换重拉第 1 页，[loadMore] 续拉下一页。
- * 不持有任何写操作入口：购买 / 使用 / 赠送 / 堆叠 / 拆分 / 出售 / 挂售 / 兑换 / 解锁
- * 一律不触发请求。
+ * 只读：[refresh] / [loadMore] / [selectType]。
+ * 13.2 写操作：[buy] 单独购买（激活码 / 徽章），[buyAndUse] 购买并使用（对人 / 对贴）。
+ * 成功后重拉当前筛选第一页并透出服务端文案；失败只挂一次性文案。
  */
 class ItemStoreViewModel(
     private val repo: ItemRepository,
@@ -42,7 +41,12 @@ class ItemStoreViewModel(
     private val _uiState = MutableStateFlow(ItemStoreUiState())
     val uiState: StateFlow<ItemStoreUiState> = _uiState.asStateFlow()
 
+    /** 一次性回执文案（成功服务端文案 / 失败原因）；UI 弹完后调 [consumeMessage]。 */
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
     private var loadingMore = false
+    private var busy = false
 
     init {
         refresh()
@@ -102,6 +106,53 @@ class ItemStoreViewModel(
                     _uiState.value = cur.copy(error = it.userMessage("加载更多失败"))
                 }
             loadingMore = false
+        }
+    }
+
+    // ------------------------------------------------------------ 13.2 写操作
+
+    /** 购买道具：[count] 必须 ≥ 1；成功后重拉当前筛选第一页。 */
+    fun buy(itemId: Long, count: Int) {
+        if (count <= 0) {
+            _message.value = "购买数量至少为 1"
+            return
+        }
+        runWrite(itemId, "购买失败") { repo.buy(itemId, count) }
+    }
+
+    /** 购买并使用：对人 / 对贴道具的 [arg] 已由 [ItemUseLogic.resolveArg] 校验拼装。 */
+    fun buyAndUse(itemId: Long, arg: String) {
+        if (arg.isBlank()) {
+            _message.value = "请先填写使用目标"
+            return
+        }
+        runWrite(itemId, "购买并使用失败") { repo.buyAndUse(itemId, arg) }
+    }
+
+    /** 消费一次性回执文案（UI 弹完 Snackbar 后调）。 */
+    fun consumeMessage() {
+        _message.value = null
+    }
+
+    private fun runWrite(itemId: Long, failureLabel: String, block: suspend () -> String) {
+        if (busy) return
+        if ((selfUid() ?: 0L) <= 0L) {
+            _uiState.value = _uiState.value.copy(needLogin = true, loading = false)
+            return
+        }
+        busy = true
+        _uiState.value = _uiState.value.copy(busy = true, busyId = itemId)
+        viewModelScope.launch {
+            runCatching { block() }
+                .onSuccess { text ->
+                    _message.value = text.ifBlank { "操作成功" }
+                    refresh()
+                }
+                .onFailure {
+                    _message.value = it.userMessage(failureLabel)
+                }
+            busy = false
+            _uiState.value = _uiState.value.copy(busy = false, busyId = null)
         }
     }
 }

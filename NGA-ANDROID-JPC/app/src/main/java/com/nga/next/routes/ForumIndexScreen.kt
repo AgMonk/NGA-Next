@@ -73,6 +73,8 @@ fun ForumIndexScreen(
     onAccount: () -> Unit,
     /** 11.x 搜索入口（旧 App 挂在 toolbar 菜单 `search.xml`，不占 tab）。 */
     onSearch: () -> Unit = {},
+    /** 通用菜单「找人」入口：直达搜索页「搜人」标签；默认退回普通搜索。 */
+    onFindUser: () -> Unit = onSearch,
     /** 顶栏链接按钮：读取剪贴板里的官方链接并在本应用内打开。 */
     onOpenClipboardLink: () -> Unit = {},
     /** 10.1/10.2 收藏夹入口（进通用菜单 `common_menu.xml`）。 */
@@ -153,7 +155,7 @@ fun ForumIndexScreen(
                         onNotices = onNotices,
                         onMessages = onMessages,
                         onFavorites = onFavorites,
-                        onFindUser = onSearch,
+                        onFindUser = onFindUser,
                         onTopicHistory = onTopicHistory,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,

@@ -179,6 +179,8 @@ fun TopicReadScreen(
     tid: Long,
     onBack: () -> Unit,
     onNeedLogin: () -> Unit,
+    /** 顶栏「提醒」按钮：宿主跳提醒消息页（替代原顶栏刷新按钮；刷新仍在右下浮动按钮组）。 */
+    onNotices: () -> Unit = {},
     /**
      * B1.5 / A11：从「主题历史」进来时恢复上次读到的页码；null = 第 1 页。
      *
@@ -229,6 +231,12 @@ fun TopicReadScreen(
     onOpenUser: (Long) -> Unit = {},
     /** B1.5：通用菜单里的「主题历史」入口（宿主挂 `Screen.TopicHistory`）。 */
     onTopicHistory: () -> Unit = {},
+    /** 通用菜单「私信」入口（宿主挂 `Screen.Messages`）。 */
+    onMessages: (() -> Unit)? = null,
+    /** 通用菜单「收藏夹」入口（宿主挂 `Screen.Favorites`）。 */
+    onFavorites: (() -> Unit)? = null,
+    /** 通用菜单「找人」入口（宿主挂 `Screen.Search(initialTab = 2)` 搜人页）。 */
+    onFindUser: (() -> Unit)? = null,
     /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
@@ -684,7 +692,7 @@ var showFloorJump by remember { mutableStateOf(false) }
         topBar = {
             // 与主题列表页同一套顶栏（`ui/common/NgaSectionTopBar.kt`，2026-12-15 用户口径：
             // 返回左箭头 + 标题 + 右侧同一组按钮，别两页各写一套）。
-            // 正文页顶栏原先堆了 8 个文字按钮把标题挤没了，现在只外露「搜索（页内查找）/ 刷新 / 更多」，
+            // 正文页顶栏原先堆了 8 个文字按钮把标题挤没了，现在只外露「搜索（页内查找）/ 提醒 / 更多」，
             // 其余（复制链接、收藏本帖、筛选视角、跳页、目录）收进同一个「更多」菜单。
             NgaSectionTopBar(
                 title = currentTopicTitle,
@@ -694,19 +702,21 @@ var showFloorJump by remember { mutableStateOf(false) }
                     IconButton(onClick = { inPageSearchOpen = true }) {
                         Icon(NgaIcons.Search, contentDescription = "页内查找")
                     }
-                    IconButton(onClick = { vm.refresh() }, enabled = !state.loading) {
-                        Icon(NgaIcons.Refresh, contentDescription = "刷新")
+                    // 提醒入口与主题列表页同位置（用户口径：移除顶栏刷新按钮，换成提醒消息按钮）；
+                    // 正文刷新仍在右下浮动按钮组里的刷新按钮。
+                    IconButton(onClick = onNotices) {
+                        Icon(NgaIcons.Notifications, contentDescription = "提醒")
                     }
                     NgaCommonMenuButton(
-                        // 通用菜单里的提醒/私信等本屏没有回调，仍按「待接入」显示
-                        onNotices = null,
-                        onMessages = null,
+                        // 提醒已提到顶栏，通用菜单不再重复「提醒」行（对齐主题列表页）
+                        showNotices = false,
+                        onMessages = onMessages,
                         // B1.5：正文页也能进主题浏览历史（不再显示「待接入」）
                         onTopicHistory = onTopicHistory,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
-                        onFavorites = null,
-                        onFindUser = null,
+                        onFavorites = onFavorites,
+                        onFindUser = onFindUser,
                         trailing = { dismiss ->
                             // 复制组：复制官方链接 / 复制 BBCode（旧 App `mi_copy_link` 的延伸）；
                             // 系统分享入口已按 2026-12-16 口径移除。

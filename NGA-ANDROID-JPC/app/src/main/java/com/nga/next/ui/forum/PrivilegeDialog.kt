@@ -3,8 +3,6 @@ package com.nga.next.ui.forum
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +25,8 @@ import com.nga.webapi.model.PrivilegePart
  * 点击回调 [onOpenUser] 跳站内用户中心（对齐 web-vite `PrivilegeDialog` 的链接站内化）。
  *
  * 错态原样透出服务端文案，空态给一句可读提示，都不崩。
+ *
+ * 渲染口径：用户链接高亮可点，且**每个版主 / 副版主名称独占一行**（见 [privilegeTextRows]）。
  */
 @Composable
 fun PrivilegeDialog(
@@ -90,15 +90,37 @@ fun PrivilegeDialog(
     )
 }
 
-/** 权限正文片段：纯文本原样渲染，用户链接高亮且可点；同一段内按行内流式排布（版主名单不逐个换行）。 */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * 权限正文片段按行渲染（用户口径 2026-12-17）：**版主 / 副版主名称每行一个**。
+ *
+ * - 每个 [PrivilegePart.UserLink] 独占一行，保持可点跳用户中心；
+ * - 文本片段按 `\n` 拆行并 trim，纯分隔符行（`、` `,` `/` 等）丢弃，其余标签行（如「版主：」）保留；
+ * - 这样无论服务端把名单写成空格 / 顿号 / `<br>` 分隔，界面都稳定一行一个版主。
+ */
+internal fun privilegeTextRows(parts: List<PrivilegePart>): List<PrivilegePart> {
+    val rows = mutableListOf<PrivilegePart>()
+    parts.forEach { part ->
+        when (part) {
+            is PrivilegePart.Text -> part.text.split('\n').forEach { raw ->
+                val line = raw.trim()
+                if (line.isNotEmpty() && !PRIVILEGE_SEPARATOR_ONLY.matches(line)) {
+                    rows += PrivilegePart.Text(line)
+                }
+            }
+            is PrivilegePart.UserLink -> rows += part
+        }
+    }
+    return rows
+}
+
+private val PRIVILEGE_SEPARATOR_ONLY = Regex("^[\\s、,，/|·;；]+$")
+
+/** 权限正文片段：每行一个片段（用户链接高亮且可点；版主名称一行一个）。 */
 @Composable
 private fun PartsText(parts: List<PrivilegePart>, onOpenUser: (Long) -> Unit) {
-    FlowRow(
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        parts.forEach { part ->
+    val rows = privilegeTextRows(parts)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.forEach { part ->
             when (part) {
                 is PrivilegePart.Text -> Text(
                     text = part.text,

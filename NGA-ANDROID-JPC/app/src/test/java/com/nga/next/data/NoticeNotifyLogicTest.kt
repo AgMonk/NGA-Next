@@ -85,6 +85,37 @@ class NoticeNotifyLogicTest {
     }
 
     @Test
+    fun `merge keeps old items missing from fetched and lets fetched replace same key`() = runTest {
+        val oldOnly = item(type = 1, time = 1000, tid = 1)
+        val sameKeyOld = item(type = 2, time = 2000, tid = 2, subject = "旧标题")
+        val sameKeyNew = item(type = 2, time = 2000, tid = 2, subject = "新标题")
+        val fresh = item(type = 3, time = 3000, tid = 3)
+
+        val merged = mergeNoticeBox(
+            existing = box(reply = listOf(oldOnly, sameKeyOld)),
+            fetched = box(reply = listOf(sameKeyNew, fresh)),
+        )
+
+        assertEquals(listOf(3000L, 2000L, 1000L), merged.reply.map { it.time })
+        assertEquals("新标题", merged.reply[1].subject)
+    }
+
+    @Test
+    fun `unread items exclude watermark and read keys`() = runTest {
+        val cleared = item(type = 1, time = 500, tid = 1)
+        val read = item(type = 1, time = 1000, tid = 2)
+        val unread = item(type = 1, time = 1500, tid = 3)
+
+        val result = unreadNoticeItems(
+            box = box(reply = listOf(cleared, read, unread)),
+            watermark = 800L,
+            readKeys = listOf(noticeKey(read)),
+        )
+
+        assertEquals(listOf(unread), result)
+    }
+
+    @Test
     fun `noticeKey uses type time tid pid`() = runTest {
         val i = item(type = 7, time = 1700, tid = 48090001, pid = 555)
 
@@ -143,5 +174,50 @@ class NoticeNotifyLogicTest {
     @Test
     fun `empty box builds no entries`() = runTest {
         assertTrue(buildNoticeEntries(newNoticeItems(box(), 0L)).isEmpty())
+    }
+
+    @Test
+    fun `digest uses entry title and body for single notice`() = runTest {
+        val entries = buildNoticeEntries(listOf(item(actorName = "某人", subject = "回复了你的主题")))
+
+        val digest = buildNoticeDigest(entries)
+
+        assertEquals("回复了你的主题", digest.title)
+        assertEquals("某人：回复了你的主题", digest.text)
+        assertEquals("某人：回复了你的主题", digest.bigText)
+    }
+
+    @Test
+    fun `digest aggregates multiple notices into one summary`() = runTest {
+        val entries = buildNoticeEntries(
+            listOf(
+                item(time = 3000, tid = 3, actorName = "乙", subject = "第二条"),
+                item(time = 2000, tid = 2, actorName = "甲", subject = "第一条"),
+                item(time = 1000, tid = 1, actorName = "丙", subject = ""),
+            ),
+        )
+
+        val digest = buildNoticeDigest(entries)
+
+        assertEquals("NGA 提醒（3 条新消息）", digest.title)
+        // 正文取最新一条（列表已按时间倒序）
+        assertEquals("乙：第二条", digest.text)
+        assertEquals(
+            "第二条：乙：第二条\n第一条：甲：第一条\nNGA 提醒：丙",
+            digest.bigText,
+        )
+    }
+
+    @Test
+    fun `digest handles blank body and empty entries`() = runTest {
+        val entries = buildNoticeEntries(listOf(item(actorName = "  ", subject = "系统通知")))
+        val digest = buildNoticeDigest(entries)
+        assertEquals("系统通知", digest.title)
+        assertEquals("系统通知", digest.text)
+
+        val empty = buildNoticeDigest(emptyList())
+        assertEquals("", empty.title)
+        assertEquals("", empty.text)
+        assertEquals("", empty.bigText)
     }
 }

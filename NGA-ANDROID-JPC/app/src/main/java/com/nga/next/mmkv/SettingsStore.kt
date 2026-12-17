@@ -102,14 +102,29 @@ object SettingsStore {
         }
 
     /**
-     * 后台提醒通知（分包 A）：Worker 是否把水位之后的新提醒推成系统通知。默认**关**。
+     * 后台提醒通知：发现新未读提醒时是否推成系统通知。默认**开**（可在「设置 → 行为」关闭）。
      *
-     * 开关只决定后台 Worker 是否推送；提醒页本身的展示不受影响。设置页开关 UI 入口留后续分包。
+     * 开启后后台按 60 秒链式轮询（对齐旧 App）+ 15 分钟周期兜底检查；一批新未读提醒合并成一条通知，
+     * 已有同类通知时原地覆盖。只影响系统通知，提醒页展示不受影响。
      */
     var noticeNotifyEnabled: Boolean
-        get() = kv.decodeBool(KEY_NOTICE_NOTIFY_ENABLED, false)
+        get() = kv.decodeBool(KEY_NOTICE_NOTIFY_ENABLED, true)
         set(value) {
             kv.encode(KEY_NOTICE_NOTIFY_ENABLED, value)
+        }
+
+    /** 清空提醒消息方式：`local`（默认，只清本地水位）/ `remote`（同时清空服务端提醒，不可逆）。 */
+    const val NOTICE_CLEAR_LOCAL = "local"
+    const val NOTICE_CLEAR_REMOTE = "remote"
+
+    /**
+     * 提醒页点「清空」时采用的方式（对齐 web-vite `noticeClearMode`）：默认只清本地；
+     * 未知值回落 [NOTICE_CLEAR_LOCAL]。在「设置 → 行为」选择，提醒页读取本值执行清空。
+     */
+    var noticeClearMode: String
+        get() = noticeClearModeOf(kv.decodeString(KEY_NOTICE_CLEAR_MODE, NOTICE_CLEAR_LOCAL))
+        set(value) {
+            kv.encode(KEY_NOTICE_CLEAR_MODE, noticeClearModeOf(value))
         }
 
 /**
@@ -286,6 +301,7 @@ object SettingsStore {
     private const val KEY_AUTO_CHECK_IN_LAST_REPORT = "auto_check_in_last_report"
     private const val KEY_SHOW_SIGNATURE = "show_signature"
     private const val KEY_NOTICE_NOTIFY_ENABLED = "notice_notify_enabled"
+    private const val KEY_NOTICE_CLEAR_MODE = "notice_clear_mode"
     private const val KEY_SHOW_PAGER_DIALOG = "show_pager_dialog"
         private const val KEY_AVATAR_SHAPE = "avatar_shape"
     private const val DEFAULT_AVATAR_SHAPE = "circle"
@@ -319,6 +335,11 @@ internal fun topicClickPageModeOf(key: String?): String =
 internal fun topicLongPressModeOf(key: String?): String =
     if (key?.trim() == SettingsStore.TOPIC_LONG_PRESS_CHOOSE) SettingsStore.TOPIC_LONG_PRESS_CHOOSE
     else SettingsStore.TOPIC_LONG_PRESS_LAST
+
+/** 清空提醒方式归一化：只认 [SettingsStore.NOTICE_CLEAR_REMOTE]，其余回落 [SettingsStore.NOTICE_CLEAR_LOCAL]。 */
+internal fun noticeClearModeOf(key: String?): String =
+    if (key?.trim() == SettingsStore.NOTICE_CLEAR_REMOTE) SettingsStore.NOTICE_CLEAR_REMOTE
+    else SettingsStore.NOTICE_CLEAR_LOCAL
 
 /**
  * 把落盘的逗号分隔表情分组键归一化成集合：去空白、去重、丢空项；null / 空串返回空集（全部启用）。

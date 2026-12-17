@@ -132,6 +132,12 @@ fun TopicListScreen(
     onComposeTopic: (Long) -> Unit = {},
     /** B1.5：通用菜单里的「主题历史」入口（宿主挂 `Screen.TopicHistory`）。 */
     onTopicHistory: () -> Unit = {},
+    /** 通用菜单「私信」入口（宿主挂 `Screen.Messages`）。 */
+    onMessages: (() -> Unit)? = null,
+    /** 通用菜单「收藏夹」入口（宿主挂 `Screen.Favorites`）。 */
+    onFavorites: (() -> Unit)? = null,
+    /** 通用菜单「找人」入口（宿主挂 `Screen.Search(initialTab = 2)` 搜人页）。 */
+    onFindUser: (() -> Unit)? = null,
     /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
@@ -343,6 +349,9 @@ fun TopicListScreen(
                     // 仅自带的 Base64 转换器可用；排序、精华区、复制链接/代码、收藏版面作为页面条目追加进同一个下拉。
                     NgaCommonMenuButton(
                         showNotices = false,
+                        onMessages = onMessages,
+                        onFavorites = onFavorites,
+                        onFindUser = onFindUser,
                         // B1.5：主题浏览历史已落地，本屏菜单不再显示「待接入」
                         onTopicHistory = onTopicHistory,
                         onReplyHistory = onReplyHistory,

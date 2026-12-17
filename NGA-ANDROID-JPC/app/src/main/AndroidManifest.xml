@@ -48,6 +48,7 @@
                 <data android:scheme="nga" />
                 <data android:host="topic" />
                 <data android:host="forum" />
+                <data android:host="notices" />
             </intent-filter>
         </activity>
     </application>

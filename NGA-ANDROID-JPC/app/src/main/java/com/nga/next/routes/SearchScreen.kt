@@ -72,6 +72,10 @@ fun SearchScreen(
     // 三元组：fid（普通版面标识）、stid（合集才非空，普通版面传 null）、name（顶栏 titleHint 显示名）
     onOpenForum: (Long, Long?, String) -> Unit = { _, _, _ -> },
     onOpenUser: (Long) -> Unit = {},
+    /** 初始标签：0=搜贴 1=搜版面 2=搜人（「找人」入口直达搜人）。 */
+    initialTab: Int = 0,
+    /** 入口请求序号：每次重新进入递增，用来重置 [tab]（同路由 key 下 rememberSaveable 会恢复旧值）。 */
+    requestId: Long = 0L,
 ) {
     // key 带当前账号：登录态/切号后重新进入就是新 VM（旧 VM 的搜索结果属于上一个身份）
     val activeUid by container.accountRepository.activeUid.collectAsState(
@@ -82,7 +86,7 @@ fun SearchScreen(
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
 
-    var tab by rememberSaveable { mutableStateOf(0) }
+    var tab by rememberSaveable(requestId) { mutableStateOf(initialTab.coerceIn(0, 2)) }
 
     Scaffold(
         topBar = {

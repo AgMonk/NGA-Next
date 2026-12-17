@@ -88,6 +88,13 @@ fun NgaAppRoot(
             topicRefreshSeq += 1
             from.copy(refreshId = topicRefreshSeq)
         } else from
+    // 搜索入口请求序号：同一路由 key 下 SearchScreen 的 tab 会被 rememberSaveable 恢复，
+    // 每次重新点搜索/找人时递增，让 SearchScreen 按本次入口标签（搜贴 / 搜人）重置。
+    var searchRequestId by rememberSaveable { mutableStateOf(0L) }
+    fun newSearch(from: Screen, tab: Int = 0): Screen.Search {
+        searchRequestId += 1
+        return Screen.Search(from = from, initialTab = tab, requestId = searchRequestId)
+    }
     fun enterTopicRead(
         tid: Long,
         from: Screen,
@@ -171,6 +178,8 @@ fun NgaAppRoot(
                 enterTopicRead(target.tid, Screen.Home, page = target.page, pid = target.pid)
             is com.nga.next.app.DeepLinkTarget.Forum ->
                 Screen.TopicList(target.fid, target.stid, Screen.Home)
+            is com.nga.next.app.DeepLinkTarget.Notices ->
+                Screen.Notices(Screen.Home)
         }
         pendingDeepLink.value = null
     }
@@ -257,7 +266,8 @@ Screen.Me -> MeScreen(
                     onOpenNotices = { screen = Screen.Notices(Screen.Me) },
                     onOpenMessages = { screen = Screen.Messages(Screen.Me) },
                     onOpenFavorites = { screen = Screen.Favorites(Screen.Me) },
-                    onFindUser = { screen = Screen.Search(Screen.Me) },
+                    onTopicHistory = { screen = Screen.TopicHistory(Screen.Me) },
+                    onFindUser = { screen = newSearch(Screen.Me, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(Screen.Me) },
                     onReportHistory = { screen = Screen.ReportHistory(Screen.Me) },
                     onNeedLogin = { screen = loginRoute(Screen.Me) },
@@ -276,6 +286,11 @@ Screen.Me -> MeScreen(
                     onOpenExtraBlock = { screen = Screen.ExtraBlock(s) },
                     onOpenReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onOpenReportHistory = { screen = Screen.ReportHistory(s) },
+                    onNotices = { screen = Screen.Notices(s) },
+                    onMessages = { screen = Screen.Messages(s) },
+                    onFavorites = { screen = Screen.Favorites(s) },
+                    onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    onFindUser = { screen = newSearch(s, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
                     onOpenAnonymousReveal = { screen = Screen.AnonymousReveal(from = s) },
@@ -324,6 +339,8 @@ Screen.Me -> MeScreen(
                     onOpenForum = { fid, stid, name ->
                         screen = Screen.TopicList(fid, stid, s, name)
                     },
+                    initialTab = s.initialTab,
+                    requestId = s.requestId,
                 )
                 is Screen.Favorites -> FavoriteScreen(
                     container = container,
@@ -346,6 +363,10 @@ is Screen.User -> UserScreen(
                     },
                     // 8.10 用户收藏夹（只读）
                     onOpenFavorites = { uid -> screen = Screen.UserFavorites(uid, s) },
+                    onNotices = { screen = Screen.Notices(s) },
+                    onMessages = { screen = Screen.Messages(s) },
+                    onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    onFindUser = { screen = newSearch(s, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
                     // 2.4 编辑签名：独立编辑页（用户口径：不再用弹窗）
@@ -392,6 +413,9 @@ is Screen.User -> UserScreen(
                     onComposeTopic = { fid -> screen = Screen.Post(fid, s) },
                     // B1.5：通用菜单里的「主题历史」不再置灰
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    onMessages = { screen = Screen.Messages(s) },
+                    onFavorites = { screen = Screen.Favorites(s) },
+                    onFindUser = { screen = newSearch(s, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
                     // B2.7：列表顶部「已屏蔽 N 条」提示条 → 屏蔽管理页（返回回到本列表）
@@ -422,6 +446,8 @@ is Screen.TopicRead -> TopicReadScreen(
                     titlePlaceholder = s.title,
                     onBack = { screen = s.from },
                     onNeedLogin = { screen = loginRoute(s) },
+                    // 顶栏「提醒」按钮 → 提醒消息页
+                    onNotices = { screen = Screen.Notices(s) },
                     // 所有「只看」入口都压入新的正文路由（返回回到原视角）
                     onOpenTopicFilter = { filter, authorId, anonPid ->
                         when {
@@ -487,6 +513,9 @@ is Screen.TopicRead -> TopicReadScreen(
                     },
                     // B1.5：正文页通用菜单的「主题历史」同样可点
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    onMessages = { screen = Screen.Messages(s) },
+                    onFavorites = { screen = Screen.Favorites(s) },
+                    onFindUser = { screen = newSearch(s, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
                     // 12.3 编辑楼层：之前这个参数没接线（TopicReadScreen 的默认值是空 lambda），
@@ -688,7 +717,8 @@ is Screen.TopicRead -> TopicReadScreen(
                         screen = Screen.TopicList(fid, stid, Screen.Home, name)
                     },
                     onAccount = { screen = loginRoute(Screen.Home) },
-                    onSearch = { screen = Screen.Search(Screen.Home) },
+                    onSearch = { screen = newSearch(Screen.Home) },
+                    onFindUser = { screen = newSearch(Screen.Home, tab = 2) },
                     onOpenClipboardLink = {
                         val cm = clipboardContext.getSystemService(android.content.ClipboardManager::class.java)
                         val text = readClipboardText(cm, clipboardContext)
@@ -923,7 +953,13 @@ internal sealed interface Screen {
     data class WebLogin(val from: Screen = Settings()) : Screen
 
     /** 搜索（11.x）；[from] 决定返回回到哪一屏。 */
-    data class Search(val from: Screen = Home) : Screen
+    data class Search(
+        val from: Screen = Home,
+        /** 初始标签：0=搜贴 1=搜版面 2=搜人。 */
+        val initialTab: Int = 0,
+        /** 入口请求序号：每次重新进入递增，驱动 SearchScreen 重置标签。 */
+        val requestId: Long = 0L,
+    ) : Screen
 
     /** 收藏夹（10.1/10.2）。 */
     data class Favorites(val from: Screen = Home) : Screen

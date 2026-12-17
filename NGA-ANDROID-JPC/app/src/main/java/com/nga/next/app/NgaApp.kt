@@ -277,10 +277,9 @@ class NgaApp : Application(), SingletonImageLoader.Factory {
         // 两条都要求联网，且在 `AutoCheckInStore` 里没开自动签到的账号集合为空时直接退出。
         AutoCheckInWorker.enqueueOnStart(this)
         AutoCheckInWorker.enqueueDaily(this)
-        // A18 提醒通知：启动补跑一次 + 24h 周期兜底；是否真推送由 Worker 内部读
-        // SettingsStore.noticeNotifyEnabled 门控（默认关），未登录 / 开关关时 Worker 直接收尾。
-        NoticeNotifyWorker.enqueueOnStart(this)
-        NoticeNotifyWorker.enqueueDaily(this)
+        // A18 提醒通知：60 秒链式一次任务（对齐旧 App）+ 15 分钟周期兜底；是否真推送由 Worker 内部读
+        // SettingsStore.noticeNotifyEnabled 门控（默认开），未登录 / 开关关时 Worker 直接收尾。
+        NoticeNotifyWorker.sync(this)
         // A08 WiFi 下预加载表情图：一次性任务 + UNMETERED 约束；是否执行由 Worker 内部读
         // SettingsStore.emojiPreloadWifi 门控（默认关）。
         EmojiPreloadWorker.enqueueOnStart(this)

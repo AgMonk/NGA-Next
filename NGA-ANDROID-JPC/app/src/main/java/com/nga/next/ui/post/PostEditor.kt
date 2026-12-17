@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -45,9 +46,13 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.unit.dp
 import com.nga.bbscode.BbsNode
 import com.nga.next.app.NgaApp
@@ -70,6 +75,7 @@ import com.nga.next.mmkv.SettingsStore
 import com.nga.next.mmkv.hiddenEmojiGroupKeysOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -153,24 +159,47 @@ fun PostEditor(
     }
 
     // ---- 正文（受控：外部值变化回填，光标落到末尾）----
-    var contentField by remember { mutableStateOf(TextFieldValue(content)) }
+    val contentField = rememberTextFieldState(initialText = content)
+    val bodyScrollState = rememberScrollState()
     LaunchedEffect(content) {
-        if (content != contentField.text) {
-            contentField = TextFieldValue(content, TextRange(content.length))
+        if (content != contentField.text.toString()) {
+            contentField.setTextAndPlaceCursorAtEnd(content)
         }
+    }
+    // 用户输入 / 粘贴等对 TextFieldState 的改动统一回调给宿主
+    LaunchedEffect(contentField) {
+        snapshotFlow { contentField.text.toString() }
+            .collect { onContentChange(it) }
     }
     val keyboard = LocalSoftwareKeyboardController.current
     val bodyFocusRequester = remember { FocusRequester() }
     var initialBodyFocusDone by remember { mutableStateOf(false) }
-    // 回复页进入时：等 prepare 完成（enabled 变 true）后聚焦正文框；光标移到末尾并拉起输入法。
-    // 只执行一次，之后用户手动移动光标/切换预览不被重置。
+    // 回复页进入时：等 prepare 完成（enabled 变 true）后聚焦正文框；光标移到末尾、拉起输入法，
+    // 并把正文框滚动到底部。只执行一次，之后用户手动移动光标/切换预览不被重置。
     LaunchedEffect(requestBodyFocus, enabled, preview) {
         if (requestBodyFocus && enabled && !preview && !initialBodyFocusDone) {
             initialBodyFocusDone = true
-            contentField = contentField.copy(selection = TextRange(contentField.text.length))
-            runCatching { bodyFocusRequester.requestFocus() }
+            contentField.edit { selection = TextRange(length) }
+            runCatching { bodyFocusRequester.requestFocus() }.getOrNull()
             keyboard?.show()
+            // 输入法弹出会改变可用高度，等几帧布局稳定后把正文滚到最底
+            repeat(3) {
+                withFrameNanos { }
+                delay(100)
+                bodyScrollState.animateScrollTo(bodyScrollState.maxValue)
+            }
         }
+    }
+
+    fun contentValue(): TextFieldValue =
+        TextFieldValue(contentField.text.toString(), contentField.selection)
+
+    fun replaceContent(next: TextFieldValue) {
+        contentField.edit {
+            replace(0, length, next.text)
+            selection = next.selection
+        }
+        onContentChange(next.text)
     }
 
     // 附件插入：必须在组件内部改 contentField 再回调，不能让宿主改 content 字符串——
@@ -178,8 +207,7 @@ fun PostEditor(
     // 消费后宿主把 pendingInsert 置回 null，此时 content 与 contentField.text 一致，不会再触发回填重置光标。
     LaunchedEffect(pendingInsert) {
         pendingInsert?.let { snippet ->
-            contentField = insertSnippetAtSelection(contentField, snippet)
-            onContentChange(contentField.text)
+            replaceContent(insertSnippetAtSelection(contentValue(), snippet))
             onPendingInsertConsumed()
         }
     }
@@ -192,24 +220,21 @@ fun PostEditor(
     )
     val pagerState = rememberPagerState(pageCount = { items.size })
 
-    fun updateContent(next: TextFieldValue) {
-        contentField = next
-        onContentChange(next.text)
-    }
-
     fun insertText(insert: String) {
-        val (newText, caret) = insertAtCursor(contentField.text, contentField.selection.end, insert)
-        updateContent(TextFieldValue(newText, TextRange(caret)))
+        val cur = contentValue()
+        val (newText, caret) = insertAtCursor(cur.text, cur.selection.end, insert)
+        replaceContent(TextFieldValue(newText, TextRange(caret)))
     }
 
     fun applyPanelEntry(entry: BbCodePanelEntry) {
+        val cur = contentValue()
         val edit = applyPanelEntry(
-            text = contentField.text,
-            selectionStart = contentField.selection.start,
-            selectionEnd = contentField.selection.end,
+            text = cur.text,
+            selectionStart = cur.selection.start,
+            selectionEnd = cur.selection.end,
             entry = entry,
         )
-        updateContent(
+        replaceContent(
             TextFieldValue(edit.text, TextRange(edit.selectionStart, edit.selectionEnd)),
         )
     }
@@ -270,8 +295,9 @@ fun PostEditor(
         }
         if (preview) {
             val md = markdownCompatEnabled()
-            val previewNodes: List<BbsNode> = remember(contentField.text, md) {
-                parseBbCode(contentField.text, md).children
+            val bodyText = contentField.text.toString()
+            val previewNodes: List<BbsNode> = remember(bodyText, md) {
+                parseBbCode(bodyText, md).children
             }
             BbCodeContent(
                 nodes = previewNodes,
@@ -281,11 +307,11 @@ fun PostEditor(
             previewSlot?.invoke()
         } else {
             OutlinedTextField(
-                value = contentField,
-                onValueChange = ::updateContent,
-                label = { Text(contentLabel) },
-                enabled = enabled,
+                state = contentField,
                 modifier = bodyModifier.focusRequester(bodyFocusRequester),
+                enabled = enabled,
+                label = { Text(contentLabel) },
+                scrollState = bodyScrollState,
             )
         }
 
@@ -314,7 +340,7 @@ fun PostEditor(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = postLengthHint(contentField.text),
+                text = postLengthHint(contentField.text.toString()),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

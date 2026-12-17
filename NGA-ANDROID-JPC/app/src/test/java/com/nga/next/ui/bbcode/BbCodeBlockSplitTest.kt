@@ -14,12 +14,63 @@ import org.junit.Test
 class BbCodeBlockSplitTest {
 
     @Test
-    fun `相邻图片之间的纯换行段落被剔除`() {
+    fun `相邻图片之间的纯换行段落被剔除并按行拆分流式行`() {
         val blocks = splitBlocks(
-            parse("[img]https://img.nga.cn/a.jpg[/img]\n[img]https://img.nga.cn/b.jpg[/img]").children,
+            parse("[img]https://img.nga.cn/a.jpg[/img]<br/>[img]https://img.nga.cn/b.jpg[/img]").children,
         )
-        assertEquals(2, blocks.size)
-        assertTrue(blocks.all { it is Block.Tag })
+        val inline = blocks.filterIsInstance<Block.Inline>().single()
+        val rows = buildFlowRows(inline.nodes)
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { row -> row.singleOrNull() is FlowItem.Image })
+    }
+
+    @Test
+    fun `行内链接包裹的图片保留在行内流并保留链接包裹语义`() {
+        val blocks = splitBlocks(
+            parse("[url=https://bbs.nga.cn/read.php?tid=1][img]https://img.nga.cn/a.jpg[/img] 发帖排版指南[/url]").children,
+        )
+        val inline = blocks.filterIsInstance<Block.Inline>().single()
+        val items = buildFlowRows(inline.nodes).single()
+        val image = items.filterIsInstance<FlowItem.Image>().single()
+        assertEquals("https://bbs.nga.cn/read.php?tid=1", image.link?.params?.get("value"))
+        val text = items.filterIsInstance<FlowItem.Text>().single()
+        val urlWrapper = text.nodes.single() as com.nga.bbscode.TagNode
+        assertEquals("url", urlWrapper.name)
+    }
+
+    @Test
+    fun `连续图片被链接分别包裹时同行并排且各保留自己的链接`() {
+        val blocks = splitBlocks(
+            parse(
+                "[url=https://a.com][img]https://img.nga.cn/a.jpg[/img][/url]" +
+                    "[url=https://b.com][img]https://img.nga.cn/b.jpg[/img][/url]",
+            ).children,
+        )
+        val inline = blocks.filterIsInstance<Block.Inline>().single()
+        val items = buildFlowRows(inline.nodes).single().filterIsInstance<FlowItem.Image>()
+        assertEquals(2, items.size)
+        assertEquals(listOf("https://a.com", "https://b.com"), items.map { it.link?.params?.get("value") })
+    }
+
+    @Test
+    fun `版头徽标同行且右侧 gif 作为右浮动块留在同一行`() {
+        val raw = "[url=https://gf-cn.sunborngame.com/][img]./mon_201801/11/logo.jpg[/img][/url]" +
+            "[url=/read.php?tid=9268613][img]./mon_201809/16/guide.png[/img][color=silver]发帖排版指南[/color][/url]" +
+            "[r][url=/read.php?tid=16567977][img]./mon_201801/13/a.gif[/img][/url]" +
+            "[url=/read.php?tid=16566528][img]./mon_201801/11/b.gif[/img][/url][/r]" +
+            "<br/>======<br/>"
+        val blocks = splitBlocks(parse(raw).children)
+        val inline = blocks.filterIsInstance<Block.Inline>().single()
+        val rows = buildFlowRows(inline.nodes)
+        assertEquals(2, rows.size)
+        val header = rows[0]
+        assertEquals(2, header.count { it is FlowItem.Image })
+        assertEquals(1, header.count { it is FlowItem.Text })
+        val right = header.filterIsInstance<FlowItem.Aligned>().single()
+        assertEquals("right", right.direction)
+        assertEquals(2, right.rows.single().count { it is FlowItem.Image })
+        assertEquals("======", rows[1].filterIsInstance<FlowItem.Text>().single().nodes.filterIsInstance<com.nga.bbscode.TextNode>().joinToString("") { it.content })
+        assertTrue(flowHasFlowContent(inline.nodes))
     }
 
     @Test

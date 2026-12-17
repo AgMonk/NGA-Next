@@ -36,6 +36,9 @@ sealed interface DeepLinkTarget {
         val fid: Long,
         val stid: Long? = null,
     ) : DeepLinkTarget
+
+    /** 站内提醒消息页；提醒通知点击走 `nga://notices`。 */
+    data object Notices : DeepLinkTarget
 }
 
 /**
@@ -44,7 +47,7 @@ sealed interface DeepLinkTarget {
  * **支持形态**
  * - `https://<host>/read.php?tid=123[&page=N][&pid=P][#pidP]`
  * - `http(s)://<host>/thread.php?fid=650[&stid=...]`
- * - `nga://topic/<tid>`、`nga://forum/<fid>`
+ * - `nga://topic/<tid>`、`nga://forum/<fid>`、`nga://notices`
  * - 相对路径 `/read.php?tid=...`、`/thread.php?fid=...`（无 host，直接按站内地址解析）
  *
  * **host 白名单**（大小写不敏感，含其二级子域）：`bbs.nga.cn` / `ngabbs.com` / `g.nga.cn` / `app.nga.cn`。
@@ -85,9 +88,10 @@ fun parseDeepLink(raw: String?): DeepLinkTarget? {
     }
 }
 
-/** `nga://topic/<tid>` / `nga://forum/<fid>`；其余段名（用户中心等）本期不支持，返回 null。 */
+/** `nga://topic/<tid>` / `nga://forum/<fid>` / `nga://notices`；其余段名本期不支持，返回 null。 */
 private fun resolveNgaScheme(uri: URI): DeepLinkTarget? {
     val kind = uri.host?.lowercase() ?: return null
+    if (kind == "notices") return DeepLinkTarget.Notices
     val idText = uri.path.trim('/').substringBefore('/')
     val id = idText.toLongOrNull() ?: return null
     return when (kind) {

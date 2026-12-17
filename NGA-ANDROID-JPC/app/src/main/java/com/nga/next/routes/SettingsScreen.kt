@@ -97,6 +97,16 @@ fun SettingsScreen(
     onOpenReplyHistory: () -> Unit = {},
     /** 增强页「举报记录」入口（A10 / B1.7）：宿主路由到 `Screen.ReportHistory`。 */
     onOpenReportHistory: () -> Unit = {},
+    /** 通用菜单「提醒」入口（宿主挂 `Screen.Notices`）。 */
+    onNotices: (() -> Unit)? = null,
+    /** 通用菜单「私信」入口（宿主挂 `Screen.Messages`）。 */
+    onMessages: (() -> Unit)? = null,
+    /** 通用菜单「收藏夹」入口（宿主挂 `Screen.Favorites`）。 */
+    onFavorites: (() -> Unit)? = null,
+    /** 通用菜单「主题历史」入口（宿主挂 `Screen.TopicHistory`）。 */
+    onTopicHistory: (() -> Unit)? = null,
+    /** 通用菜单「找人」入口（宿主挂 `Screen.Search(initialTab = 2)` 搜人页）。 */
+    onFindUser: (() -> Unit)? = null,
     /** 通用菜单「回复历史」入口（A09 / B1.6）。 */
     onReplyHistory: (() -> Unit)? = null,
     /** 通用菜单「举报记录」入口（A10 / B1.7）。 */
@@ -158,6 +168,11 @@ fun SettingsScreen(
                     }
                     // 通用菜单的提醒 / 私信 / 收藏夹等跳转在本容器没有路由回调，按约定留空标「待接入」。
                     NgaCommonMenuButton(
+                        onNotices = onNotices,
+                        onMessages = onMessages,
+                        onFavorites = onFavorites,
+                        onTopicHistory = onTopicHistory,
+                        onFindUser = onFindUser,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
                     )

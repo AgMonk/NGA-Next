@@ -163,10 +163,53 @@ class BbCodeTableTest {
             tableOf("[table][tr][td width=60]A[/td][td width=20]B[/td][/tr][/table]"),
         )
         val widths = layoutColumns(grid, availableWidthDp = 360f)
-        assertFalse(widths.wide)
+        assertTrue(widths.wide)
+        assertEquals(TableSpec.LEGACY_TABLE_MIN_WIDTH_DP, widths.totalDp, 0.01f)
         assertTrue(widths.columnDp[0] > widths.columnDp[1])
         val ratio = widths.columnDp[0] / widths.columnDp[1]
         assertTrue("ratio=$ratio 应在 1.5~3.5 之间", ratio in 1.5f..3.5f)
+    }
+
+    @Test
+    fun `header width10 80 10 follows percentage on legacy 60em table width`() {
+        val grid = normalizeTable(
+            tableOf(
+                "[table][tr]" +
+                    "[td width10]左列内容[/td]" +
+                    "[td width80][randomblock][img]https://img.nga.cn/banner.png[/img][/randomblock][/td]" +
+                    "[td width10]右列内容[/td]" +
+                    "[/tr][/table]",
+            ),
+        )
+        val widths = layoutColumns(grid, availableWidthDp = 411f)
+        assertTrue(widths.wide)
+        assertEquals(TableSpec.LEGACY_TABLE_MIN_WIDTH_DP, widths.totalDp, 0.05f)
+        assertEquals(96f, widths.columnDp[0], 0.05f)
+        assertEquals(768f, widths.columnDp[1], 0.05f)
+        assertEquals(96f, widths.columnDp[2], 0.05f)
+    }
+
+    @Test
+    fun `seven width1 columns use content weight on legacy table width instead of 1 percent`() {
+        val cells = listOf("甲", "乙乙", "丙丙丙", "丁丁丁丁", "戊戊戊戊戊", "己己己己己己", "庚庚庚庚庚庚庚")
+            .joinToString("") { "[td width1]$it[/td]" }
+        val grid = normalizeTable(tableOf("[table][tr]$cells[/tr][/table]"))
+        val widths = layoutColumns(grid, availableWidthDp = 411f)
+        assertTrue(widths.wide)
+        assertEquals(TableSpec.LEGACY_TABLE_MIN_WIDTH_DP, widths.totalDp, 0.05f)
+        assertTrue("列宽不能退化成 1% 窄条: ${widths.columnDp}", widths.columnDp.all { it > 56f })
+        // 内容越长列越宽（按内在宽补齐余量）
+        assertTrue(widths.columnDp.zipWithNext().all { (a, b) -> a <= b + 0.01f })
+    }
+
+    @Test
+    fun `randomblock image path is not counted as table text width`() {
+        val cell = normalizeTable(
+            tableOf("[table][tr][td][randomblock][img]./mon_202411/10/-ov04zQkds-2innZ16T3cSyq-46.png[/img][/randomblock][/td][/tr][/table]"),
+        ).rows[0].single()
+        val textW = longestLineWidth(cell.children, TableSpec.DEFAULT_CHAR_WIDTH_DP)
+        assertEquals(0f, textW, 0.01f)
+        assertEquals(1, countImages(cell.children))
     }
 
     @Test

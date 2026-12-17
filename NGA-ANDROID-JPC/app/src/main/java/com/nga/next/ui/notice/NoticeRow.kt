@@ -1,24 +1,22 @@
 package com.nga.next.ui.notice
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,34 +38,56 @@ import java.time.format.DateTimeFormatter
 /**
  * 提醒条目行（对齐 nga-kot `item_notice.xml`：动作描述 + 时间 + 类型图标/标签）。
  *
+ * 本地未读提示（§9.21.1：服务端拉取即已读，未读由客户端本地已读表判定）：
+ * - [unread] 为 true 时左侧画红色竖条、动作行加粗并显示「未读」角标；
+ * - **点击已读**：整行任意位置可点，点击必回调 [onMarkRead]（无跳转目标的条目也可点成已读）；
+ *   有跳转目标时同时跳转。未读条目的动作行还单独提供「标为已读」入口（只标已读不跳转）。
+ *   楼层按钮 / 查看主题 / 查看私信同样标已读；缺 tid 的楼层按钮只提示不标已读（与 web-vite 同口径）。
+ *
  * 链接按钮口径对齐 web-vite `NoticesDrawer.vue`：
  * - 楼层按钮由 [noticeFloorActions] 按类型生成（文案 + 目标 pid），点击走
  *   [onOpenTopicAtPid]（tid+pid，`to=1` 定位）；缺 tid 时回调 [onMissingTopic] 提示；
  * - 「查看主题」：[noticeTopicVisible]（tid>0 且非私信组），点击 [onOpenTopic]；
  * - 「查看私信」：[noticeMessageVisible]（bit=MSG），点击 [onOpenMessage]（mid=field 6，
  *   mid=0 进列表）；
- * - 行点击沿用既有口径：优先私信入口，其次主题入口；无可跳转入口时不可点。
+ * - 行点击：先标已读；有私信入口跳私信，其次主题入口；都没有则仅标为已读。
+ *
+ * 9.4 的行内「更多 → 关闭/开启该主题回复提醒」入口已按用户要求取消，本行不再有更多按钮。
  */
 @Composable
 fun NoticeRow(
     item: NoticeItem,
+    unread: Boolean,
+    onMarkRead: (NoticeItem) -> Unit,
     onOpenTopic: (Long) -> Unit,
     onOpenMessage: (Long) -> Unit,
     onOpenTopicAtPid: (Long, Long) -> Unit,
     onMissingTopic: () -> Unit,
-    onToggleNotice: (NoticeItem, Boolean) -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     val floors = noticeFloorActions(item)
     val topicVisible = noticeTopicVisible(item)
     val messageVisible = noticeMessageVisible(item)
-    val clickable = topicVisible || messageVisible
+    val unreadColor = MaterialTheme.colorScheme.error
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = clickable) {
-                if (messageVisible) onOpenMessage(noticeMessageMid(item)) else onOpenTopic(item.tid)
+            .drawBehind {
+                if (unread) {
+                    drawRect(
+                        color = unreadColor,
+                        topLeft = Offset.Zero,
+                        size = Size(3.dp.toPx(), size.height),
+                    )
+                }
+            }
+            .clickable {
+                onMarkRead(item)
+                if (messageVisible) {
+                    onOpenMessage(noticeMessageMid(item))
+                } else if (topicVisible) {
+                    onOpenTopic(item.tid)
+                }
             }
             .padding(vertical = 10.dp, horizontal = 16.dp),
         verticalAlignment = Alignment.Top,
@@ -87,10 +107,23 @@ fun NoticeRow(
                 Text(
                     text = actionLine(item),
                     style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (unread) {
+                    Text(
+                        text = "未读",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onError,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .background(unreadColor, RoundedCornerShape(3.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
                 Text(
                     text = noticeTag(item),
                     style = MaterialTheme.typography.labelSmall,
@@ -121,18 +154,23 @@ fun NoticeRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (floors.isNotEmpty() || topicVisible || messageVisible) {
+            if (unread || floors.isNotEmpty() || topicVisible || messageVisible) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (unread) {
+                        LinkText("标为已读", onClick = { onMarkRead(item) })
+                    }
                     floors.forEach { action ->
                         FloorLink(
                             action = action,
                             onClick = {
                                 when (val target = noticeFloorTarget(item, action.pid)) {
-                                    is NoticeFloorTarget.TopicPid ->
+                                    is NoticeFloorTarget.TopicPid -> {
+                                        onMarkRead(item)
                                         onOpenTopicAtPid(target.tid, target.pid)
+                                    }
                                     NoticeFloorTarget.MissingTopic -> onMissingTopic()
                                     NoticeFloorTarget.None -> Unit
                                 }
@@ -140,26 +178,18 @@ fun NoticeRow(
                         )
                     }
                     if (topicVisible) {
-                        LinkText("查看主题", onClick = { onOpenTopic(item.tid) })
+                        LinkText("查看主题", onClick = {
+                            onMarkRead(item)
+                            onOpenTopic(item.tid)
+                        })
                     }
                     if (messageVisible) {
-                        LinkText("查看私信", onClick = { onOpenMessage(noticeMessageMid(item)) })
+                        LinkText("查看私信", onClick = {
+                            onMarkRead(item)
+                            onOpenMessage(noticeMessageMid(item))
+                        })
                     }
                 }
-            }
-        }
-        // 9.4 开关入口只对「有关联主题」的条目给出（type 9 IP 变化、type 16 fid 级监视没有）
-        if (item.tid > 0 && item.type != 9 && item.type != 16) {
-            IconButton(onClick = { menuOpen = true }) { Text("⋯") }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text("关闭该主题的回复提醒") },
-                    onClick = { menuOpen = false; onToggleNotice(item, true) },
-                )
-                DropdownMenuItem(
-                    text = { Text("开启该主题的回复提醒") },
-                    onClick = { menuOpen = false; onToggleNotice(item, false) },
-                )
             }
         }
     }

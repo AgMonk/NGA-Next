@@ -1,11 +1,16 @@
 package com.nga.next.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import com.nga.next.mmkv.SettingsStore
 import com.nga.next.routes.NgaAppRoot
 import com.nga.next.ui.theme.NgaTheme
 
@@ -24,9 +29,15 @@ class MainActivity : ComponentActivity() {
     /** 上一条已解析的 intent.dataString，避免配置变更 / 重复投递触发二次跳转。 */
     private var lastConsumedData: String? = null
 
+    /** Android 13+ 通知运行时权限请求（仅在开启提醒通知且尚未授权时触发一次）。 */
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        requestNotificationPermissionIfNeeded()
         // 冷启动：从 LAUNCHER 打开的 intent 没有 data，parseDeepLink 返回 null，不产生跳转。
         consumeDeepLink(intent)
         val container = (application as NgaApp).container
@@ -40,13 +51,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeDeepLink(intent)
+        consumeDeepLink(intent, force = true)
+    }
+
+    /** Android 13+ 未授予通知权限时请求一次，保证新提醒系统通知能展示。 */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (!SettingsStore.noticeNotifyEnabled) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     /** 解析 intent.dataString → 待处理深链；解析失败不覆盖已有待处理状态。 */
-    private fun consumeDeepLink(intent: Intent?) {
+    private fun consumeDeepLink(intent: Intent?, force: Boolean = false) {
         val data = intent?.dataString?.trim().orEmpty()
-        if (data.isEmpty() || data == lastConsumedData) return
+        if (data.isEmpty()) return
+        // 运行中再次点击同一条通知/深链（onNewIntent）应重新跳转；仅冷启动重建时按 dataString 去重
+        if (!force && data == lastConsumedData) return
         val target = parseDeepLink(data) ?: return
         lastConsumedData = data
         pendingDeepLink.value = target

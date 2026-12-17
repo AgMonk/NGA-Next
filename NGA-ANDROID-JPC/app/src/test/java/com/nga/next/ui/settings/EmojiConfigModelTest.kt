@@ -215,6 +215,35 @@ class EmojiConfigModelTest {
         assertTrue(hidden.isEmpty())
     }
 
+    @Test
+    fun `一键全开移除全部已列出分组的隐藏键且保留未列出键`() {
+        val keys = listOf("official_a", "official_b", "thirdParty_x")
+        val hidden = setOf("official_a", "thirdParty_x", "legacy_other")
+        val next = enableAllEmojiGroups(keys, hidden)
+        // 已列出的全开；不在当前列表里的旧键不受影响
+        assertEquals(setOf("legacy_other"), next)
+        assertTrue(keys.all { isEmojiGroupEnabled(it, next) })
+        assertEquals(keys.size, enabledEmojiGroupCount(keys, next))
+    }
+
+    @Test
+    fun `一键全关把全部已列出分组加入隐藏集合并保留原有键`() {
+        val keys = listOf("official_a", "official_b", "thirdParty_x")
+        val hidden = setOf("official_a", "legacy_other")
+        val next = disableAllEmojiGroups(keys, hidden)
+        assertEquals(keys.toSet() + "legacy_other", next)
+        assertTrue(keys.none { isEmojiGroupEnabled(it, next) })
+        assertEquals(0, enabledEmojiGroupCount(keys, next))
+    }
+
+    @Test
+    fun `启用计数按当前列表统计不受未列出键影响`() {
+        val keys = listOf("official_a", "official_b", "thirdParty_x")
+        assertEquals(3, enabledEmojiGroupCount(keys, setOf("legacy_other")))
+        assertEquals(1, enabledEmojiGroupCount(keys, setOf("official_a", "thirdParty_x")))
+        assertEquals(0, enabledEmojiGroupCount(emptyList(), setOf("official_a")))
+    }
+
     // ---------- 包 → 分组归并 ----------
 
     @Test

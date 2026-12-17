@@ -117,6 +117,11 @@ class DeepLinkTest {
     }
 
     @Test
+    fun `nga notices 深链指向提醒消息页`() {
+        assertEquals(DeepLinkTarget.Notices, parseDeepLink("nga://notices"))
+    }
+
+    @Test
     fun `nga 未知段名返回 null`() {
         assertNull(parseDeepLink("nga://user/123"))
         assertNull(parseDeepLink("nga://post/123"))

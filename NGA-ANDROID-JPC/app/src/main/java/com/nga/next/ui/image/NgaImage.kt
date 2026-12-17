@@ -3,9 +3,11 @@ package com.nga.next.ui.image
 import android.widget.Toast
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -23,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
@@ -41,19 +45,45 @@ val LocalAttachBase = staticCompositionLocalOf<String?> { null }
 private val MAX_IMAGE_HEIGHT = 520.dp
 
 /**
+ * 正文图片按原始尺寸（1px = 1dp，对齐网页 CSS px）适配可用区域：
+ * 小图保持原尺寸不放大，大图等比缩到 [maxWidthDp] / [maxHeightDp] 以内。
+ *
+ * @return 适配后的 `宽 to 高`（dp）；宽高校验不通过返回 null。
+ */
+internal fun fitNaturalImageSize(
+    naturalWidth: Int,
+    naturalHeight: Int,
+    maxWidthDp: Float,
+    maxHeightDp: Float,
+): Pair<Float, Float>? {
+    if (naturalWidth <= 0 || naturalHeight <= 0 || maxWidthDp <= 0f || maxHeightDp <= 0f) return null
+    val scale = minOf(1f, maxWidthDp / naturalWidth, maxHeightDp / naturalHeight)
+    return (naturalWidth * scale) to (naturalHeight * scale)
+}
+
+/**
  * 正文图片（`[img]` / `[attach]`）。
  *
  * - 地址归一交给 [NgaImageUrl.direct]（相对附件路径 → `img.nga.cn/attachments/…`）；
  * - 站内图床给了候选列表，**首个失败自动换下一个**（`img.nga.cn` 偶发 404/超时会重试；
  *   注意 178 全系与 `img9.nga.cn` 已失效，当前只剩 `img.nga.cn` 一个真节点，
  *   见 [NgaImageUrl] 的实测表），全部失败才显示「图片加载失败」；
- * - 不做点击放大（全屏查看放后续版本），保持与旧 App 的「正文内按宽铺满」一致。
+ * - 正文图片传 [fitNaturalSize]：按原图尺寸（1px = 1dp）显示，小图不放大、大图限宽限高；
+ *   对齐网页 `img { max-width: 100%; height: auto }` 的口径（老帖里 65×17 的徽标不会被拉成整屏）；
+ * - 其他调用点保持按宽铺满。
+ *
+ * @param fitNaturalSize 是否按原图尺寸适配（正文 `[img]` 使用）
+ * @param fillWidth 是否占满父容器宽度；行内流式图片（版头多个小图并排）传 false 按内容包裹
+ * @param onClick 自定义点击行为（如 `[url][img]…[/img][/url]` 打开链接）；null 时沿用全屏查看器
  */
 @Composable
 fun NgaImage(
     url: String?,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
+    fitNaturalSize: Boolean = false,
+    fillWidth: Boolean = true,
+    onClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val attachBase = LocalAttachBase.current
@@ -61,8 +91,13 @@ fun NgaImage(
     val opener = LocalImageOpener.current
     val scope = rememberCoroutineScope()
     val direct = remember(url, attachBase) { NgaImageUrl.direct(url, attachBase) }
-    val clickable = if (direct == null) Modifier else Modifier.combinedClickable(
-        onClick = { opener?.invoke(direct) },
+    val clickAction: (() -> Unit)? = onClick ?: if (opener != null && direct != null) {
+        { opener(direct) }
+    } else {
+        null
+    }
+    val clickable = if (direct == null || clickAction == null) Modifier else Modifier.combinedClickable(
+        onClick = { clickAction() },
         onLongClick = {
             scope.launch {
                 val outcome = saveToGallery(context, direct)
@@ -84,6 +119,68 @@ fun NgaImage(
 
     var index by remember(candidates) { mutableIntStateOf(0) }
     val model = candidates.getOrNull(index)
+    var naturalSize by remember(direct) { mutableStateOf<IntSize?>(null) }
+
+    if (fitNaturalSize) {
+        BoxWithConstraints(
+            modifier = if (fillWidth) modifier.fillMaxWidth() else modifier,
+            contentAlignment = if (fillWidth) Alignment.Center else Alignment.TopStart,
+        ) {
+            val fitted = naturalSize?.let { size ->
+                fitNaturalImageSize(size.width, size.height, maxWidth.value, MAX_IMAGE_HEIGHT.value)
+            }
+            val placeholderModifier = if (fillWidth) {
+                Modifier.fillMaxWidth().heightIn(min = 72.dp)
+            } else {
+                Modifier.size(36.dp)
+            }
+            val imageModifier = if (fitted != null) {
+                Modifier.size(fitted.first.dp, fitted.second.dp)
+            } else {
+                placeholderModifier
+            }
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(model)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                onSuccess = { state ->
+                    val intrinsic = state.painter.intrinsicSize
+                    if (intrinsic.width > 0f && intrinsic.height > 0f) {
+                        naturalSize = IntSize(intrinsic.width.toInt(), intrinsic.height.toInt())
+                    }
+                },
+                modifier = imageModifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(clickable),
+                loading = {
+                    Box(placeholderModifier, contentAlignment = Alignment.Center) {
+                        if (fillWidth) Text("图片加载中…", style = MaterialTheme.typography.labelMedium)
+                    }
+                },
+                error = {
+                    if (index < candidates.lastIndex) {
+                        LaunchedEffect(index) { index += 1 }
+                        Box(placeholderModifier, contentAlignment = Alignment.Center) {
+                            if (fillWidth) Text("换节点重试…", style = MaterialTheme.typography.labelMedium)
+                        }
+                    } else {
+                        Box(placeholderModifier.padding(vertical = if (fillWidth) 8.dp else 0.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (fillWidth) "图片加载失败" else "[图片]",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                },
+            )
+        }
+        return
+    }
 
     SubcomposeAsyncImage(
         model = ImageRequest.Builder(context)

@@ -2,6 +2,7 @@ package com.nga.next.ui.item
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +16,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,29 +33,52 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nga.next.ui.me.MeLoginHint
 import com.nga.next.viewmodel.ItemStoreViewModel
+import com.nga.next.viewmodel.ItemUseLogic
 import com.nga.webapi.model.ItemType
 import com.nga.webapi.model.StoreItem
 import com.nga.webapi.model.itemTypeLabel
 
 /**
- * 道具商店页（B2.8，只读浏览）。
+ * 道具商店页（B2.8 浏览 + 13.2 购买 / 购买并使用）。
  *
  * 四态：首屏转圈 / 未登录 / 错误+重试 / 内容（含空列表）。大类筛选切换重拉第 1 页，
- * 「加载更多」续拉下一页。条目点击弹出详情；**购买 / 购买并使用按钮禁用并注明「暂不支持」**，
- * 本页不发起任何写请求。
+ * 「加载更多」续拉下一页。条目详情与卡片操作按钮：
+ * - 激活码：填数量「购买」；
+ * - 徽章：确认购买 1 个；
+ * - 对人 / 对贴：弹窗填写目标后「购买并使用」。
  */
 @Composable
 fun ItemStoreScreen(
     vm: ItemStoreViewModel,
     onNeedLogin: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 13.6 创建道具入口：非空时在筛选行尾显示「创建道具」按钮（弹窗由 MeScreen 托管）。 */
-    onOpenCreate: (() -> Unit)? = null,
+    /** 当前登录用户 uid：使用 / 购买并使用弹窗里「徽章固定对自己」与「填自己」用。 */
+    selfUid: Long? = null,
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
     var detail by remember { mutableStateOf<StoreItem?>(null) }
+    var dialog by remember { mutableStateOf<StoreDialog?>(null) }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    LaunchedEffect(message) {
+        message?.let {
+            snackbar.showSnackbar(it)
+            vm.consumeMessage()
+        }
+    }
+
+    fun openAction(item: StoreItem) {
+        dialog = when (ItemUseLogic.storeAction(item.type)) {
+            ItemUseLogic.StoreAction.BUY_AND_USE -> StoreDialog.BuyAndUse(item)
+            ItemUseLogic.StoreAction.BUY ->
+                if (item.type == ItemType.ACTIVATION_CODE) StoreDialog.BuyCount(item)
+                else StoreDialog.BuyConfirm(item)
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -65,9 +92,6 @@ fun ItemStoreScreen(
                     onClick = { vm.selectType(type) },
                     label = { Text(label) },
                 )
-            }
-            if (onOpenCreate != null) {
-                TextButton(onClick = onOpenCreate) { Text("创建道具") }
             }
         }
 
@@ -92,13 +116,21 @@ fun ItemStoreScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(state.items, key = { it.id }) { item ->
-                    StoreItemCard(item = item, onClick = { detail = item })
+                    StoreItemCard(
+                        item = item,
+                        busy = state.busy,
+                        onClick = { detail = item },
+                        onAction = { openAction(item) },
+                    )
                 }
                 if (state.morePage) {
                     item { ItemLoadMoreRow(onClick = vm::loadMore) }
                 }
             }
         }
+        }
+
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
 
     detail?.let { item ->
@@ -109,10 +141,69 @@ fun ItemStoreScreen(
             permission = item.meta?.permission,
             priceText = item.priceText,
             countText = "库存 ${item.count}",
-            actionLabel = storeActionLabel(item.type),
+            actionLabel = ItemUseLogic.storeActionLabel(item.type),
+            actionEnabled = !state.busy,
+            onAction = {
+                detail = null
+                openAction(item)
+            },
             onDismiss = { detail = null },
         )
     }
+
+    when (val current = dialog) {
+        is StoreDialog.BuyConfirm -> ItemConfirmDialog(
+            title = "购买道具",
+            text = "以 ${current.item.priceText} 购买 1 个「${current.item.displayName}」？",
+            confirmLabel = "购买",
+            enabled = !state.busy,
+            onConfirm = {
+                vm.buy(current.item.id, 1)
+                dialog = null
+            },
+            onDismiss = { dialog = null },
+        )
+
+        is StoreDialog.BuyCount -> ItemNumberInputDialog(
+            title = "购买道具",
+            hint = "「${current.item.displayName}」单价 ${current.item.priceText}，在售库存 ${current.item.count}；购买数量：",
+            initial = "1",
+            min = 1,
+            fallback = 1,
+            enabled = !state.busy,
+            onConfirm = { count ->
+                vm.buy(current.item.id, count)
+                dialog = null
+            },
+            onDismiss = { dialog = null },
+        )
+
+        is StoreDialog.BuyAndUse -> ItemUseArgDialog(
+            title = "购买并使用道具",
+            itemName = current.item.displayName,
+            type = current.item.type,
+            typeLabel = itemTypeLabel(current.item.type),
+            description = current.item.meta?.description.orEmpty(),
+            willConsume = ItemUseLogic.willConsume(current.item.bit),
+            selfUid = selfUid,
+            enabled = !state.busy,
+            confirmLabel = "购买并使用",
+            onConfirm = { arg ->
+                vm.buyAndUse(current.item.id, arg)
+                dialog = null
+            },
+            onDismiss = { dialog = null },
+        )
+
+        null -> Unit
+    }
+}
+
+/** 商店条目操作弹窗状态。 */
+private sealed interface StoreDialog {
+    data class BuyConfirm(val item: StoreItem) : StoreDialog
+    data class BuyCount(val item: StoreItem) : StoreDialog
+    data class BuyAndUse(val item: StoreItem) : StoreDialog
 }
 
 /** 商店大类筛选项：0 = 全部。 */
@@ -124,9 +215,14 @@ private val STORE_FILTERS = listOf(
     ItemType.TO_REPLY to "对贴",
 )
 
-/** 卡片行：图标 + 名称 / 大类 / 价格 / 库存 / 说明，右侧禁用操作按钮。 */
+/** 卡片行：图标 + 名称 / 大类 / 价格 / 库存 / 说明，右侧操作按钮（购买 / 购买并使用）。 */
 @Composable
-private fun StoreItemCard(item: StoreItem, onClick: () -> Unit) {
+private fun StoreItemCard(
+    item: StoreItem,
+    busy: Boolean,
+    onClick: () -> Unit,
+    onAction: () -> Unit,
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -191,17 +287,12 @@ private fun StoreItemCard(item: StoreItem, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            DisabledActionButton(label = storeActionLabel(item.type))
+            TextButton(onClick = onAction, enabled = !busy) {
+                Text(ItemUseLogic.storeActionLabel(item.type))
+            }
         }
     }
 }
-
-/**
- * 商店条目操作名（对齐 web-vite `storeAction`）：对人 / 对贴只能「购买并使用」，
- * 激活码 / 徽章为「购买」。本轮两者都禁用 +「暂不支持」，仅作文案展示。
- */
-private fun storeActionLabel(type: Int): String =
-    if (type == ItemType.TO_USER || type == ItemType.TO_REPLY) "购买并使用" else "购买"
 
 /** 展示名：元信息名称缺失时回退大类文案。 */
 private val StoreItem.displayName: String

@@ -22,7 +22,7 @@ import com.nga.next.ui.components.NgaIcons
  * 1. 左：返回（左箭头 [IconButton]，不是「返回」文字按钮）；
  * 2. 中：标题——过长时先由 `titleLarge` 降 `titleSmall` 换两行，再长才省略号；
  *    `TopAppBar` 高度固定 64dp，`titleSmall` 两行 ≈40dp，不会把顶栏撑高；
- * 3. 右：由宿主传入的图标按钮组（列表页是 提醒 / 搜索 / 更多，正文页是 搜索 / 刷新 / 更多），
+ * 3. 右：由宿主传入的图标按钮组（列表页是 提醒 / 搜索 / 更多，正文页是 搜索 / 提醒 / 更多），
  *    缺的能力统一由 `NgaCommonMenuButton` 的「待接入」条目承接，不在顶栏堆文字按钮。
  *
  * @param actions 右侧动作区，直接透传给 [TopAppBar] 的 `actions`

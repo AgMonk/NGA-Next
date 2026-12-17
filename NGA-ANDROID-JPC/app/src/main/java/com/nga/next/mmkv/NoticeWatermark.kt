@@ -3,14 +3,16 @@ package com.nga.next.mmkv
 import com.tencent.mmkv.MMKV
 
 /**
- * 提醒消息的本地水位（9.1「未读水位」/ 9.2「只清本地」，`00-conventions.md` §9.24）。
+ * 提醒消息的唯一水位（9.1「未读水位」/ 9.2「只清本地」，`00-conventions.md` §9.24）。
  *
  * 服务端 `noti get_all` 恒返回全量且拉取即把 `unread` 归零——「清空」只能由客户端承担：
- * 水位 = 清空瞬间已有条目的**最大时间戳（field 9，unix 秒）**，之后展示层过滤
+ * 水位 = 清空瞬间已有条目的**最大时间戳（field 9，unix 秒）**，之后展示层与后台通知都过滤
  * `time <= 水位` 的条目。服务端时间戳单调递增，旧消息被永久滤除。
  *
  * 水位按账号隔离（key 含 uid，§9.24.3 web-vite 口径 `notices-cleared:<uid>` 的对应物）。
  * 抽接口是为了 VM 状态机可测（JVM 单测无 Android/MMKV）。
+ *
+ * **唯一水位，只在用户执行「清空」时推进**；任何查询/轮询/通知操作都不得推进它。
  */
 interface NoticeWatermarkStore {
 
@@ -39,5 +41,10 @@ object MmkvNoticeWatermark : NoticeWatermarkStore {
         if (maxTime > cur) kv.encode(k, maxTime)
     }
 
-    private fun key(uid: Long) = "notice_watermark_$uid"
+    /**
+     * 使用新 key，避开旧版 `notice_watermark_<uid>`：旧版被后台通知 Worker 误写过，
+     * 继续沿用会把接口已返回的提醒永久过滤掉。
+     */
+    private fun key(uid: Long) = "notice_cleared_watermark_$uid"
 }
+

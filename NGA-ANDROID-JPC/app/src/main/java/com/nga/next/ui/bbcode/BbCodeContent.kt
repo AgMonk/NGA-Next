@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +17,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +84,7 @@ import com.nga.next.ui.image.LocalAttachBase
 import com.nga.next.ui.image.NgaImage
 import com.nga.next.ui.image.NgaImageUrl
 import com.nga.webapi.model.AttachItem
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -219,9 +224,38 @@ fun BbCodeContent(
     val blocks = remember(nodes) { splitBlocks(nodes) }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (block in blocks) {
+        var blockIndex = 0
+        while (blockIndex < blocks.size) {
+            val block = blocks[blockIndex]
+            // 连续的多个 [randomblock] 合并为一个轮播图（旧帖常按每块一张图连续书写）
+            if (block is Block.Tag && block.node.name == "randomblock") {
+                val tags = mutableListOf(block.node)
+                blockIndex++
+                while (blockIndex < blocks.size) {
+                    val next = blocks[blockIndex]
+                    if (next is Block.Tag && next.node.name == "randomblock") {
+                        tags += next.node
+                        blockIndex++
+                    } else {
+                        break
+                    }
+                }
+                RandomBlockCarousel(tags, context, textAlign)
+                continue
+            }
             when (block) {
                 is Block.Inline -> {
+                    if (flowHasFlowContent(block.nodes)) {
+                        FlowInlineContent(
+                            nodes = block.nodes,
+                            baseColor = base,
+                            linkColor = linkColor,
+                            context = context,
+                            textAlign = textAlign,
+                        )
+                        blockIndex++
+                        continue
+                    }
                     // 表情是行内图片：AnnotatedString 用 appendInlineContent 占位，
                     // 真正的 AsyncImage 由 inlineContent 提供（见 Smiles.kt 的映射表）
                     val smiles = remember(block.nodes) { collectSmileUrls(block.nodes) }
@@ -265,8 +299,195 @@ fun BbCodeContent(
                 }
                 is Block.Tag -> BlockTag(block.node, base, linkColor, context, textAlign)
             }
+            blockIndex++
         }
     }
+}
+
+/**
+ * 流式行内内容：文字、表情、`[img]`（含链接包裹）与 `[r]`/`[l]` 在同一行按 HTML 行内流排版。
+ * 版头一排徽标、右侧两个 gif 与单元格里的图标都依赖这条路径；纯文字段落仍走轻量的 InlineLineText。
+ */
+@Composable
+private fun FlowInlineContent(
+    nodes: List<BbsNode>,
+    baseColor: Color,
+    linkColor: Color,
+    context: BbCodeContext,
+    textAlign: TextAlign? = null,
+) {
+    val rows = remember(nodes) { buildFlowRows(nodes) }
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        for (row in rows) {
+            FlowRowLine(
+                row = row,
+                baseColor = baseColor,
+                linkColor = linkColor,
+                context = context,
+                textAlign = textAlign,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FlowRowLine(
+    row: List<FlowItem>,
+    baseColor: Color,
+    linkColor: Color,
+    context: BbCodeContext,
+    textAlign: TextAlign?,
+) {
+    val rightAligned = row.filterIsInstance<FlowItem.Aligned>().filter { it.direction == "right" }
+    if (rightAligned.isNotEmpty()) {
+        val others = row.filter { !(it is FlowItem.Aligned && it.direction == "right") }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (others.isEmpty()) {
+                Spacer(Modifier.weight(1f))
+            } else {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.Start,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    for (item in others) {
+                        FlowItemView(item, baseColor, linkColor, context, textAlign = null)
+                    }
+                }
+            }
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                for (aligned in rightAligned) {
+                    for (subRow in aligned.rows) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.End,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            for (item in subRow) {
+                                FlowItemView(item, baseColor, linkColor, context, textAlign = null)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    val arrangement = when (textAlign) {
+        TextAlign.Center -> Arrangement.Center
+        TextAlign.End, TextAlign.Right -> Arrangement.End
+        else -> Arrangement.Start
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = arrangement,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        for (item in row) {
+            FlowItemView(item, baseColor, linkColor, context, textAlign)
+        }
+    }
+}
+
+@Composable
+private fun FlowItemView(
+    item: FlowItem,
+    baseColor: Color,
+    linkColor: Color,
+    context: BbCodeContext,
+    textAlign: TextAlign?,
+) {
+    when (item) {
+        is FlowItem.Text -> FlowTextChunk(item.nodes, baseColor, linkColor, context, textAlign)
+        is FlowItem.Image -> FlowImage(item.node, item.link, context)
+        is FlowItem.Aligned -> {
+            val arrangement = if (item.direction == "right") Arrangement.End else Arrangement.Start
+            Column(
+                horizontalAlignment = if (item.direction == "right") Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                for (subRow in item.rows) {
+                    FlowRow(
+                        horizontalArrangement = arrangement,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        for (sub in subRow) {
+                            FlowItemView(sub, baseColor, linkColor, context, textAlign = null)
+                        }
+                    }
+                }
+            }
+        }
+        is FlowItem.Block -> BlockTag(
+            tag = item.node,
+            baseColor = baseColor,
+            linkColor = linkColor,
+            context = context,
+            textAlign = textAlign,
+        )
+    }
+}
+
+@Composable
+private fun FlowTextChunk(
+    nodes: List<BbsNode>,
+    baseColor: Color,
+    linkColor: Color,
+    context: BbCodeContext,
+    textAlign: TextAlign?,
+) {
+    val density = LocalDensity.current
+    val appContext = LocalContext.current
+    val smiles = remember(nodes) { collectSmileUrls(nodes) }
+    val smileRevision = SmileSizes.revision
+    LaunchedEffect(smiles) { SmileSizes.resolve(appContext, smiles) }
+    val smileSizes = remember(smiles, smileRevision) { SmileSizes.sizesOf(smiles) }
+    InlineLineText(
+        nodes = nodes,
+        smileSizes = smileSizes,
+        baseColor = baseColor,
+        linkColor = linkColor,
+        context = context,
+        density = density,
+        textAlign = textAlign,
+    )
+}
+
+@Composable
+private fun FlowImage(
+    node: TagNode,
+    link: TagNode?,
+    context: BbCodeContext,
+) {
+    val raw = remember(node) { BbsCodeMedia.addressOf(node) }
+    val kind = remember(raw) { BbsCodeMedia.kindOf(raw) }
+    if (kind == BbsMediaKind.VIDEO || kind == BbsMediaKind.AUDIO) {
+        MediaCard(raw, kind, context)
+        return
+    }
+    if (raw.isEmpty() || raw.toLongOrNull() != null) {
+        Text(
+            text = "[图片]",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    val click = remember(link, context) {
+        link?.let { BbCodeLinks.of(it) }?.let { linkClickOf(it, context) }
+    }
+    NgaImage(
+        url = raw,
+        contentDescription = null,
+        fitNaturalSize = true,
+        fillWidth = false,
+        onClick = click,
+    )
 }
 
 /**
@@ -381,7 +602,105 @@ internal sealed interface Block {
     data class Tag(val node: TagNode) : Block
 }
 
-/** 连续行内节点合成一段；块级标签单独成块。 */
+/**
+ * 行内流式元素：`[img]` 和 `[r]`/`[l]` 不再必拆成独立块，而是留在段落里和文字/链接一起排版
+ * （官方网页 `img` 是行内元素、`[r]` 是右浮动；旧帖版头一排徽标/右侧两个 gif 依赖这个语义）。
+ */
+private val FLOW_INLINE_TAGS = setOf("img", "right", "left")
+
+private fun isFlowInline(tag: TagNode): Boolean = tag.name in FLOW_INLINE_TAGS
+
+/** 流式内容：段落里含 `[img]` 或 `[r]`/`[l]` 时改用 [FlowInlineContent] 渲染。 */
+internal fun flowHasFlowContent(nodes: List<BbsNode>): Boolean = nodes.any { node ->
+    when (node) {
+        is TagNode -> when {
+            node.name == "img" || node.name == "right" || node.name == "left" -> true
+            isInline(node) -> flowHasFlowContent(node.children)
+            else -> false
+        }
+        else -> false
+    }
+}
+
+/** 流式排版 token（纯数据，可 JVM 单测）。 */
+internal sealed interface FlowItem {
+    data class Text(val nodes: List<BbsNode>) : FlowItem
+    data class Image(val node: TagNode, val link: TagNode?) : FlowItem
+    data class Aligned(val direction: String, val rows: List<List<FlowItem>>) : FlowItem
+    data class Block(val node: TagNode) : FlowItem
+}
+
+/**
+ * 把段落 AST 拆成逻辑行与流式 token：
+ * - `<br/>` / 换行符切新行（连续空行压掉，与旧版清理口径一致）；
+ * - `[img]` 成为 [FlowItem.Image]，保留外层 `[url]` 作为点击链接；
+ * - `[r]` / `[l]` 成为 [FlowItem.Aligned]，与同一行的其它内容并排（`[r]` 靠右浮动）；
+ * - 行内标签包着图片时递归拆开，文字部分仍包回原标签保留颜色/粗体/链接样式。
+ */
+internal fun buildFlowRows(nodes: List<BbsNode>): List<List<FlowItem>> {
+    val rows = mutableListOf<List<FlowItem>>()
+    var current = mutableListOf<FlowItem>()
+    fun pushRow() {
+        if (current.isNotEmpty()) {
+            rows += current
+            current = mutableListOf()
+        }
+    }
+    fun emitText(buf: MutableList<BbsNode>, wrappers: List<TagNode>) {
+        if (buf.isEmpty()) return
+        val emit: List<BbsNode> = if (wrappers.isEmpty()) {
+            buf.toList()
+        } else {
+            var wrapped: BbsNode = wrappers.last().copy(children = buf.toList())
+            for (i in wrappers.size - 2 downTo 0) wrapped = wrappers[i].copy(children = listOf(wrapped))
+            listOf(wrapped)
+        }
+        current += FlowItem.Text(emit)
+        buf.clear()
+    }
+    fun walk(list: List<BbsNode>, wrappers: List<TagNode>, link: TagNode?) {
+        val buf = mutableListOf<BbsNode>()
+        for (node in list) {
+            when (node) {
+                is NewlineNode -> {
+                    emitText(buf, wrappers)
+                    pushRow()
+                }
+                is TextNode -> buf += node
+                is TagNode -> when {
+                    node.name == "img" -> {
+                        emitText(buf, wrappers)
+                        current += FlowItem.Image(node, link)
+                    }
+                    node.name == "right" || node.name == "left" -> {
+                        emitText(buf, wrappers)
+                        val subRows = buildFlowRows(node.children)
+                        if (subRows.isNotEmpty()) current += FlowItem.Aligned(node.name, subRows)
+                    }
+                    isInline(node) -> {
+                        if (flowHasFlowContent(node.children)) {
+                            emitText(buf, wrappers)
+                            val nextLink = if (BbCodeLinks.of(node) != null) node else link
+                            walk(node.children, wrappers + node, nextLink)
+                        } else {
+                            buf += node
+                        }
+                    }
+                    else -> {
+                        emitText(buf, wrappers)
+                        current += FlowItem.Block(node)
+                    }
+                }
+            }
+        }
+        emitText(buf, wrappers)
+    }
+    walk(nodes, emptyList(), null)
+    pushRow()
+    return rows
+}
+
+/** 连续行内节点合成一段；块级标签单独成块。行内容器里夹着块级标签时也会拆开渲染。 */
 internal fun splitBlocks(nodes: List<BbsNode>): List<Block> {
     val result = mutableListOf<Block>()
     val run = mutableListOf<BbsNode>()
@@ -393,14 +712,74 @@ internal fun splitBlocks(nodes: List<BbsNode>): List<Block> {
             run.clear()
         }
     }
+    fun containsBlock(node: BbsNode): Boolean = when (node) {
+        is TagNode -> when {
+            node.name == "img" -> false
+            node.name == "right" || node.name == "left" -> node.children.any(::containsBlock)
+            !isInline(node) -> true
+            else -> node.children.any(::containsBlock)
+        }
+        else -> false
+    }
+    lateinit var splitInline: (TagNode, TagNode?) -> Unit
+    fun pushBlock(child: BbsNode, linkWrapper: TagNode?) {
+        flush()
+        if (linkWrapper != null && child is TagNode) {
+            // 保留 [url]/[bbslink] 等行内链接对块级图片的包裹语义（如版头可点横幅）。
+            result += Block.Tag(linkWrapper.copy(children = listOf(child)))
+        } else if (child is TagNode) {
+            result += Block.Tag(child)
+        }
+    }
+    splitInline = { tag, inheritedLink ->
+        val linkHere = if (BbCodeLinks.of(tag) != null) tag else inheritedLink
+        var chunk = mutableListOf<BbsNode>()
+        fun flushChunk() {
+            if (chunk.isEmpty()) return
+            val synthetic = tag.copy(children = chunk)
+            chunk = mutableListOf()
+            run += synthetic
+        }
+        for (child in tag.children) {
+            when {
+                child is TagNode && isFlowInline(child) && !containsBlock(child) -> chunk += child
+                child is TagNode && !isInline(child) -> {
+                    flushChunk()
+                    pushBlock(child, linkHere)
+                }
+                child is TagNode && containsBlock(child) -> {
+                    flushChunk()
+                    splitInline(child, linkHere)
+                }
+                else -> chunk += child
+            }
+        }
+        flushChunk()
+    }
     for (node in nodes) {
         when (node) {
             is TagNode -> {
-                if (isInline(node)) {
-                    run += node
-                } else {
-                    flush()
-                    result += Block.Tag(node)
+                when {
+                    isInline(node) -> {
+                        if (containsBlock(node)) {
+                            flush()
+                            splitInline(node, null)
+                        } else {
+                            run += node
+                        }
+                    }
+                    isFlowInline(node) -> {
+                        if (containsBlock(node)) {
+                            flush()
+                            result += Block.Tag(node)
+                        } else {
+                            run += node
+                        }
+                    }
+                    else -> {
+                        flush()
+                        result += Block.Tag(node)
+                    }
                 }
             }
             else -> run += node
@@ -739,7 +1118,18 @@ private fun BlockTag(
         }
         "quote" -> QuoteBlock(tag, baseColor, context, textAlign)
         "collapse" -> CollapseBlock(tag, context, textAlign = textAlign)
-        "randomblock" -> RandomBlockCarousel(tag, context, textAlign)
+        "randomblock" -> RandomBlockCarousel(listOf(tag), context, textAlign)
+        // 行内链接包裹块级内容（splitBlocks 拆出的合成块）：整块可点跳转。
+        "url", "bbslink", "tid", "pid", "uid", "fid", "atUser" -> {
+            val click = BbCodeLinks.of(tag)?.let { linkClickOf(it, context) }
+            if (click != null) {
+                Box(modifier = Modifier.clickable { click() }) {
+                    BbCodeContent(tag.children, context = context, textAlign = textAlign)
+                }
+            } else {
+                BbCodeContent(tag.children, context = context, textAlign = textAlign)
+            }
+        }
         "list" -> ListBlock(tag, context, textAlign)
         "code" -> CodeBlock(tag)
         "table" -> TableBlock(tag, context, textAlign)
@@ -800,7 +1190,7 @@ private fun ImageOrMediaBlock(tag: TagNode, context: BbCodeContext) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        else -> NgaImage(url = raw, contentDescription = null)
+        else -> NgaImage(url = raw, contentDescription = null, fitNaturalSize = true)
     }
 }
 
@@ -823,7 +1213,7 @@ private fun MediaBlock(tag: TagNode, context: BbCodeContext) {
     }
     val kind = remember(raw) { BbsCodeMedia.kindOf(raw) }
     when (kind) {
-        BbsMediaKind.IMAGE -> NgaImage(url = raw, contentDescription = null)
+        BbsMediaKind.IMAGE -> NgaImage(url = raw, contentDescription = null, fitNaturalSize = true)
         BbsMediaKind.VIDEO, BbsMediaKind.AUDIO -> MediaCard(raw, kind, context)
         else -> MediaCard(raw, BbsMediaKind.OTHER, context)
     }
@@ -1180,29 +1570,121 @@ private fun QuoteTemplateHeaderRow(
 }
 
 /**
- * `[randomblock]`：对齐 web-vite —— 从直接子标签里随机挑一个渲染（记住本次选择，
- * 不随重组抖动）；没有子标签时才渲染全部子节点。不再把内部图片拼成轮播
- * （tid=38789197 的 randomblock 内是一整个 fixsize 版头，拼轮播会把背景/按钮全拆出来）。
+ * `[randomblock]` 轮播图（对齐官方网页顶部多图轮播观感）：
+ * - 连续的多个 `[randomblock]`（每块一张图）合并成一个轮播图；单块内多图也支持；
+ * - 自动轮播（每 3 秒切下一张，手动拖动后继续）+ 手动左右滑动（HorizontalPager）；
+ * - 右上角 `当前/总数` 角标 + 底部指示点（可点击切换）；
+ * - 无图片时退回渲染子节点；包含版头布局块（fixsize/style，如 tid=38789197）时保持原布局，
+ *   不把版头内部图片拆成轮播。
  */
 @Composable
 private fun RandomBlockCarousel(
-    tag: TagNode,
+    tags: List<TagNode>,
     context: BbCodeContext,
     textAlign: TextAlign? = null,
 ) {
-    val picked = remember(tag) {
-        randomBlockChildPool(tag).randomOrNull()
+    if (BbsCodeAlbum.randomBlockHasLayout(tags)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            tags.forEach { tag -> BbCodeContent(tag.children, context = context, textAlign = textAlign) }
+        }
+        return
     }
-    if (picked != null) {
-        BbCodeContent(listOf(picked), context = context, textAlign = textAlign)
-    } else {
-        BbCodeContent(tag.children, context = context, textAlign = textAlign)
+    val attachBase = LocalAttachBase.current
+    val images = remember(tags, context.attaches, attachBase) {
+        randomBlockImageUrls(tags, context.attaches, attachBase)
+    }
+    if (images.isEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            tags.forEach { tag -> BbCodeContent(tag.children, context = context, textAlign = textAlign) }
+        }
+        return
+    }
+    val pagerState = rememberPagerState(pageCount = { images.size })
+    val scope = rememberCoroutineScope()
+    if (images.size > 1) {
+        LaunchedEffect(pagerState, images.size) {
+            while (true) {
+                delay(RANDOM_BLOCK_INTERVAL_MS)
+                if (!pagerState.isScrollInProgress) {
+                    val next = (pagerState.currentPage + 1) % images.size
+                    pagerState.animateScrollToPage(next)
+                }
+            }
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth(),
+            ) { page ->
+                NgaImage(
+                    url = images[page],
+                    modifier = Modifier.fillMaxWidth(),
+                    contentDescription = "轮播图 ${page + 1}/${images.size}",
+                )
+            }
+            if (images.size > 1) {
+                Text(
+                    text = "${pagerState.currentPage + 1}/${images.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        if (images.size > 1) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(images.size) { index ->
+                    val selected = pagerState.currentPage == index
+                    Box(
+                        modifier = Modifier
+                            .size(if (selected) 8.dp else 6.dp)
+                            .background(
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(50),
+                            )
+                            .clickable { scope.launch { pagerState.animateScrollToPage(index) } },
+                    )
+                }
+            }
+        }
     }
 }
 
-/** 与 web-vite 一致：`[randomblock]` 只从**直接** TagNode 子节点里挑一个渲染。 */
-internal fun randomBlockChildPool(tag: TagNode): List<TagNode> =
-    tag.children.filterIsInstance<TagNode>()
+private const val RANDOM_BLOCK_INTERVAL_MS = 3000L
+
+/** 收集一组连续 randomblock 内的图片地址并归一为可加载 URL（含 `[attach]` 附件表还原、去重保序）。 */
+internal fun randomBlockImageUrls(
+    tags: List<TagNode>,
+    attaches: List<AttachItem>,
+    attachBase: String?,
+): List<String> {
+    val collected = LinkedHashSet(BbsCodeAlbum.randomBlockImagesOf(tags))
+    for (name in BbsCodeAlbum.randomBlockAttachNamesOf(tags)) {
+        BbCodeAttaches.resolve(name, attaches)?.source
+            ?.takeIf { it.isNotBlank() }
+            ?.let { collected += it }
+    }
+    return collected.mapNotNull { raw ->
+        NgaImageUrl.direct(raw, attachBase)?.takeIf { url ->
+            val kind = BbsCodeMedia.kindOf(raw)
+            kind != BbsMediaKind.VIDEO && kind != BbsMediaKind.AUDIO
+        }
+    }.distinct()
+}
 
 @Composable
 private fun CollapseBlock(

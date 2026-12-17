@@ -1,6 +1,5 @@
 package com.nga.next.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +10,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,46 +120,3 @@ fun SettingsRadioCard(
     }
 }
 
-/**
- * 一条「待接入」增强功能入口：标题 + 说明 + 右侧禁用的「配置」按钮与「待接入」标记。
- *
- * 为什么不把入口按钮做成可用：对应配置页（回复历史 / 额外屏蔽 / 表情包）在本项目还没落地，
- * 点了只会空跳；按既有约定（见 `NgaCommonMenuButton`）未接入的能力不删入口、只标缺口，
- * 方便下一轮排期对照 nga-kot 功能清单补齐。
- */
-@Composable
-fun PendingEntryRow(
-    title: String,
-    description: String,
-    todo: String,
-    modifier: Modifier = Modifier,
-) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = title, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = "待接入",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(onClick = {}, enabled = false) { Text("配置") }
-            }
-            Text(
-                text = todo,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}

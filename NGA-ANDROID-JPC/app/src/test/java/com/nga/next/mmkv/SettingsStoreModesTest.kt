@@ -45,6 +45,19 @@ class SettingsStoreModesTest {
     }
 
     @Test
+    fun `notice clear mode keeps remote and falls back to local otherwise`() {
+        assertEquals(
+            SettingsStore.NOTICE_CLEAR_REMOTE,
+            noticeClearModeOf(SettingsStore.NOTICE_CLEAR_REMOTE),
+        )
+        assertEquals(SettingsStore.NOTICE_CLEAR_LOCAL, noticeClearModeOf(SettingsStore.NOTICE_CLEAR_LOCAL))
+        assertEquals(SettingsStore.NOTICE_CLEAR_LOCAL, noticeClearModeOf(null))
+        assertEquals(SettingsStore.NOTICE_CLEAR_LOCAL, noticeClearModeOf(""))
+        assertEquals(SettingsStore.NOTICE_CLEAR_LOCAL, noticeClearModeOf("   "))
+        assertEquals(SettingsStore.NOTICE_CLEAR_LOCAL, noticeClearModeOf("nope"))
+    }
+
+    @Test
     fun `hidden emoji group keys normalize blank duplicates and empty slots`() {
         assertTrue(hiddenEmojiGroupKeysOf(null).isEmpty())
         assertTrue(hiddenEmojiGroupKeysOf("").isEmpty())

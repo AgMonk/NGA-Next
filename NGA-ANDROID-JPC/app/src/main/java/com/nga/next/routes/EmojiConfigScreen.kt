@@ -35,8 +35,11 @@ import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.settings.EmojiGroupEntry
 import com.nga.next.ui.settings.EmojiPackagePreview
 import com.nga.next.ui.settings.EmojiPreviewDialog
+import com.nga.next.ui.settings.disableAllEmojiGroups
 import com.nga.next.ui.settings.emojiPackageEntries
 import com.nga.next.ui.settings.emojiSourceLabel
+import com.nga.next.ui.settings.enableAllEmojiGroups
+import com.nga.next.ui.settings.enabledEmojiGroupCount
 import com.nga.next.ui.settings.isEmojiGroupEnabled
 import com.nga.next.ui.settings.officialEmojiGroupKey
 import com.nga.next.ui.settings.officialEmojiGroups
@@ -51,7 +54,7 @@ import kotlinx.coroutines.withContext
  *
  * 从设置「增强 → 表情包」入口进入：顶栏返回 + 标题「表情包」；页内按包列出分组，
  * 每行分组显示名 / 条数 / 来源，右侧开关控制该分组在发帖面板是否启用（本地 MMKV 落盘，
- * 不写服务端）；点按或长按分组打开表情网格预览弹窗（对齐旧 App 长按进 `EmojiGroupPreviewActivity`）。
+ * 不写服务端）；顶部摘要行提供「全开 / 全关」一键切换全部分组；点按或长按分组打开表情网格预览弹窗（对齐旧 App 长按进 `EmojiGroupPreviewActivity`）。
  *
  * 数据口径：官方分组来自内置静态表 [officialEmojiGroups]；第三方分组来自既有仓库
  * [RemoteAssets.thirdPartyEmoteCategories()]，断网 / 未接时回退空表，不伪造远端分组。
@@ -85,6 +88,12 @@ fun EmojiConfigScreen(
     var hiddenKeys by remember { mutableStateOf(hiddenEmojiGroupKeysOf(SettingsStore.hiddenEmojiGroupKeys)) }
     var previewed by remember { mutableStateOf<EmojiPackagePreview?>(null) }
     var showInfo by remember { mutableStateOf(false) }
+    val allGroupKeys = remember(packages) { packages.flatMap { pkg -> pkg.groups.map { it.key } } }
+    // 所有开关变更统一走这里：同步内存态 + 写 MMKV（逗号分隔的隐藏集合）。
+    fun persistHidden(next: Set<String>) {
+        hiddenKeys = next
+        SettingsStore.hiddenEmojiGroupKeys = next.joinToString(",")
+    }
 
     Scaffold(
         topBar = {
@@ -108,6 +117,25 @@ fun EmojiConfigScreen(
                     )
                 }
             } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "已启用 ${enabledEmojiGroupCount(allGroupKeys, hiddenKeys)} / ${allGroupKeys.size} 个分组",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { persistHidden(enableAllEmojiGroups(allGroupKeys, hiddenKeys)) },
+                        enabled = allGroupKeys.any { it in hiddenKeys },
+                    ) { Text("全开") }
+                    TextButton(
+                        onClick = { persistHidden(disableAllEmojiGroups(allGroupKeys, hiddenKeys)) },
+                        enabled = allGroupKeys.any { it !in hiddenKeys },
+                    ) { Text("全关") }
+                }
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     packages.forEach { pkg ->
                         item(key = "pkg-${pkg.label}") {
@@ -123,8 +151,7 @@ fun EmojiConfigScreen(
                                 entry = entry,
                                 enabled = isEmojiGroupEnabled(entry.key, hiddenKeys),
                                 onToggle = { enabled ->
-                                    hiddenKeys = toggleEmojiGroupHidden(entry.key, enabled, hiddenKeys)
-                                    SettingsStore.hiddenEmojiGroupKeys = hiddenKeys.joinToString(",")
+                                    persistHidden(toggleEmojiGroupHidden(entry.key, enabled, hiddenKeys))
                                 },
                                 onPreview = {
                                     previewed = officialByKey[entry.key]

@@ -22,7 +22,8 @@ class BbCodeDiceTest {
         assertTrue(r.valid)
         assertNotNull(r.total)
         assertTrue(r.displayText.startsWith("ROLL : 2d6+3="))
-        assertTrue(r.displayText.contains("+d6("))
+        assertTrue(r.displayText, r.displayText.contains("=d6("))
+        assertFalse(r.displayText, r.displayText.contains("=+"))
     }
 
     @Test

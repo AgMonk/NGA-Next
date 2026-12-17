@@ -104,6 +104,14 @@ onBack: () -> Unit,
     onOpenPidDiscussion: (Long, Long, String) -> Unit = { _, _, _ -> },
     /** 8.10 用户收藏夹（只读）：从通用菜单进。 */
     onOpenFavorites: (Long) -> Unit = {},
+    /** 通用菜单「提醒」入口（宿主挂 `Screen.Notices`）。 */
+    onNotices: (() -> Unit)? = null,
+    /** 通用菜单「私信」入口（宿主挂 `Screen.Messages`）。 */
+    onMessages: (() -> Unit)? = null,
+    /** 通用菜单「主题历史」入口（宿主挂 `Screen.TopicHistory`）。 */
+    onTopicHistory: (() -> Unit)? = null,
+    /** 通用菜单「找人」入口（宿主挂 `Screen.Search(initialTab = 2)` 搜人页）。 */
+    onFindUser: (() -> Unit)? = null,
     /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
@@ -249,7 +257,11 @@ onBack: () -> Unit,
                         Icon(NgaIcons.Refresh, contentDescription = "刷新")
                     }
                     NgaCommonMenuButton(
+                        onNotices = onNotices,
+                        onMessages = onMessages,
                         onFavorites = { onOpenFavorites(uid) },
+                        onTopicHistory = onTopicHistory,
+                        onFindUser = onFindUser,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
                         // 页面级分享项（2026-12-16 用户口径：只保留「复制 BBCode」「复制官方链接」，

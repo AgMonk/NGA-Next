@@ -32,14 +32,20 @@ import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.post.AttachmentPanel
 import com.nga.next.ui.post.PostEditor
 import com.nga.next.ui.post.PostHintDialog
+import com.nga.next.ui.post.ReplyTargetDialog
 import com.nga.next.ui.post.attachBbCode
 import com.nga.next.ui.post.recentAttachBbCode
 import com.nga.next.ui.post.removeAttachReferences
 import com.nga.next.ui.post.PostOptionsDialog
 import com.nga.next.ui.post.PostOptions as AppPostOptions
+import com.nga.next.ui.post.pickReplyTargetPost
 import com.nga.next.viewmodel.QuickReplyKind
 import com.nga.next.viewmodel.QuickReplyViewModel
+import com.nga.next.viewmodel.userMessage
 import com.nga.webapi.api.PostApi
+import com.nga.webapi.model.NgaUser
+import com.nga.webapi.model.TopicPost
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -110,6 +116,16 @@ fun ReplyScreen(
     var showOptions by remember { mutableStateOf(false) }
     var optionsState by remember { mutableStateOf(AppPostOptions()) }
 
+    // 顶栏「目标」弹窗：点击后按 pid 查询被回复 / 引用 / 评论的目标楼层内容
+    var showTarget by remember { mutableStateOf(false) }
+    var targetReload by remember { mutableStateOf(0) }
+    var targetLoading by remember { mutableStateOf(false) }
+    var targetPost by remember { mutableStateOf<TopicPost?>(null) }
+    var targetUser by remember { mutableStateOf<NgaUser?>(null) }
+    var targetGroup by remember { mutableStateOf<String?>(null) }
+    var targetAttachBase by remember { mutableStateOf<String?>(null) }
+    var targetError by remember { mutableStateOf<String?>(null) }
+
     // 附件三档（12.4 本次上传 / 已有附件 + 12.6 最近附件）
     val pendingList by vm.pendingAttachments.collectAsStateWithLifecycle()
     val existingList by vm.existingAttachments.collectAsStateWithLifecycle()
@@ -170,6 +186,38 @@ fun ReplyScreen(
         draftRepository.save(draftKey, title, content)
     }
 
+    LaunchedEffect(showTarget, targetReload, tid, pid) {
+        if (!showTarget) return@LaunchedEffect
+        targetLoading = true
+        targetError = null
+        targetPost = null
+        targetUser = null
+        targetGroup = null
+        targetAttachBase = null
+        try {
+            // 主楼（pid=0）走主题首页取主楼；具体楼层走 readReplyByPid 单楼查询
+            val page = if (pid > 0L) {
+                container.topicReadApi.readReplyByPid(pid)
+            } else {
+                container.topicReadApi.readTopic(tid, page = "1")
+            }
+            val post = pickReplyTargetPost(page, pid)
+            if (post == null) {
+                targetError = if (pid > 0L) "未找到 pid=$pid 的目标楼层" else "未找到目标楼层"
+            } else {
+                targetPost = post
+                targetUser = page.users[post.authorid]
+                targetGroup = page.groupNameOf(targetUser)
+                targetAttachBase = page.attachBase
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            targetError = e.userMessage("目标楼层加载失败")
+        }
+        targetLoading = false
+    }
+
     val barTitle = when (kind) {
         QuickReplyKind.REPLY -> "回复"
         QuickReplyKind.QUOTE -> "引用"
@@ -184,6 +232,7 @@ fun ReplyScreen(
                 title = barTitle,
                 onBack = onBack,
                 actions = {
+                    TextButton(onClick = { showTarget = true }) { Text("目标") }
                     if (!isComment) {
                         TextButton(onClick = { showOptions = true }) { Text("选项") }
                     }
@@ -274,6 +323,21 @@ fun ReplyScreen(
                 )
             }
         }
+    }
+
+    if (showTarget) {
+        ReplyTargetDialog(
+            kind = kind,
+            pid = pid,
+            loading = targetLoading,
+            post = targetPost,
+            user = targetUser,
+            groupName = targetGroup,
+            attachBase = targetAttachBase,
+            error = targetError,
+            onRetry = { targetReload += 1 },
+            onDismiss = { showTarget = false },
+        )
     }
 
     if (showOptions && !isComment) {

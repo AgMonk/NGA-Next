@@ -1,13 +1,20 @@
 /*
- * NoticeViewModel 单测（9.1–9.4，§9.21/§9.24 口径）：
- * 水位过滤（time <= 水位不展示）、清空推进水位（空信箱不推进、不归零）、
- * 清空远程失败仍推进本地水位并透传文案、未登录门控、9.4 开关 pid=0 主题级。
+ * NoticeViewModel 单测（9.1–9.3 + 本地未读，§9.21/§9.24 口径）：
+ * 水位过滤（time <= 水位不展示）、清空推进水位（空信箱不推进、不归零）并清掉本地已读记录、
+ * 清空远程失败仍推进本地水位并透传文案、未登录门控；
+ * 本地未读（§9.21.1）：已读表加载 / 标单条已读 / 全部已读 / 幂等与上限裁剪。
  */
 
 package com.nga.next.viewmodel
 
 import com.nga.next.data.NoticeRepository
+import com.nga.next.data.noticeKey
+import com.nga.next.data.mergeNoticeBox
+import com.nga.next.mmkv.NOTICE_MAX_READ_KEYS
+import com.nga.next.mmkv.NoticeCacheStore
+import com.nga.next.mmkv.NoticeReadStore
 import com.nga.next.mmkv.NoticeWatermarkStore
+import com.nga.next.mmkv.trimNoticeReadMap
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.NoticeBox
 import com.nga.webapi.model.NoticeItem
@@ -15,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,12 +46,42 @@ class NoticeViewModelTest {
         }
     }
 
+    private class FakeNoticeCache(
+        initial: Map<Long, NoticeBox> = emptyMap(),
+    ) : NoticeCacheStore {
+        val store = initial.toMutableMap()
+        val cleared = mutableListOf<Long>()
+        override fun merge(uid: Long, fetched: NoticeBox): NoticeBox {
+            val merged = mergeNoticeBox(store[uid] ?: NoticeBox(), fetched)
+            store[uid] = merged
+            return merged
+        }
+        override fun clear(uid: Long) {
+            cleared += uid
+            store.remove(uid)
+        }
+    }
+
+    private class FakeNoticeReadStore(
+        initial: Map<Long, Map<String, Long>> = emptyMap(),
+    ) : NoticeReadStore {
+        val saved = initial.mapValues { it.value.toMutableMap() }.toMutableMap()
+        val cleared = mutableListOf<Long>()
+        override fun load(uid: Long): Map<String, Long> = saved[uid]?.toMap() ?: emptyMap()
+        override fun save(uid: Long, read: Map<String, Long>) {
+            saved[uid] = trimNoticeReadMap(read).toMutableMap()
+        }
+        override fun clear(uid: Long) {
+            cleared += uid
+            saved.remove(uid)
+        }
+    }
+
     private class FakeNoticeRepository : NoticeRepository {
         var next: NoticeBox = NoticeBox()
         var clearError: Exception? = null
         val getAllCalls = mutableListOf<Int>()
         val clearCalls = mutableListOf<Int>()
-        val setNoticeCalls = mutableListOf<Triple<Long, Long, Boolean>>()
 
         override suspend fun getAll(): NoticeBox {
             getAllCalls += 1
@@ -53,11 +91,6 @@ class NoticeViewModelTest {
         override suspend fun clearRemote(): String {
             clearCalls += 1
             clearError?.let { throw it }
-            return "操作成功"
-        }
-
-        override suspend fun setPostNotice(tid: Long, pid: Long, noHint: Boolean): String {
-            setNoticeCalls += Triple(tid, pid, noHint)
             return "操作成功"
         }
     }
@@ -87,7 +120,7 @@ class NoticeViewModelTest {
             system = listOf(item(type = 17, time = 1200)),
         )
         val wm = FakeWatermark(mapOf(39841854L to 1000L))
-        val vm = NoticeViewModel(repo, wm, { 39841854L })
+        val vm = NoticeViewModel(repo, wm, FakeNoticeCache(), FakeNoticeReadStore(), { 39841854L })
         advanceUntilIdle()
 
         val s = vm.uiState.value as NoticeUiState.Loaded
@@ -100,12 +133,95 @@ class NoticeViewModelTest {
     }
 
     @Test
-    fun `clear local advances watermark to max time and filters list`() = runTest {
+    fun `reload merges fetched data with existing cache`() = runTest {
         val repo = FakeNoticeRepository()
-        repo.next = NoticeBox(reply = listOf(item(type = 1, time = 1000), item(type = 1, time = 2000)))
-        val wm = FakeWatermark()
-        val vm = NoticeViewModel(repo, wm, { 39841854L })
+        val cache = FakeNoticeCache()
+        repo.next = NoticeBox(reply = listOf(item(type = 1, time = 1000)))
+        val vm = NoticeViewModel(repo, FakeWatermark(), cache, FakeNoticeReadStore(), { 39841854L })
         advanceUntilIdle()
+
+        // 第二次查询只返回新条目：已有旧条目应保留并与新条目合并。
+        repo.next = NoticeBox(reply = listOf(item(type = 2, time = 2000)))
+        vm.reload()
+        advanceUntilIdle()
+
+        val s = vm.uiState.value as NoticeUiState.Loaded
+        assertEquals(listOf(2000L, 1000L), s.box.reply.map { it.time })
+        assertEquals(2, cache.store[39841854L]?.reply?.size)
+    }
+
+    @Test
+    fun `loads persisted read keys so previously read items are not unread`() = runTest {
+        val repo = FakeNoticeRepository()
+        val read = item(type = 1, time = 1000)
+        val unread = item(type = 2, time = 2000)
+        repo.next = NoticeBox(reply = listOf(read, unread))
+        val store = FakeNoticeReadStore(mapOf(39841854L to mapOf(noticeKey(read) to 1000L)))
+        val vm = NoticeViewModel(repo, FakeWatermark(), FakeNoticeCache(), store, { 39841854L })
+        advanceUntilIdle()
+
+        val s = vm.uiState.value as NoticeUiState.Loaded
+        assertTrue(noticeKey(read) in s.readKeys)
+        assertFalse(noticeKey(unread) in s.readKeys)
+    }
+
+    @Test
+    fun `mark read persists key and updates ui state`() = runTest {
+        val repo = FakeNoticeRepository()
+        val target = item(type = 1, time = 1800)
+        repo.next = NoticeBox(reply = listOf(target))
+        val store = FakeNoticeReadStore()
+        val vm = NoticeViewModel(repo, FakeWatermark(), FakeNoticeCache(), store, { 39841854L })
+        advanceUntilIdle()
+
+        vm.markRead(target)
+        // 重复标记幂等
+        vm.markRead(target)
+
+        val s = vm.uiState.value as NoticeUiState.Loaded
+        assertTrue(noticeKey(target) in s.readKeys)
+        assertEquals(mapOf(noticeKey(target) to 1800L), store.saved[39841854L])
+        // 持久化后重新进入（新 VM）仍是已读
+        val vm2 = NoticeViewModel(repo, FakeWatermark(), FakeNoticeCache(), store, { 39841854L })
+        advanceUntilIdle()
+        assertTrue(noticeKey(target) in (vm2.uiState.value as NoticeUiState.Loaded).readKeys)
+    }
+
+    @Test
+    fun `mark all read marks every visible notice`() = runTest {
+        val repo = FakeNoticeRepository()
+        val a = item(type = 1, time = 1000)
+        val b = item(type = 13, time = 2000)
+        val c = item(type = 17, time = 3000)
+        repo.next = NoticeBox(reply = listOf(a), message = listOf(b), system = listOf(c))
+        val store = FakeNoticeReadStore()
+        val vm = NoticeViewModel(repo, FakeWatermark(), FakeNoticeCache(), store, { 39841854L })
+        advanceUntilIdle()
+
+        vm.markAllRead()
+        advanceUntilIdle()
+
+        val s = vm.uiState.value as NoticeUiState.Loaded
+        assertTrue((s.box.reply + s.box.message + s.box.system).all { noticeKey(it) in s.readKeys })
+        assertEquals(3, store.saved[39841854L]?.size)
+        assertEquals("已全部标为已读", vm.message.value)
+
+        vm.consumeMessage()
+        vm.markAllRead()
+        assertEquals("当前没有未读提醒", vm.message.value)
+    }
+
+    @Test
+    fun `clear local advances watermark and clears read records`() = runTest {
+        val repo = FakeNoticeRepository()
+        val target = item(type = 1, time = 2000)
+        repo.next = NoticeBox(reply = listOf(item(type = 1, time = 1000), target))
+        val wm = FakeWatermark()
+        val cache = FakeNoticeCache()
+        val store = FakeNoticeReadStore()
+        val vm = NoticeViewModel(repo, wm, cache, store, { 39841854L })
+        advanceUntilIdle()
+        vm.markRead(target)
 
         vm.clearAll(remote = false)
         advanceUntilIdle()
@@ -113,18 +229,25 @@ class NoticeViewModelTest {
         // 水位 = 清空瞬间最大时间戳（2000），且只清本地不发 del（§9.24.1）
         assertEquals(listOf(39841854L to 2000L), wm.advances)
         assertTrue(repo.clearCalls.isEmpty())
+        // 本地缓存与已读记录随清空一并清掉
+        assertEquals(listOf(39841854L), cache.cleared)
+        assertTrue(cache.store.isEmpty())
+        assertEquals(listOf(39841854L), store.cleared)
+        assertTrue(store.saved.isEmpty())
         val s = vm.uiState.value as NoticeUiState.Loaded
         assertTrue(s.box.reply.isEmpty())
         assertEquals(2000L, s.watermark)
+        assertTrue(s.readKeys.isEmpty())
     }
 
+    
     @Test
     fun `clear remote failure still advances local watermark and surfaces message`() = runTest {
         val repo = FakeNoticeRepository()
         repo.next = NoticeBox(reply = listOf(item(type = 1, time = 1500)))
         repo.clearError = NgaApiException.ApiError(httpCode = null, code = -1, detail = "服务开小差了")
         val wm = FakeWatermark()
-        val vm = NoticeViewModel(repo, wm, { 39841854L })
+        val vm = NoticeViewModel(repo, wm, FakeNoticeCache(), FakeNoticeReadStore(), { 39841854L })
         advanceUntilIdle()
 
         vm.clearAll(remote = true)
@@ -143,7 +266,7 @@ class NoticeViewModelTest {
         val repo = FakeNoticeRepository()
         repo.next = NoticeBox()
         val wm = FakeWatermark(mapOf(39841854L to 900L))
-        val vm = NoticeViewModel(repo, wm, { 39841854L })
+        val vm = NoticeViewModel(repo, wm, FakeNoticeCache(), FakeNoticeReadStore(), { 39841854L })
         advanceUntilIdle()
 
         vm.clearAll(remote = false)
@@ -157,43 +280,22 @@ class NoticeViewModelTest {
 
     @Test
     fun `requires login when uid missing`() = runTest {
-        val vm = NoticeViewModel(FakeNoticeRepository(), FakeWatermark(), { null })
+        val vm = NoticeViewModel(FakeNoticeRepository(), FakeWatermark(), FakeNoticeCache(), FakeNoticeReadStore(), { null })
         advanceUntilIdle()
         val s = vm.uiState.value as NoticeUiState.Error
         assertTrue(s.needLogin)
     }
 
     @Test
-    fun `toggle post notice posts tid-level pid 0`() = runTest {
-        val repo = FakeNoticeRepository()
-        repo.next = NoticeBox(reply = listOf(item(type = 1, time = 1000, tid = 48090001)))
-        val vm = NoticeViewModel(repo, FakeWatermark(), { 39841854L })
-        advanceUntilIdle()
-
-        vm.togglePostNotice(item(type = 1, time = 1000, tid = 48090001), noHint = true)
-        advanceUntilIdle()
-
-        // 回复类条目的 field 7 是对方的 pid，不能拿来关提醒——一律 pid=0 主题级
-        assertEquals(listOf(Triple(48090001L, 0L, true)), repo.setNoticeCalls)
-        assertEquals("已关闭该主题的回复提醒", vm.message.value)
-
-        vm.togglePostNotice(item(type = 17, time = 1000, tid = 48090001), noHint = false)
-        advanceUntilIdle()
-        assertEquals(Triple(48090001L, 0L, false), repo.setNoticeCalls.last())
-        assertEquals(2, repo.setNoticeCalls.size)
-    }
-
-    @Test
-    fun `toggle post notice without tid shows hint and does not call api`() = runTest {
-        val repo = FakeNoticeRepository()
-        repo.next = NoticeBox(system = listOf(item(type = 9, time = 1000, tid = 0)))
-        val vm = NoticeViewModel(repo, FakeWatermark(), { 39841854L })
-        advanceUntilIdle()
-
-        vm.togglePostNotice(item(type = 9, time = 1000, tid = 0), noHint = true)
-        advanceUntilIdle()
-
-        assertTrue(repo.setNoticeCalls.isEmpty())
-        assertEquals("该提醒没有关联的主题，无法设置", vm.message.value)
+    fun `trim read map keeps newest keys when exceeding cap`() {
+        val read = (1..(NOTICE_MAX_READ_KEYS + 20)).associate { "k$it" to it.toLong() }
+        val kept = trimNoticeReadMap(read)
+        assertEquals(NOTICE_MAX_READ_KEYS, kept.size)
+        // 保留权重最大（最新）的 500 条：k21..k520
+        assertTrue("k520" in kept)
+        assertTrue("k21" in kept)
+        assertFalse("k20" in kept)
+        assertFalse("k1" in kept)
     }
 }
+

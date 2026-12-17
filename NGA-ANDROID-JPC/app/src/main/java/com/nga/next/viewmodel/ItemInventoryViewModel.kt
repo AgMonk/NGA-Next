@@ -11,12 +11,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * 道具背包页状态（B2.9 只读浏览 + 13.4 写操作）。
+ * 道具背包页状态（B2.9 只读浏览 + 使用）。
  *
  * 四态由 [loading] / [items] / [error] / [needLogin] 组合。条目按状态位拆成
  * [available]（可用）与 [unavailable]（锁定 / 使用中 / 出售中 / 等待兑换）两段展示。
  * 写操作进行中由 [busy] / [busyId] 标注；成功后重拉背包，失败文案走 [message] 一次性回执。
- * 13.2 / 13.3 的购买、使用、赠送不在本 VM 提供动作（已裁决排除）。
+ * 写操作仅提供 [use] 使用库存道具；其它写操作不提供。
  */
 data class ItemInventoryUiState(
     val loading: Boolean = true,
@@ -25,9 +25,9 @@ data class ItemInventoryUiState(
     val morePage: Boolean = false,
     val error: String? = null,
     val needLogin: Boolean = false,
-    /** 任一 13.4 写操作进行中（全局防重复提交）。 */
+    /** 写操作进行中（全局防重复提交）。 */
     val busy: Boolean = false,
-    /** 当前正在操作的条目 ID；页面级写操作（兑换码 / 解锁）为 null。 */
+    /** 当前正在操作的条目 ID。 */
     val busyId: Long? = null,
 ) {
     /** 可用：未命中锁定 / 使用中 / 出售中 / 等待兑换。 */
@@ -41,9 +41,8 @@ data class ItemInventoryUiState(
  * 道具背包 VM（B2.9）。
  *
  * 只读：[refresh] 首屏 / 重试，[loadMore] 续页。
- * 13.4 写操作：[stack] 同类合并、[split] 拆分、[sell] 出售、[storeSell] 挂售、
- * [codeUse] / [codeExchange] 兑换码、[unlock] 解锁库存。
- * 不提供购买 / 使用 / 赠送入口（13.2 / 13.3 已裁决排除）。
+ * 写操作：[use] 使用库存道具（`act=use`，`arg` 由 [ItemUseLogic.resolveArg] 拼装）。
+ * 不提供购买 / 其它写操作入口（购买在商店 VM）。
  */
 class ItemInventoryViewModel(
     private val repo: ItemRepository,
@@ -112,62 +111,15 @@ class ItemInventoryViewModel(
         }
     }
 
-    // ------------------------------------------------------------ 13.4 写操作
+    // ------------------------------------------------------------ 写操作（仅使用）
 
-    /** 堆叠：全库同类合并到 [id]（count=0，§12）。 */
-    fun stack(id: Long) = runWrite(itemId = id, failureLabel = "堆叠失败") {
-        repo.stack(id, count = 0)
-    }
-
-    /** 拆分：从 [id] 拆出 [count] 张新独立 ID（§12）；[count] 必须 ≥ 1。 */
-    fun split(id: Long, count: Int) {
-        if (count <= 0) {
-            _message.value = "拆分数量至少为 1"
+    /** 使用库存道具（§5，`act=use`）：[arg] 由 [ItemUseLogic.resolveArg] 校验拼装。 */
+    fun use(id: Long, arg: String) {
+        if (arg.isBlank()) {
+            _message.value = "请先填写使用目标"
             return
         }
-        runWrite(itemId = id, failureLabel = "拆分失败") { repo.split(id, count) }
-    }
-
-    /** 出售：按 [price] 卖出（§13，price 缺省 0；负数在仓库层钳为 0）。 */
-    fun sell(id: Long, price: Int) = runWrite(itemId = id, failureLabel = "出售失败") {
-        repo.sell(id, price)
-    }
-
-    /** 挂售：按 [price] 挂到商店，[useRepu] 对应官方 `use_repu`（§9）。 */
-    fun storeSell(id: Long, price: Int, useRepu: Boolean) =
-        runWrite(itemId = id, failureLabel = "挂售失败") {
-            repo.storeSell(id, price, useRepu)
-        }
-
-    /** 兑换码使用：`code` + 可选 `arg`（§8 `codeUse`）。 */
-    fun codeUse(code: String, arg: String? = null) {
-        if (code.isBlank()) {
-            _message.value = "请输入兑换码"
-            return
-        }
-        runWrite(failureLabel = "兑换失败") { repo.codeUse(code.trim(), arg) }
-    }
-
-    /**
-     * 兑换码操作：[id]（短数字 ID）与 [code] 二选一；[multi] 为真连同 [count] 一起传
-     * （§8 `codeExchange`）。
-     */
-    fun codeExchange(
-        id: String? = null,
-        code: String? = null,
-        multi: Int? = null,
-        count: Int? = null,
-    ) {
-        if (id.isNullOrBlank() && code.isNullOrBlank()) {
-            _message.value = "请输入兑换码或道具 ID"
-            return
-        }
-        runWrite(failureLabel = "兑换失败") { repo.codeExchange(id, code, multi, count) }
-    }
-
-    /** 解锁库存：[uid] 非空且 > 0 时带上，否则不传（§16）。 */
-    fun unlock(uid: Long? = null) = runWrite(failureLabel = "解锁库存失败") {
-        repo.unlock(uid)
+        runWrite(itemId = id, failureLabel = "使用失败") { repo.use(id, arg) }
     }
 
     /** 消费一次性回执文案（UI 弹完 Snackbar 后调）。 */
@@ -178,11 +130,11 @@ class ItemInventoryViewModel(
     /**
      * 写操作统一执行：进行中防重复提交；成功后重拉背包并透出服务端文案，失败只挂错误文案。
      *
-     * @param itemId 目标条目 ID；页面级写操作传 null（[busyId] 保持 null）
+     * @param itemId 目标条目 ID
      * @param failureLabel 失败兜底文案（服务端无 detail 时使用）
      */
     private fun runWrite(
-        itemId: Long? = null,
+        itemId: Long,
         failureLabel: String,
         block: suspend () -> String,
     ) {

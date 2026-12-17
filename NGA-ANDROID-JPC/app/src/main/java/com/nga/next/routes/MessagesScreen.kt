@@ -3,6 +3,8 @@ package com.nga.next.routes
 import com.nga.next.ui.common.NgaBackButton
 
 import androidx.activity.compose.BackHandler
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,9 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +65,11 @@ import com.nga.next.data.isSystemThread
 import com.nga.next.data.joinRecipients
 import com.nga.next.data.normalizeRecipients
 import com.nga.next.data.recipientKey
+import com.nga.next.ui.bbcode.BbCodeContent
+import com.nga.next.ui.bbcode.BbCodeContext
+import com.nga.next.ui.bbcode.ReplyTemplate
+import com.nga.next.ui.bbcode.markdownCompatEnabled
+import com.nga.next.ui.bbcode.parseBbCode
 import com.nga.next.viewmodel.MessageBlacklistUiState
 import com.nga.next.viewmodel.MessageBlacklistViewModel
 import com.nga.next.viewmodel.MessageListUiState
@@ -240,7 +250,6 @@ private fun MessageListBody(
                 }
                 items(s.threads, key = { it.mid }) { thread ->
                     ThreadRow(thread = thread, onClick = { onOpenThread(thread.mid) })
-                    HorizontalDivider()
                 }
                 if (s.threads.isNotEmpty()) item {
                     PagerRow(
@@ -259,44 +268,46 @@ private fun MessageListBody(
 
 @Composable
 private fun ThreadRow(thread: MessageThread, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = thread.displayTitle(),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (thread.isSystemThread()) {
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "系统",
+                    text = thread.displayTitle(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (thread.isSystemThread()) {
+                    Text(
+                        text = "系统",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row {
+                Text(
+                    text = thread.lastFromUsername.ifBlank { thread.fromUsername },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${thread.posts} 条 · ${formatTime(thread.lastModify)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
-        Row {
-            Text(
-                text = thread.lastFromUsername.ifBlank { thread.fromUsername },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "${thread.posts} 条 · ${formatTime(thread.lastModify)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -395,6 +406,19 @@ private fun MessageThreadContent(
     val snackbar = remember { SnackbarHostState() }
     var menuOpen by remember { mutableStateOf(false) }
     var replyText by remember { mutableStateOf("") }
+    val appContext = LocalContext.current
+    // 私信正文按主题正文同一套 BBCode 管线渲染：外链交系统浏览器，其余跳转无宿主回调不响应。
+    val bbContext = remember(appContext) {
+        BbCodeContext(
+            onOpenUrl = { url ->
+                try {
+                    appContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: Exception) {
+                    // 没有可处理外链的 Activity 时静默忽略
+                }
+            },
+        )
+    }
 
     LaunchedEffect(message) {
         message?.let {
@@ -466,6 +490,7 @@ private fun MessageThreadContent(
                                     .ifBlank { if (m.from <= 0) "系统" else "UID ${m.from}" },
                                 content = m.content,
                                 time = m.time,
+                                bbContext = bbContext,
                             )
                         }
                         if (s.nextPage.isNotBlank()) item {
@@ -506,26 +531,53 @@ private fun MessageThreadContent(
     }
 }
 
+/** 私信消息卡片：头部发件人 + 时间，正文走 BBCode 渲染管线（支持加粗、引用、链接、表情、图片等）。 */
 @Composable
-private fun MessageRow(sender: String, content: String, time: Long) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row {
-            Text(
-                text = sender,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = formatTime(time),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp),
-            )
+private fun MessageRow(
+    sender: String,
+    content: String,
+    time: Long,
+    bbContext: BbCodeContext,
+) {
+    val markdownCompat = markdownCompatEnabled()
+    val nodes = remember(content, markdownCompat) {
+        if (content.isBlank()) emptyList()
+        else parseBbCode(ReplyTemplate.normalize(content), markdownCompat).children
+    }
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = sender,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = formatTime(time),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            when {
+                content.isBlank() -> Text(
+                    text = "（无正文）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                nodes.isEmpty() -> Text(
+                    text = content,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                else -> SelectionContainer {
+                    BbCodeContent(nodes = nodes, context = bbContext)
+                }
+            }
         }
-        Text(text = content, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

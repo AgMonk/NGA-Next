@@ -3,7 +3,11 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.NoticeRepository
+import com.nga.next.data.noticeKey
+import com.nga.next.mmkv.NoticeCacheStore
+import com.nga.next.mmkv.NoticeReadStore
 import com.nga.next.mmkv.NoticeWatermarkStore
+import com.nga.next.mmkv.trimNoticeReadMap
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.NoticeBox
 import com.nga.webapi.model.NoticeItem
@@ -15,10 +19,16 @@ import kotlinx.coroutines.launch
 sealed interface NoticeUiState {
     data object Loading : NoticeUiState
 
-    /** 水位过滤后的三分类信箱（§9.24.1：`time <= 水位` 的条目不再展示）。 */
+    /**
+     * 水位过滤后的三分类信箱（§9.24.1：`time <= 水位` 的条目不再展示）。
+     *
+     * [readKeys] 是本地已读条目 key 集合（§9.21.1：服务端拉取即已读，未读只能本地判定）；
+     * key 不在集合中的条目即未读。
+     */
     data class Loaded(
         val box: NoticeBox,
         val watermark: Long,
+        val readKeys: Set<String> = emptySet(),
     ) : NoticeUiState
 
     data class Error(val message: String, val needLogin: Boolean = false) : NoticeUiState
@@ -28,14 +38,19 @@ sealed interface NoticeUiState {
  * 提醒消息 VM（9.1–9.4）：
  * - 对齐 nga-kot `NoticeActivity`：**单列表无 tab**，三分类信箱在展示层合并按时间倒序；
  * - 拉取即展示（服务端无增量，`unread` 拉取即归零，§9.21.1）；
- * - 「清空」（本地/远程）= 推进水位到当前最大时间戳（§9.24.1，**空列表不推进**）；
- *   「清空远程」在水位推进之上再发 `__act=del`（不可逆，报错透传，§9.24.2）；
- * - 9.4 开关：对条目所属主题设 `no_hint`（pid 取 field 7 仅当它是**我的**楼层——
- *   type 15/17；回复类条目的 field 7 是**对方**的 pid，不能拿来关提醒，一律用 0 主题级）。
+ * - 本地未读（§9.21.1）：按账号记录「已读 key → 消息时间」，未读 = 展示条目里不在已读表的那些；
+ *   点条目跳转时标已读、支持「全部已读」，已读表上限 500 条且保留最新记录；
+ * - 「清空」（本地/远程）= 推进水位到当前最大时间戳（§9.24.1，**空列表不推进**），
+ *   并清掉本地已读记录（消息已清空，旧标记失去意义，对齐 web-vite `clearLocal`）；
+ *   「清空远程」在水位推进之上再发 `__act=del`（不可逆，报错透传，§9.24.2）。
+ *
+ * 9.4 的「更多 → 关闭/开启该主题回复提醒」入口已按用户要求取消，本 VM 不再暴露该写操作。
  */
 class NoticeViewModel(
     private val repo: NoticeRepository,
     private val watermark: NoticeWatermarkStore,
+    private val cache: NoticeCacheStore,
+    private val readStore: NoticeReadStore,
     private val selfUidProvider: () -> Long?,
 ) : ViewModel() {
 
@@ -47,6 +62,9 @@ class NoticeViewModel(
 
     private var busy: Boolean = false
 
+    /** 当前账号的已读记录内存副本：key → 消息时间戳（权重）。 */
+    private var readMap: MutableMap<String, Long> = mutableMapOf()
+
     init {
         load()
     }
@@ -56,6 +74,7 @@ class NoticeViewModel(
     /**
      * 清空提醒（9.2）。`remote=true` 追加 `__act=del`（不可逆）。
      * 水位推进不依赖远程结果：远程失败只提示，本地清空意图已经落地。
+     * 本地已读记录一并清掉，避免重新出现的新提醒被旧已读标记误伤。
      */
     fun clearAll(remote: Boolean) {
         val uid = selfUidProvider() ?: return
@@ -77,30 +96,54 @@ class NoticeViewModel(
                 _message.value = "已清空本地提醒"
             }
             watermark.advance(uid, maxTime)
-            _uiState.value = loaded.copy(box = loaded.box.filterBy(maxTime), watermark = maxTime)
+            cache.clear(uid)
+            readStore.clear(uid)
+            readMap.clear()
+            _uiState.value = loaded.copy(
+                box = loaded.box.filterBy(maxTime),
+                watermark = maxTime,
+                readKeys = emptySet(),
+            )
             busy = false
         }
     }
 
     /**
-     * 9.4：关闭 / 开启某主题的回复提醒（pid=0 主题级；无读状态接口，由用户菜单显式选）。
-     * 成功后给一次性消息提示。
+     * 标记单条已读（点条目/楼层/查看私信等确认能跳转时调用）。
+     *
+     * 已读记录按账号持久化；重复标记幂等。未登录或条目缺 uid 时忽略。
      */
-    fun togglePostNotice(item: NoticeItem, noHint: Boolean) {
-        if (busy) return
-        if (item.tid <= 0) {
-            _message.value = "该提醒没有关联的主题，无法设置"
+    fun markRead(item: NoticeItem) {
+        val uid = selfUidProvider() ?: return
+        if (uid <= 0) return
+        val key = noticeKey(item)
+        if (key in readMap) return
+        readMap[key] = item.time
+        readMap = trimNoticeReadMap(readMap).toMutableMap()
+        readStore.save(uid, readMap)
+        val loaded = _uiState.value as? NoticeUiState.Loaded ?: return
+        _uiState.value = loaded.copy(readKeys = readMap.keys.toSet())
+    }
+
+    /** 一键全部已读：把当前展示的全部条目写入已读记录。 */
+    fun markAllRead() {
+        val uid = selfUidProvider() ?: return
+        if (uid <= 0) return
+        val loaded = _uiState.value as? NoticeUiState.Loaded ?: return
+        val items = loaded.box.reply + loaded.box.message + loaded.box.system
+        if (items.isEmpty()) {
+            _message.value = "当前没有可标记的提醒"
             return
         }
-        busy = true
-        viewModelScope.launch {
-            runCatching { repo.setPostNotice(tid = item.tid, pid = 0, noHint = noHint) }
-                .onSuccess {
-                    _message.value = if (noHint) "已关闭该主题的回复提醒" else "已开启该主题的回复提醒"
-                }
-                .onFailure { _message.value = it.userMessage() }
-            busy = false
+        if (items.none { noticeKey(it) !in readMap }) {
+            _message.value = "当前没有未读提醒"
+            return
         }
+        items.forEach { readMap[noticeKey(it)] = it.time }
+        readMap = trimNoticeReadMap(readMap).toMutableMap()
+        readStore.save(uid, readMap)
+        _uiState.value = loaded.copy(readKeys = readMap.keys.toSet())
+        _message.value = "已全部标为已读"
     }
 
     fun consumeMessage() {
@@ -114,11 +157,17 @@ class NoticeViewModel(
             return
         }
         _uiState.value = NoticeUiState.Loading
+        readMap = readStore.load(uid).toMutableMap()
         viewModelScope.launch {
             runCatching {
-                val box = repo.getAll()
+                val fetched = repo.getAll()
+                val merged = cache.merge(uid, fetched)
                 val wm = watermark.get(uid)
-                NoticeUiState.Loaded(box = box.filterBy(wm), watermark = wm)
+                NoticeUiState.Loaded(
+                    box = merged.filterBy(wm),
+                    watermark = wm,
+                    readKeys = readMap.keys.toSet(),
+                )
             }
                 .onSuccess { _uiState.value = it }
                 .onFailure { _uiState.value = it.toNoticeError() }

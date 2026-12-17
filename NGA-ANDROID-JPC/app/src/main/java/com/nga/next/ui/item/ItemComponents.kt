@@ -15,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -140,8 +139,7 @@ internal fun DisabledActionButton(label: String) {
 /**
  * 道具详情弹窗（商店条目共用）。
  *
- * 只展示名称、大类、说明、购买权限、标价 / 持有数量；写操作按钮禁用并标注「暂不支持」，
- * 不提供任何会扣银币或改变道具状态的入口。
+ * 只展示名称、大类、说明、购买权限、标价 / 持有数量；确认按钮走 [onAction]（购买 / 购买并使用）。
  */
 @Composable
 internal fun ItemDetailDialog(
@@ -152,7 +150,9 @@ internal fun ItemDetailDialog(
     priceText: String?,
     countText: String?,
     actionLabel: String,
+    onAction: (() -> Unit)?,
     onDismiss: () -> Unit,
+    actionEnabled: Boolean = true,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -186,24 +186,21 @@ internal fun ItemDetailDialog(
                 priceText?.let {
                     Text(text = it, style = MaterialTheme.typography.bodyMedium)
                 }
-                Text(
-                    text = "「$actionLabel」暂不支持：本端仅提供只读浏览，未接入购买 / 使用等写操作。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         },
         confirmButton = {
-            TextButton(onClick = {}, enabled = false) { Text(actionLabel) }
+            if (onAction != null) {
+                TextButton(onClick = onAction, enabled = actionEnabled) { Text(actionLabel) }
+            }
             TextButton(onClick = onDismiss) { Text("关闭") }
         },
     )
 }
 
-// ------------------------------------------------------------ 13.4 写操作弹窗
+// ------------------------------------------------------------ 道具写操作弹窗
 
 /**
- * 二次确认弹窗：堆叠合并、解锁库存这类无参数动作的确认入口。
+ * 二次确认弹窗：购买确认等无参数动作的确认入口。
  *
  * @param enabled 写操作进行中禁用确认，防重复提交
  */
@@ -228,7 +225,7 @@ internal fun ItemConfirmDialog(
 }
 
 /**
- * 数字输入弹窗：拆分数量 / 出售价格这类单参数动作。
+ * 数字输入弹窗：购买数量这类单参数动作。
  *
  * 仅允许数字；解析失败或空串回落 [fallback]，并钳到 ≥ [min]。
  *
@@ -270,105 +267,6 @@ internal fun ItemNumberInputDialog(
                 },
                 enabled = enabled,
             ) { Text("确认") }
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}
-
-/**
- * 挂售弹窗：价格 + `use_repu` 开关（§9）。
- *
- * @param useRepuInit 开关初值
- * @param enabled 写操作进行中禁用确认
- */
-@Composable
-internal fun ItemStoreSellDialog(
-    title: String,
-    initialPrice: String,
-    useRepuInit: Boolean,
-    enabled: Boolean,
-    onConfirm: (price: Int, useRepu: Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var price by remember(title) { mutableStateOf(initialPrice) }
-    var useRepu by remember(title) { mutableStateOf(useRepuInit) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = price,
-                    onValueChange = { input -> price = input.filter { it.isDigit() } },
-                    singleLine = true,
-                    label = { Text("挂售价格（留空按 0）") },
-                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "使用声望（use_repu）",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Switch(checked = useRepu, onCheckedChange = { useRepu = it })
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm(price.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0, useRepu)
-                },
-                enabled = enabled,
-            ) { Text("确认挂售") }
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}
-
-/**
- * 兑换码弹窗：`code` + 可选 `arg`（§8 `codeUse`）。
- *
- * @param enabled 写操作进行中禁用确认
- */
-@Composable
-internal fun ItemCodeDialog(
-    enabled: Boolean,
-    onConfirm: (code: String, arg: String?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var code by remember { mutableStateOf("") }
-    var arg by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("使用兑换码", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it },
-                    singleLine = true,
-                    label = { Text("兑换码") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = arg,
-                    onValueChange = { arg = it },
-                    singleLine = true,
-                    label = { Text("可选参数（arg）") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(code.trim(), arg.takeIf { it.isNotBlank() }) },
-                enabled = enabled,
-            ) { Text("兑换") }
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
