@@ -9,8 +9,7 @@ import kotlinx.serialization.json.contentOrNull
 /**
  * 道具（商店 / 背包）只读模型，契约见 `NGA-WEB-API/documents/ItemApi.md` §2（`act=store`）/ §3（`act=list`）。
  *
- * 本层**只有只读查询**：购买 / 使用 / 购买并使用 / 赠送 / 堆叠 / 拆分 / 出售 / 挂售 / 兑换码 / 解锁
- * 一律不在接口层提供方法（对应 13.2 / 13.3 / 13.6 等写操作，本轮排除）。
+ * 写操作仅由 `ItemApi` 提供购买 / 使用 / 购买并使用；其它写操作不在接口层提供方法。
  *
  * 响应形态（§2 / §3 实测）：信封 `data["0"]` 是数字键对象，键为数字的条目是道具，
  * 其余键（`itemInfo` / `currentPage` / `morePage`）是元信息。商店条目字段

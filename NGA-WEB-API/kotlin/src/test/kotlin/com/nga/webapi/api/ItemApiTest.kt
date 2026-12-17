@@ -1,6 +1,6 @@
 /*
- * ItemApi 单测：只读查询（ItemApi.md §2 store / §3 list 实测形态）+ 13.4/13.6 写操作请求形态
- * （§7 create / §8 code / §9 store_sell / §12 stack / §13 sell / §16 unlock）。
+ * ItemApi 单测：只读查询（ItemApi.md §2 store / §3 list 实测形态）+ 写操作请求形态
+ * （§4 buy / §5 use / §15 buy_and_use）。
  * 写操作用例只校验请求参数落位与响应信封处理，不发真实网络请求。
  */
 
@@ -192,125 +192,63 @@ class ItemApiTest {
         assertEquals("2 铜币", item.priceText)
     }
 
-    // ------------------------------------------------------------ 13.4 / 13.6 写操作
 
     @Test
-    fun `stack merge defaults count 0 and posts form`() = runBlocking {
-        server.respond("""{"data":["操作成功"],"time":1}""")
+    fun `buy posts id and count with act=buy`() = runBlocking {
+        server.respond("""{"data":{"0":"购买成功"},"time":1}""")
 
-        val msg = api.stack(id = 2501724L)
+        val msg = api.buy(id = 79506L, count = 3)
 
         val req = server.last!!
         assertEquals("/nuke.php", req.path)
         assertTrue(req.query, req.query.contains("func=item"))
-        assertTrue(req.query, req.query.contains("act=stack"))
+        assertTrue(req.query, req.query.contains("act=buy"))
         assertTrue(req.query, req.query.contains("raw=3"))
-        assertFalse(req.query, req.query.contains("__output"))
-        assertEquals("2501724", req.form["id"])
-        assertEquals("0", req.form["count"])
-        assertEquals("操作成功", msg)
-    }
-
-    @Test
-    fun `stack split forwards positive count`() = runBlocking {
-        server.respond("""{"data":[],"time":1}""")
-
-        val msg = api.split(id = 2501724L, count = 3)
-
-        val req = server.last!!
-        assertEquals("2501724", req.form["id"])
+        assertEquals("79506", req.form["id"])
         assertEquals("3", req.form["count"])
+        assertEquals("购买成功", msg)
+    }
+
+    @Test
+    fun `use posts id and arg with act=use`() = runBlocking {
+        server.respond("""{"data":{"0":"操作成功 头像被变成poi"},"time":1}""")
+
+        val msg = api.use(id = 1724461L, arg = "63137267")
+
+        val req = server.last!!
+        assertTrue(req.query, req.query.contains("act=use"))
+        assertEquals("1724461", req.form["id"])
+        assertEquals("63137267", req.form["arg"])
+        assertEquals("操作成功 头像被变成poi", msg)
+    }
+
+    @Test
+    fun `buyAndUse posts store id and tab arg with act=buy_and_use`() = runBlocking {
+        server.respond("""{"data":["操作成功"],"time":1}""")
+
+        val msg = api.buyAndUse(id = 79506L, arg = "47523310\t0\t0")
+
+        val req = server.last!!
+        assertTrue(req.query, req.query.contains("act=buy_and_use"))
+        assertEquals("79506", req.form["id"])
+        assertEquals("47523310\t0\t0", req.form["arg"])
         assertEquals("操作成功", msg)
     }
 
     @Test
-    fun `sell defaults price 0 and forwards given price`() = runBlocking {
-        server.respond("""{"data":["出售成功"],"time":1}""")
+    fun `buy error envelope maps business message`() = runBlocking {
+        server.respond("""{"error":{"0":"只能购买时当场使用"},"time":1}""")
 
-        api.sell(id = 88L)
-        assertTrue(server.last!!.query.contains("act=sell"))
-        assertEquals("88", server.last!!.form["id"])
-        assertEquals("0", server.last!!.form["price"])
-
-        api.sell(id = 88L, price = 1200)
-        assertEquals("1200", server.last!!.form["price"])
-    }
-
-    @Test
-    fun `storeSell forwards price and use_repu flag`() = runBlocking {
-        server.respond("""{"data":["操作成功"],"time":1}""")
-
-        api.storeSell(id = 99L, price = 500, useRepu = true)
-        var req = server.last!!
-        assertTrue(req.query, req.query.contains("act=store_sell"))
-        assertEquals("99", req.form["id"])
-        assertEquals("500", req.form["price"])
-        assertEquals("1", req.form["use_repu"])
-
-        api.storeSell(id = 99L)
-        req = server.last!!
-        assertEquals("0", req.form["price"])
-        assertEquals("", req.form["use_repu"])
-    }
-
-    @Test
-    fun `codeUse and codeExchange forward code shapes`() = runBlocking {
-        server.respond("""{"data":["兑换成功"],"time":1}""")
-
-        api.codeUse(code = "ABCD-1234", arg = "42")
-        var req = server.last!!
-        assertTrue(req.query, req.query.contains("act=code"))
-        assertEquals("ABCD-1234", req.form["code"])
-        assertEquals("1", req.form["use"])
-        assertEquals("42", req.form["arg"])
-
-        api.codeExchange(id = "123456", multi = 1, count = 2)
-        req = server.last!!
-        assertEquals("123456", req.form["id"])
-        assertEquals("1", req.form["multi"])
-        assertEquals("2", req.form["count"])
-        assertEquals(null, req.form["use"])
-    }
-
-    @Test
-    fun `unlock omits uid when absent and forwards positive uid`() = runBlocking {
-        server.respond("""{"data":["操作成功"],"time":1}""")
-
-        api.unlock()
-        var req = server.last!!
-        assertTrue(req.query, req.query.contains("act=unlock"))
-        assertEquals(null, req.form["uid"])
-
-        api.unlock(uid = 778899L)
-        req = server.last!!
-        assertEquals("778899", req.form["uid"])
-    }
-
-    @Test
-    fun `create defaults price 0 and posts all fields`() = runBlocking {
-        server.respond("""{"data":["操作成功"],"time":1}""")
-
-        api.create(type = 3, subType = 2, uid = 12345L, count = 2)
-
-        val req = server.last!!
-        assertTrue(req.query, req.query.contains("act=new"))
-        assertTrue(req.query, req.query.contains("raw=3"))
-        assertFalse(req.query, req.query.contains("__output"))
-        assertEquals("3", req.form["type"])
-        assertEquals("2", req.form["sub_type"])
-        assertEquals("12345", req.form["uid"])
-        assertEquals("2", req.form["count"])
-        assertEquals("0", req.form["price"])
-
-        api.create(type = 5, subType = 10, uid = 12345L, count = 1, price = 300)
-        assertEquals("300", server.last!!.form["price"])
+        val err = runCatching { api.buy(1794818L, 1) }.exceptionOrNull()
+        assertTrue(err is NgaApiException.ApiError)
+        assertEquals("只能购买时当场使用", (err as NgaApiException.ApiError).detail)
     }
 
     @Test
     fun `write error envelope throws api error`() = runBlocking {
         server.respond("""{"error":{"0":"权限不够"},"time":1}""")
 
-        val err = runCatching { api.create(3, 2, 1L, 1) }.exceptionOrNull()
+        val err = runCatching { api.buy(79506L, 1) }.exceptionOrNull()
         assertTrue(err is NgaApiException.ApiError)
         assertEquals("权限不够", (err as NgaApiException.ApiError).detail)
     }
