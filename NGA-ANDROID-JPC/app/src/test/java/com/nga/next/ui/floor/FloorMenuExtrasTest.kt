@@ -9,21 +9,23 @@ import org.junit.Test
 /**
  * 7.17 楼层「本版回复 / 附件」菜单的纯判定与文案口径。
  *
- * 界面接线在 `TopicReadScreen` 宿主挂载；这里钉死「匿名 / 负版面 / 空附件不该出入口」
- * 与「文件大小后缀、图片不给大小」这类不靠眼睛就能判死的规则。
+ * 界面接线在 `TopicReadScreen` 宿主挂载；这里钉死「匿名 / 0 版面号 / 空附件不该出入口」
+ * 与「负数 fid 同样有效、文件大小后缀、图片不给大小」这类不靠眼睛就能判死的规则。
  */
 class FloorMenuExtrasTest {
 
     @Test
-    fun `本版回复 作者与版面都有效才可用`() {
+    fun `本版回复 作者与版面都有效才可用 负数版面同样有效`() {
         assertTrue(forumReplyEnabled(authorid = 666120, fid = 7))
+        // NGA 正式版面大量使用负 fid
+        assertTrue(forumReplyEnabled(authorid = 666120, fid = -7))
+        assertTrue(forumReplyEnabled(authorid = 666120, fid = -993945))
         // 匿名楼 authorid 为负（-1..-19），查不到版面发言
         assertFalse(forumReplyEnabled(authorid = -3, fid = 7))
         // uid 缺失 / 游客占位
         assertFalse(forumReplyEnabled(authorid = 0, fid = 7))
-        // 个人版面 / 合集 fid <= 0，不挂本版入口
+        // 版面号缺失（0）才不挂本版入口
         assertFalse(forumReplyEnabled(authorid = 666120, fid = 0))
-        assertFalse(forumReplyEnabled(authorid = 666120, fid = -993945))
     }
 
     @Test

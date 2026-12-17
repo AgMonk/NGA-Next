@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -35,17 +38,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.nga.bbscode.BbsNode
-import com.nga.bbscode.parse
 import com.nga.next.app.NgaApp
+import com.nga.next.ui.bbcode.markdownCompatEnabled
+import com.nga.next.ui.bbcode.parseBbCode
 import com.nga.next.data.EMOJI_GROUP_FREQUENT
 import com.nga.next.data.EMOJI_GROUP_RECENT
 import com.nga.next.data.EMOJI_KIND_IMG
@@ -132,6 +139,12 @@ fun PostEditor(
     onPanelVisibleChange: (Boolean) -> Unit = {},
     /** 输入框是否可用（提交中 / prepare 中传 false）。 */
     enabled: Boolean = true,
+    /** 进入页面时是否自动聚焦正文框、把光标放到末尾并拉起输入法（回复页开启）。 */
+    requestBodyFocus: Boolean = false,
+    /** 底部工具栏第一级 tab 是否显示文字标题（回复页只留图标）。 */
+    showToolTabLabels: Boolean = true,
+    /** 底部工具面板是否允许左右滑动切换页（回复页禁止滑动，只能点 tab 切换）。 */
+    toolPagerSwipeEnabled: Boolean = true,
 ) {
     // ---- 标题（受控：外部值变化回填）----
     var titleField by remember { mutableStateOf(title) }
@@ -144,6 +157,19 @@ fun PostEditor(
     LaunchedEffect(content) {
         if (content != contentField.text) {
             contentField = TextFieldValue(content, TextRange(content.length))
+        }
+    }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val bodyFocusRequester = remember { FocusRequester() }
+    var initialBodyFocusDone by remember { mutableStateOf(false) }
+    // 回复页进入时：等 prepare 完成（enabled 变 true）后聚焦正文框；光标移到末尾并拉起输入法。
+    // 只执行一次，之后用户手动移动光标/切换预览不被重置。
+    LaunchedEffect(requestBodyFocus, enabled, preview) {
+        if (requestBodyFocus && enabled && !preview && !initialBodyFocusDone) {
+            initialBodyFocusDone = true
+            contentField = contentField.copy(selection = TextRange(contentField.text.length))
+            runCatching { bodyFocusRequester.requestFocus() }
+            keyboard?.show()
         }
     }
 
@@ -190,17 +216,11 @@ fun PostEditor(
 
     // ---- 代码面板长按选择器（颜色 / 骰子）----
     var longPicker by remember { mutableStateOf<BbCodePanelEntry?>(null) }
-    var diceCount by remember { mutableStateOf("1") }
-    var diceRange by remember { mutableStateOf("100") }
 
     fun openLongPicker(entry: BbCodePanelEntry) {
         // 只有带长按动作的条目（颜色 / 骰子，对齐旧 App PostBbsCodeModel.longClick）才弹选择器
         if (entry.longAction == null) return
         longPicker = entry
-        if (entry.longAction is BbsCodeLongAction.DicePicker) {
-            diceCount = "1"
-            diceRange = "100"
-        }
     }
 
     fun applyColor(hex: String) {
@@ -216,10 +236,8 @@ fun PostEditor(
         longPicker = null
     }
 
-    fun applyDice() {
-        val count = diceCount.toIntOrNull() ?: return
-        val range = diceRange.toIntOrNull() ?: return
-        val snippet = diceSnippet(count, range) ?: return
+    fun applyDice(terms: List<DiceTerm>) {
+        val snippet = diceSnippet(terms) ?: return
         applyPanelEntry(BbCodePanelEntry("骰子", BbCodePanelAction.Raw(snippet)))
         longPicker = null
     }
@@ -251,8 +269,9 @@ fun PostEditor(
             Modifier.fillMaxWidth().weight(1f).heightIn(min = 200.dp)
         }
         if (preview) {
-            val previewNodes: List<BbsNode> = remember(contentField.text) {
-                parse(contentField.text).children
+            val md = markdownCompatEnabled()
+            val previewNodes: List<BbsNode> = remember(contentField.text, md) {
+                parseBbCode(contentField.text, md).children
             }
             BbCodeContent(
                 nodes = previewNodes,
@@ -266,7 +285,7 @@ fun PostEditor(
                 onValueChange = ::updateContent,
                 label = { Text(contentLabel) },
                 enabled = enabled,
-                modifier = bodyModifier,
+                modifier = bodyModifier.focusRequester(bodyFocusRequester),
             )
         }
 
@@ -307,7 +326,6 @@ fun PostEditor(
         // ---- 工具条一排按钮：icon + 文字，自身即面板 tab（对齐旧 App 单个 TabLayout，不再另起一条 tab 栏）----
         val scope = rememberCoroutineScope()
         // 旧 App 展开 / 收起面板都会收起输入法（InputMethodUtils.hide），这里同源隐藏软键盘。
-        val keyboard = LocalSoftwareKeyboardController.current
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -336,12 +354,14 @@ fun PostEditor(
                         contentDescription = item.label,
                         tint = tint,
                     )
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tint,
-                        maxLines = 1,
-                    )
+                    if (showToolTabLabels) {
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tint,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             IconButton(onClick = {
@@ -361,6 +381,7 @@ fun PostEditor(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = toolPagerSwipeEnabled,
                 // 旧 App ViewPager2 固定 300dp；用 weight 吃满剩余空间（收起时面板不占布局），
                 // 再限高 300dp，避免总高超过屏幕时页面内容溢出/覆盖。
                 modifier = Modifier
@@ -389,10 +410,6 @@ fun PostEditor(
                 onDismiss = { longPicker = null },
             )
             BbsCodeLongAction.DicePicker -> DicePickerDialog(
-                count = diceCount,
-                range = diceRange,
-                onCountChange = { diceCount = it },
-                onRangeChange = { diceRange = it },
                 onConfirm = ::applyDice,
                 onDismiss = { longPicker = null },
             )
@@ -433,36 +450,119 @@ private fun ColorPickerDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
     )
 }
 
-/** 骰子参数弹窗：点数 / 面数均需 >= 1，确认交回宿主拼 `[dice]NdM[/dice]`。 */
+/** 单行骰子输入（保留原始文本，预览/插入时按 web-vite 规则取整夹值）。 */
+private data class DiceRowInput(val count: String = "1", val sides: String = "100")
+
+/** 多骰子弹窗：最多 10 个骰子，单个数量 1..10、面数 2..100000，以 `+` 连接（对齐 web-vite）。 */
 @Composable
 private fun DicePickerDialog(
-    count: String,
-    range: String,
-    onCountChange: (String) -> Unit,
-    onRangeChange: (String) -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (List<DiceTerm>) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var rows by remember { mutableStateOf(listOf(DiceRowInput())) }
+    val terms = rows.map { diceTermOf(it.count, it.sides) }
+    val preview = diceSnippet(terms) ?: "[dice]1d100[/dice]"
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("添加骰子") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = count,
-                    onValueChange = onCountChange,
-                    label = { Text("点数（掷几个）") },
-                    singleLine = true,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rows.forEachIndexed { index, row ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    MaterialTheme.shapes.small,
+                                )
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "骰子 ${index + 1}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        rows = rows.filterIndexed { i, _ -> i != index }
+                                            .ifEmpty { listOf(DiceRowInput()) }
+                                    },
+                                    enabled = rows.size > 1,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) { Text("移除") }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = row.count,
+                                    onValueChange = { value ->
+                                        val digits = value.filter { it.isDigit() }.take(2)
+                                        rows = rows.mapIndexed { i, item ->
+                                            if (i == index) item.copy(count = digits) else item
+                                        }
+                                    },
+                                    label = { Text("点数") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedTextField(
+                                    value = row.sides,
+                                    onValueChange = { value ->
+                                        val digits = value.filter { it.isDigit() }.take(6)
+                                        rows = rows.mapIndexed { i, item ->
+                                            if (i == index) item.copy(sides = digits) else item
+                                        }
+                                    },
+                                    label = { Text("面数") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        if (rows.size < DICE_ROWS_MAX) rows = rows + DiceRowInput()
+                    },
+                    enabled = rows.size < DICE_ROWS_MAX,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) { Text("添加骰子（${rows.size}/$DICE_ROWS_MAX）") }
+                Text(
+                    text = "多个骰子以 + 连接，例如 1d100+2d50（合计仍是一次投掷结果）。单个骰子数量不超过 $DICE_COUNT_MAX、面数不超过 $DICE_SIDES_MAX。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
-                    value = range,
-                    onValueChange = onRangeChange,
-                    label = { Text("面数（骰子几面）") },
-                    singleLine = true,
+                Text("BBCode 预览", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            MaterialTheme.shapes.small,
+                        )
+                        .padding(8.dp),
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("确定") } },
+        confirmButton = { TextButton(onClick = { onConfirm(terms) }) { Text("确定") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

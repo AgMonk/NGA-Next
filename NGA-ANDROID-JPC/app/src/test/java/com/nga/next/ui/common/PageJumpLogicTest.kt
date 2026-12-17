@@ -61,6 +61,20 @@ class PageJumpLogicTest {
     }
 
     @Test
+    fun `pageStepTarget adds delta and clamps into range`() {
+        assertEquals(8, pageStepTarget("7", 1, 1, 11))
+        assertEquals(6, pageStepTarget("7", -1, 1, 11))
+        assertEquals(11, pageStepTarget("11", 1, 1, 11))
+        assertEquals(1, pageStepTarget("1", -1, 1, 11))
+        // 输入为空/非法时按确认回落当前页再加减
+        assertEquals(6, pageStepTarget("", 1, 5, 11))
+        assertEquals(4, pageStepTarget("abc", -1, 5, 11))
+        // 当前页越界也先夹值
+        assertEquals(11, pageStepTarget("", 1, 99, 11))
+        assertEquals(1, pageStepTarget("", -1, 0, 11))
+    }
+
+    @Test
     fun `pageConfirmTarget falls back to coerced current when raw invalid`() {
         assertEquals(5, pageConfirmTarget("", 5, 11))
         assertEquals(5, pageConfirmTarget("abc", 5, 11))

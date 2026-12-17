@@ -1,14 +1,18 @@
 package com.nga.next.routes
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,15 +47,21 @@ import com.nga.next.ui.checkin.CheckInMissionTabContent
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.data.DefaultItemRepository
+import com.nga.next.ui.item.ItemCreateDialog
 import com.nga.next.ui.item.ItemInventoryScreen
 import com.nga.next.ui.item.ItemStoreScreen
 import com.nga.next.ui.me.MeBlockContent
 import com.nga.next.ui.me.MeFollowDynamicsContent
 import com.nga.next.ui.me.MeFollowUserContent
 import com.nga.next.ui.me.MeLoginHint
+import com.nga.next.ui.theme.AdaptiveTwoPane
+import com.nga.next.ui.theme.PaneMode
+import com.nga.next.ui.theme.rememberPaneMode
+import com.nga.next.viewmodel.CheckInUiState
 import com.nga.next.viewmodel.CheckInViewModel
 import com.nga.next.viewmodel.FollowTab
 import com.nga.next.viewmodel.FollowViewModel
+import com.nga.next.viewmodel.ItemCreateViewModel
 import com.nga.next.viewmodel.ItemInventoryViewModel
 import com.nga.next.viewmodel.ItemStoreViewModel
 import com.nga.next.viewmodel.MeBlockViewModel
@@ -116,6 +127,10 @@ fun MeScreen(
     onOpenMessages: () -> Unit = {},
     onOpenFavorites: () -> Unit = {},
     onFindUser: () -> Unit = {},
+    /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
+    onReplyHistory: (() -> Unit)? = null,
+    /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
+    onReportHistory: (() -> Unit)? = null,
     onNeedLogin: () -> Unit = {},
 ) {
     val activeUid by container.accountRepository.activeUid.collectAsStateWithLifecycle(initialValue = null)
@@ -164,6 +179,15 @@ fun MeScreen(
             selfUid = { container.accountRepository.cachedUid },
         )
     }
+    // 13.6 创建道具（管理员接口 act=new；普通账号会被服务端「权限不够」拦下，表单本身不限制）。
+    val itemCreateVm: ItemCreateViewModel = viewModel(key = "me-item-create") {
+        ItemCreateViewModel.factory(
+            itemApi = ItemApi(container.ngaClient),
+            selfUid = { container.accountRepository.cachedUid },
+        )
+    }
+    val itemCreateState by itemCreateVm.state.collectAsStateWithLifecycle()
+    var showItemCreate by remember { mutableStateOf(false) }
 
     // 屏蔽用户里「纯用户名」的存量 token 需要 UID 才能进用户中心，
     // 用正文页 @ 用户同一套 `SearchApi.resolveUidByUsername` 反查（这里只做依赖装配）。
@@ -223,79 +247,118 @@ fun MeScreen(
                         onMessages = onOpenMessages,
                         onFavorites = onOpenFavorites,
                         onFindUser = onFindUser,
+                        onReplyHistory = onReplyHistory,
+                        onReportHistory = onReportHistory,
                     )
                 },
             )
         },
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-            ScrollableTabRow(
-                selectedTabIndex = pagerState.currentPage,
-                edgePadding = 12.dp,
-            ) {
-                MeTab.entries.forEachIndexed { index, tab ->
-                    Tab(
-                        selected = pagerState.currentPage == index,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                        text = { Text(tab.title, maxLines = 1) },
-                    )
+            val dual = rememberPaneMode() == PaneMode.DOUBLE
+            if (dual) {
+                // 16.9 宽屏双栏：左侧分页 rail + 右侧当前分页内容；pagerState 仍是真值，横向手势翻页不受影响。
+                AdaptiveTwoPane(
+                    modifier = Modifier.fillMaxSize(),
+                    splitRatio = 0.2f,
+                    primary = { railModifier ->
+                        MeRail(
+                            selected = pagerState.currentPage,
+                            onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
+                            modifier = railModifier,
+                        )
+                    },
+                    secondary = { contentModifier ->
+                        HorizontalPager(state = pagerState, modifier = contentModifier) { page ->
+                            MePage {
+                                MePageContent(
+                                    tab = MeTab.entries[page],
+                                    loggedIn = (activeUid ?: 0L) > 0,
+                                    checkInState = checkInState,
+                                    followVm = followVm,
+                                    blockVm = blockVm,
+                                    itemStoreVm = itemStoreVm,
+                                    itemInventoryVm = itemInventoryVm,
+                                    onNeedLogin = onNeedLogin,
+                                    onOpenTopic = onOpenTopic,
+                                    onOpenUser = onOpenUser,
+                                    onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                                    resolveUid = { name ->
+                                        runCatching { searchRepository.resolveUidByUsername(name) }.getOrNull()
+                                    },
+                                    onOpenCreate = { showItemCreate = true },
+                                    onSign = { checkInVm.sign() },
+                                    onCompleteMission = { checkInVm.complete(it) },
+                                    onAutoCheckIn = { checkInVm.setAutoCheckIn(it) },
+                                    onAutoMission = { checkInVm.setAutoMission(it) },
+                                    onRetry = { checkInVm.refresh() },
+                                )
+                            }
+                        }
+                    },
+                )
+            } else {
+                ScrollableTabRow(
+                    selectedTabIndex = pagerState.currentPage,
+                    edgePadding = 12.dp,
+                ) {
+                    MeTab.entries.forEachIndexed { index, tab ->
+                        Tab(
+                            selected = pagerState.currentPage == index,
+                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                            text = { Text(tab.title, maxLines = 1) },
+                        )
+                    }
                 }
-            }
 
-            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
-                val loggedIn = (activeUid ?: 0L) > 0
-                // 分页顶部统一留白（tab 行与内容之间，2026-12-15 验收口径）：
-                // 只在 `MePage` 这一处定义，各分页内部不再各写一套 padding。
-                MePage {
-                    when (MeTab.entries[page]) {
-                        MeTab.CHECK_IN_MISSION -> if (loggedIn) {
-                            CheckInMissionPanel(
-                                state = checkInState,
-                                onSign = { checkInVm.sign() },
-                                onCompleteMission = { checkInVm.complete(it) },
-                                onAutoCheckIn = { checkInVm.setAutoCheckIn(it) },
-                                onAutoMission = { checkInVm.setAutoMission(it) },
-                                onRetry = { checkInVm.refresh() },
-                                onNeedLogin = onNeedLogin,
-                            )
-                        } else {
-                            MeLoginHint(onNeedLogin = onNeedLogin)
-                        }
-
-                        MeTab.DYNAMICS -> if (loggedIn) {
-                            MeFollowDynamicsContent(followVm, onOpenTopic)
-                        } else {
-                            MeLoginHint(onNeedLogin = onNeedLogin, detail = "登录账号后，即可查看关注的人发布的动态。")
-                        }
-
-                        MeTab.LIST -> if (loggedIn) {
-                            MeFollowUserContent(followVm, onOpenUser)
-                        } else {
-                            MeLoginHint(onNeedLogin = onNeedLogin, detail = "登录账号后，即可查看与管理关注列表。")
-                        }
-
-                        MeTab.BLOCK -> if (loggedIn) {
-                            MeBlockContent(
-                                vm = blockVm,
-                                onNeedLogin = onNeedLogin,
-                                onOpenUser = onOpenUser,
-                                onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
-                                // 纯用户名的存量 token 没有 UID：用正文页 @ 用户同一套反查（SearchApi）补上
-                                resolveUid = { name ->
-                                    runCatching { searchRepository.resolveUidByUsername(name) }.getOrNull()
-                                },
-                            )
-                        } else {
-                            MeLoginHint(onNeedLogin = onNeedLogin, detail = "登录账号后，即可查看与管理屏蔽的用户和关键词。")
-                        }
-
-                        MeTab.STORE -> ItemStoreScreen(vm = itemStoreVm, onNeedLogin = onNeedLogin)
-
-                        MeTab.INVENTORY -> ItemInventoryScreen(vm = itemInventoryVm, onNeedLogin = onNeedLogin)
+                HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                    val loggedIn = (activeUid ?: 0L) > 0
+                    // 分页顶部统一留白（tab 行与内容之间，2026-12-15 验收口径）：
+                    // 只在 `MePage` 这一处定义，各分页内部不再各写一套 padding。
+                    MePage {
+                        MePageContent(
+                            tab = MeTab.entries[page],
+                            loggedIn = loggedIn,
+                            checkInState = checkInState,
+                            followVm = followVm,
+                            blockVm = blockVm,
+                            itemStoreVm = itemStoreVm,
+                            itemInventoryVm = itemInventoryVm,
+                            onNeedLogin = onNeedLogin,
+                            onOpenTopic = onOpenTopic,
+                            onOpenUser = onOpenUser,
+                            onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                            resolveUid = { name ->
+                                runCatching { searchRepository.resolveUidByUsername(name) }.getOrNull()
+                            },
+                            onOpenCreate = { showItemCreate = true },
+                            onSign = { checkInVm.sign() },
+                            onCompleteMission = { checkInVm.complete(it) },
+                            onAutoCheckIn = { checkInVm.setAutoCheckIn(it) },
+                            onAutoMission = { checkInVm.setAutoMission(it) },
+                            onRetry = { checkInVm.refresh() },
+                        )
                     }
                 }
             }
         }
+    }
+
+    // 13.6 创建道具表单弹窗（道具商店分页「创建道具」按钮打开）。
+    if (showItemCreate) {
+        ItemCreateDialog(
+            state = itemCreateState,
+            onTypeChange = itemCreateVm::updateType,
+            onSubTypeChange = itemCreateVm::updateSubType,
+            onUidChange = itemCreateVm::updateUid,
+            onCountChange = itemCreateVm::updateCount,
+            onPriceChange = itemCreateVm::updatePrice,
+            onSubmit = itemCreateVm::submit,
+            onDismiss = {
+                showItemCreate = false
+                itemCreateVm.consumeReceipt()
+            },
+        )
     }
 }
 
@@ -363,5 +426,113 @@ private fun ErrorPanel(message: String, onRetry: () -> Unit) {
     ) {
         Text(text = message, color = MaterialTheme.colorScheme.error)
         TextButton(onClick = onRetry) { Text("重试") }
+    }
+}
+
+/** 「我的」分页内容分流：窄屏 pager 与宽屏右栏共用这一份。 */
+@Composable
+private fun MePageContent(
+    tab: MeTab,
+    loggedIn: Boolean,
+    checkInState: CheckInUiState,
+    followVm: FollowViewModel,
+    blockVm: MeBlockViewModel,
+    itemStoreVm: ItemStoreViewModel,
+    itemInventoryVm: ItemInventoryViewModel,
+    onNeedLogin: () -> Unit,
+    onOpenTopic: (Long) -> Unit,
+    onOpenUser: (Long) -> Unit,
+    onMessage: (String) -> Unit,
+    resolveUid: suspend (String) -> Long?,
+    onOpenCreate: () -> Unit,
+    onSign: () -> Unit,
+    onCompleteMission: (Long) -> Unit,
+    onAutoCheckIn: (Boolean) -> Unit,
+    onAutoMission: (Boolean) -> Unit,
+    onRetry: () -> Unit,
+) {
+    when (tab) {
+        MeTab.CHECK_IN_MISSION -> if (loggedIn) {
+            CheckInMissionPanel(
+                state = checkInState,
+                onSign = onSign,
+                onCompleteMission = onCompleteMission,
+                onAutoCheckIn = onAutoCheckIn,
+                onAutoMission = onAutoMission,
+                onRetry = onRetry,
+                onNeedLogin = onNeedLogin,
+            )
+        } else {
+            MeLoginHint(onNeedLogin = onNeedLogin)
+        }
+
+        MeTab.DYNAMICS -> if (loggedIn) {
+            MeFollowDynamicsContent(followVm, onOpenTopic)
+        } else {
+            MeLoginHint(onNeedLogin = onNeedLogin, detail = "登录账号后，即可查看关注的人发布的动态。")
+        }
+
+        MeTab.LIST -> if (loggedIn) {
+            MeFollowUserContent(followVm, onOpenUser)
+        } else {
+            MeLoginHint(onNeedLogin = onNeedLogin, detail = "登录账号后，即可查看与管理关注列表。")
+        }
+
+        MeTab.BLOCK -> if (loggedIn) {
+            MeBlockContent(
+                vm = blockVm,
+                onNeedLogin = onNeedLogin,
+                onOpenUser = onOpenUser,
+                onMessage = onMessage,
+                resolveUid = resolveUid,
+            )
+        } else {
+            MeLoginHint(onNeedLogin = onNeedLogin, detail = "登录账号后，即可查看与管理屏蔽的用户和关键词。")
+        }
+
+        MeTab.STORE -> ItemStoreScreen(
+            vm = itemStoreVm,
+            onNeedLogin = onNeedLogin,
+            onOpenCreate = onOpenCreate,
+        )
+
+        MeTab.INVENTORY -> ItemInventoryScreen(vm = itemInventoryVm, onNeedLogin = onNeedLogin)
+    }
+}
+
+/** 16.9 宽屏双栏左栏：「我的」分页竖排 rail，选中态高亮。 */
+@Composable
+private fun MeRail(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        MeTab.entries.forEachIndexed { index, tab ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = tab.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (selected == index) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    style = if (selected == index) {
+                        MaterialTheme.typography.titleSmall
+                    } else {
+                        MaterialTheme.typography.bodyLarge
+                    },
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        }
     }
 }

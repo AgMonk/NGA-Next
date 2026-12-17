@@ -1,10 +1,14 @@
 package com.nga.next.routes
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -26,10 +30,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
+import com.nga.next.data.BlockEntry
 import com.nga.next.ui.components.NgaCommonMenuButton
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.components.SelfAvatar
@@ -37,10 +43,15 @@ import com.nga.next.ui.forum.ForumFavorPanel
 import com.nga.next.ui.forum.ForumGroupList
 import com.nga.next.ui.forum.clampPrimaryTab
 import com.nga.next.ui.forum.nextResetEpoch
+import com.nga.next.ui.theme.AdaptiveTwoPane
+import com.nga.next.ui.theme.PaneMode
+import com.nga.next.ui.theme.rememberPaneMode
 import com.nga.next.viewmodel.BlockListViewModel
+import com.nga.next.viewmodel.ForumFavorUiState
 import com.nga.next.viewmodel.ForumFavorViewModel
 import com.nga.next.viewmodel.ForumIndexUiState
 import com.nga.next.viewmodel.ForumIndexViewModel
+import com.nga.webapi.model.ForumGroup
 
 /**
  * 社区页：版面索引（D21，`nuke.php?__lib=nga_index&__act=get_all_forums`）+ 收藏版面。
@@ -62,10 +73,16 @@ fun ForumIndexScreen(
     onAccount: () -> Unit,
     /** 11.x 搜索入口（旧 App 挂在 toolbar 菜单 `search.xml`，不占 tab）。 */
     onSearch: () -> Unit = {},
+    /** 顶栏链接按钮：读取剪贴板里的官方链接并在本应用内打开。 */
+    onOpenClipboardLink: () -> Unit = {},
     /** 10.1/10.2 收藏夹入口（进通用菜单 `common_menu.xml`）。 */
     onFavorites: () -> Unit = {},
     /** B1.5 / A11 主题浏览历史入口（进通用菜单，旧 App 同位置）。 */
     onTopicHistory: () -> Unit = {},
+    /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
+    onReplyHistory: (() -> Unit)? = null,
+    /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
+    onReportHistory: (() -> Unit)? = null,
     /**
      * 8.12 / 10.8 关注与关注动态入口。
      * 本屏通用菜单未挂该项，参数保留以兼容 HomeScreen 的既有调用，不增删签名。
@@ -123,6 +140,10 @@ fun ForumIndexScreen(
                 },
                 title = { Text("社区") },
                 actions = {
+                    // 粘贴剪贴板里的官方链接，直接在本应用内打开
+                    IconButton(onClick = onOpenClipboardLink) {
+                        Icon(NgaIcons.Link, contentDescription = "打开剪贴板链接")
+                    }
                     // 搜索是 toolbar 菜单项（旧 App `search.xml`），不占 tab
                     IconButton(onClick = onSearch) {
                         Icon(NgaIcons.Search, contentDescription = "搜索")
@@ -134,6 +155,8 @@ fun ForumIndexScreen(
                         onFavorites = onFavorites,
                         onFindUser = onSearch,
                         onTopicHistory = onTopicHistory,
+                        onReplyHistory = onReplyHistory,
+                        onReportHistory = onReportHistory,
                     )
                 },
             )
@@ -161,80 +184,203 @@ fun ForumIndexScreen(
             is ForumIndexUiState.Success -> {
                 val groups = s.groups
                 val selected = clampPrimaryTab(tabIndex, groups.size + 1)
-                // 对齐旧 App TabLayout(tabMode=auto)：含收藏 tab 共 ≤3 个分组时固定均分，
-                // 分组多了才横向滚动（ScrollableTabRow），避免长组名把标题挤掉。
-                // tabs 内容直接作尾随 lambda 内联：接收者由 TabRow/ScrollableTabRow 的签名推断，
-                // 抽取成带 RowScope 接收者的局部 lambda 会被当成普通 () -> Unit 导致类型不匹配。
-                Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-                    if (groups.size + 1 <= 3) {
-                        TabRow(selectedTabIndex = selected) {
-                            Tab(
-                                selected = selected == 0,
-                                onClick = { tabIndex = 0; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
-                                text = { Text("收藏版面") },
+                val dual = rememberPaneMode() == PaneMode.DOUBLE
+                if (dual) {
+                    // 16.9 宽屏双栏：左栏一级 tab 竖排 rail（收藏版面 + 各分组），右栏当前 tab 内容。
+                    AdaptiveTwoPane(
+                        modifier = Modifier.padding(padding).fillMaxSize(),
+                        primary = { railModifier ->
+                            ForumIndexRail(
+                                groups = groups,
+                                selected = selected,
+                                onSelect = { index ->
+                                    tabIndex = index
+                                    groupResetEpoch = nextResetEpoch(groupResetEpoch)
+                                },
+                                modifier = railModifier,
                             )
-                            groups.forEachIndexed { index, group ->
+                        },
+                        secondary = { contentModifier ->
+                            ForumIndexSelectedContent(
+                                groups = groups,
+                                selected = selected,
+                                favorState = favorState,
+                                onOpenForum = onOpenForum,
+                                onRetry = { favorVm.load() },
+                                onNeedLogin = onAccount,
+                                rules = blockState.entries,
+                                onMoveForum = favorVm::moveForum,
+                                onResetOrder = favorVm::resetOrder,
+                                groupEpoch = groupResetEpoch,
+                                modifier = contentModifier,
+                            )
+                        },
+                    )
+                } else {
+                    // 窄屏：原有顶部横向 TabRow / ScrollableTabRow + 内容，布局与行为保持不变。
+                    Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+                        // 对齐旧 App TabLayout(tabMode=auto)：含收藏 tab 共 ≤3 个分组时固定均分，
+                        // 分组多了才横向滚动（ScrollableTabRow），避免长组名把标题挤掉。
+                        // tabs 内容直接作尾随 lambda 内联：接收者由 TabRow/ScrollableTabRow 的签名推断，
+                        // 抽取成带 RowScope 接收者的局部 lambda 会被当成普通 () -> Unit 导致类型不匹配。
+                        if (groups.size + 1 <= 3) {
+                            TabRow(selectedTabIndex = selected) {
                                 Tab(
-                                    selected = selected == index + 1,
-                                    onClick = { tabIndex = index + 1; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
-                                    text = {
-                                        Text(
-                                            group.name.ifBlank { "分组 ${index + 1}" },
-                                            maxLines = 1,
-                                        )
-                                    },
+                                    selected = selected == 0,
+                                    onClick = { tabIndex = 0; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
+                                    text = { Text("收藏版面") },
                                 )
+                                groups.forEachIndexed { index, group ->
+                                    Tab(
+                                        selected = selected == index + 1,
+                                        onClick = { tabIndex = index + 1; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
+                                        text = {
+                                            Text(
+                                                group.name.ifBlank { "分组 ${index + 1}" },
+                                                maxLines = 1,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        } else {
+                            ScrollableTabRow(
+                                selectedTabIndex = selected,
+                                edgePadding = 12.dp,
+                                divider = {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                    )
+                                },
+                            ) {
+                                Tab(
+                                    selected = selected == 0,
+                                    onClick = { tabIndex = 0; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
+                                    text = { Text("收藏版面") },
+                                )
+                                groups.forEachIndexed { index, group ->
+                                    Tab(
+                                        selected = selected == index + 1,
+                                        onClick = { tabIndex = index + 1; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
+                                        text = {
+                                            Text(
+                                                group.name.ifBlank { "分组 ${index + 1}" },
+                                                maxLines = 1,
+                                            )
+                                        },
+                                    )
+                                }
                             }
                         }
-                    } else {
-                        ScrollableTabRow(
-                            selectedTabIndex = selected,
-                            edgePadding = 12.dp,
-                            divider = {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                )
-                            },
-                        ) {
-                            Tab(
-                                selected = selected == 0,
-                                onClick = { tabIndex = 0; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
-                                text = { Text("收藏版面") },
-                            )
-                            groups.forEachIndexed { index, group ->
-                                Tab(
-                                    selected = selected == index + 1,
-                                    onClick = { tabIndex = index + 1; groupResetEpoch = nextResetEpoch(groupResetEpoch) },
-                                    text = {
-                                        Text(
-                                            group.name.ifBlank { "分组 ${index + 1}" },
-                                            maxLines = 1,
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    if (selected == 0) {
-                        ForumFavorPanel(
-                            state = favorState,
+                        ForumIndexSelectedContent(
+                            groups = groups,
+                            selected = selected,
+                            favorState = favorState,
                             onOpenForum = onOpenForum,
                             onRetry = { favorVm.load() },
                             onNeedLogin = onAccount,
                             rules = blockState.entries,
                             onMoveForum = favorVm::moveForum,
                             onResetOrder = favorVm::resetOrder,
-                        )
-                    } else {
-                        ForumGroupList(
-                            group = groups[selected - 1],
-                            onOpenForum = onOpenForum,
-                            rules = blockState.entries,
                             groupEpoch = groupResetEpoch,
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 16.9 宽屏双栏左栏：一级 tab 竖排列表（0 = 收藏版面，1..n = 各 ForumGroup）。
+ * 选中态用主题色高亮；点击回调与窄屏顶部 tab 同一套（切 tab + 递增复位纪元）。
+ */
+@Composable
+private fun ForumIndexRail(
+    groups: List<ForumGroup>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(modifier = modifier.fillMaxSize()) {
+        item(key = "favor") {
+            ForumRailRow(
+                title = "收藏版面",
+                selected = selected == 0,
+                onClick = { onSelect(0) },
+            )
+        }
+        itemsIndexed(groups, key = { index, group -> "g-${group.id}-$index" }) { index, group ->
+            ForumRailRow(
+                title = group.name.ifBlank { "分组 ${index + 1}" },
+                selected = selected == index + 1,
+                onClick = { onSelect(index + 1) },
+            )
+        }
+    }
+}
+
+/** 宽屏 rail 单行：标题 + 选中高亮，底部细分隔线。 */
+@Composable
+private fun ForumRailRow(title: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            style = if (selected) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge,
+        )
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+}
+
+/**
+ * 一级 tab 当前页内容：收藏版面面板 / 某个分组的二级 tab + 网格。
+ * 窄屏顶部 tab 行与宽屏右栏共用这一份，避免两套分流逻辑。
+ */
+@Composable
+private fun ForumIndexSelectedContent(
+    groups: List<ForumGroup>,
+    selected: Int,
+    favorState: ForumFavorUiState,
+    onOpenForum: (Long, Long?, String) -> Unit,
+    onRetry: () -> Unit,
+    onNeedLogin: () -> Unit,
+    rules: List<BlockEntry>,
+    onMoveForum: (Int, Int) -> Unit,
+    onResetOrder: () -> Unit,
+    groupEpoch: Int,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        if (selected == 0) {
+            ForumFavorPanel(
+                state = favorState,
+                onOpenForum = onOpenForum,
+                onRetry = onRetry,
+                onNeedLogin = onNeedLogin,
+                rules = rules,
+                onMoveForum = onMoveForum,
+                onResetOrder = onResetOrder,
+            )
+        } else {
+            ForumGroupList(
+                group = groups[selected - 1],
+                onOpenForum = onOpenForum,
+                rules = rules,
+                groupEpoch = groupEpoch,
+            )
         }
     }
 }

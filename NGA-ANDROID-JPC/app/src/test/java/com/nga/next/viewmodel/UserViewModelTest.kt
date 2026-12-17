@@ -18,7 +18,7 @@ import org.junit.Test
  * ① 曾用名只在 `usernameChanged != 0` 时请求（`ucp` 限流窗口很窄）；
  * ② 曾用名失败静默，不污染概要。
  *
- * 8.9 / 8.17 / 8.11 的列表状态机已搬出本 VM（独立列表页 `UserPostListViewModelTest` 覆盖），
+ * 8.9 / 8.17 的列表状态机已搬出本 VM（独立列表页 `UserPostListViewModelTest` 覆盖），
  * 所以这里也不该再出现任何列表请求。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -44,7 +44,6 @@ class UserViewModelTest {
         // 2026-12-15：列表搬去独立页面后，进用户中心只打概要，不再顺手拉主题列表
         assertTrue("用户中心不该再查 TA 的主题", repo.topicsCalls.isEmpty())
         assertTrue("用户中心不该再查 TA 的回复", repo.repliesCalls.isEmpty())
-        assertTrue("用户中心不该再查最近主题", repo.recentTopicsCalls.isEmpty())
     }
 
     @Test

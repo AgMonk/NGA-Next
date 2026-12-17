@@ -119,9 +119,9 @@ class UserRepositoryCacheTest {
             return signatureResult(uid)
         }
 
-        override suspend fun loadIpLocation(uid: Long): String? {
+        override suspend fun loadIpDetail(uid: Long): UserDetail? {
             ipCalls += uid
-            return ipResult(uid)
+            return UserDetail(uid = uid, username = "测试用户$uid", ipLoc = ipResult(uid).orEmpty())
         }
 
         override suspend fun callToggleBlock(
@@ -418,7 +418,10 @@ class UserRepositoryCacheTest {
         repo.ipLocationCached(uid)
 
         assertTrue(dao.rows.keys.any { it == "ip:$uid#0" })
-        assertEquals(DefaultUserRepository.SCOPE_USER, dao.rows.values.single().scope)
+        assertEquals(
+            DefaultUserRepository.SCOPE_USER,
+            dao.rows["ip:$uid#0"]!!.scope,
+        )
     }
 
     @Test
@@ -457,7 +460,7 @@ class UserRepositoryCacheTest {
         val raw = repo.ipLocationCached(uid)
 
         assertNull(raw)
-        assertTrue("无属地不落缓存行", dao.rows.isEmpty())
+        assertTrue("无属地不落 ip 缓存行", dao.rows.keys.none { it.startsWith("ip:$uid#") })
     }
 
     @Test
@@ -470,7 +473,7 @@ class UserRepositoryCacheTest {
         )
 
         assertNull(repo.ipLocationCached(uid))
-        assertTrue("空串不落缓存行", dao.rows.isEmpty())
+        assertTrue("空串不落 ip 缓存行", dao.rows.keys.none { it.startsWith("ip:$uid#") })
     }
 
     @Test
@@ -497,7 +500,37 @@ class UserRepositoryCacheTest {
 
         assertEquals(1, repoA.ipCalls.size)
         assertEquals(1, repoB.ipCalls.size)
-        assertEquals(2, dao.rows.size)
+        // 每个账号各写资料 + IP 两行（资料缓存由 IP 的 HTML 响应顺带预热）
+        assertEquals(4, dao.rows.size)
+    }
+
+    @Test
+    fun `IP 查询预热的资料缓存让随后用户中心命中不再请求`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = repo(dao)
+
+        repo.ipLocationCached(uid)
+        val snap = repo.infoSnapshot(uid)
+
+        assertTrue(snap.fromCache)
+        assertEquals("广西", snap.detail.ipLoc)
+        assertTrue("资料请求不应再发", repo.infoCalls.isEmpty())
+    }
+
+    @Test
+    fun `资料缓存已有属地时 IP 查询直接复用`() = runTest {
+        val dao = FakeCacheDao()
+        val repo = TestRepo(
+            CacheRepository(dao), now, { 0L },
+            { UserDetail(uid = it, username = "测试用户", ipLoc = "北京") },
+            { oldNames },
+        )
+
+        repo.infoSnapshot(uid)
+        val ip = repo.ipLocationCached(uid)
+
+        assertEquals("北京", ip)
+        assertTrue("不应再发 IP 资料请求", repo.ipCalls.isEmpty())
     }
 
     // ---------------------------------------------------------------- 整组失效 / 清空分区

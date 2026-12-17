@@ -40,7 +40,18 @@ import com.nga.next.ui.components.MainTab
 import com.nga.next.ui.components.NgaBottomBar
 import com.nga.next.viewmodel.QuickReplyKind
 import com.nga.next.viewmodel.TopicHistoryViewModel
+import com.nga.next.viewmodel.TopicReadFilter
 import com.nga.next.viewmodel.UserPostTab
+import com.nga.next.viewmodel.AnonymousRevealViewModel
+import com.nga.next.viewmodel.ProfileAnalysisViewModel
+import com.nga.next.viewmodel.RevealCandidateInput
+import com.nga.next.data.ProfileExportFormat
+import com.nga.next.data.ProfileReportData
+import com.nga.next.data.ProfileExportWriter
+import com.nga.next.data.defaultProfileFetcher
+import androidx.compose.runtime.rememberCoroutineScope
+import android.widget.Toast
+import kotlinx.coroutines.launch
 
 /**
  * 应用根：底部三个 tab（我的 / 社区 / 设置）+ 二级页（主题正文 / 版面列表 / 用户中心…），用状态切换。
@@ -57,7 +68,12 @@ import com.nga.next.viewmodel.UserPostTab
  * （`nga://topic/<tid>`、`nga://forum/<fid>`）。
  */
 @Composable
-fun NgaAppRoot(container: AppContainer) {
+fun NgaAppRoot(
+    container: AppContainer,
+    /** A14 深链：MainActivity 解析后的待处理目标；消费后置 null。默认空状态便于测试/预览。 */
+    pendingDeepLink: androidx.compose.runtime.MutableState<com.nga.next.app.DeepLinkTarget?> =
+        remember { mutableStateOf(null) },
+) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     // 正文页入口序号：每次「重新点进一篇主题」（列表 / 搜索 / 收藏 / 历史 / 站内链接）自增一次。
     // 正文 VM 在外层 ViewModelStore 里按 tid 常驻，光看 tid 区分不了「从二级页返回重挂」和「重新点进来」；
@@ -79,6 +95,9 @@ fun NgaAppRoot(container: AppContainer) {
         floor: Int? = null,
         pid: Long? = null,
         title: String? = null,
+        filter: TopicReadFilter = TopicReadFilter.ALL,
+        filterAuthorId: Long = 0L,
+        filterAnonPid: Long = 0L,
     ): Screen.TopicRead {
         topicReadEntrySeq += 1
         return Screen.TopicRead(
@@ -89,11 +108,16 @@ fun NgaAppRoot(container: AppContainer) {
             pid = pid,
             title = title,
             entryId = topicReadEntrySeq,
+            filter = filter,
+            filterAuthorId = filterAuthorId,
+            filterAnonPid = filterAnonPid,
         )
     }
     // 「我的」当前 tab 由根持有：该页离开组合即销毁，页内 remember 的页号活不过一次跳转，
     // 提升到根上再回填才不会「点入口 → 返回 → tab 被重置」（2026-12-15 用户口径）
     var meTabIndex by rememberSaveable { mutableStateOf(0) }
+    // A21 画像导出：根级协程作用域（写文件 + Toast 提示落盘路径）
+    val appScope = rememberCoroutineScope()
 
     // 路由保活宿主：裸 `when` 换屏会把上一屏整棵子树移出 composition，remember/rememberSaveable
     // 随组合一起销毁（LazyListState 回顶、页码观感丢失）。这里按路由 key 用 SaveableStateHolder
@@ -136,6 +160,20 @@ fun NgaAppRoot(container: AppContainer) {
     // 之前没有任何 BackHandler，二级页按 BACK 直接把 Activity 结束掉（真机踩过两次）。
     val parent = screen.parent()
     BackHandler(enabled = parent != null) { parent?.let { screen = it } }
+
+    // A14 深链消费：MainActivity 解析后放入 pendingDeepLink，这里一次性落到站内路由。
+    // read.php?tid= → 正文（带 page/pid）；thread.php?fid= → 版面列表（带 stid 则进合集）。
+    val deepLinkTarget = pendingDeepLink.value
+    LaunchedEffect(deepLinkTarget) {
+        val target = deepLinkTarget ?: return@LaunchedEffect
+        screen = when (target) {
+            is com.nga.next.app.DeepLinkTarget.Topic ->
+                enterTopicRead(target.tid, Screen.Home, page = target.page, pid = target.pid)
+            is com.nga.next.app.DeepLinkTarget.Forum ->
+                Screen.TopicList(target.fid, target.stid, Screen.Home)
+        }
+        pendingDeepLink.value = null
+    }
 
     // B1.9 启动检查新版本：冷启动**只查一次**，且距上次检查 ≥24h 才发请求。
     // 口径：只 GET `releases/latest`，失败静默（不 toast、不重试），不做下载/安装；
@@ -220,6 +258,8 @@ Screen.Me -> MeScreen(
                     onOpenMessages = { screen = Screen.Messages(Screen.Me) },
                     onOpenFavorites = { screen = Screen.Favorites(Screen.Me) },
                     onFindUser = { screen = Screen.Search(Screen.Me) },
+                    onReplyHistory = { screen = Screen.ReplyHistory(Screen.Me) },
+                    onReportHistory = { screen = Screen.ReportHistory(Screen.Me) },
                     onNeedLogin = { screen = loginRoute(Screen.Me) },
                 )
                 is Screen.Settings -> SettingsScreen(
@@ -233,6 +273,26 @@ Screen.Me -> MeScreen(
                     onOpenBlockList = { screen = Screen.BlockList(s) },
                     onOpenWebLogin = { screen = Screen.WebLogin(s) },
                     onOpenEmojiConfig = { screen = Screen.EmojiConfig(s) },
+                    onOpenExtraBlock = { screen = Screen.ExtraBlock(s) },
+                    onOpenReplyHistory = { screen = Screen.ReplyHistory(s) },
+                    onOpenReportHistory = { screen = Screen.ReportHistory(s) },
+                    onReplyHistory = { screen = Screen.ReplyHistory(s) },
+                    onReportHistory = { screen = Screen.ReportHistory(s) },
+                    onOpenAnonymousReveal = { screen = Screen.AnonymousReveal(from = s) },
+                    onOpenProfileAnalysis = { screen = Screen.ProfileAnalysis(from = s) },
+                )
+                is Screen.ExtraBlock -> ExtraBlockScreen(
+                    container = container,
+                    onBack = { screen = s.from },
+                )
+                is Screen.ReplyHistory -> ReplyHistoryScreen(
+                    container = container,
+                    onBack = { screen = s.from },
+                    onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
+                )
+                is Screen.ReportHistory -> ReportHistoryScreen(
+                    container = container,
+                    onBack = { screen = s.from },
                 )
                 is Screen.EmojiConfig -> EmojiConfigScreen(
                     container = container,
@@ -269,6 +329,8 @@ Screen.Me -> MeScreen(
                     container = container,
                     onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
+                    onOpenTopicAtPid = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
+                    onOpenUser = { uid -> screen = Screen.User(uid, s) },
                     onNeedLogin = { screen = loginRoute(s) },
                 )
 is Screen.User -> UserScreen(
@@ -276,14 +338,23 @@ is Screen.User -> UserScreen(
                     uid = s.uid,
                     onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
+                    onOpenTopicAtPid = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
+                    onOpenUser = { uid -> screen = Screen.User(uid, s) },
+                    onOpenForum = { fid -> screen = Screen.TopicList(fid, null, s) },
+                    onOpenPidDiscussion = { tid, pid, topicTitle ->
+                        screen = Screen.ReplyPeek(tid = tid, pid = pid, topicTitle = topicTitle, from = s)
+                    },
                     // 8.10 用户收藏夹（只读）
                     onOpenFavorites = { uid -> screen = Screen.UserFavorites(uid, s) },
+                    onReplyHistory = { screen = Screen.ReplyHistory(s) },
+                    onReportHistory = { screen = Screen.ReportHistory(s) },
                     // 2.4 编辑签名：独立编辑页（用户口径：不再用弹窗）
                     onEditSignature = { uid, raw -> screen = Screen.SignatureEdit(uid, s, raw) },
-                    // 8.9 / 8.17 / 8.11：主题 / 回复 / 最近主题都走专门列表页，用户中心不再内嵌查询
+                    // 8.9 / 8.17：主题 / 回复都走专门列表页，用户中心不再内嵌查询
                     onOpenUserTopics = { uid -> screen = Screen.UserPostList(uid, UserPostTab.TOPICS, s) },
                     onOpenUserReplies = { uid -> screen = Screen.UserPostList(uid, UserPostTab.REPLIES, s) },
-                    onOpenUserRecent = { uid -> screen = Screen.UserPostList(uid, UserPostTab.RECENT, s) },
+                    // A21 画像分析：用户中心更多菜单 → 独立分析页
+                    onOpenProfileAnalysis = { uid, name -> screen = Screen.ProfileAnalysis(uid, name, s) },
                 )
                 is Screen.UserFavorites -> UserFavorScreen(
                     container = container,
@@ -321,6 +392,8 @@ is Screen.User -> UserScreen(
                     onComposeTopic = { fid -> screen = Screen.Post(fid, s) },
                     // B1.5：通用菜单里的「主题历史」不再置灰
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    onReplyHistory = { screen = Screen.ReplyHistory(s) },
+                    onReportHistory = { screen = Screen.ReportHistory(s) },
                     // B2.7：列表顶部「已屏蔽 N 条」提示条 → 屏蔽管理页（返回回到本列表）
                     onOpenBlockList = { screen = Screen.BlockList(s) },
                     // 3.6 版面权限弹窗里的用户链接 → 用户中心（返回回到本列表）
@@ -341,10 +414,41 @@ is Screen.TopicRead -> TopicReadScreen(
                     initialFloor = s.floor,
                     // 5.7：链接带的 pid 优先走 `pid + to=1` 定位（不信链接自带的 page）
                     initialPid = s.pid,
+                    // 只看视图作为独立路由复用正文页：首屏直接以该筛选视角打开
+                    initialFilter = s.filter,
+                    initialFilterAuthorId = s.filterAuthorId,
+                    initialFilterAnonPid = s.filterAnonPid,
                     // 需求 3：列表带入的标题占位；API 标题返回后以回包为准
                     titlePlaceholder = s.title,
                     onBack = { screen = s.from },
                     onNeedLogin = { screen = loginRoute(s) },
+                    // 所有「只看」入口都压入新的正文路由（返回回到原视角）
+                    onOpenTopicFilter = { filter, authorId, anonPid ->
+                        when {
+                            filter == s.filter &&
+                                authorId == s.filterAuthorId &&
+                                anonPid == s.filterAnonPid -> Unit
+                            filter == TopicReadFilter.ALL -> {
+                                val parentTopic = s.from as? Screen.TopicRead
+                                screen = if (
+                                    parentTopic != null &&
+                                    parentTopic.tid == s.tid &&
+                                    parentTopic.filter == TopicReadFilter.ALL
+                                ) {
+                                    parentTopic
+                                } else {
+                                    enterTopicRead(tid = s.tid, from = s, filter = TopicReadFilter.ALL)
+                                }
+                            }
+                            else -> screen = enterTopicRead(
+                                tid = s.tid,
+                                from = s,
+                                filter = filter,
+                                filterAuthorId = authorId,
+                                filterAnonPid = anonPid,
+                            )
+                        }
+                    },
                     // 7.17「本版主题」：进该主题所在版面的列表，返回回到这篇主题
                     onOpenForum = { fid -> screen = Screen.TopicList(fid, null, s) },
                     // 8.1 用户中心：楼层头像 / 用户名直跳
@@ -370,12 +474,21 @@ is Screen.TopicRead -> TopicReadScreen(
                     // 8.9 / 8.17：楼层用户菜单进「TA 的主题 / TA 的回复」专门列表页
                     onOpenUserTopics = { uid -> screen = Screen.UserPostList(uid, UserPostTab.TOPICS, s) },
                     onOpenUserReplies = { uid -> screen = Screen.UserPostList(uid, UserPostTab.REPLIES, s) },
+                    // 7.17 本版主题 / 本版精华：当前版面内的作者主题列表
+                    onOpenForumTopics = { uid, fid ->
+                        screen = Screen.UserPostList(uid, UserPostTab.TOPICS, s, forumId = fid)
+                    },
+                    onOpenForumDigest = { uid, fid ->
+                        screen = Screen.UserPostList(uid, UserPostTab.TOPICS, s, forumId = fid, digest = true)
+                    },
                     // 7.17 本版回复：当前版面内的作者回复专门列表页
                     onOpenForumReplies = { uid, fid ->
                         screen = Screen.UserPostList(uid, UserPostTab.REPLIES, s, forumId = fid)
                     },
                     // B1.5：正文页通用菜单的「主题历史」同样可点
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    onReplyHistory = { screen = Screen.ReplyHistory(s) },
+                    onReportHistory = { screen = Screen.ReportHistory(s) },
                     // 12.3 编辑楼层：之前这个参数没接线（TopicReadScreen 的默认值是空 lambda），
                     // 自己楼层菜单里的「编辑」点了没反应、EditScreen 从 UI 走不进去。
                     // 主楼 pid = 0 是合法值（read.php 的 __T 不带 pid），EditScreen 按 tid+pid 走 prepareModify。
@@ -386,7 +499,73 @@ is Screen.TopicRead -> TopicReadScreen(
                     onOpenPidDiscussion = { pid, topicTitle ->
                         screen = Screen.ReplyPeek(tid = s.tid, pid = pid, topicTitle = topicTitle, from = s)
                     },
+                    // A20 匿名识破：匿名楼层菜单入口 → 独立识破页（携带作者默认 uid 与当前页实名候选）
+                    onOpenAnonymousReveal = { tid, anonymPid, anonymName, anonymLou, defaultUid, users ->
+                        screen = Screen.AnonymousReveal(
+                            tid = tid,
+                            anonymPid = anonymPid,
+                            anonymName = anonymName,
+                            anonymLou = anonymLou,
+                            defaultUid = defaultUid,
+                            candidates = users.map { (u, n) -> RevealCandidateInput(u, n) },
+                            from = s,
+                        )
+                    },
                 )
+                // A20 匿名识破：匿名楼层菜单/设置增强页入口（tid=0 纯历史模式）
+                is Screen.AnonymousReveal -> {
+                    val vm: AnonymousRevealViewModel = viewModel(
+                        key = "anonymous-reveal-${s.tid}-${s.anonymPid}-${s.anonymLou}",
+                    ) {
+                        AnonymousRevealViewModel.factory(
+                            container = container,
+                            repository = container.revealResultRepository,
+                            tid = s.tid,
+                            anonymPid = s.anonymPid,
+                            anonymName = s.anonymName,
+                            anonymLou = s.anonymLou,
+                            defaultUid = s.defaultUid,
+                            candidates = s.candidates,
+                        )
+                    }
+                    AnonymousRevealScreen(
+                        vm = vm,
+                        onBack = { screen = s.from },
+                        onOpenTopic = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
+                    )
+                }
+                // A21 画像分析：用户中心更多菜单/设置增强页入口，独立分析页 + 三种导出
+                is Screen.ProfileAnalysis -> {
+                    val vm: ProfileAnalysisViewModel = viewModel(key = "profile-analysis-${s.uid}") {
+                        ProfileAnalysisViewModel.factory(
+                            repo = container.profileAnalysisRepository,
+                            fetcher = defaultProfileFetcher(container.lowPriorityNgaClient),
+                        )
+                    }
+                    LaunchedEffect(s.uid, s.uname) {
+                        if (s.uid > 0L) vm.setUidInput(s.uid.toString())
+                        else if (s.uname.isNotBlank()) vm.setUidInput(s.uname)
+                    }
+                    val exportContext = LocalContext.current
+                    fun exportReport(data: ProfileReportData, format: ProfileExportFormat) {
+                        appScope.launch {
+                            val result = ProfileExportWriter.write(exportContext, data, format)
+                            val text = result.fold(
+                                onSuccess = { "已导出：${it.path}" },
+                                onFailure = { "导出失败：${it.message ?: "未知错误"}" },
+                            )
+                            Toast.makeText(exportContext, text, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    ProfileAnalysisScreen(
+                        vm = vm,
+                        onBack = { screen = s.from },
+                        onOpenTopic = { tid, _ -> screen = enterTopicRead(tid, s) },
+                        onExportBbcode = { exportReport(it, ProfileExportFormat.BBCode) },
+                        onExportHtml = { exportReport(it, ProfileExportFormat.HTML) },
+                        onExportPng = { exportReport(it, ProfileExportFormat.PNG) },
+                    )
+                }
                 // B1.5 / A11 主题浏览历史：本地清单，点一条回到上次读到的页码 / 楼层
                 is Screen.TopicHistory -> {
                     val historyVm: TopicHistoryViewModel = viewModel(key = "topic-history") {
@@ -455,8 +634,11 @@ is Screen.TopicRead -> TopicReadScreen(
                     uid = s.uid,
                     initialTab = s.tab,
                     forumId = s.forumId,
+                    digest = s.digest,
                     onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
+                    onOpenTopicAtPid = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
+                    onOpenUser = { uid -> screen = Screen.User(uid, s) },
                 )
                 is Screen.Post -> PostScreen(
                     container = container,
@@ -507,9 +689,37 @@ is Screen.TopicRead -> TopicReadScreen(
                     },
                     onAccount = { screen = loginRoute(Screen.Home) },
                     onSearch = { screen = Screen.Search(Screen.Home) },
+                    onOpenClipboardLink = {
+                        val cm = clipboardContext.getSystemService(android.content.ClipboardManager::class.java)
+                        val text = readClipboardText(cm, clipboardContext)
+                        val route = routeFromClipboardText(text)
+                        when {
+                            text.isNullOrBlank() -> Toast.makeText(
+                                clipboardContext,
+                                "剪贴板为空，请先复制 NGA 官方链接",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            route == null || route is NgaRoute.Floor -> Toast.makeText(
+                                clipboardContext,
+                                "剪贴板中没有可打开的 NGA 官方链接",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            else -> {
+                                ClipboardPromptMemory.lastHandled = text.trim()
+                                screen = when (route) {
+                                    is NgaRoute.Topic -> enterTopicRead(route.tid, Screen.Home, pid = route.pid)
+                                    is NgaRoute.Forum -> Screen.TopicList(route.fid, null, Screen.Home)
+                                    is NgaRoute.User -> Screen.User(route.uid, Screen.Home)
+                                    is NgaRoute.Floor -> Screen.Home
+                                }
+                            }
+                        }
+                    },
                     onFavorites = { screen = Screen.Favorites(Screen.Home) },
     // B1.5 / A11 主题浏览历史（旧 App `common_menu.xml` 的同位置入口）
     onTopicHistory = { screen = Screen.TopicHistory(Screen.Home) },
+    onReplyHistory = { screen = Screen.ReplyHistory(Screen.Home) },
+    onReportHistory = { screen = Screen.ReportHistory(Screen.Home) },
                     onFollows = { screen = Screen.Follows(Screen.Home) },
                     onNotices = { screen = Screen.Notices(Screen.Home) },
                     onMessages = { screen = Screen.Messages(Screen.Home) },
@@ -603,6 +813,9 @@ internal fun Screen.parent(): Screen? = when (this) {
     is Screen.Settings -> from
     is Screen.EmojiConfig -> from
     is Screen.BlockList -> from
+    is Screen.ExtraBlock -> from
+    is Screen.ReplyHistory -> from
+    is Screen.ReportHistory -> from
     is Screen.WebLogin -> from
     is Screen.Search -> from
     is Screen.Favorites -> from
@@ -621,6 +834,8 @@ is Screen.Post -> from
     is Screen.ReplyPeek -> from
     is Screen.EmoteUpload -> from
     is Screen.UserPostList -> from
+    is Screen.AnonymousReveal -> from
+    is Screen.ProfileAnalysis -> from
 }
 
 /** 从根页起的父链层级：用于判断路由切换是 push（层级变深）还是 pop（层级变浅）。 */
@@ -644,6 +859,9 @@ private fun Screen.routeKey(): String = when (this) {
     is Screen.Settings -> "settings"
     is Screen.EmojiConfig -> "emoji-config"
     is Screen.BlockList -> "block-list"
+    is Screen.ExtraBlock -> "extra-block"
+    is Screen.ReplyHistory -> "reply-history"
+    is Screen.ReportHistory -> "report-history"
     is Screen.WebLogin -> "web-login"
     is Screen.Search -> "search"
     is Screen.Favorites -> "favorites"
@@ -651,7 +869,13 @@ private fun Screen.routeKey(): String = when (this) {
     is Screen.UserFavorites -> "user-favorites-$uid"
     is Screen.Follows -> "follows"
     is Screen.TopicList -> if (digest) "topic-list-$fid-${stid ?: 0}-digest" else "topic-list-$fid-${stid ?: 0}"
-    is Screen.TopicRead -> "topic-read-$tid"
+    is Screen.TopicRead -> when (filter) {
+            TopicReadFilter.ALL -> "topic-read-$tid"
+            TopicReadFilter.TOPIC_AUTHOR -> "topic-read-$tid-topic-author"
+            TopicReadFilter.ME -> "topic-read-$tid-me"
+            TopicReadFilter.AUTHOR -> "topic-read-$tid-author-$filterAuthorId"
+            TopicReadFilter.ANON -> "topic-read-$tid-anon-$filterAnonPid"
+        }
     is Screen.TopicHistory -> "topic-history"
     is Screen.Notices -> "notices"
     is Screen.Messages -> "messages-$mid"
@@ -661,7 +885,9 @@ private fun Screen.routeKey(): String = when (this) {
     is Screen.Reply -> "reply-$tid-$pid"
     is Screen.ReplyPeek -> "reply-peek-$tid-$pid"
     is Screen.EmoteUpload -> "emote-upload-$tid"
-    is Screen.UserPostList -> "user-post-$uid-$tab-${forumId ?: 0}"
+    is Screen.UserPostList -> "user-post-$uid-$tab-${forumId ?: 0}-$digest"
+    is Screen.AnonymousReveal -> "anonymous-reveal-$tid-$anonymPid-$anonymLou"
+    is Screen.ProfileAnalysis -> "profile-analysis-$uid"
 }
 
 internal sealed interface Screen {
@@ -683,6 +909,15 @@ internal sealed interface Screen {
 
     /** 屏蔽列表管理页（B2.7 / B3.5）；[from] 回来源屏（设置或主题列表）。 */
     data class BlockList(val from: Screen = Settings()) : Screen
+
+    /** 额外屏蔽名单页（A04：用户 + 关键字 / 脚本 JSON 导入）；[from] 回来源屏。 */
+    data class ExtraBlock(val from: Screen = Settings()) : Screen
+
+    /** 回复历史页（A09 / B1.6：记录 / 任务 / 主题 / 用户三维）；[from] 回来源屏。 */
+    data class ReplyHistory(val from: Screen = Home) : Screen
+
+    /** 举报记录页（A10 / B1.7：本地留存查询）；[from] 回来源屏。 */
+    data class ReportHistory(val from: Screen = Home) : Screen
 
     /** 账号管理页「网页登录」的独立路由：WebView 登录成功自动入库并返回 [from]。 */
     data class WebLogin(val from: Screen = Settings()) : Screen
@@ -742,6 +977,13 @@ internal sealed interface Screen {
          * 不参与 routeKey 与深度。
          */
         val refreshId: Long = 0L,
+        /**
+         * 只看视角：非 ALL 时这是从正文页「只看…」压栈出的独立路由，复用 [TopicReadScreen]。
+         * 返回回到来源正文页；[filterAuthorId] 为目标 uid（楼主 / TA / 我），[filterAnonPid] 为匿名入口锚点。
+         */
+        val filter: TopicReadFilter = TopicReadFilter.ALL,
+        val filterAuthorId: Long = 0L,
+        val filterAnonPid: Long = 0L,
     ) : Screen
 
     /** B1.5 / A11 主题浏览历史（本地 Room 表，只记最近 100 条）。 */
@@ -817,13 +1059,39 @@ data class SignatureEdit(val uid: Long, val from: Screen, val initial: String? =
 
     /**
      * 8.9 / 8.17 用户发布的主题 / 回复过的主题：专门列表页（用户中心不再内嵌查这两类列表）。
-     * [tab] 决定进页时的初始分页（主题 / 回复 / 最近主题）。
+     * [tab] 决定进页时的初始分页（主题 / 回复）。
      */
     data class UserPostList(
         val uid: Long,
         val tab: UserPostTab = UserPostTab.TOPICS,
         val from: Screen = Home,
-        /** 7.17「本版回复」：非空时只查该版面内的回复。 */
+        /** 7.17「本版回复 / 本版主题 / 本版精华」：非空时只查该版面内的发言。 */
         val forumId: Long? = null,
+        /** 只查本版精华（与 [forumId] 合用）。 */
+        val digest: Boolean = false,
+    ) : Screen
+
+    /**
+     * A20 / D15 匿名识破页：正文匿名楼层菜单进入（带 tid/锚点 pid/匿名展示名/楼层/作者 uid/当前页实名候选）；
+     * 设置「增强」页进入时 tid=0（纯历史模式）。[from] 决定返回回到哪一屏。
+     */
+    data class AnonymousReveal(
+        val tid: Long = 0L,
+        val anonymPid: Long = 0L,
+        val anonymName: String = "",
+        val anonymLou: Int = 0,
+        val defaultUid: Long = 0L,
+        val candidates: List<RevealCandidateInput> = emptyList(),
+        val from: Screen = Settings(),
+    ) : Screen
+
+    /**
+     * A21 / D16 用户画像分析页：用户中心更多菜单进入带 uid/uname；设置「增强」页进入 uid=0。
+     * [from] 决定返回回到哪一屏。
+     */
+    data class ProfileAnalysis(
+        val uid: Long = 0L,
+        val uname: String = "",
+        val from: Screen = Home,
     ) : Screen
 }

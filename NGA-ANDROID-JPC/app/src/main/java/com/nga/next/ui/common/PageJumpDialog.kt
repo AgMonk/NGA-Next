@@ -1,14 +1,19 @@
 package com.nga.next.ui.common
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,16 +72,43 @@ fun PageJumpDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("请输入页码：1 ~ $max")
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { input ->
-                        val digits = filterDigits(input.text)
-                        text = TextFieldValue(digits, TextRange(digits.length))
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                )
+                val pageNow = pageConfirmTarget(text.text, current, total)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val next = pageStepTarget(text.text, -1, current, total)
+                            text = TextFieldValue(next.toString(), TextRange(next.toString().length))
+                        },
+                        enabled = pageNow > 1,
+                        contentPadding = PaddingValues(0.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.size(48.dp),
+                    ) { Text("−") }
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { input ->
+                            val digits = filterDigits(input.text)
+                            text = TextFieldValue(digits, TextRange(digits.length))
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).focusRequester(focus),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val next = pageStepTarget(text.text, 1, current, total)
+                            text = TextFieldValue(next.toString(), TextRange(next.toString().length))
+                        },
+                        enabled = pageNow < max,
+                        contentPadding = PaddingValues(0.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.size(48.dp),
+                    ) { Text("+") }
+                }
             }
         },
         confirmButton = {

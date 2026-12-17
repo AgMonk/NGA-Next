@@ -89,11 +89,44 @@ val BBS_COLOR_CHOICES: List<BbsColorChoice> = listOf(
 /** 颜色开标签 `[color=<hex>]`。 */
 fun colorColorTag(hex: String): String = "[color=$hex]"
 
-/**
- * 骰子片段 `[dice]${count}d${range}[/dice]`；count / range 需 >= 1，任一非法返回 null。
- */
+/** 骰子片段 `[dice]${count}d${range}[/dice]`；count / range 需 >= 1，任一非法返回 null。 */
 fun diceSnippet(count: Int, range: Int): String? =
     if (count >= 1 && range >= 1) "[dice]${count}d${range}[/dice]" else null
+
+// ---- 多骰子配置（对齐 web-vite `BbsCodeToolDialogs.vue`）----
+/** 单个骰子数量上限（官方 bbscode.js 正则限制）。 */
+const val DICE_COUNT_MAX = 10
+/** 单个骰子面数下限 / 上限。 */
+const val DICE_SIDES_MIN = 2
+const val DICE_SIDES_MAX = 100000
+/** 一次可配置的最多骰子项数。 */
+const val DICE_ROWS_MAX = 10
+
+/** 一项骰子配置：`count` 个 `sides` 面。 */
+data class DiceTerm(val count: Int, val sides: Int)
+
+/** 输入框文本转骰子数值：取整并夹在区间内；空/非法回退到 min（与 web-vite clampInt 一致）。 */
+fun diceClampInput(raw: String?, min: Int, max: Int): Int {
+    val value = raw?.trim()?.toDoubleOrNull()
+    val n = if (value == null || value.isNaN() || value.isInfinite()) {
+        min
+    } else {
+        kotlin.math.round(value).toInt()
+    }
+    return n.coerceIn(min, max)
+}
+
+/** 单个骰子输入行 → 合法参数（数量 1..10，面数 2..100000）。 */
+fun diceTermOf(countText: String?, sidesText: String?): DiceTerm = DiceTerm(
+    count = diceClampInput(countText, 1, DICE_COUNT_MAX),
+    sides = diceClampInput(sidesText, DICE_SIDES_MIN, DICE_SIDES_MAX),
+)
+
+/** 多个骰子以 `+` 连接：`[dice]1d100+2d50[/dice]`；空列表返回 null。 */
+fun diceSnippet(terms: List<DiceTerm>): String? {
+    if (terms.isEmpty()) return null
+    return "[dice]${terms.joinToString("+") { "${it.count}d${it.sides}" }}[/dice]"
+}
 
 // ============================================================================
 // BBS 代码面板：条目 → 包裹动作映射（纯数据 + 纯函数，可单测）

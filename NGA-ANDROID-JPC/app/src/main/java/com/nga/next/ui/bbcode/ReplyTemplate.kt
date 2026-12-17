@@ -69,10 +69,12 @@ internal object ReplyTemplate {
         if (text.contains("Reply to", ignoreCase = true)) {
             text = REPLY_TO_BOLD.replace(text) { "[quote]${it.value}[/quote]" }
         }
-        // 匿名 uid 模板 → 中文匿名名；换算失败置空（模板形态没有可显示的名字）
+        // 匿名 uid 模板 → 中文匿名名；保留 [uid] 标签边界，避免回复/引用模板头把标签后的
+        // 「(N楼)」等附注卷进用户名。渲染层对匿名 uid 本来就不挂链接，只显示标签内名字。
         if (text.contains(ANONYMOUS_PREFIX, ignoreCase = true)) {
             text = ANON_UID_TEMPLATE.replace(text) { match ->
-                anonymousNameOf(match.groupValues[1].trim()) ?: ""
+                val name = anonymousNameOf(match.groupValues[1].trim()) ?: ""
+                if (name.isEmpty()) "" else "[uid]$name[/uid]"
             }
             // 防御性兜底：裸 `#anony_<hex>` 残留换成中文名，换不出来保留原串
             text = BARE_ANON.replace(text) { match ->

@@ -23,11 +23,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
+import com.nga.next.data.PostHintChecker
+import com.nga.next.data.PostHintMatch
 import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
+import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.post.AttachmentPanel
 import com.nga.next.ui.post.PostEditor
+import com.nga.next.ui.post.PostHintDialog
 import com.nga.next.ui.post.attachBbCode
 import com.nga.next.ui.post.recentAttachBbCode
 import com.nga.next.ui.post.removeAttachReferences
@@ -35,6 +39,7 @@ import com.nga.next.ui.post.PostOptionsDialog
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.next.viewmodel.QuickReplyKind
 import com.nga.next.viewmodel.QuickReplyViewModel
+import com.nga.webapi.api.PostApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -81,10 +86,16 @@ fun ReplyScreen(
 
     val vm: QuickReplyViewModel = viewModel(key = "reply-$tid-$pid-$kind") {
         // 提交成功 → VM 已失效该主题缓存；删草稿后回正文，正文自己按 force 重拉
-        QuickReplyViewModel.factory(container, tid, fid) { newPid ->
-            scope.launch { draftRepository.delete(draftKey) }
-            onPosted(newPid)
-        }
+        QuickReplyViewModel.factory(
+            container = container,
+            tid = tid,
+            fid = fid,
+            onDone = { newPid ->
+                scope.launch { draftRepository.delete(draftKey) }
+                onPosted(newPid)
+            },
+            smartPostEnabled = { SettingsStore.smartPostOptimize },
+        )
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -111,6 +122,21 @@ fun ReplyScreen(
     val removedAttachPath by vm.removedAttachPath.collectAsStateWithLifecycle()
     // 待插入正文的附件片段；PostEditor 消费后清位（同 12.13 通道）
     var pendingInsert by remember { mutableStateOf<String?>(null) }
+
+    // 12.7 发帖提示：回复 / 引用提交前先过提示规则；检查期间禁用发布按钮，命中弹窗二次确认
+    var hintChecking by remember { mutableStateOf(false) }
+    var pendingHintMatch by remember { mutableStateOf<PostHintMatch?>(null) }
+    val submitWithHintCheck: () -> Unit = submit@{
+        if (hintChecking) return@submit
+        scope.launch {
+            hintChecking = true
+            val match = runCatching {
+                PostHintChecker.check(PostApi(container.ngaClient), fid, title.trim(), content.trim())
+            }.getOrNull()
+            hintChecking = false
+            if (match != null) pendingHintMatch = match else vm.submit(content, title)
+        }
+    }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -162,8 +188,11 @@ fun ReplyScreen(
                         TextButton(onClick = { showOptions = true }) { Text("选项") }
                     }
                     TextButton(
-                        onClick = { vm.submit(content, title) },
-                        enabled = !state.preparing && !state.submitting,
+                        onClick = {
+                            // 贴条（评论）不做提示检查；回复 / 引用先过发帖提示
+                            if (isComment) vm.submit(content, title) else submitWithHintCheck()
+                        },
+                        enabled = !state.preparing && !state.submitting && !hintChecking,
                     ) {
                         Text(if (state.submitting) "发布中…" else "发布")
                     }
@@ -204,6 +233,9 @@ fun ReplyScreen(
                 panelVisible = panelVisible,
                 onPanelVisibleChange = { panelVisible = it },
                 enabled = !state.preparing && !state.submitting,
+                requestBodyFocus = true,
+                showToolTabLabels = false,
+                toolPagerSwipeEnabled = false,
                 pendingInsert = pendingInsert,
                 onPendingInsertConsumed = { pendingInsert = null },
                 // 话题标签仅在发新主题（PostScreen）提供，回复页不挂分类槽位 → 工具条不显示该按钮
@@ -255,6 +287,17 @@ fun ReplyScreen(
                 showOptions = false
             },
             onDismiss = { showOptions = false },
+        )
+    }
+
+    pendingHintMatch?.let { match ->
+        PostHintDialog(
+            match = match,
+            onContinue = {
+                pendingHintMatch = null
+                vm.submit(content, title)
+            },
+            onCancel = { pendingHintMatch = null },
         )
     }
 }

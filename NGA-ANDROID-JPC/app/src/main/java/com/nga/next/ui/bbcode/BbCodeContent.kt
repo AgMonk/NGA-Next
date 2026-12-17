@@ -11,15 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -36,6 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +66,7 @@ import coil3.compose.AsyncImage
 import com.nga.bbscode.BbsCodeAlbum
 import com.nga.bbscode.BbsCodeCrypt
 import com.nga.bbscode.BbsCodeDice
+import com.nga.bbscode.CssColors
 import com.nga.bbscode.BbsCodeMedia
 import com.nga.bbscode.BbsMediaKind
 import com.nga.bbscode.BbsNode
@@ -71,14 +74,12 @@ import com.nga.bbscode.NewlineNode
 import com.nga.bbscode.NukeLevel
 import com.nga.bbscode.TagNode
 import com.nga.bbscode.TextNode
-import com.nga.bbscode.parse
 import com.nga.bbscode.tagInnerText
 import com.nga.bbscode.tagValue
 import com.nga.next.ui.image.LocalAttachBase
 import com.nga.next.ui.image.NgaImage
 import com.nga.next.ui.image.NgaImageUrl
 import com.nga.webapi.model.AttachItem
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -98,30 +99,11 @@ import kotlinx.coroutines.launch
  */
 object BbCodeStyle {
 
-    private val COLOR_NAMES = mapOf(
-        "red" to Color(0xFFE53935),
-        "darkred" to Color(0xFFB71C1C),
-        "blue" to Color(0xFF1E88E5),
-        "darkblue" to Color(0xFF0D47A1),
-        "green" to Color(0xFF43A047),
-        "darkgreen" to Color(0xFF1B5E20),
-        "orange" to Color(0xFFFB8C00),
-        "purple" to Color(0xFF8E24AA),
-        "silver" to Color(0xFFBDBDBD),
-        "gray" to Color(0xFF9E9E9E),
-        "grey" to Color(0xFF9E9E9E),
-        "black" to Color(0xFF000000),
-        "white" to Color(0xFFFFFFFF),
-        "skyblue" to Color(0xFF4FC3F7),
-        "darkorange" to Color(0xFFE65100),
-        "crimson" to Color(0xFFD32F2F),
-        "sienna" to Color(0xFFA0522D),
-    )
-
     /** `[color=red]` / `[color=#ff0000]` / `[color=rgb(1,2,3)]`；不认识给 Unspecified。 */
     fun color(arg: String?): Color {
         val v = arg?.trim()?.lowercase() ?: return Color.Unspecified
-        COLOR_NAMES[v]?.let { return it }
+        // 标准 CSS 命名色（与 WebView 引擎同表，red 是 #FF0000、purple 是 #800080 等）
+        CssColors.named(v)?.let { return Color(it) }
         if (v.startsWith("rgb(") && v.endsWith(")")) {
             val parts = v.removePrefix("rgb(").removeSuffix(")").split(',')
             if (parts.size == 3) {
@@ -246,58 +228,100 @@ fun BbCodeContent(
                     // 表情按图片自身像素渲染（1px = 1dp，对齐官方网页的 CSS px 口径）：占位框必须在
                     // 排版前就定好大小，所以先并发量一次尺寸。量不到时沿用 1.35em 占位（见 SmileSizes）
                     val density = LocalDensity.current
-                    // 注意别叫 context：本函数的 context 是 BbCodeContext（跳转能力），两个都得用
                     val appContext = LocalContext.current
-val smileRevision = SmileSizes.revision
+                    val smileRevision = SmileSizes.revision
                     LaunchedEffect(smiles) { SmileSizes.resolve(appContext, smiles) }
                     val smileSizes = remember(smiles, smileRevision) { SmileSizes.sizesOf(smiles) }
-                    val bodyStyle = MaterialTheme.typography.bodyMedium
-                    // `[pid]` 尾部「+」也用行内占位：方框按钮由 inlineContent 提供
-                    val pidPlusEnabled = context.onPidPlus != null
-                    val pidPlusPids = remember(block.nodes, pidPlusEnabled) {
-                        if (pidPlusEnabled) collectPidPlusPids(block.nodes) else emptySet()
-                    }
-                    val inlineContent = remember(smileSizes, density, pidPlusPids, linkColor, context.onPidPlus) {
-                        smileInlineContents(smiles, smileSizes, density) +
-                            pidPlusInlineContents(
-                                pids = pidPlusPids,
-                                linkColor = linkColor,
-                                fontSizeSp = bodyStyle.fontSize.value,
-                                onPidPlus = context.onPidPlus,
-                            )
-                    }
-                    // 表情比一行高时，段落行距必须跟着抬到同一高度：Compose 的行内图片只占位的
-                    // 尺寸变了，行的 baseline 不会自动让出空间，不抬 lineHeight 就会压住下一行
-                    // （实机验收：主楼日期被大表情盖住）。抬到「本段最高表情」即可，不用全段统一固定值。
-                    // 默认行高按字号 1.4 倍估算（M3 bodyMedium 的 fontSize 14sp → ≈19.6dp），
-                    // 只用来判断「表情是否比一行高」；不需要精确值，也不必读可能为 Unspecified 的 lineHeight
-                    val baseLineHeightDp = bodyStyle.fontSize.value * 1.4f
-                    val smileMaxHeightDp = smileSizes.values
-                        .mapNotNull { SmileSizes.dpOf(it)?.height }
-                        .maxOrNull() ?: 0
-                    val textStyle = if (smileMaxHeightDp > baseLineHeightDp) {
-                        bodyStyle.copy(lineHeight = with(density) { smileMaxHeightDp.dp.toSp() })
-                    } else {
-                        bodyStyle
-                    }
-                    Text(
-                        text = inlineString(
+                    // 大表情所在段落如果整段抬高 lineHeight，旁边不含大表情的段落/换行会显得行距突变
+                    // （tid=48119447 主楼：第一张图后的段落含 [s:ac:喷]，整段行距被撑大）。
+                    // 所以按段内换行拆成逐行 Text：哪一行有大表情只抬哪一行的 lineHeight，
+                    // 其余行保持 bodyMedium 默认行高；逐行间不额外加间距，视觉上仍是同一段。
+                    val lines = remember(block.nodes) { splitInlineLines(block.nodes) }
+                    if (lines.size <= 1) {
+                        InlineLineText(
                             nodes = block.nodes,
+                            smileSizes = smileSizes,
                             baseColor = base,
-                            baseSizeSp = bodyStyle.fontSize.value,
                             linkColor = linkColor,
                             context = context,
-                        ),
-                        style = textStyle,
-                        color = base,
-                        textAlign = textAlign,
-                        inlineContent = inlineContent,
-                    )
+                            density = density,
+                            textAlign = textAlign,
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                            for (line in lines) {
+                                InlineLineText(
+                                    nodes = line,
+                                    smileSizes = smileSizes,
+                                    baseColor = base,
+                                    linkColor = linkColor,
+                                    context = context,
+                                    density = density,
+                                    textAlign = textAlign,
+                                )
+                            }
+                        }
+                    }
                 }
                 is Block.Tag -> BlockTag(block.node, base, linkColor, context, textAlign)
             }
         }
     }
+}
+
+/**
+ * 行内块里的一行：表情比一行高时只抬这一行的 lineHeight，避免同段其它行被连带撑高。
+ *
+ * 默认行高按字号 1.4 倍估算（M3 bodyMedium 的 fontSize 14sp → ≈19.6dp），只用来判断
+ * 「表情是否比一行高」；拿到尺寸时框的大小就是图片自身像素数（1px = 1dp）。
+ */
+@Composable
+private fun InlineLineText(
+    nodes: List<BbsNode>,
+    smileSizes: Map<String, IntSize>,
+    baseColor: Color,
+    linkColor: Color,
+    context: BbCodeContext,
+    density: Density,
+    textAlign: TextAlign?,
+) {
+    val smiles = remember(nodes) { collectSmileUrls(nodes) }
+    val bodyStyle = MaterialTheme.typography.bodyMedium
+    val pidPlusEnabled = context.onPidPlus != null
+    val pidPlusPids = remember(nodes, pidPlusEnabled) {
+        if (pidPlusEnabled) collectPidPlusPids(nodes) else emptySet()
+    }
+    val inlineContent = remember(smiles, smileSizes, density, pidPlusPids, linkColor, context.onPidPlus) {
+        smileInlineContents(smiles, smileSizes, density) +
+            pidPlusInlineContents(
+                pids = pidPlusPids,
+                linkColor = linkColor,
+                fontSizeSp = bodyStyle.fontSize.value,
+                onPidPlus = context.onPidPlus,
+            )
+    }
+    val baseLineHeightDp = bodyStyle.fontSize.value * 1.4f
+    val lineSmileMaxHeightDp = smiles
+        .mapNotNull { url -> smileSizes[url]?.let { SmileSizes.dpOf(it)?.height } }
+        .maxOrNull() ?: 0
+    val textStyle = if (lineSmileMaxHeightDp > baseLineHeightDp) {
+        bodyStyle.copy(lineHeight = with(density) { lineSmileMaxHeightDp.dp.toSp() })
+    } else {
+        bodyStyle
+    }
+    Text(
+        text = inlineString(
+            nodes = nodes,
+            baseColor = baseColor,
+            baseSizeSp = bodyStyle.fontSize.value,
+            linkColor = linkColor,
+            context = context,
+        ),
+        style = textStyle,
+        color = baseColor,
+        textAlign = textAlign,
+        inlineContent = inlineContent,
+    )
 }
 
 /** 递归收集行内表情图片地址（表情可能被 `[color]` 之类包着）。 */
@@ -386,6 +410,22 @@ internal fun splitBlocks(nodes: List<BbsNode>): List<Block> {
     return result
 }
 
+/** 把行内节点按换行切成逻辑行（空行保留，用于维持原段落的空行位置）。 */
+internal fun splitInlineLines(nodes: List<BbsNode>): List<List<BbsNode>> {
+    val out = mutableListOf<List<BbsNode>>()
+    var current = mutableListOf<BbsNode>()
+    for (node in nodes) {
+        if (node is NewlineNode) {
+            out += current
+            current = mutableListOf()
+        } else {
+            current += node
+        }
+    }
+    if (current.isNotEmpty()) out += current
+    return out.ifEmpty { listOf(nodes) }
+}
+
 /** 段内是否存在可见内容（非纯换行、非空白文本、含行内标签）。 */
 private fun List<BbsNode>.hasVisibleInline(): Boolean = any {
     when (it) {
@@ -400,7 +440,8 @@ private fun List<BbsNode>.hasVisibleInline(): Boolean = any {
  *
  * 不清理的话，段首/段尾的 `<br/>` 会被 Compose Text 算成独立空行；这些空行还会继承被
  * 表情抬升的大行距（见 [BbCodeContent] 的 lineHeight 逻辑），一行正文被撑成上百 dp 的空白
- * （Bug③：tid=48109291 第 6 楼正文与配图之间大面积留白）。段内合法的单个换行保留。
+ * （Bug③：tid=48109291 第 6 楼正文与配图之间大面积留白）。该贴主楼连续 `<br/><br/>`
+ * 也会在段落间撑出整行空白，统一压缩为一个换行，段内合法单个换行保留。
  */
 private fun cleanInlineNewlines(run: List<BbsNode>): List<BbsNode> {
     val out = ArrayList<BbsNode>(run.size)
@@ -988,9 +1029,11 @@ private fun AttachPathRow(raw: String, name: String, context: BbCodeContext) {
 }
 
 /**
- * 引用块（对齐 web-vite `case 'quote'`）：不再解析引用头，也不生成「用户名 + 时间 + 查看原帖」
- * 特殊替换行；仅当 `[quote=xxx]` 的 value 非空时显示「引用 xxx」头行，正文直接按普通 BBCode
- * 渲染全部子节点（引用来源信息作为普通行内链接/文本渲染）。
+ * 引用块（对齐 web-vite `case 'quote'`）：普通引用不解析引用头，仅 `[quote=xxx]` 非空时显示
+ * 「引用 xxx」头行；但开头的**回复/引用模板**由 [extractQuoteTemplateHeader] 特殊渲染——
+ * 一行内依次是「回复」按钮（`[pid]`，点击仍走楼层跳转）、「+」按钮（仍在回复右侧，功能不变）、
+ * 被回复人名字（可点跳用户中心）、`yyyy-MM-dd HH:mm` 时间（不带括号）。
+ * 引用模板在模板头下方补一条分隔线；回复模板没有正文和分隔线。
  */
 @Composable
 private fun QuoteBlock(
@@ -1000,6 +1043,7 @@ private fun QuoteBlock(
     textAlign: TextAlign? = null,
 ) {
     val head = remember(tag) { tag.params["value"]?.trim()?.takeIf { it.isNotEmpty() } }
+    val template = remember(tag) { extractQuoteTemplateHeader(tag.children) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1012,28 +1056,133 @@ private fun QuoteBlock(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (head != null) {
-            Text(
-                text = "引用 $head",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (template != null) {
+            QuoteTemplateHeaderRow(template, context)
+            if (template.kind == QuoteTemplateKind.QUOTE) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            }
+            if (template.body.isNotEmpty()) {
+                BbCodeContent(
+                    nodes = template.body,
+                    context = context,
+                    textAlign = textAlign,
+                )
+            }
+        } else {
+            if (head != null) {
+                Text(
+                    text = "引用 $head",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            }
+            BbCodeContent(
+                nodes = tag.children,
+                context = context,
+                textAlign = textAlign,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         }
-        BbCodeContent(
-            nodes = tag.children,
-            context = context,
-            textAlign = textAlign,
+    }
+}
+
+/**
+ * 回复/引用模板头的一行特殊渲染：`回复` [+ ] 用户名 时间。
+ *
+ * - `[pid]` 显示成「回复」按钮，点击行为仍走 [linkClickOf]（`onOpenFloor` 原逻辑不变）；
+ * - 「+」按钮紧跟其右，仍调 `context.onPidPlus(pid)`；
+ * - 被回复人名字有有效 uid 时可点（`onOpenUser` → 用户中心）；
+ * - 时间已由 [extractQuoteTemplateHeader] 按 `yyyy-MM-dd HH:mm` 提取，无括号；
+ * - 引用模板在 [QuoteBlock] 里于本行下方补分隔线。
+ */
+@Composable
+private fun QuoteTemplateHeaderRow(
+    header: QuoteTemplateHeader,
+    context: BbCodeContext,
+) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    val actionClick = header.action?.let { linkClickOf(it, context) }
+    val userClick = header.uid?.let { linkClickOf(BbCodeLink.User(it), context) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (header.action != null) {
+            Box(
+                modifier = Modifier
+                    .height(18.dp)
+                    .border(1.dp, linkColor, RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(3.dp))
+                    .then(
+                        if (actionClick != null) {
+                            Modifier.clickable { actionClick() }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "回复",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (actionClick != null) linkColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    lineHeight = 12.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+        val floor = header.floor
+        val onPidPlus = context.onPidPlus
+        if (floor != null && onPidPlus != null) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .border(1.dp, linkColor, RoundedCornerShape(3.dp))
+                    .clickable { onPidPlus(floor.pid) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+",
+                    color = linkColor,
+                    fontSize = 12.sp,
+                    lineHeight = 12.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            text = header.userName,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (userClick != null) linkColor else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .clip(RoundedCornerShape(4.dp))
+                .then(
+                    if (userClick != null) {
+                        Modifier.clickable { userClick() }
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+        Text(
+            text = header.time,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
 }
 
 /**
- * `[randomblock]` 轮播图（对齐官方网页顶部多图轮播观感）：
- * - 自动轮播（每 3 秒切下一张，手动拖动后继续）+ 手动左右滑动（HorizontalPager）；
- * - 右上角 `当前/总数` 角标 + 底部指示点（可点击切换）；
- * - 点击图片走楼层图集查看器（`LocalImageOpener`，由宿主统一打开全屏查看器并支持左右翻页）；
- * - 无图片时退回渲染子节点，不再折叠成「随机内容」。
+ * `[randomblock]`：对齐 web-vite —— 从直接子标签里随机挑一个渲染（记住本次选择，
+ * 不随重组抖动）；没有子标签时才渲染全部子节点。不再把内部图片拼成轮播
+ * （tid=38789197 的 randomblock 内是一整个 fixsize 版头，拼轮播会把背景/按钮全拆出来）。
  */
 @Composable
 private fun RandomBlockCarousel(
@@ -1041,100 +1190,19 @@ private fun RandomBlockCarousel(
     context: BbCodeContext,
     textAlign: TextAlign? = null,
 ) {
-    val attachBase = LocalAttachBase.current
-    val images = remember(tag, context.attaches, attachBase) {
-        randomBlockImageUrls(tag, context.attaches, attachBase)
+    val picked = remember(tag) {
+        randomBlockChildPool(tag).randomOrNull()
     }
-    if (images.isEmpty()) {
+    if (picked != null) {
+        BbCodeContent(listOf(picked), context = context, textAlign = textAlign)
+    } else {
         BbCodeContent(tag.children, context = context, textAlign = textAlign)
-        return
-    }
-    val pagerState = rememberPagerState(pageCount = { images.size })
-    val scope = rememberCoroutineScope()
-    if (images.size > 1) {
-        LaunchedEffect(pagerState, images.size) {
-            while (true) {
-                delay(RANDOM_BLOCK_INTERVAL_MS)
-                if (!pagerState.isScrollInProgress) {
-                    val next = (pagerState.currentPage + 1) % images.size
-                    pagerState.animateScrollToPage(next)
-                }
-            }
-        }
-    }
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxWidth(),
-            ) { page ->
-                NgaImage(
-                    url = images[page],
-                    modifier = Modifier.fillMaxWidth(),
-                    contentDescription = "轮播图 ${page + 1}/${images.size}",
-                )
-            }
-            if (images.size > 1) {
-                Text(
-                    text = "${pagerState.currentPage + 1}/${images.size}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-        }
-        if (images.size > 1) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                repeat(images.size) { index ->
-                    val selected = pagerState.currentPage == index
-                    Box(
-                        modifier = Modifier
-                            .size(if (selected) 8.dp else 6.dp)
-                            .background(
-                                color = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(50),
-                            )
-                            .clickable { scope.launch { pagerState.animateScrollToPage(index) } },
-                    )
-                }
-            }
-        }
     }
 }
 
-private const val RANDOM_BLOCK_INTERVAL_MS = 3000L
-
-/** 收集 randomblock 内的图片地址并归一为可加载 URL（含 `[attach]` 附件表还原、去重保序）。 */
-internal fun randomBlockImageUrls(
-    tag: TagNode,
-    attaches: List<AttachItem>,
-    attachBase: String?,
-): List<String> {
-    val collected = LinkedHashSet(BbsCodeAlbum.imagesOf(tag))
-    for (name in BbsCodeAlbum.attachNamesOf(tag)) {
-        BbCodeAttaches.resolve(name, attaches)?.source
-            ?.takeIf { it.isNotBlank() }
-            ?.let { collected += it }
-    }
-    return collected.mapNotNull { raw ->
-        NgaImageUrl.direct(raw, attachBase)?.takeIf { url ->
-            val kind = BbsCodeMedia.kindOf(raw)
-            kind != BbsMediaKind.VIDEO && kind != BbsMediaKind.AUDIO
-        }
-    }.distinct()
-}
+/** 与 web-vite 一致：`[randomblock]` 只从**直接** TagNode 子节点里挑一个渲染。 */
+internal fun randomBlockChildPool(tag: TagNode): List<TagNode> =
+    tag.children.filterIsInstance<TagNode>()
 
 @Composable
 private fun CollapseBlock(
@@ -1171,6 +1239,26 @@ private fun CollapseBlock(
     }
 }
 
+/**
+ * 按 `[*]` 切分列表条目，并丢掉没有可见内容的空条目。
+ *
+ * 服务端列表常见形态是 `[list]<br/>[*] 项1<br/>[*] 项2...[/list]`：条目之间/首尾的
+ * `<br/>` 会被解析成 `NewlineNode`，若只按 `[*]` 切分就会留下只有换行的「空列表项」，
+ * 渲染成一个孤零零的列表点。这里统一按可见内容过滤，渲染与单测共用。
+ */
+internal fun splitListItems(children: List<BbsNode>): List<List<BbsNode>> {
+    val raw: MutableList<MutableList<BbsNode>> = mutableListOf(mutableListOf())
+    for (child in children) {
+        if (child is TagNode && child.name == "*") {
+            // 只有当前条目真的承载过内容才开新条目；开头的空白 <br/> 不得把首项顶掉。
+            if (raw.last().hasVisibleInline()) raw.add(mutableListOf())
+        } else {
+            raw.last() += child
+        }
+    }
+    return raw.filter { it.hasVisibleInline() }
+}
+
 @Composable
 private fun ListBlock(
     tag: TagNode,
@@ -1178,26 +1266,31 @@ private fun ListBlock(
     textAlign: TextAlign? = null,
 ) {
     val ordered = tag.params["value"]?.toIntOrNull() != null
-    // `[*]` 是自闭合分隔符，按它把子节点切成条目
-    val items: MutableList<MutableList<BbsNode>> = mutableListOf(mutableListOf())
-    for (child in tag.children) {
-        if (child is TagNode && child.name == "*") {
-            if (items.last().isNotEmpty()) items.add(mutableListOf())
-        } else {
-            items.last() += child
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        items.filter { it.isNotEmpty() }.forEachIndexed { index, nodes ->
-            Row(verticalAlignment = androidx.compose.ui.Alignment.Top) {
-                Text(
-                    text = if (ordered) "${index + 1}. " else "· ",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+    val items = remember(tag) { splitListItems(tag.children) }
+    val bulletColor = MaterialTheme.colorScheme.onSurface
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        items.forEachIndexed { index, nodes ->
+            Row(verticalAlignment = Alignment.Top) {
+                if (ordered) {
+                    Text(
+                        text = "${index + 1}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = bulletColor,
+                        modifier = Modifier.width(22.dp),
+                    )
+                } else {
+                    // 实心圆点按 dp 画出固定大小：字符「·」在高分屏下太细小，且不受字体差异影响。
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 7.dp)
+                            .size(5.dp)
+                            .background(bulletColor, CircleShape),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 BbCodeContent(
                     nodes = nodes,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                     context = context,
                     textAlign = textAlign,
                 )
@@ -1243,16 +1336,17 @@ private fun TableBlock(
         BbCodeContent(tag.children, context = context, textAlign = textAlign)
         return
     }
+    val lineColor = MaterialTheme.colorScheme.outlineVariant
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val available = maxWidth.value
-        val widths = remember(grid, available) { layoutColumns(grid, available) }
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(TableSpec.CELL_GAP_DP.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(TableSpec.CELL_GAP_DP.dp)) {
-                for (row in grid.rows) {
-                    TableRowLayout(row, grid.columnCount, widths, context, textAlign)
+        // 外框 1dp 线占掉两侧各 1dp，列宽按扣除后的可用宽分配，避免总宽多出 2dp 触发横向裁切。
+        val innerWidth = (available - 2f).coerceAtLeast(1f)
+        val widths = remember(grid, innerWidth) { layoutColumns(grid, innerWidth) }
+        Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            // 连续网格：行列间距为 0，外框 + 单元格内部分隔线拼成一张完整表格，行与行不再断开。
+            Column(modifier = Modifier.border(1.dp, lineColor)) {
+                grid.rows.forEachIndexed { rowIndex, row ->
+                    TableRowLayout(row, rowIndex, grid.columnCount, widths, context, textAlign, lineColor)
                 }
             }
         }
@@ -1263,14 +1357,16 @@ private fun TableBlock(
 @Composable
 private fun TableRowLayout(
     row: List<TableCell>,
+    rowIndex: Int,
     columnCount: Int,
     widths: TableWidths,
     context: BbCodeContext,
     textAlign: TextAlign?,
+    lineColor: Color,
 ) {
     Row(
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(TableSpec.CELL_GAP_DP.dp),
+        horizontalArrangement = Arrangement.Start,
     ) {
         var col = 0
         for (cell in row) {
@@ -1280,7 +1376,7 @@ private fun TableRowLayout(
             }
             val end = minOf(cell.col + cell.colspan, columnCount)
             val spanDp = (cell.col until end).sumOf { widths.columnDp[it].toDouble() }.toFloat()
-            TableCellBox(Modifier.width(spanDp.dp), cell, context, textAlign)
+            TableCellBox(Modifier.width(spanDp.dp), cell, rowIndex, context, textAlign, lineColor)
             col = end
         }
         while (col < columnCount) {
@@ -1290,13 +1386,15 @@ private fun TableRowLayout(
     }
 }
 
-/** 单元格盒子：边框 + 内边距 + 底色；表头行底色略深。 */
+/** 单元格盒子：底色 + 左/上分隔线（首列/首行不画，交给外框）；表头行底色略深。 */
 @Composable
 private fun TableCellBox(
     modifier: Modifier,
     cell: TableCell,
+    rowIndex: Int,
     context: BbCodeContext,
     textAlign: TextAlign?,
+    lineColor: Color,
 ) {
     val bg = if (cell.isHeader) {
         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
@@ -1305,8 +1403,16 @@ private fun TableCellBox(
     }
     Column(
         modifier = modifier
-            .background(bg, RoundedCornerShape(4.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
+            .background(bg)
+            .drawBehind {
+                val stroke = 1.dp.toPx()
+                if (cell.col > 0) {
+                    drawLine(lineColor, Offset(0f, 0f), Offset(0f, size.height), stroke)
+                }
+                if (rowIndex > 0) {
+                    drawLine(lineColor, Offset(0f, 0f), Offset(size.width, 0f), stroke)
+                }
+            }
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         BbCodeContent(cell.children, context = context, textAlign = textAlign)
@@ -1372,7 +1478,8 @@ private fun CryptBlock(
 
     val decrypted = plain
     if (decrypted != null) {
-        val nodes = remember(tag, decrypted) { parse(decrypted).children }
+        val md = markdownCompatEnabled()
+        val nodes = remember(tag, decrypted, md) { parseBbCode(decrypted, md).children }
         BbCodeContent(nodes, context = context, textAlign = textAlign)
         return
     }

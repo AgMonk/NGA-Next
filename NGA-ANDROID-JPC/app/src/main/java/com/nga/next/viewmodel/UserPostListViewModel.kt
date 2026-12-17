@@ -4,18 +4,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.UserRepository
 import com.nga.webapi.core.NgaApiException
-import com.nga.webapi.model.TopicListPage
 import com.nga.webapi.model.TopicSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** 用户主题 / 回复列表页的三个 tab（8.9 主题 / 8.17 回复 / 8.11 最近主题）。 */
-enum class UserPostTab { TOPICS, REPLIES, RECENT }
+/** 用户主题 / 回复列表页的两个 tab（8.9 主题 / 8.17 回复）。 */
+enum class UserPostTab { TOPICS, REPLIES }
 
 /**
- * 「TA 的主题 / 回复 / 最近主题」独立列表页状态（tab + 显式翻页 + 三态）。
+ * 「TA 的主题 / 回复」独立列表页状态（tab + 显式翻页 + 三态）。
  *
  * 形态对齐原用户中心内嵌的 `UserListState`，但**独立成类**：2026-12-15 用户口径
  * 「不要在用户中心查用户发布的主题/回复，用专门路由查询」——列表搬进
@@ -31,10 +30,10 @@ data class UserPostListState(
     val error: String? = null,
     /**
      * 限定版面号（7.17「本版回复 / 本版主题」）；null = 全站发言。
-     *
-     * 仅回复 / 主题检索透传给仓库；最近主题整份返回，不携带范围。
      */
     val forumId: Long? = null,
+    /** 只查精华（本轮「查看」菜单「本版精华」入口）。 */
+    val digest: Boolean = false,
     /**
      * 错误是否属于「未登录」（`NgaApiException.NotLoggedIn`）。
      *
@@ -45,9 +44,9 @@ data class UserPostListState(
 )
 
 /**
- * 用户主题 / 回复 / 最近主题列表 VM（8.9 / 8.17 / 8.11）：tab 切换即加载，非最近主题显式翻页。
+ * 用户主题 / 回复列表 VM（8.9 / 8.17）：tab 切换即加载，显式翻页。
  *
- * 数据源只用 [UserRepository] 的三个只读方法（`topics` / `replies` / `recentTopics`），
+ * 数据源只用 [UserRepository] 的两个只读方法（`topics` / `replies`），
  * 不碰 ucp 概要，所以打开列表页不会再占一次 `ucp` 限流窗口。
  *
  * 首次加载由宿主页的 `LaunchedEffect` 调 [load] 触发（与 `UserViewModel` 在
@@ -57,13 +56,15 @@ class UserPostListViewModel(
     private val repo: UserRepository,
     uid: Long,
     initialTab: UserPostTab = UserPostTab.TOPICS,
-    /** 7.17 限定版面号；null = 全站发言（TA 的主题 / 回复 / 最近主题原口径）。 */
+    /** 7.17 限定版面号；null = 全站发言（TA 的主题 / 回复原口径）。 */
     private val forumId: Long? = null,
+    /** 是否只查精华；与 [forumId] 一起构成「本版精华」筛选。 */
+    private val digest: Boolean = false,
 ) : ViewModel() {
 
     /** 初始即 `loading = true`：宿主页的 `LaunchedEffect` 会立刻调 [load]，避免先闪一帧空态。 */
     private val _uiState = MutableStateFlow(
-        UserPostListState(tab = initialTab, forumId = forumId, loading = true),
+        UserPostListState(tab = initialTab, forumId = forumId, digest = digest, loading = true),
     )
     val uiState: StateFlow<UserPostListState> = _uiState.asStateFlow()
 
@@ -72,26 +73,28 @@ class UserPostListViewModel(
 
     /** 当前限定版面（[load] 可换范围，翻页 / 重试沿用）；null = 全站。 */
     private var currentForumId: Long? = forumId
+    private var currentDigest: Boolean = digest
 
     /**
      * 入口 / 回退进入：同实例回退时（VM 由 Activity 的 ViewModelStore 持有），已有同 uid + 同 tab
      * 的列表就复用当前列表与页码，不重拉、不闪一屏 spinner、也不打回第 1 页。
      * 显式翻页走 [load]（带目标页码），不要走这里。
      */
-    fun enter(uid: Long, tab: UserPostTab, forumId: Long? = currentForumId) {
+    fun enter(uid: Long, tab: UserPostTab, forumId: Long? = currentForumId, digest: Boolean = currentDigest) {
         val cur = _uiState.value
-        if (currentUid == uid && cur.tab == tab && cur.forumId == forumId &&
+        if (currentUid == uid && cur.tab == tab && cur.forumId == forumId && cur.digest == digest &&
             cur.items.isNotEmpty() && cur.error == null
         ) {
             return
         }
         currentUid = uid
         currentForumId = forumId
+        currentDigest = digest
         fetch(tab, page = 1)
     }
 
     /**
-     * 显式翻页：[tab] 由宿主按入口决定（主题 / 回复 / 最近主题），[page] 为目标页码。
+     * 显式翻页：[tab] 由宿主按入口决定（主题 / 回复），[page] 为目标页码。
      * 同 uid + 同 tab + 同页码 + 同版面且已有行时不重复请求。
      */
     fun load(uid: Long, tab: UserPostTab, page: Int = 1, forumId: Long? = currentForumId) {
@@ -121,7 +124,7 @@ class UserPostListViewModel(
      * 拉一页。
      *
      * 每次请求都把状态整份重置（`items` 清空）——tab 或页码变了还留着上一份行，
-     * 会让新标题下面短暂显示别的 tab 的内容（8.11 最近主题整份返回时尤其明显）。
+     * 会让新标题下面短暂显示别的 tab 的内容。
      *
      * 回声防抖：请求返回时若 tab / page 已被换掉（连点翻页、tab 来回切），旧请求直接丢弃，
      * 不覆盖新状态。
@@ -132,25 +135,15 @@ class UserPostListViewModel(
             tab = tab,
             page = page,
             forumId = currentForumId,
+            digest = currentDigest,
             loading = true,
         )
 
         viewModelScope.launch {
             runCatching {
                 when (tab) {
-                    UserPostTab.TOPICS -> repo.topics(currentUid, page, currentForumId)
+                    UserPostTab.TOPICS -> repo.topics(currentUid, page, currentForumId, currentDigest)
                     UserPostTab.REPLIES -> repo.replies(currentUid, page, currentForumId)
-                    // 8.11 最近主题整份返回（服务端 `page` 无效），包成单页喂给同一套渲染
-                    UserPostTab.RECENT -> {
-                        val items = repo.recentTopics(currentUid)
-                        TopicListPage(
-                            items = items,
-                            totalRows = items.size,
-                            rowsPage = items.size,
-                            page = 1,
-                            rawRowCount = items.size,
-                        )
-                    }
                 }
             }
                 .onSuccess { data ->
@@ -160,9 +153,9 @@ class UserPostListViewModel(
                         page = data.page,
                         items = data.items,
                         forumId = currentForumId,
-                        // 整份返回的最近主题没有翻页语义，别给「下一页」
-                        hasPrev = tab != UserPostTab.RECENT && data.page > 1,
-                        hasNext = tab != UserPostTab.RECENT && data.rawRowCount > 0,
+                        digest = currentDigest,
+                        hasPrev = data.page > 1,
+                        hasNext = data.rawRowCount > 0,
                         loading = false,
                     )
                 }
@@ -172,6 +165,7 @@ class UserPostListViewModel(
                         tab = tab,
                         page = page,
                         forumId = currentForumId,
+                        digest = currentDigest,
                         loading = false,
                         error = e.toPostMessage(),
                         needLogin = e is NgaApiException.NotLoggedIn,
@@ -182,7 +176,7 @@ class UserPostListViewModel(
 
     private fun stillCurrent(tab: UserPostTab, page: Int): Boolean {
         val cur = _uiState.value
-        return cur.tab == tab && cur.page == page && cur.forumId == currentForumId
+        return cur.tab == tab && cur.page == page && cur.forumId == currentForumId && cur.digest == currentDigest
     }
 
     /** 错误文案口径照抄 [UserViewModel]：未登录取 `detail`（兜底「未登录」），其余走 [userMessage]。 */

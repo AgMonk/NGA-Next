@@ -165,8 +165,6 @@ class FakeUserRepository(
         { _, page, _ -> topicPage(page = page, raw = 20, tids = longArrayOf(3001)) },
     var onReplies: suspend (uid: Long, page: Int, fid: Long?) -> TopicListPage =
         { _, page, _ -> topicPage(page = page, raw = 20, tids = longArrayOf(3002)) },
-    var onRecentTopics: suspend (uid: Long) -> List<TopicSummary> =
-        { uid -> listOf(TopicSummary(tid = 3003, fid = 7, subject = "最近主题", authorid = uid.toString(), postdate = 1_700_000_000)) },
     var onToggleBlock: suspend (selfUid: Long, targetUid: Long, block: Boolean) -> BlockConfig =
         { _, _, _ -> BlockConfig() },
     var onToggleFollow: suspend (targetUid: Long, follow: Boolean) -> String =
@@ -181,8 +179,8 @@ class FakeUserRepository(
     val repliesCalls = mutableListOf<Pair<Long, Int>>()
     /** 7.17 本版范围：每次主题 / 回复检索透传的 `fid`（null = 全站）。 */
     val topicsForumCalls = mutableListOf<Long?>()
+    val topicsDigestCalls = mutableListOf<Boolean>()
     val repliesForumCalls = mutableListOf<Long?>()
-    val recentTopicsCalls = mutableListOf<Long>()
     val toggleBlockCalls = mutableListOf<Triple<Long, Long, Boolean>>()
     val toggleFollowCalls = mutableListOf<Pair<Long, Boolean>>()
     val signatureCalls = mutableListOf<Pair<Long, Boolean>>()
@@ -206,9 +204,10 @@ class FakeUserRepository(
         return onOldNames(uid)
     }
 
-    override suspend fun topics(uid: Long, page: Int, fid: Long?): TopicListPage {
+    override suspend fun topics(uid: Long, page: Int, fid: Long?, recommend: Boolean): TopicListPage {
         topicsCalls += uid to page
         topicsForumCalls += fid
+        topicsDigestCalls += recommend
         return onTopics(uid, page, fid)
     }
 
@@ -216,11 +215,6 @@ class FakeUserRepository(
         repliesCalls += uid to page
         repliesForumCalls += fid
         return onReplies(uid, page, fid)
-    }
-
-    override suspend fun recentTopics(uid: Long): List<TopicSummary> {
-        recentTopicsCalls += uid
-        return onRecentTopics(uid)
     }
 
     override suspend fun toggleBlock(selfUid: Long, targetUid: Long, block: Boolean): BlockConfig {

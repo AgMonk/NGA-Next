@@ -18,7 +18,7 @@ class FloorSlotsTest {
     @Test
     fun `全部楼层视角补齐缺行`() {
         val posts = (40..54).map { post(it) } + (56..59).map { post(it) }
-        val slots = uiFloorSlots(posts, page = 3, rowsPage = 20, totalRows = 1706, isFiltered = false)
+        val slots = uiFloorSlots(posts, page = 3, rowsPage = 20, totalRows = 1706)
 
         assertEquals(20, slots.size)
         assertEquals((40..59).toList(), slots.map { it.lou })
@@ -27,19 +27,20 @@ class FloorSlotsTest {
     }
 
     @Test
-    fun `筛选视角不补占位`() {
+    fun `筛选视角同样按槽位补占位`() {
         val posts = (40..54).map { post(it) } + (56..59).map { post(it) }
-        val slots = uiFloorSlots(posts, page = 3, rowsPage = 20, totalRows = 1706, isFiltered = true)
+        val slots = uiFloorSlots(posts, page = 3, rowsPage = 20, totalRows = 1706)
 
-        assertEquals(19, slots.size)
-        assertEquals(0, slots.count { it.post == null })
-        assertEquals((40..54).toList() + (56..59).toList(), slots.map { it.lou })
+        assertEquals(20, slots.size)
+        assertEquals(1, slots.count { it.post == null })
+        assertNull(slots.first { it.lou == 55 }.post)
+        assertEquals((40..59).toList(), slots.map { it.lou })
     }
 
     @Test
     fun `每页行数异常时按原样返回`() {
         val posts = listOf(post(0, pid = 0L), post(1))
-        val slots = uiFloorSlots(posts, page = 1, rowsPage = 0, totalRows = 10, isFiltered = false)
+        val slots = uiFloorSlots(posts, page = 1, rowsPage = 0, totalRows = 10)
 
         assertEquals(2, slots.size)
         assertEquals(0, slots[0].lou)

@@ -1,5 +1,7 @@
 package com.nga.next.routes
 
+import com.nga.next.ui.common.NgaBackButton
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -175,7 +177,7 @@ private fun MessagesTabsContent(
         topBar = {
             TopAppBar(
                 title = { Text("私信") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBack) },
                 actions = {
                     // 对齐基准 private_message_list.xml：新建会话入口挂在活动级工具栏
                     TextButton(onClick = { createOpen = true }) { Text("新建") }
@@ -411,7 +413,7 @@ private fun MessageThreadContent(
         topBar = {
             TopAppBar(
                 title = { Text(threadTitle(state, mid)) },
-                navigationIcon = { TextButton(onClick = onBackToList) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBackToList) },
                 actions = {
                     IconButton(onClick = { menuOpen = true }) { Text("⋯") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

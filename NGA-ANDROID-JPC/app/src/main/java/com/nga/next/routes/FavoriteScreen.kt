@@ -1,15 +1,22 @@
 package com.nga.next.routes
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,15 +35,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,14 +57,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultFavoriteRepository
+import com.nga.next.data.FavorSyncManager
+import com.nga.next.ui.bbcode.BbCodeContext
+import com.nga.next.ui.common.NgaBackButton
+import com.nga.next.ui.common.PageJumpDialog
+import com.nga.next.ui.common.rememberFloatActionsVisible
+import com.nga.next.ui.forum.TopicListFloatActions
+import com.nga.next.ui.user.UserTopicRow
 import com.nga.next.viewmodel.FavoriteUiState
 import com.nga.next.viewmodel.FavoriteViewModel
 import com.nga.webapi.api.FavoriteApi
 import com.nga.webapi.model.FavoriteFolder
-import com.nga.webapi.model.FavoriteFolderGroup
 import com.nga.webapi.model.TopicSummary
-import com.nga.webapi.model.filterByGroup
-import com.nga.webapi.model.folderGroups
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -81,31 +90,60 @@ fun FavoriteScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenTopic: (Long) -> Unit = {},
+    /** 楼层收藏行“跳转到该回复”与正文楼层链接：带 pid 打开主题。 */
+    onOpenTopicAtPid: (Long, Long) -> Unit = { tid, _ -> onOpenTopic(tid) },
+    /** 楼层收藏正文里的用户链接。 */
+    onOpenUser: (Long) -> Unit = {},
     /** 未登录时引导去账号页（收藏夹全量需登录态）。 */
     onNeedLogin: () -> Unit = {},
 ) {
+    val bbCodeContext = remember(onOpenTopic, onOpenUser) {
+        BbCodeContext(onOpenTopic = onOpenTopic, onOpenUser = onOpenUser)
+    }
     // key 里带当前账号：登录态/切号后重新进入就是新 VM（否则会看到上一个账号的空夹快照）
     val activeUid by container.accountRepository.activeUid.collectAsState(
         initial = container.accountRepository.cachedUid,
     )
     val vm: FavoriteViewModel = viewModel(key = "favorite-${activeUid ?: 0}") {
-        FavoriteViewModel(DefaultFavoriteRepository(FavoriteApi(container.ngaClient)))
+        FavoriteViewModel(
+            DefaultFavoriteRepository(FavoriteApi(container.ngaClient)),
+            favorSync = FavorSyncManager(container.forumApi).toSyncAction(),
+        )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val syncing by vm.syncing.collectAsStateWithLifecycle()
+    val syncMessage by vm.syncMessage.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    // 夹内翻页与主题列表页共用同一套：滚动隐藏右下浮动刷新/页码 chip + 跳页弹窗 + 回顶
+    val floatActionsVisible = rememberFloatActionsVisible(listState)
+    var showJumpDialog by remember { mutableStateOf(false) }
     // 夹内态按系统返回键先回夹列表：直接 pop 整个 Screen 会退出收藏页（真机踩过）
     BackHandler(enabled = state is FavoriteUiState.TopicList || state is FavoriteUiState.LoadingTopics) {
         vm.loadFolders()
     }
     val scope = rememberCoroutineScope()
+    // 翻页/刷新整页替换，一律回到列表顶部（同 TopicListScreen.goPage）
+    fun goPage(action: () -> Unit) {
+        action()
+        scope.launch { listState.scrollToItem(0) }
+    }
     val snackbar = remember { SnackbarHostState() }
     val notify: (String) -> Unit = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+    // 3.5：收藏同步一次性结果（成功 / 失败），展示后消费清空
+    LaunchedEffect(syncMessage) {
+        syncMessage?.let {
+            snackbar.showSnackbar(it)
+            vm.consumeSyncMessage()
+        }
+    }
     // 10.5/10.6：改夹 / 删夹的弹层状态
     var menuFolder by remember { mutableStateOf<FavoriteFolder?>(null) }
     var renameFolder by remember { mutableStateOf<FavoriteFolder?>(null) }
     var deleteFolder by remember { mutableStateOf<FavoriteFolder?>(null) }
     // 10.4：夹内取消收藏
     var removeTarget by remember { mutableStateOf<TopicSummary?>(null) }
+    // 3.5：收藏同步确认弹窗
+    var confirmSync by remember { mutableStateOf(false) }
 
     menuFolder?.let { folder ->
         FolderActionMenu(
@@ -156,9 +194,37 @@ fun FavoriteScreen(
             },
         )
     }
+    if (confirmSync) {
+        ConfirmSyncFavoritesDialog(
+            syncing = syncing,
+            onDismiss = { confirmSync = false },
+            onConfirm = {
+                confirmSync = false
+                vm.syncFavorites()
+            },
+        )
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            val s = state as? FavoriteUiState.TopicList
+            if (s != null && s.items.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = floatActionsVisible,
+                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+                ) {
+                    TopicListFloatActions(
+                        page = s.page.coerceAtLeast(1),
+                        totalPages = s.totalPages,
+                        refreshing = false,
+                        onPagerClick = { showJumpDialog = true },
+                        onRefresh = { goPage { vm.gotoPage(s.folder, s.page) } },
+                    )
+                }
+            }
+        },
         topBar = {
             val inFolder = state is FavoriteUiState.TopicList || state is FavoriteUiState.LoadingTopics
             TopAppBar(
@@ -174,16 +240,38 @@ fun FavoriteScreen(
                     )
                 },
                 navigationIcon = {
-                    TextButton(onClick = {
+                    NgaBackButton(onClick = {
                         if (inFolder) vm.loadFolders() else onBack()
-                    }) { Text(if (inFolder) "返回夹列表" else "返回") }
+                    })
                 },
                 actions = {
                     TextButton(onClick = { vm.loadFolders() }) { Text("刷新") }
+                    TextButton(
+                        onClick = { confirmSync = true },
+                        enabled = !syncing,
+                    ) {
+                        if (syncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp))
+                        } else {
+                            Text("同步收藏")
+                        }
+                    }
                 },
             )
         },
     ) { padding ->
+        val jumpState = state as? FavoriteUiState.TopicList
+        if (showJumpDialog && jumpState != null) {
+            PageJumpDialog(
+                current = jumpState.page.coerceAtLeast(1),
+                total = jumpState.totalPages,
+                onDismiss = { showJumpDialog = false },
+                onJump = { page ->
+                    showJumpDialog = false
+                    goPage { vm.gotoPage(jumpState.folder, page) }
+                },
+            )
+        }
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
             when (val s = state) {
                 FavoriteUiState.LoadingFolders, is FavoriteUiState.LoadingTopics -> LoadingBlock()
@@ -197,33 +285,39 @@ fun FavoriteScreen(
 
                 is FavoriteUiState.FolderList -> FolderListBlock(
                     folders = s.folders,
-                    selectedGroup = s.selectedGroup,
-                    onSelectGroup = { vm.selectGroup(it) },
                     onOpen = { vm.openFolder(it) },
                     onLongPress = { menuFolder = it },
                 )
 
-                is FavoriteUiState.TopicList -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                is FavoriteUiState.TopicList -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 144.dp),
+                ) {
                     if (s.isEmptyPage) {
                         item { EmptyPageBlock() }
                     }
                     // key 带 favorRowKey：同一 tid 的主楼行与楼层行是两条不同收藏
                     items(s.items, key = { it.favorRowKey }) { topic ->
-                        FavoriteTopicRow(
-                            topic = topic,
-                            onClick = { if (!topic.isDeniedRow) onOpenTopic(topic.tid) },
-                            onLongPress = { if (!topic.isDeniedRow) removeTarget = topic },
-                        )
+                        val hitPid = topic.hitPid?.takeIf { it > 0 }
+                        if (hitPid != null && !topic.isDeniedRow) {
+                            // 楼层收藏：复用“TA 的回复”行（含 __P 回复块 BBCode 渲染）
+                            UserTopicRow(
+                                topic = topic,
+                                onClick = { onOpenTopic(topic.tid) },
+                                onLongClick = { removeTarget = topic },
+                                showReplyBlock = true,
+                                onOpenReply = { pid -> onOpenTopicAtPid(topic.tid, pid) },
+                                bbCodeContext = bbCodeContext,
+                            )
+                        } else {
+                            FavoriteTopicRow(
+                                topic = topic,
+                                onClick = { if (!topic.isDeniedRow) onOpenTopic(topic.tid) },
+                                onLongPress = { if (!topic.isDeniedRow) removeTarget = topic },
+                            )
+                        }
                         HorizontalDivider()
-                    }
-                    item {
-                        Pager(
-                            page = s.page,
-                            hasPrev = s.hasPrev,
-                            hasNext = s.hasNext,
-                            onPrev = { vm.gotoPage(s.folder, s.page - 1) },
-                            onNext = { vm.gotoPage(s.folder, s.page + 1) },
-                        )
                     }
                 }
             }
@@ -231,93 +325,60 @@ fun FavoriteScreen(
     }
 }
 
-/**
- * 夹列表 + 分组 tab（B3.6）。
- *
- * 分组只筛选夹卡片；夹内主题分页沿用现有 `favorTopics` 链路，切分组不翻页、不丢夹内状态。
- * 分组口径见 [FavoriteFolderGroup]（`type` 位：1=公开、2=默认，可组合）。
- */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+/** 收藏夹列表（不再按公开/默认/私密分组出 tab，直接展示全部夹）。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderListBlock(
     folders: List<FavoriteFolder>,
-    selectedGroup: FavoriteFolderGroup,
-    onSelectGroup: (FavoriteFolderGroup) -> Unit,
     onOpen: (FavoriteFolder) -> Unit,
     onLongPress: (FavoriteFolder) -> Unit = {},
 ) {
-    val groups = folders.folderGroups()
-    val activeGroup = selectedGroup.takeIf { it in groups } ?: FavoriteFolderGroup.ALL
-    val visible = folders.filterByGroup(activeGroup)
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 只有一组（含「全部」）时不挂死 tab，直接铺卡片；多组才出分组行。
-        if (groups.size > 1) {
-            TabRow(selectedTabIndex = groups.indexOf(activeGroup)) {
-                groups.forEach { group ->
-                    Tab(
-                        selected = group == activeGroup,
-                        onClick = { onSelectGroup(group) },
-                        text = {
-                            Text(
-                                group.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                    )
-                }
-            }
+        if (folders.isEmpty()) {
+            Text(
+                text = "还没有收藏夹",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+            )
         }
-        Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (visible.isEmpty()) {
-                Text(
-                    text = "该分组暂无收藏夹",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                )
-            } else {
-                visible.forEach { folder ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .combinedClickable(
-                                onClick = { onOpen(folder) },
-                                onLongClick = { onLongPress(folder) },
-                            ),
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = folder.name.ifBlank { "未命名的收藏夹" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (folder.isDefault) {
-                                    Text(
-                                        text = "默认",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
+        folders.forEach { folder ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = { onOpen(folder) },
+                        onLongClick = { onLongPress(folder) },
+                    ),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = folder.name.ifBlank { "未命名的收藏夹" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (folder.isDefault) {
                             Text(
-                                text = "${folder.length} 条收藏" + if (folder.isPublic) " · 公开" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = "默认",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
+                    Text(
+                        text = "${folder.length} 条收藏" + if (folder.isPublic) " · 公开" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -392,28 +453,6 @@ private fun FavoriteTopicRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun Pager(page: Int, hasPrev: Boolean, hasNext: Boolean, onPrev: () -> Unit, onNext: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onPrev, enabled = hasPrev) { Text("上一页") }
-            Text("第 $page 页", style = MaterialTheme.typography.labelLarge)
-            OutlinedButton(onClick = onNext, enabled = hasNext) { Text("下一页") }
-        }
-        if (!hasNext) {
-            Text(
-                "已到最后一页",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
             )
         }
     }
@@ -581,5 +620,28 @@ private fun ConfirmRemoveFavoriteDialog(
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text("取消收藏") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("保留") } },
+    )
+}
+
+/** 3.5 收藏同步确认：以服务端为准对齐收藏夹，提示覆盖语义后再提交。 */
+@Composable
+private fun ConfirmSyncFavoritesDialog(
+    syncing: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("同步收藏夹") },
+        text = {
+            Text(
+                "将以服务端为准对齐本地收藏夹，跨端未同步的收藏可能被覆盖或移除。" +
+                    "确定现在同步吗？",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = !syncing) { Text("同步") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

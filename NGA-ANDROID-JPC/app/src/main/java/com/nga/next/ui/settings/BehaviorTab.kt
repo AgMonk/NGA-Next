@@ -63,5 +63,8 @@ fun BehaviorTab() {
                 SettingsStore.topicLongPressMode = it
             },
         )
+
+        // A16 域名切换：实测等效候选域名单选 + 恢复默认 + 失败人工兜底提示。
+        DomainSwitchSection()
     }
 }

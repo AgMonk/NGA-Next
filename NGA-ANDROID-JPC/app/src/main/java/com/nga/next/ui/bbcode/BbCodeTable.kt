@@ -30,8 +30,8 @@ object TableSpec {
     /** 单元格左右内边距合计（dp）。 */
     const val CELL_PADDING_HORIZONTAL_DP = 16f
 
-    /** 单元格间距（dp）。 */
-    const val CELL_GAP_DP = 8f
+    /** 单元格网格间距（dp）：0 = 连续表格线，行与行不脱离。 */
+    const val CELL_GAP_DP = 0f
 
     /** 纯文本单字估算宽（dp，14sp 基准；CJK 按 1 字宽，ASCII 按 0.55）。 */
     const val DEFAULT_CHAR_WIDTH_DP = 8.5f

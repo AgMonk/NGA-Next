@@ -12,11 +12,10 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * 独立列表页 VM（8.9 / 8.17 / 8.11）。三条容易回退的口径：
+ * 独立列表页 VM（8.9 / 8.17）。三条容易回退的口径：
  * ① 换 tab 换数据源，同一 tab 不重复请求；
- * ② 最近主题整份返回，即便服务端给了行数也不给「下一页」；
- * ③ 失败只落 `error` / `needLogin`，不把已加载行换成整页异常（重试由 `retry()` 走当前页）；
- * ④ 同 uid 同 tab 同页已有数据时，回退进入不重拉（保住页码，不闪一屏 spinner）。
+ * ② 失败只落 `error` / `needLogin`，不把已加载行换成整页异常（重试由 `retry()` 走当前页）；
+ * ③ 同 uid 同 tab 同页已有数据时，回退进入不重拉（保住页码，不闪一屏 spinner）。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class UserPostListViewModelTest {
@@ -107,23 +106,6 @@ class UserPostListViewModelTest {
         assertEquals(2, vm.uiState.value.page)
         assertEquals(3001L, vm.uiState.value.items.single().tid)
         assertEquals(listOf<Pair<Long, Int>>(uid to 1, uid to 2), repo.topicsCalls)
-    }
-
-    @Test
-    fun `最近主题整份返回且不给翻页`() = runTest(main.dispatcher) {
-        val vm = createVm(UserPostTab.RECENT)
-
-        vm.load(uid, UserPostTab.RECENT)
-        advanceUntilIdle()
-
-        val s = vm.uiState.value
-        assertEquals(UserPostTab.RECENT, s.tab)
-        assertEquals(1, s.page)
-        assertEquals(3003L, s.items.single().tid)
-        assertFalse("整份返回没有下一页", s.hasNext)
-        assertFalse(s.hasPrev)
-        assertEquals(listOf(uid), repo.recentTopicsCalls)
-        assertTrue("最近主题不该打分页接口", repo.topicsCalls.isEmpty())
     }
 
     @Test

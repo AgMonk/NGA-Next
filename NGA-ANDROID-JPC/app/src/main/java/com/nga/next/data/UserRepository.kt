@@ -1,12 +1,14 @@
 package com.nga.next.data
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
 import com.nga.webapi.api.AccountApi
 import com.nga.webapi.api.FollowApi
 import com.nga.webapi.api.UserApi
 import com.nga.webapi.model.BlockConfig
 import com.nga.webapi.model.OldName
 import com.nga.webapi.model.TopicListPage
-import com.nga.webapi.model.TopicSummary
 import com.nga.webapi.model.UserDetail
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -21,14 +23,16 @@ interface UserRepository {
     /** 曾用名（8.5）。仅在 `UserDetail.usernameChanged != 0` 时调用（省 ucp 限流窗口）。 */
     suspend fun oldNames(uid: Long): List<OldName>
 
-    /** 用户主题（8.9）；[fid] 非空且 >0 时限定当前版面（7.17 本版主题复用）。 */
-    suspend fun topics(uid: Long, page: Int = 1, fid: Long? = null): TopicListPage
+    /** 用户主题（8.9）；[fid] 非空且非 0 时限定当前版面（7.17 本版主题复用；负 fid 同样有效）。 */
+    suspend fun topics(
+        uid: Long,
+        page: Int = 1,
+        fid: Long? = null,
+        recommend: Boolean = false,
+    ): TopicListPage
 
-    /** 用户回复过的主题（8.17）；[fid] 非空且 >0 时即 7.17「本版回复」。 */
+    /** 用户回复过的主题（8.17）；[fid] 非空且非 0 时即 7.17「本版回复」（负 fid 同样有效）。 */
     suspend fun replies(uid: Long, page: Int = 1, fid: Long? = null): TopicListPage
-
-    /** 最近主题（8.11）：`load_topic_by_uid`，整份返回、不分页（服务端 `page` 无效）。 */
-    suspend fun recentTopics(uid: Long): List<TopicSummary>
 
     /**
      * 屏蔽 / 取消屏蔽该用户（8.16）：先整份重读再写回（三行制契约由
@@ -101,6 +105,11 @@ open class DefaultUserRepository(
      * 切号后自然隔离；不设时按 0（游客）处理。
      */
     private val currentUid: () -> Long = { 0L },
+    /**
+     * 每次**实际执行**用户信息查询请求并拿到 `ipLoc` 后回调（用于写入 `ip_trace` 轨迹表）。
+     * 缓存命中 / 请求失败不触发；默认空实现，既有单测无需改。
+     */
+    private val recordIpTrace: suspend (uid: Long, location: String) -> Unit = { _, _ -> },
 ) : UserRepository {
 
     private val json = Json {
@@ -110,15 +119,22 @@ open class DefaultUserRepository(
         encodeDefaults = true
     }
 
-    override suspend fun info(uid: Long): UserDetail = loadInfo(uid)
+    /**
+     * 同一 uid 所有用户信息查询的串行闸：资料 / 曾用名 / 签名 / IP 共用同一把锁。
+     * 两个入口同时查同一用户时只有一个真正发请求，其余在锁内复查缓存直接复用；
+     * 不同用户之间仍可并行。IP 轨迹表写入用独立的 dbGate，不与这里的 uid 锁嵌套成环。
+     */
+    private val userLocks = java.util.concurrent.ConcurrentHashMap<Long, Mutex>()
+
+    override suspend fun info(uid: Long): UserDetail =
+        lockFor(uid).withLock { loadInfo(uid) }
 
     override suspend fun oldNames(uid: Long): List<OldName> = oldNames(uid, force = false, selfUid = 0L)
 
-    override suspend fun topics(uid: Long, page: Int, fid: Long?): TopicListPage = api.userTopics(uid, page, fid)
+    override suspend fun topics(uid: Long, page: Int, fid: Long?, recommend: Boolean): TopicListPage =
+        api.userTopics(uid, page, fid, recommend)
 
     override suspend fun replies(uid: Long, page: Int, fid: Long?): TopicListPage = api.userReplies(uid, page, fid)
-
-    override suspend fun recentTopics(uid: Long): List<TopicSummary> = api.recentTopics(uid)
 
     override suspend fun toggleBlock(selfUid: Long, targetUid: Long, block: Boolean): BlockConfig {
         val result = callToggleBlock(selfUid, targetUid, block)
@@ -143,42 +159,63 @@ open class DefaultUserRepository(
                     }
                 }
             }
-            val detail = loadInfo(uid)
-            c.put(
-                key = infoKey(uid),
-                scope = SCOPE_USER,
-                payload = json.encodeToString(UserDetail.serializer(), detail),
-                ttlMillis = TTL_MILLIS,
-                uid = self,
-                now = now(),
-            )
-            return UserSnapshot(detail, version = now(), fromCache = false, fromHtml = lastHtmlFallback)
         }
-        val detail = loadInfo(uid)
-        return UserSnapshot(detail, version = now(), fromCache = false, fromHtml = lastHtmlFallback)
+        return lockFor(uid).withLock {
+            // 排队期间可能已被另一个入口查到并写入缓存，出闸再复查一次
+            if (c != null) {
+                if (!force) {
+                    c.getEntry(infoKey(uid), SCOPE_USER, self, now()).let { hit ->
+                        if (hit != null) decodeInfo(hit.payload)?.let {
+                            return@withLock UserSnapshot(it, version = hit.createdAt, fromCache = true)
+                        }
+                    }
+                }
+                val detail = loadInfo(uid)
+                c.put(
+                    key = infoKey(uid),
+                    scope = SCOPE_USER,
+                    payload = json.encodeToString(UserDetail.serializer(), detail),
+                    ttlMillis = TTL_MILLIS,
+                    uid = self,
+                    now = now(),
+                )
+                UserSnapshot(detail, version = now(), fromCache = false, fromHtml = lastHtmlFallback)
+            } else {
+                val detail = loadInfo(uid)
+                UserSnapshot(detail, version = now(), fromCache = false, fromHtml = lastHtmlFallback)
+            }
+        }
     }
 
     override suspend fun oldNames(uid: Long, force: Boolean, selfUid: Long): List<OldName> {
         val self = effectiveSelfUid(selfUid)
         val c = cache
-        if (c != null) {
-            if (!force) {
-                c.getEntry(oldNameKey(uid), SCOPE_USER, self, now()).let { hit ->
-                    if (hit != null) decodeOldNames(hit.payload)?.let { return it }
-                }
+        if (c != null && !force) {
+            c.getEntry(oldNameKey(uid), SCOPE_USER, self, now()).let { hit ->
+                if (hit != null) decodeOldNames(hit.payload)?.let { return it }
             }
-            val names = loadOldNames(uid)
-            c.put(
-                key = oldNameKey(uid),
-                scope = SCOPE_USER,
-                payload = json.encodeToString(ListSerializer(OldName.serializer()), names),
-                ttlMillis = TTL_MILLIS,
-                uid = self,
-                now = now(),
-            )
-            return names
         }
-        return loadOldNames(uid)
+        return lockFor(uid).withLock {
+            if (c != null) {
+                if (!force) {
+                    c.getEntry(oldNameKey(uid), SCOPE_USER, self, now()).let { hit ->
+                        if (hit != null) decodeOldNames(hit.payload)?.let { return@withLock it }
+                    }
+                }
+                val names = loadOldNames(uid)
+                c.put(
+                    key = oldNameKey(uid),
+                    scope = SCOPE_USER,
+                    payload = json.encodeToString(ListSerializer(OldName.serializer()), names),
+                    ttlMillis = TTL_MILLIS,
+                    uid = self,
+                    now = now(),
+                )
+                names
+            } else {
+                loadOldNames(uid)
+            }
+        }
     }
 
     override suspend fun signature(uid: Long, force: Boolean): String? {
@@ -189,19 +226,26 @@ open class DefaultUserRepository(
                 if (hit != null) decodeString(hit.payload)?.let { return it }
             }
         }
-        // 失败 / 未装配接口：原样返回 null，不往缓存里写坏值
-        val raw = runCatching { loadSignature(uid) }.getOrNull() ?: return null
-        if (c != null) {
-            c.put(
-                key = signKey(uid),
-                scope = SCOPE_USER,
-                payload = json.encodeToString(String.serializer(), raw),
-                ttlMillis = TTL_MILLIS,
-                uid = self,
-                now = now(),
-            )
+        return lockFor(uid).withLock {
+            if (c != null && !force) {
+                c.getEntry(signKey(uid), SCOPE_USER, self, now()).let { hit ->
+                    if (hit != null) decodeString(hit.payload)?.let { return@withLock it }
+                }
+            }
+            // 失败 / 未装配接口：原样返回 null，不往缓存里写坏值
+            val raw = runCatching { loadSignature(uid) }.getOrNull() ?: return@withLock null
+            if (c != null) {
+                c.put(
+                    key = signKey(uid),
+                    scope = SCOPE_USER,
+                    payload = json.encodeToString(String.serializer(), raw),
+                    ttlMillis = TTL_MILLIS,
+                    uid = self,
+                    now = now(),
+                )
+            }
+            raw
         }
-        return raw
     }
 
     override suspend fun ipLocationCached(uid: Long, force: Boolean): String? {
@@ -209,24 +253,69 @@ open class DefaultUserRepository(
         val self = effectiveSelfUid(0L)
         val c = cache
         if (c != null && !force) {
-            c.getEntry(ipKey(uid), SCOPE_USER, self, now()).let { hit ->
-                if (hit != null) decodeString(hit.payload)?.takeIf { it.isNotBlank() }?.let { return it }
+            cachedIp(uid, self, c)?.let { return it }
+            // 正文页的 IP 查询（HTML `func=ucp`）拿到的就是同一份完整 UserDetail，
+            // 已写进资料缓存时直接复用其中的 ipLoc，避免点作者头像再打一次 `ucp get`。
+            cachedInfoIp(c, uid, self)?.let { ip ->
+                putIpCache(c, uid, self, ip)
+                return ip
             }
         }
-        // 无属地（null / 空串）或异常：不落缓存，交给上层会话 missing / 轨迹表口径处理
-        val resolved = runCatching { loadIpLocation(uid)?.takeIf { it.isNotBlank() } }
-            .getOrNull() ?: return null
-        if (c != null) {
-            c.put(
-                key = ipKey(uid),
-                scope = SCOPE_USER,
-                payload = json.encodeToString(String.serializer(), resolved),
-                ttlMillis = TTL_MILLIS,
-                uid = self,
-                now = now(),
-            )
+        return lockFor(uid).withLock {
+            if (c != null && !force) {
+                cachedIp(uid, self, c)?.let { return@withLock it }
+                cachedInfoIp(c, uid, self)?.let { ip ->
+                    putIpCache(c, uid, self, ip)
+                    return@withLock ip
+                }
+            }
+            // 一次 HTML 请求同时拿属地与完整资料；成功即写入资料缓存，
+            // 之后进入用户中心直接命中，不再重复查询同一用户信息。
+            val detail = try {
+                loadIpDetail(uid)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: return@withLock null
+            if (c != null) {
+                c.put(
+                    key = infoKey(uid),
+                    scope = SCOPE_USER,
+                    payload = json.encodeToString(UserDetail.serializer(), detail),
+                    ttlMillis = TTL_MILLIS,
+                    uid = self,
+                    now = now(),
+                )
+            }
+            // 无属地（null / 空串）：IP 缓存不落坏值，交给上层缺失口径处理
+            val resolved = detail.ipLoc.takeIf { it.isNotBlank() } ?: return@withLock null
+            if (c != null) putIpCache(c, uid, self, resolved)
+            resolved
         }
-        return resolved
+    }
+
+    private fun lockFor(uid: Long): Mutex = userLocks.computeIfAbsent(uid) { Mutex() }
+
+    private suspend fun cachedIp(uid: Long, self: Long, c: CacheRepository): String? =
+        c.getEntry(ipKey(uid), SCOPE_USER, self, now())
+            ?.let { decodeString(it.payload)?.takeIf { s -> s.isNotBlank() } }
+
+    private suspend fun cachedInfoIp(c: CacheRepository, uid: Long, self: Long): String? =
+        c.getEntry(infoKey(uid), SCOPE_USER, self, now())
+            ?.let { decodeInfo(it.payload) }
+            ?.ipLoc
+            ?.takeIf { it.isNotBlank() }
+
+    private suspend fun putIpCache(c: CacheRepository, uid: Long, self: Long, value: String) {
+        c.put(
+            key = ipKey(uid),
+            scope = SCOPE_USER,
+            payload = json.encodeToString(String.serializer(), value),
+            ttlMillis = TTL_MILLIS,
+            uid = self,
+            now = now(),
+        )
     }
 
     override suspend fun invalidateUserCache(uid: Long) {
@@ -255,12 +344,16 @@ open class DefaultUserRepository(
         val json = runCatching { loadJsonInfo(uid) }
         if (json.isSuccess) {
             lastHtmlFallback = false
-            return json.getOrThrow()
+            val detail = json.getOrThrow()
+            recordInfoIpTrace(uid, detail)
+            return detail
         }
         val html = runCatching { loadHtmlInfo(uid) }
         if (html.isSuccess) {
             lastHtmlFallback = true
-            return html.getOrThrow()
+            val detail = html.getOrThrow()
+            recordInfoIpTrace(uid, detail)
+            return detail
         }
         throw json.exceptionOrNull() ?: html.exceptionOrNull()
             ?: IllegalStateException("用户信息请求失败")
@@ -272,14 +365,26 @@ open class DefaultUserRepository(
     /** HTML 回退路径（`func=ucp`）；留 open 供单测替换假数据源。 */
     protected open suspend fun loadHtmlInfo(uid: Long): UserDetail = api.infoHtml(uid)
 
+    /** 实际用户信息请求成功后，把响应里的 IP 属地写入轨迹表；写表失败不影响资料返回。 */
+    private suspend fun recordInfoIpTrace(uid: Long, detail: UserDetail) {
+        val location = detail.ipLoc.takeIf { it.isNotBlank() } ?: return
+        try {
+            recordIpTrace(uid, location)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 写轨迹失败不影响资料返回
+        }
+    }
+
     /** 拉取曾用名；留 open 供单测替换假数据源并计数。 */
     protected open suspend fun loadOldNames(uid: Long): List<OldName> = api.oldNames(uid)
 
     /** 拉取签名（`AccountApi.getSignature`）；未装配接口返回 null。留 open 供单测替换。 */
     protected open suspend fun loadSignature(uid: Long): String? = accountApi?.getSignature(uid)
 
-    /** 拉取 IP 属地（`UserApi.ipLocation`）；留 open 供单测替换假数据源并计数。 */
-    protected open suspend fun loadIpLocation(uid: Long): String? = api.ipLocation(uid)
+    /** IP 归属地查询：走 HTML `func=ucp` 一次拿完整资料（与 `infoHtml` 同一响应）。留 open 供单测替换并计数。 */
+    protected open suspend fun loadIpDetail(uid: Long): UserDetail? = api.infoHtml(uid)
 
     /** 屏蔽写调用；留 open 供单测替换假数据源。 */
     protected open suspend fun callToggleBlock(

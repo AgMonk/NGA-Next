@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nga.bbscode.parse
 import com.nga.next.data.ForumHeaderInfo
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.bbcode.BbCodeContent
@@ -29,6 +28,8 @@ import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.bbcode.BbCodeEngine
 import com.nga.next.ui.bbcode.BbCodeEngineSetting
 import com.nga.next.ui.bbcode.BbCodeRenderEngine
+import com.nga.next.ui.bbcode.markdownCompatEnabled
+import com.nga.next.ui.bbcode.parseBbCode
 import com.nga.next.ui.webview.BbsCodeWebViewBlock
 
 /**
@@ -104,7 +105,8 @@ fun ForumHeaderCard(
  */
 @Composable
 private fun HeaderBody(content: String, bbContext: BbCodeContext) {
-    val nodes = remember(content) { parse(content).children }
+    val md = markdownCompatEnabled()
+    val nodes = remember(content, md) { parseBbCode(content, md).children }
     val engineSetting = remember { BbCodeEngineSetting.of(SettingsStore.bbcodeEngine) }
     val engine = remember(nodes, engineSetting) { BbCodeEngine.choose(nodes, engineSetting) }
     Column(

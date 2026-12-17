@@ -3,6 +3,7 @@ package com.nga.next.ui.user
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,11 +18,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.nga.next.R
 import com.nga.next.ui.image.LocalAttachBase
 import com.nga.next.ui.image.NgaImageUrl
 
@@ -84,6 +87,35 @@ fun UserAvatar(
             AvatarPlaceholder(text = placeholderText, size = size, shape = avatarShape)
         },
     )
+}
+
+/**
+ * 匿名楼层占位头像：间谍图标（礼帽 + 眼镜 + 领口），与 web-vite 的 `.avatar-spy` 同一套 SVG 造型。
+ *
+ * 匿名楼（`authorid < 0`）没有真实头像，也不可跳用户中心；裁切形状仍跟随全局头像设置，
+ * 底色/图标色沿用普通头像占位，暗色模式下自动适配。
+ */
+@Composable
+fun AnonymousSpyAvatar(
+    modifier: Modifier = Modifier,
+    size: Dp = FloorAvatarSize,
+    shape: AvatarShape = AvatarStyleState.current,
+) {
+    val avatarShape = shape.toShape()
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(avatarShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_anonymous_spy),
+            contentDescription = "匿名",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(size * 0.6f),
+        )
+    }
 }
 
 @Composable

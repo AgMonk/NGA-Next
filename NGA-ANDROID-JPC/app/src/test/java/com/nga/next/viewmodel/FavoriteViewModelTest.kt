@@ -1,7 +1,6 @@
 package com.nga.next.viewmodel
 
 import com.nga.webapi.core.NgaApiException
-import com.nga.webapi.model.FavoriteFolderGroup
 import com.nga.webapi.model.FavoriteFolderPage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -208,10 +207,39 @@ class FavoriteViewModelTest {
         assertEquals("失败不重载", 1, repo.folderCalls.size)
     }
 
-    // ---------------- B3.6 分组 tab ----------------
+    @Test
+    fun `夹内总页数按总数与每页容量估算`() = runTest(main.dispatcher) {
+        repo.onTopics = { _, _, _ ->
+            topicPage(page = 1, raw = 20, tids = longArrayOf(1)).copy(totalRows = 100, rowsPage = 35)
+        }
+        val vm = FavoriteViewModel(repo)
+        advanceUntilIdle()
+
+        vm.openFolder(folder(72))
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as FavoriteUiState.TopicList
+        assertEquals(3, state.totalPages)
+        assertTrue(state.hasNext)
+    }
 
     @Test
-    fun `夹列表按 type 位出分组 tab 并可筛选`() = runTest(main.dispatcher) {
+    fun `翻到第 4 页时总页数不缩水`() = runTest(main.dispatcher) {
+        repo.onTopics = { _, page, _ ->
+            topicPage(page = page, raw = 20, tids = longArrayOf(1)).copy(totalRows = 100, rowsPage = 35)
+        }
+        val vm = FavoriteViewModel(repo)
+        advanceUntilIdle()
+
+        vm.gotoPage(folder(72), 4)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value as FavoriteUiState.TopicList
+        assertEquals(4, state.totalPages)
+    }
+
+    @Test
+    fun `夹列表不再按类型分组筛选，直接展示全部夹`() = runTest(main.dispatcher) {
         repo.onFolders = { _, _ ->
             FavoriteFolderPage(
                 listOf(
@@ -225,114 +253,7 @@ class FavoriteViewModelTest {
         advanceUntilIdle()
 
         val state = vm.uiState.value as FavoriteUiState.FolderList
-        assertEquals(FavoriteFolderGroup.ALL, state.selectedGroup)
-        assertEquals(
-            listOf(
-                FavoriteFolderGroup.ALL,
-                FavoriteFolderGroup.DEFAULT,
-                FavoriteFolderGroup.PUBLIC,
-                FavoriteFolderGroup.PRIVATE,
-            ),
-            vm.visibleGroups,
-        )
-        assertEquals(listOf(72L, 73L, 74L), vm.filteredFolders.map { it.id })
-
-        vm.selectGroup(FavoriteFolderGroup.PUBLIC)
-        val filtered = vm.uiState.value as FavoriteUiState.FolderList
-        assertEquals(FavoriteFolderGroup.PUBLIC, filtered.selectedGroup)
-        assertEquals(listOf(73L), vm.filteredFolders.map { it.id })
-        // 分组筛选只改列表，不发夹内请求
+        assertEquals(listOf(72L, 73L, 74L), state.folders.map { it.id })
         assertTrue(repo.topicCalls.isEmpty())
-    }
-
-    @Test
-    fun `切到空分组不生效也不发请求`() = runTest(main.dispatcher) {
-        repo.onFolders = { _, _ ->
-            FavoriteFolderPage(
-                listOf(
-                    folder(72, type = 2, default = 1),
-                    folder(73, type = 1, default = 0),
-                ),
-            )
-        }
-        val vm = FavoriteViewModel(repo)
-        advanceUntilIdle()
-
-        vm.selectGroup(FavoriteFolderGroup.PRIVATE)
-        val state = vm.uiState.value as FavoriteUiState.FolderList
-        assertEquals(FavoriteFolderGroup.ALL, state.selectedGroup)
-        assertTrue(repo.topicCalls.isEmpty())
-    }
-
-    @Test
-    fun `重载后已空分组回落到全部`() = runTest(main.dispatcher) {
-        repo.onFolders = { _, _ ->
-            FavoriteFolderPage(
-                listOf(
-                    folder(72, type = 2, default = 1),
-                    folder(73, type = 1, default = 0),
-                ),
-            )
-        }
-        val vm = FavoriteViewModel(repo)
-        advanceUntilIdle()
-        vm.selectGroup(FavoriteFolderGroup.DEFAULT)
-        advanceUntilIdle()
-        assertEquals(
-            FavoriteFolderGroup.DEFAULT,
-            (vm.uiState.value as FavoriteUiState.FolderList).selectedGroup,
-        )
-
-        // 默认夹被删/改位后重载只剩公开夹：上次的 DEFAULT 组已空 → 回落 ALL
-        repo.onFolders = { _, _ -> FavoriteFolderPage(listOf(folder(73, type = 1, default = 0))) }
-        vm.loadFolders()
-        advanceUntilIdle()
-
-        val state = vm.uiState.value as FavoriteUiState.FolderList
-        assertEquals(FavoriteFolderGroup.ALL, state.selectedGroup)
-        assertEquals(listOf(73L), state.folders.map { it.id })
-    }
-
-    @Test
-    fun `重载后仍存在的分组保持选中`() = runTest(main.dispatcher) {
-        repo.onFolders = { _, _ ->
-            FavoriteFolderPage(
-                listOf(
-                    folder(72, type = 2, default = 1),
-                    folder(73, type = 1, default = 0),
-                ),
-            )
-        }
-        val vm = FavoriteViewModel(repo)
-        advanceUntilIdle()
-        vm.selectGroup(FavoriteFolderGroup.PUBLIC)
-        advanceUntilIdle()
-
-        // 重载（改名/改公开后刷新）：公开夹仍在，分组不被打回全部
-        vm.loadFolders()
-        advanceUntilIdle()
-
-        val state = vm.uiState.value as FavoriteUiState.FolderList
-        assertEquals(FavoriteFolderGroup.PUBLIC, state.selectedGroup)
-        assertEquals(listOf(73L), vm.filteredFolders.map { it.id })
-    }
-
-    @Test
-    fun `分组切换不冲掉夹内分页`() = runTest(main.dispatcher) {
-        repo.onTopics = { _, page, _ -> topicPage(page = page, raw = 20, tids = longArrayOf(1)) }
-        val vm = FavoriteViewModel(repo)
-        advanceUntilIdle()
-        vm.openFolder(folder(72, type = 2, default = 1))
-        advanceUntilIdle()
-        vm.gotoPage(folder(72, type = 2, default = 1), 2)
-        advanceUntilIdle()
-
-        // 夹内态下调分组：不应该把夹内列表冲回夹列表
-        vm.selectGroup(FavoriteFolderGroup.DEFAULT)
-        advanceUntilIdle()
-
-        val state = vm.uiState.value as FavoriteUiState.TopicList
-        assertEquals(72L, state.folder.id)
-        assertEquals(2, state.page)
     }
 }

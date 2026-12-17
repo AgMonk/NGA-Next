@@ -6,6 +6,8 @@ import com.nga.next.data.PostRepository
 import com.nga.next.ui.post.attachmentExtAllowed
 import com.nga.next.ui.post.optionEnabled
 import com.nga.next.ui.post.PostOptions as AppPostOptions
+import com.nga.next.ui.post.smartPostPrefill
+import com.nga.next.ui.post.smartPostSubmit
 import com.nga.bbscode.decodeHtmlEntities
 import com.nga.webapi.api.PostApi
 import com.nga.webapi.core.NgaApiException
@@ -45,6 +47,8 @@ class EditViewModel(
     private val repo: PostRepository,
     private val tid: Long,
     private val pid: Long,
+    /** A06 智能发帖优化开关（默认关）；JVM 单测注入，生产由 Screen 传 `{ SettingsStore.smartPostOptimize }`。 */
+    private val smartPostEnabled: () -> Boolean = { false },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<EditUiState>(EditUiState.Loading)
@@ -235,7 +239,7 @@ class EditViewModel(
                             pid,
                             r.fid,
                             s,
-                            c,
+                            smartPostSubmit(c, smartPostEnabled()),
                             r.appendMode?.let { if (appendAtEnd) 1 else 2 },
                             // modify 是追加语义：只回传本次新增的附件串（不带也不删已有，§实测补充）
                             attachmentsRaw = att.takeIf { it.isNotEmpty() }?.joinToString("\t") { it.attachmentsRaw },
@@ -272,7 +276,7 @@ class EditViewModel(
                     fid = p.fid,
                     // prepareModify 回包的标题 / 正文 / 原文仍是 HTML 转义态，预填前统一反转义（12.12）
                     subject = decodeHtmlEntities(p.subject),
-                    content = decodeHtmlEntities(p.content),
+                    content = smartPostPrefill(decodeHtmlEntities(p.content), smartPostEnabled()),
                     contentOrg = decodeHtmlEntities(p.contentOrg),
                     appendMode = p.modifyAppend,
                 ).also { _existingAttachments.value = p.existing }

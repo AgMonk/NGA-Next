@@ -1,5 +1,7 @@
 package com.nga.next.routes
 
+import com.nga.next.ui.common.NgaBackButton
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,18 +35,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultPostRepository
+import com.nga.next.data.PostHintChecker
+import com.nga.next.data.PostHintMatch
 import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
 import com.nga.next.ui.post.AttachmentPanel
 import com.nga.next.ui.post.PostEditor
+import com.nga.next.ui.post.PostHintDialog
 import com.nga.next.ui.post.PostOptionsDialog
 import com.nga.next.ui.post.PostOptions as AppPostOptions
+import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.post.attachBbCode
 import com.nga.next.ui.post.recentAttachBbCode
 import com.nga.next.viewmodel.PostUiState
 import com.nga.next.viewmodel.PostViewModel
 import com.nga.webapi.api.PostApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 发新主题（12.1/12.2/12.5）：`fid` 指定版面，进入先 prepare（计费说明/版面名）+ 拉分类。
@@ -65,7 +73,11 @@ fun PostScreen(
     onPosted: (Long?) -> Unit = {},
 ) {
     val vm: PostViewModel = viewModel(key = "post-$fid") {
-        PostViewModel(DefaultPostRepository(PostApi(container.ngaClient)), fid)
+        PostViewModel(
+            DefaultPostRepository(PostApi(container.ngaClient)),
+            fid,
+            smartPostEnabled = { SettingsStore.smartPostOptimize },
+        )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -87,6 +99,22 @@ fun PostScreen(
     var optionsState by remember { mutableStateOf(AppPostOptions()) }
     // 附件「插入正文」待插入片段：附件区选定后塞进这里，由 PostEditor 在当前光标处消费
     var pendingInsert by remember { mutableStateOf<String?>(null) }
+
+    // 12.7 发帖提示：检查期间禁用发布按钮；命中规则先弹窗二次确认，确认后再走原提交
+    val scope = rememberCoroutineScope()
+    var hintChecking by remember { mutableStateOf(false) }
+    var pendingHintMatch by remember { mutableStateOf<PostHintMatch?>(null) }
+    val submitWithHintCheck: () -> Unit = submit@{
+        if (hintChecking) return@submit
+        scope.launch {
+            hintChecking = true
+            val match = runCatching {
+                PostHintChecker.check(PostApi(container.ngaClient), fid, title.trim(), content.trim())
+            }.getOrNull()
+            hintChecking = false
+            if (match != null) pendingHintMatch = match else vm.submit()
+        }
+    }
 
     // 草稿：new:<fid>；uid 取当前登录账号，未登录归 0
     val draftRepository = container.postDraftRepository
@@ -135,14 +163,14 @@ fun PostScreen(
         topBar = {
             TopAppBar(
                 title = { Text("发新主题") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBack) },
                 actions = {
                     if (state is PostUiState.Ready) {
                         TextButton(onClick = { showOptions = true }) { Text("选项") }
                         Button(
-                            onClick = vm::submit,
-                            enabled = title.isNotBlank() && content.isNotBlank(),
-                        ) { Text("发布") }
+                            onClick = submitWithHintCheck,
+                            enabled = title.isNotBlank() && content.isNotBlank() && !hintChecking,
+                        ) { Text(if (hintChecking) "检查中…" else "发布") }
                     }
                 },
             )
@@ -241,6 +269,17 @@ fun PostScreen(
                 showOptions = false
             },
             onDismiss = { showOptions = false },
+        )
+    }
+
+    pendingHintMatch?.let { match ->
+        PostHintDialog(
+            match = match,
+            onContinue = {
+                pendingHintMatch = null
+                vm.submit()
+            },
+            onCancel = { pendingHintMatch = null },
         )
     }
 }

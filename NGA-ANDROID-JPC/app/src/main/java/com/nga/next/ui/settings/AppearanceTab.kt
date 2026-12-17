@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.nga.next.data.AnalyticsDataManager
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.bbcode.BbCodeEngineSetting
 import com.nga.next.ui.theme.NgaThemeOption
@@ -43,9 +44,10 @@ import com.nga.next.ui.user.AvatarStyleState
  * 分组口径对齐 web-vite `SettingsView` 的「界面」标签；交互行为与请求开关见 [BehaviorTab]。
  */
 @Composable
-fun AppearanceTab() {
+fun AppearanceTab(analyticsManager: AnalyticsDataManager? = null) {
     var showSignature by remember { mutableStateOf(SettingsStore.showSignature) }
     var showIpLoc by remember { mutableStateOf(SettingsStore.showIpLoc) }
+    var markdownCompat by remember { mutableStateOf(SettingsStore.markdownCompat) }
 
     Column(
         modifier = Modifier
@@ -84,6 +86,20 @@ fun AppearanceTab() {
             },
         )
         EngineCard()
+        SettingsSwitchRow(
+            title = "Markdown 兼容解析",
+            description = "仅少数版块使用 Markdown 形态正文（服务端 opt & 65536）；开启后正文按官方 bbscodeMd 规则把 Markdown 转为 BBCode 再解析。改动即时保存，正文页下次进入生效。",
+            checked = markdownCompat,
+            onCheckedChange = {
+                markdownCompat = it
+                SettingsStore.markdownCompat = it
+            },
+        )
+
+        // A24 分析数据管理：开关 IP 轨迹记录 / 占用展示 / 清空分析数据。
+        analyticsManager?.let { manager ->
+            AnalyticsDataSection(manager = manager)
+        }
     }
 }
 

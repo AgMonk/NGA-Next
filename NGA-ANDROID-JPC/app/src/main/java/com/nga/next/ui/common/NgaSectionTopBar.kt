@@ -51,11 +51,15 @@ fun NgaSectionTopBar(
                 },
             )
         },
-        navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(NgaIcons.ArrowBack, contentDescription = "返回")
-            }
-        },
+        navigationIcon = { NgaBackButton(onClick = onBack) },
         actions = actions,
     )
+}
+
+/** 全站统一的顶栏返回键：左箭头图标按钮（不再用「返回」文字按钮）。 */
+@Composable
+fun NgaBackButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(NgaIcons.ArrowBack, contentDescription = "返回")
+    }
 }

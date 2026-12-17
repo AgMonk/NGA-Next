@@ -51,4 +51,30 @@ class FloorActionsTest {
         assertEquals(DEFAULT_REPORT_REASONS.distinct(), DEFAULT_REPORT_REASONS)
         assert(DEFAULT_REPORT_REASONS.none { it.isBlank() })
     }
+
+    @Test
+    fun `踩数为 0 时踩按钮不带数字 合起来是 赞 与 踩`() {
+        assertEquals("赞 5", floorAgreeLabel(5))
+        assertEquals("踩", floorDisagreeLabel(0))
+        // 异常负值按 0 处理，不能显示「踩 -1」
+        assertEquals("踩", floorDisagreeLabel(-2))
+        assertEquals("赞 0", floorAgreeLabel(-1))
+        // 有踩数时带数字
+        assertEquals("踩 3", floorDisagreeLabel(3))
+    }
+
+    @Test
+    fun `赞踩分色阈值对齐 web-vite`() {
+        assertEquals(FloorRateTone.INFO, floorRateTone(0))
+        assertEquals(FloorRateTone.INFO, floorRateTone(5))
+        assertEquals(FloorRateTone.PRIMARY, floorRateTone(6))
+        assertEquals(FloorRateTone.PRIMARY, floorRateTone(10))
+        assertEquals(FloorRateTone.SUCCESS, floorRateTone(11))
+        assertEquals(FloorRateTone.SUCCESS, floorRateTone(20))
+        assertEquals(FloorRateTone.WARNING, floorRateTone(21))
+        assertEquals(FloorRateTone.WARNING, floorRateTone(30))
+        assertEquals(FloorRateTone.DANGER, floorRateTone(31))
+        // 异常负值按 0 处理，落到 info 档
+        assertEquals(FloorRateTone.INFO, floorRateTone(-1))
+    }
 }

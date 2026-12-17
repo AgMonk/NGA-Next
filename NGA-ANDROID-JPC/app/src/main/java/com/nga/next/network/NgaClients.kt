@@ -3,8 +3,10 @@ package com.nga.next.network
 import java.util.concurrent.TimeUnit
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Response
 
 /**
  * 四个场景的 OkHttp 客户端（开发计划 §5.9）：超时分档不同，其余共享。
@@ -21,6 +23,7 @@ import okhttp3.Protocol
 class NgaClients(
     private val userAgent: String = "NGA_WP_JW",
     private val cookieHeader: () -> String? = { null },
+    private val currentDomain: () -> String = { NgaDomain.current() },
 ) {
     private val dispatcher = Dispatcher().apply {
         maxRequests = 64
@@ -38,6 +41,7 @@ class NgaClients(
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(true)
+        .addInterceptor(DomainRewriteInterceptor(currentDomain))
         .addInterceptor(SizeGuardInterceptor())
         .addInterceptor(RedirectInterceptor())
         .addInterceptor { chain ->
@@ -111,5 +115,30 @@ class NgaClients(
         )
         factory.init(null as java.security.KeyStore?)
         return factory.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().first()
+    }
+}
+
+/**
+ * A16 域名改写拦截器：站点主域请求（[NgaDomain.isSiteHost]）按当前选中候选动态改打，
+ * 资源域（img / img4 / img8 / user-file 等）原样放行。
+ *
+ * 生效口径：拦截器每次请求时现读 [currentDomain]，**不重建** [com.nga.webapi.core.NgaClient]
+ * 也不重建连接池；切换后新请求即走所选域名，已在途请求不受影响。
+ * 不改请求签名 / 路径 / 查询参数，只替换 Host；Referer 由后续头注入拦截器按改写后的 Host 生成。
+ */
+internal class DomainRewriteInterceptor(
+    private val currentDomain: () -> String = { NgaDomain.current() },
+) : Interceptor {
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val host = request.url.host
+        if (!NgaDomain.isSiteHost(host)) return chain.proceed(request)
+
+        val target = NgaDomain.normalize(currentDomain())
+        if (target.equals(host, ignoreCase = true)) return chain.proceed(request)
+
+        val rewrittenUrl = request.url.newBuilder().host(target).build()
+        return chain.proceed(request.newBuilder().url(rewrittenUrl).build())
     }
 }

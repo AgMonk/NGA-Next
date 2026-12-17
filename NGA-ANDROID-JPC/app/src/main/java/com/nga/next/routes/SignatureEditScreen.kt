@@ -1,5 +1,7 @@
 package com.nga.next.routes
 
+import com.nga.next.ui.common.NgaBackButton
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -116,7 +118,7 @@ fun SignatureEditScreen(
         topBar = {
             TopAppBar(
                 title = { Text("编辑签名") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBack) },
                 actions = {
                     if (state.saving) {
                         CircularProgressIndicator(

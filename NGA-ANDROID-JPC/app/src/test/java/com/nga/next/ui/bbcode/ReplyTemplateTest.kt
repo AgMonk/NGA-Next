@@ -43,9 +43,9 @@ class ReplyTemplateTest {
     }
 
     @Test
-    fun `匿名 uid 模板替换成中文匿名名`() {
+    fun `匿名 uid 模板替换成中文匿名名 并保留 uid 标签边界`() {
         val out = ReplyTemplate.normalize("[uid]$HEX[/uid] 说点什么")
-        assertEquals("$ANON_NAME 说点什么", out)
+        assertEquals("[uid]$ANON_NAME[/uid] 说点什么", out)
         assertFalse(out.contains("#anony_"))
     }
 
@@ -59,7 +59,7 @@ class ReplyTemplateTest {
     @Test
     fun `标签大小写与前后空格容错`() {
         val out = ReplyTemplate.normalize("[UID]  $HEX  [/UID]")
-        assertEquals(ANON_NAME, out)
+        assertEquals("[uid]$ANON_NAME[/uid]", out)
     }
 
     @Test

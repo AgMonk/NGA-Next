@@ -55,6 +55,14 @@ internal fun pageConfirmTarget(raw: String, current: Int, total: Int): Int {
 }
 
 /**
+ * 页码输入框加减按钮的目标值：先按 [pageConfirmTarget] 解析/回落当前页，再加 [delta] 并夹在 `1..max`。
+ */
+internal fun pageStepTarget(raw: String, delta: Int, current: Int, total: Int): Int {
+    val max = pageMax(total)
+    return (pageConfirmTarget(raw, current, total) + delta).coerceIn(1, max)
+}
+
+/**
  * 楼层「确认」目标楼层：输入解析为 Int 后夹在 `0..max`；非法输入回落 0（楼主）。
  */
 internal fun floorConfirmTarget(raw: String, totalFloors: Int): Int {

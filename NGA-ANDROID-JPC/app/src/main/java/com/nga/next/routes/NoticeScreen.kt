@@ -1,5 +1,7 @@
 package com.nga.next.routes
 
+import com.nga.next.ui.common.NgaBackButton
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -96,7 +98,7 @@ fun NoticeScreen(
         topBar = {
             TopAppBar(
                 title = { Text("提醒") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBack) },
                 actions = {
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(NgaIcons.MoreVert, contentDescription = "更多")

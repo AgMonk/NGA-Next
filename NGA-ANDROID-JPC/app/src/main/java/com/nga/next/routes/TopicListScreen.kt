@@ -132,6 +132,10 @@ fun TopicListScreen(
     onComposeTopic: (Long) -> Unit = {},
     /** B1.5：通用菜单里的「主题历史」入口（宿主挂 `Screen.TopicHistory`）。 */
     onTopicHistory: () -> Unit = {},
+    /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
+    onReplyHistory: (() -> Unit)? = null,
+    /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
+    onReportHistory: (() -> Unit)? = null,
     /** 6.18 版头正文里的外链（宿主挂统一 URL 分流，与楼层正文同一套）。 */
     onOpenUrl: (String) -> Unit = {},
     /** B3.5：顶部「已屏蔽 N 个主题」提示条的「点击管理」入口（宿主挂 `Screen.BlockList`）。 */
@@ -341,6 +345,8 @@ fun TopicListScreen(
                         showNotices = false,
                         // B1.5：主题浏览历史已落地，本屏菜单不再显示「待接入」
                         onTopicHistory = onTopicHistory,
+                        onReplyHistory = onReplyHistory,
+                        onReportHistory = onReportHistory,
                         trailing = { dismiss ->
                             DropdownMenuItem(
                                 text = { Text(orderLabel(state.order)) },

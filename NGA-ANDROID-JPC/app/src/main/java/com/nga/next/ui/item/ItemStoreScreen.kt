@@ -16,6 +16,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,8 @@ fun ItemStoreScreen(
     vm: ItemStoreViewModel,
     onNeedLogin: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 13.6 创建道具入口：非空时在筛选行尾显示「创建道具」按钮（弹窗由 MeScreen 托管）。 */
+    onOpenCreate: (() -> Unit)? = null,
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     var detail by remember { mutableStateOf<StoreItem?>(null) }
@@ -62,6 +65,9 @@ fun ItemStoreScreen(
                     onClick = { vm.selectType(type) },
                     label = { Text(label) },
                 )
+            }
+            if (onOpenCreate != null) {
+                TextButton(onClick = onOpenCreate) { Text("创建道具") }
             }
         }
 

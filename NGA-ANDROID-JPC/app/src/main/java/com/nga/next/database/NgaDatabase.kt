@@ -131,8 +131,18 @@ interface TopicReadCacheDao {
         PostDraftEntity::class,
         TopicBookmarkEntity::class,
         EmojiHistoryEntity::class,
+        // 第 35 批：A09 / B1.6 回复历史（5 表） + A10 / B1.7 举报历史（1 表）
+        ReplyHistoryEntity::class,
+        ReplyHistoryTaskEntity::class,
+        ReplyHistoryTaskLogEntity::class,
+        ReplyHistoryTopicEntity::class,
+        ReplyHistoryUserEntity::class,
+        ReportHistoryEntity::class,
+        // 第 37 批：A20 匿名识破结论（reveal_result） + A21 画像报告（profile_report）
+        RevealResultEntity::class,
+        ProfileReportEntity::class,
     ],
-    version = 7,
+    version = 9,
     exportSchema = true,
 )
 abstract class NgaDatabase : RoomDatabase() {
@@ -144,6 +154,10 @@ abstract class NgaDatabase : RoomDatabase() {
     abstract fun postDraftDao(): PostDraftDao
     abstract fun bookmarkDao(): TopicBookmarkDao
     abstract fun emojiHistoryDao(): EmojiHistoryDao
+    abstract fun replyHistoryDao(): ReplyHistoryDao
+    abstract fun reportHistoryDao(): ReportHistoryDao
+    abstract fun revealResultDao(): RevealResultDao
+    abstract fun profileReportDao(): ProfileReportDao
 
     companion object {
         private const val NAME = "nga-next.db"
@@ -294,6 +308,39 @@ abstract class NgaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v7 → v8：新增第 35 批 6 张表。
+         *
+         * - A09 / B1.6 回复历史：`reply_history` / `reply_history_task` /
+         *   `reply_history_task_log` / `reply_history_topic` / `reply_history_user`；
+         * - A10 / B1.7 举报历史：`report_history`。
+         *
+         * 建表 SQL 由对应实体文件维护（与 Room 导出 schema 严格一致），这里直接逐条执行；
+         * 只建新表，不动既有八张表。
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                REPLY_HISTORY_CREATE_SQL.forEach { db.execSQL(it) }
+                REPORT_HISTORY_CREATE_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        /**
+         * v8 → v9：新增第 37 批 2 张表。
+         *
+         * - A20 匿名识破结论：`reveal_result`（唯一键 tid+anon_key+target_uid + tid 索引）；
+         * - A21 画像分析报告：`profile_report`（uid 索引）。
+         *
+         * 建表 SQL 由对应实体文件维护（与 Room 导出 schema 严格一致），这里逐条执行；
+         * 只建新表，不动既有表。
+         */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                REVEAL_RESULT_CREATE_SQL.forEach { db.execSQL(it) }
+                PROFILE_REPORT_CREATE_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
         fun create(context: Context): NgaDatabase =
             Room.databaseBuilder(context.applicationContext, NgaDatabase::class.java, NAME)
                 .addMigrations(
@@ -303,6 +350,8 @@ abstract class NgaDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
                 )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

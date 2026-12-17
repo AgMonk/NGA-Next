@@ -20,10 +20,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nga.bbscode.parse
 import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.bbcode.BbCodeContent
 import com.nga.next.ui.bbcode.ReplyTemplate
+import com.nga.next.ui.bbcode.markdownCompatEnabled
+import com.nga.next.ui.bbcode.parseBbCode
 import com.nga.next.ui.image.LocalAttachBase
 import com.nga.next.viewmodel.ReplyPeekBlock
 import java.time.Instant
@@ -51,7 +52,7 @@ fun PeekBlockView(
     modifier: Modifier = Modifier,
 ) {
     val post = block.post
-    val author = block.user?.username?.takeIf { it.isNotBlank() } ?: "UID:${post?.authorid ?: 0}"
+    val author = floorAuthorName(post?.authorid ?: 0L, block.user?.username)
     Column(
         modifier = modifier
             .background(
@@ -117,12 +118,14 @@ fun PeekBlockView(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    block.groupName?.takeIf { it.isNotBlank() }?.let { group ->
-                        Text(
-                            text = "[$group]",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (floorShowsGroupAndReputation(post.authorid)) {
+                        block.groupName?.takeIf { it.isNotBlank() }?.let { group ->
+                            Text(
+                                text = "[$group]",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     Text(
                         text = formatPeekTime(post.postdate),
@@ -160,8 +163,9 @@ fun PeekBlockView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    val ast = remember(post.content) {
-                        parse(ReplyTemplate.normalize(post.content)).children
+                    val md = markdownCompatEnabled()
+                    val ast = remember(post.content, md) {
+                        parseBbCode(ReplyTemplate.normalize(post.content), md).children
                     }
                     androidx.compose.foundation.text.selection.SelectionContainer {
                         CompositionLocalProvider(

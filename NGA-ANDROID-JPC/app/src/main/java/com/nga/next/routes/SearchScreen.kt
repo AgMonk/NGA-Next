@@ -1,5 +1,7 @@
 package com.nga.next.routes
 
+import com.nga.next.ui.common.NgaBackButton
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -86,7 +88,7 @@ fun SearchScreen(
         topBar = {
             TopAppBar(
                 title = { Text("搜索") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBack) },
             )
         },
     ) { padding ->

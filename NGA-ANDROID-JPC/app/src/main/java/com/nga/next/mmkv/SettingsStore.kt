@@ -208,6 +208,73 @@ object SettingsStore {
             else kv.encode(KEY_HIDDEN_EMOJI_GROUP_KEYS, value)
         }
 
+    /**
+     * A06 智能发帖优化（250 字折叠 / 引用折叠 / 模板改写）：默认**关**。
+     *
+     * 对齐旧 App `GlobalProperty.autoQuoteContent`（默认开，但本端按功能追踪表 A06 口径默认关）：
+     * 开启后正文超 250 字自动加引用框、长引用加折叠、破坏回复模板与用户名 1024 标记。
+     */
+    var smartPostOptimize: Boolean
+        get() = kv.decodeBool(KEY_SMART_POST_OPTIMIZE, false)
+        set(value) {
+            kv.encode(KEY_SMART_POST_OPTIMIZE, value)
+        }
+
+    /**
+     * A08 WiFi（不计费网络）下预加载表情图：默认**关**。
+     *
+     * 只控制后台预加载 Worker 是否执行；正文表情渲染不受影响。
+     */
+    var emojiPreloadWifi: Boolean
+        get() = kv.decodeBool(KEY_EMOJI_PRELOAD_WIFI, false)
+        set(value) {
+            kv.encode(KEY_EMOJI_PRELOAD_WIFI, value)
+        }
+
+    /**
+     * A09 / B1.6 回复历史自动扫描监控：默认**关**。
+     *
+     * 关闭时后台 Worker 直接收尾；手动扫描 / 查看历史记录不受此开关影响。
+     */
+    var replyHistoryAutoScan: Boolean
+        get() = kv.decodeBool(KEY_REPLY_HISTORY_AUTO_SCAN, false)
+        set(value) {
+            kv.encode(KEY_REPLY_HISTORY_AUTO_SCAN, value)
+        }
+
+    /**
+     * 6.14 Markdown 兼容解析（服务端 `opt & 65536` / 官方 `bbscodeMd.js`）：默认**关**。
+     *
+     * 仅少数版块使用 Markdown 形态正文；开启后各处 BBCode 解析带 `ParseOptions.markdownCompat`。
+     */
+    var markdownCompat: Boolean
+        get() = kv.decodeBool(KEY_MARKDOWN_COMPAT, false)
+        set(value) {
+            kv.encode(KEY_MARKDOWN_COMPAT, value)
+        }
+
+    /**
+     * A16 站点主域名（`bbs.nga.cn` / `ngabbs.com` 二选一，均为实测等效站点域）。
+     * 默认 [DEFAULT_WEB_DOMAIN]；切换后由域名切换逻辑与网络层读取。
+     */
+    var webDomain: String
+        get() = kv.decodeString(KEY_WEB_DOMAIN, DEFAULT_WEB_DOMAIN)?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_WEB_DOMAIN
+        set(value) {
+            kv.encode(KEY_WEB_DOMAIN, value)
+        }
+
+    /**
+     * A24 分析数据管理：是否允许记录 IP 属地轨迹（`ip_trace` 表，A23）。默认**开**（保持既有行为）。
+     *
+     * 关闭后 [com.nga.next.data.IpTraceRepository] 不再落库；已有轨迹保留，由「清空分析数据」手动清理。
+     */
+    var ipTraceEnabled: Boolean
+        get() = kv.decodeBool(KEY_IP_TRACE_ENABLED, true)
+        set(value) {
+            kv.encode(KEY_IP_TRACE_ENABLED, value)
+        }
+
     private const val KEY_THEME_KEY = "theme_key"
     private const val DEFAULT_THEME_KEY = "teal"
     private const val KEY_BBCODE_ENGINE = "bbcode_engine"
@@ -228,6 +295,13 @@ object SettingsStore {
     private const val KEY_TOPIC_LONG_PRESS_MODE = "topic_long_press_mode"
     private const val KEY_FOLLOW_SYSTEM_DARK = "follow_system_dark_theme"
     private const val KEY_HIDDEN_EMOJI_GROUP_KEYS = "hidden_emoji_group_keys"
+    private const val KEY_SMART_POST_OPTIMIZE = "smart_post_optimize"
+    private const val KEY_EMOJI_PRELOAD_WIFI = "emoji_preload_wifi"
+    private const val KEY_REPLY_HISTORY_AUTO_SCAN = "reply_history_auto_scan"
+    private const val KEY_MARKDOWN_COMPAT = "markdown_compat"
+    private const val KEY_WEB_DOMAIN = "web_domain"
+    const val DEFAULT_WEB_DOMAIN = "bbs.nga.cn"
+    private const val KEY_IP_TRACE_ENABLED = "ip_trace_enabled"
 }
 
 /**

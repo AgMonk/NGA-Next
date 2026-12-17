@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultUserRepository
+import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.user.PagerRow
@@ -44,10 +46,10 @@ import com.nga.webapi.api.UserApi
 import kotlinx.coroutines.launch
 
 /**
- * TA 的主题 / 回复 / 最近主题（8.9 / 8.17 / 8.11）——**独立列表页**。
+ * TA 的主题 / 回复（8.9 / 8.17）——**独立列表页**。
  *
  * 2026-12-15 用户口径：「不要在用户中心查用户发布的主题/回复，用专门路由查询」。
- * 列表从用户中心基础信息页搬到本页后，用户中心只留三个入口（点进来带各自的 [initialTab]），
+ * 列表从用户中心基础信息页搬到本页后，用户中心只留两个入口（点进来带各自的 [initialTab]），
  * 好处有两个：① 用户中心只打 `ucp` 概要，不再被列表请求占限流窗口；
  * ② 列表有了自己的页面，翻页 / 切 tab / 错误重试都不必和概要共享一个状态机。
  *
@@ -66,34 +68,47 @@ fun UserPostListScreen(
     initialTab: UserPostTab = UserPostTab.TOPICS,
     onBack: () -> Unit,
     onOpenTopic: (Long) -> Unit = {},
+    /** 「跳转到该回复」：带命中回复 pid 进正文定位（无该回调时退回打开主题首页）。 */
+    onOpenTopicAtPid: (Long, Long) -> Unit = { tid, _ -> onOpenTopic(tid) },
+    /** 命中回复正文里的 `[uid]` 链接跳用户中心。 */
+    onOpenUser: (Long) -> Unit = {},
     /**
-     * 7.17 限定版面号：null = 全站发言（TA 的主题 / 回复 / 最近主题）；
-     * 非空即「本版回复 / 本版主题」入口，只查当前版面内的发言。
+     * 7.17 限定版面号：null = 全站发言（TA 的主题 / 回复）；
+     * 非空即「本版回复 / 本版主题 / 本版精华」入口，只查当前版面内的发言。
      */
     forumId: Long? = null,
+    /** 与 [forumId] 合用时只查本版精华（「查看」菜单「本版精华」入口）。 */
+    digest: Boolean = false,
 ) {
-    val vm: UserPostListViewModel = viewModel(key = "user-post-$uid-${initialTab.name}-${forumId ?: 0}") {
+    val vm: UserPostListViewModel = viewModel(key = "user-post-$uid-${initialTab.name}-${forumId ?: 0}-$digest") {
         UserPostListViewModel(
             repo = DefaultUserRepository(UserApi(container.ngaClient)),
             uid = uid,
             initialTab = initialTab,
             forumId = forumId,
+            digest = digest,
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val bbCodeContext = remember(onOpenTopic, onOpenUser) {
+        BbCodeContext(
+            onOpenTopic = onOpenTopic,
+            onOpenUser = onOpenUser,
+        )
+    }
 
-    LaunchedEffect(uid, initialTab, forumId) { vm.enter(uid, initialTab, forumId) }
+    LaunchedEffect(uid, initialTab, forumId, digest) { vm.enter(uid, initialTab, forumId, digest) }
 
-    val tabs = listOf(UserPostTab.TOPICS, UserPostTab.REPLIES, UserPostTab.RECENT)
+    val tabs = listOf(UserPostTab.TOPICS, UserPostTab.REPLIES)
     // 本版入口只看「当前版面内的回复」，不挂全站切换 tab（对齐 nga-kot UserSearchFragment 无 tab 形态）
     val scoped = forumId != null
 
     Scaffold(
         topBar = {
             NgaSectionTopBar(
-                title = titleOf(state.tab, state.forumId),
+                title = titleOf(state.tab, state.forumId, state.digest),
                 onBack = onBack,
                 actions = {
                     // 列表页唯一动作：重取当前 tab 的当前页（翻页/切 tab 之外的兜底刷新）
@@ -158,7 +173,7 @@ fun UserPostListScreen(
                 if (!state.loading && state.error == null && state.items.isEmpty()) {
                     item {
                         Text(
-                            text = emptyTextOf(state.tab, state.forumId),
+                            text = emptyTextOf(state.tab, state.forumId, state.digest),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -177,12 +192,17 @@ fun UserPostListScreen(
                             },
                         ),
                     ) {
-                        UserTopicRow(topic, onClick = { onOpenTopic(topic.tid) })
+                        UserTopicRow(
+                            topic,
+                            onClick = { onOpenTopic(topic.tid) },
+                            showReplyBlock = state.tab == UserPostTab.REPLIES,
+                            onOpenReply = { pid -> onOpenTopicAtPid(topic.tid, pid) },
+                            bbCodeContext = bbCodeContext,
+                        )
                     }
                     HorizontalDivider()
                 }
-                // 8.11 最近主题整份返回，没有翻页：不给分页条
-                if (state.tab != UserPostTab.RECENT && state.items.isNotEmpty()) {
+                if (state.items.isNotEmpty()) {
                     item {
                         PagerRow(
                             page = state.page,
@@ -204,13 +224,15 @@ fun UserPostListScreen(
     }
 }
 
-/** 顶栏标题按 tab 区分，让「从哪个入口进来」一眼可辨；本版入口固定为「本版回复」。 */
-private fun titleOf(tab: UserPostTab, forumId: Long?): String {
-    if (forumId != null) return "本版回复"
+/** 顶栏标题按 tab 区分，让「从哪个入口进来」一眼可辨；本版入口按回复 / 主题 / 精华命名。 */
+private fun titleOf(tab: UserPostTab, forumId: Long?, digest: Boolean): String {
+    if (forumId != null) {
+        if (digest) return "本版精华"
+        return if (tab == UserPostTab.TOPICS) "本版主题" else "本版回复"
+    }
     return when (tab) {
         UserPostTab.TOPICS -> "TA的主题"
         UserPostTab.REPLIES -> "TA的回复"
-        UserPostTab.RECENT -> "TA的最近主题"
     }
 }
 
@@ -218,13 +240,13 @@ private fun titleOf(tab: UserPostTab, forumId: Long?): String {
 private fun labelOf(tab: UserPostTab): String = when (tab) {
     UserPostTab.TOPICS -> "主题"
     UserPostTab.REPLIES -> "回复"
-    UserPostTab.RECENT -> "最近主题"
 }
 
 /** 空态文案按 tab 给，避免「该用户什么都发过」这种对口不到题的提示；本版入口换成本版口径。 */
-private fun emptyTextOf(tab: UserPostTab, forumId: Long?): String = when {
+private fun emptyTextOf(tab: UserPostTab, forumId: Long?, digest: Boolean): String = when {
+    forumId != null && digest -> "该用户在本版还没有精华主题"
+    forumId != null && tab == UserPostTab.TOPICS -> "该用户在本版还没有发布主题"
     forumId != null -> "该用户在本版还没有回复过主题"
     tab == UserPostTab.TOPICS -> "该用户还没有发布主题"
-    tab == UserPostTab.REPLIES -> "该用户还没有回复过主题"
-    else -> "暂无最近主题"
+    else -> "该用户还没有回复过主题"
 }

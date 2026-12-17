@@ -16,9 +16,8 @@ import kotlinx.coroutines.launch
 /**
  * IP 轨迹一条记录：属地文案 + 本次查询时间（unix 秒）。
  *
- * 旧 App 的轨迹来自本地 Room 历史表（每次翻正文都落一条）；本端 [IpLocationLookup]
- * 目前只有内存快照、没有历史持久化，所以这里先按「本次查到的属地」出一条记录，
- * 历史时间线待数据库表 / Store 改造后再补（见功能追踪表 B5.4）。
+ * 数据源为 Room 的 `ip_trace` 表：每次实际执行用户信息查询请求（`ucp get` / HTML 回退 /
+ * 正文页 IP 查询）成功后各落一条，面板按时间倒序展示。
  */
 data class IpLocationRecord(val location: String, val fetchedAt: Long)
 
@@ -46,10 +45,10 @@ sealed interface UserUiState {
  * 概要与曾用名并行加载（曾用名只在 `usernameChanged != 0` 时请求，省 ucp 限流窗口）；
  * 签名 / IP 轨迹作为概要之外的附加页各自独立加载，失败不阻塞主体展示。
  *
- * 主题 / 回复 / 最近主题列表（8.9 / 8.17 / 8.11）**不在本 VM**：2026-12-15 用户口径
+ * 主题 / 回复列表（8.9 / 8.17）**不在本 VM**：2026-12-15 用户口径
  * 「不要在用户中心查用户发布的主题/回复，用专门路由查询」，列表搬到独立列表页
  * （`viewmodel/UserPostListViewModel.kt` + `routes/UserPostListScreen.kt`），
- * 用户中心只留三个入口，这里也不再替列表占 ucp 限流窗口。
+ * 用户中心只留两个入口，这里也不再替列表占 ucp 限流窗口。
  */
 class UserViewModel(
     private val repo: UserRepository,

@@ -1,5 +1,7 @@
 package com.nga.next.ui.checkin
 
+import com.nga.next.ui.common.NgaBackButton
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,7 +88,7 @@ fun CheckInScreen(
         topBar = {
             TopAppBar(
                 title = { Text("签到与任务") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBack) },
                 actions = { TextButton(onClick = { vm.refresh() }) { Text("刷新") } },
             )
         },

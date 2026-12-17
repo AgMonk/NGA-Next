@@ -206,6 +206,47 @@ class IpTraceRepositoryTest {
     }
 
     @Test
+    fun `record 不受三小时新鲜度限制 每次调用都追加一行`() = runTest {
+        val dao = FakeDao()
+        val now = System.currentTimeMillis()
+        dao.insert(IpTraceEntity(uid = 7, location = "广西", fetchedAt = now - 120_000))
+        val repo = IpTraceRepository(dao) { error("record 不该回源") }
+
+        repo.record(7, "广西", fetchedAt = now - 1_000)
+        repo.record(7, "北京", fetchedAt = now)
+
+        assertEquals(3, dao.rows.size)
+        assertEquals(listOf("北京", "广西", "广西"), repo.records(7).map { it.location })
+    }
+
+    @Test
+    fun `records 合并同一分钟同一属地的重复行`() = runTest {
+        val dao = FakeDao()
+        val minuteBase = 1_700_000_040_000L
+        dao.insert(IpTraceEntity(uid = 7, location = "北京", fetchedAt = minuteBase + 1_000))
+        dao.insert(IpTraceEntity(uid = 7, location = "北京", fetchedAt = minuteBase + 2_100))
+        val repo = IpTraceRepository(dao) { error("不该回源") }
+
+        val records = repo.records(7)
+
+        assertEquals(listOf("北京"), records.map { it.location })
+        assertEquals((minuteBase + 2_100) / 1000L, records[0].fetchedAt)
+    }
+
+    @Test
+    fun `record 开关关闭或属地空白不落库`() = runTest {
+        val dao = FakeDao()
+        val disabled = IpTraceRepository(dao, tracingEnabled = { false }) { "广西" }
+        disabled.record(7, "广西")
+        assertEquals(0, dao.count())
+
+        val enabled = IpTraceRepository(dao) { "广西" }
+        enabled.record(7, "   ")
+        enabled.record(0, "广西")
+        assertEquals(0, dao.count())
+    }
+
+    @Test
     fun `写入后裁剪到容量上限`() = runTest {
         val dao = FakeDao()
         val now = System.currentTimeMillis()

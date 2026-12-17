@@ -9,8 +9,10 @@ import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.nga.next.data.AccountRepository
+import com.nga.next.data.AnalyticsDataManager
 import com.nga.next.data.AutoCheckInStore
 import com.nga.next.data.BlockStore
+import com.nga.next.data.ExtraBlockStore
 import com.nga.next.data.CacheRepository
 import com.nga.next.data.CheckInRepository
 import com.nga.next.data.DefaultCheckInRepository
@@ -28,17 +30,28 @@ import com.nga.next.data.FavoriteRepository
 import com.nga.next.data.ForumIndexRepository
 import com.nga.next.data.IpTraceRepository
 import com.nga.next.data.MmkvAutoCheckInStore
+import com.nga.next.data.DefaultReplyHistoryRepository
+import com.nga.next.data.DefaultReportHistoryRepository
+import com.nga.next.data.ReplyHistoryRepository
+import com.nga.next.data.ReportHistoryRepository
+import com.nga.next.data.AnonymousRevealRepository
+import com.nga.next.data.DefaultAnonymousRevealRepository
+import com.nga.next.data.ProfileAnalysisRepository
+import com.nga.next.data.DefaultProfileAnalysisRepository
 import com.nga.next.data.StorageRepository
 import com.nga.next.data.TopicHistoryRepository
 import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.database.NgaDatabase
 import com.nga.next.mmkv.BlockPrefs
+import com.nga.next.mmkv.ExtraBlockPrefs
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.network.NgaClients
 import com.nga.next.ui.webview.BbsCodeWebViewPool
 import com.nga.next.worker.AutoCheckInWorker
 import com.nga.next.worker.CacheCleanupWorker
+import com.nga.next.worker.EmojiPreloadWorker
 import com.nga.next.worker.NoticeNotifyWorker
+import com.nga.next.worker.ReplyHistoryWorker
 import com.nga.webapi.api.AccountApi
 import com.tencent.mmkv.MMKV
 import com.nga.webapi.api.FavoriteApi
@@ -80,6 +93,7 @@ class AppContainer(context: Context) {
             followApi = FollowApi(ngaClient),
             cache = cacheRepository,
             currentUid = { accountRepository.cachedUid ?: 0L },
+            recordIpTrace = { uid, location -> ipTraceRepository.record(uid, location) },
         )
     }
 
@@ -111,7 +125,20 @@ class AppContainer(context: Context) {
      * 落表 / 读取，两条职责不混为一条事实源。
      */
     val ipTraceRepository: IpTraceRepository by lazy {
-        IpTraceRepository(database.ipTraceDao()) { uid -> userRepository.ipLocationCached(uid) }
+        IpTraceRepository(
+            dao = database.ipTraceDao(),
+            tracingEnabled = { SettingsStore.ipTraceEnabled },
+            provider = { uid -> userRepository.ipLocationCached(uid) },
+        )
+    }
+
+    /** A24 分析数据管理（设置页占用统计 / 清空；覆盖 `ip_trace` / `reveal_result` / `profile_report` 三表）。 */
+    val analyticsDataManager: AnalyticsDataManager by lazy {
+        AnalyticsDataManager(
+            ipTraceDao = database.ipTraceDao(),
+            revealResultDao = database.revealResultDao(),
+            profileReportDao = database.profileReportDao(),
+        )
     }
 
     /** 发帖 / 回复 / 编辑草稿（`post_draft` 表）：进页回填、编辑防抖保存、发布成功删除。 */
@@ -165,6 +192,34 @@ class AppContainer(context: Context) {
 
     /** B2.7 / B3.5 本地屏蔽规则（MMKV，纯客户端，不写服务端）。 */
     val blockStore: BlockStore by lazy { BlockPrefs }
+
+    /** A04 / A05 额外屏蔽名单（用户 + 关键字，兼容「NGA优化摸鱼体验」脚本 JSON；MMKV，纯本地）。 */
+    val extraBlockStore: ExtraBlockStore by lazy { ExtraBlockPrefs }
+
+    /** A09 / B1.6 回复历史（本地 Room 5 表：记录 / 任务 / 任务日志 / 主题观察 / 用户观察）。 */
+    val replyHistoryRepository: ReplyHistoryRepository by lazy {
+        DefaultReplyHistoryRepository(database.replyHistoryDao())
+    }
+
+    /** A10 / B1.7 举报历史（本地 Room 表 `report_history`；服务端无查询接口）。 */
+    val reportHistoryRepository: ReportHistoryRepository by lazy {
+        DefaultReportHistoryRepository(database.reportHistoryDao())
+    }
+
+    /** A20 / D15 匿名识破结论（本地 Room 表 `reveal_result`；唯一键 tid+anon_key+target_uid，可续跑）。 */
+    val revealResultRepository: AnonymousRevealRepository by lazy {
+        DefaultAnonymousRevealRepository(database.revealResultDao())
+    }
+
+    /** A21 / D16 画像分析历史报告（本地 Room 表 `profile_report`；最多 20 份非收藏自动淘汰）。 */
+    val profileAnalysisRepository: ProfileAnalysisRepository by lazy {
+        DefaultProfileAnalysisRepository(database.profileReportDao())
+    }
+
+    /** 低优先级客户端（maxRequestsPerHost = 1）：A21 画像抓取用，不与正常浏览抢连接池。 */
+    val lowPriorityNgaClient: NgaClient by lazy {
+        NgaClient(client = clients.lowPriority, baseUrl = API_BASE.toHttpUrl())
+    }
 
     /** 版面读接口（搜索/收藏/管理）与主题列表、主题正文，共用同一个客户端实例。 */
     val forumApi: ForumApi by lazy { ForumApi(ngaClient) }
@@ -226,6 +281,12 @@ class NgaApp : Application(), SingletonImageLoader.Factory {
         // SettingsStore.noticeNotifyEnabled 门控（默认关），未登录 / 开关关时 Worker 直接收尾。
         NoticeNotifyWorker.enqueueOnStart(this)
         NoticeNotifyWorker.enqueueDaily(this)
+        // A08 WiFi 下预加载表情图：一次性任务 + UNMETERED 约束；是否执行由 Worker 内部读
+        // SettingsStore.emojiPreloadWifi 门控（默认关）。
+        EmojiPreloadWorker.enqueueOnStart(this)
+        // A09 / B1.6 回复历史自动扫描监控：30min 周期任务；是否真扫由 Worker 内部读
+        // SettingsStore.replyHistoryAutoScan 门控（默认关）。
+        ReplyHistoryWorker.enqueue(this)
         // 预热 BBCode 引擎设置（首次读取触发 MMKV 文件加载，避免主线程偶发 IO）
         SettingsStore.bbcodeEngine
     }

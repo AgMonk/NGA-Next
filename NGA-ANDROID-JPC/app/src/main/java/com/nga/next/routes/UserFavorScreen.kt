@@ -1,5 +1,7 @@
 package com.nga.next.routes
 
+import com.nga.next.ui.common.NgaBackButton
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -80,9 +82,7 @@ fun UserFavorScreen(
             TopAppBar(
                 title = { Text(if (inFolder) "TA 的收藏夹" else "TA 的收藏夹") },
                 navigationIcon = {
-                    TextButton(onClick = { if (inFolder) vm.backToFolders() else onBack() }) {
-                        Text("返回")
-                    }
+                    NgaBackButton(onClick = { if (inFolder) vm.backToFolders() else onBack() })
                 },
                 actions = {
                     TextButton(onClick = {

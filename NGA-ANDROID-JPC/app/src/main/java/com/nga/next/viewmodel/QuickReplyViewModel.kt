@@ -7,6 +7,8 @@ import com.nga.next.data.PostRepository
 import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.ui.post.attachmentExtAllowed
 import com.nga.next.ui.post.PostOptions as AppPostOptions
+import com.nga.next.ui.post.smartPostPrefill
+import com.nga.next.ui.post.smartPostSubmit
 import com.nga.webapi.api.PostApi
 import com.nga.webapi.api.TopicReplyApi
 import com.nga.webapi.core.NgaApiException
@@ -55,6 +57,8 @@ class QuickReplyViewModel(
     private val onDone: (Long?) -> Unit,
     /** 12.6 最近附件 / 上传附件 / 话题标签共用同一套仓库；null 时相关入口静默降级。 */
     private val postRepo: PostRepository? = null,
+    /** A06 智能发帖优化开关（默认关）；JVM 单测注入，生产由 Screen 传 `{ SettingsStore.smartPostOptimize }`。 */
+    private val smartPostEnabled: () -> Boolean = { false },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(QuickReplyState())
@@ -130,7 +134,7 @@ class QuickReplyViewModel(
                     preparedAttachUrl = p.attachUrl.takeIf { it.isNotBlank() }
                     _existingAttachments.value = p.existing
                     _state.value = _state.value.copy(
-                        prefilled = p.content,
+                        prefilled = smartPostPrefill(p.content, smartPostEnabled()),
                         title = p.title,
                         costInfo = p.costInfo,
                         warning = p.warning,
@@ -279,7 +283,7 @@ class QuickReplyViewModel(
                     tid = tid,
                     pid = s.pid,
                     comment = s.kind == QuickReplyKind.COMMENT,
-                    content = text,
+                    content = smartPostSubmit(text, smartPostEnabled()),
                     options = apiOptions,
                     title = title.trim(),
                     attachmentsRaw = pending.takeIf { it.isNotEmpty() }?.joinToString("\t") { it.attachmentsRaw },
@@ -308,7 +312,13 @@ class QuickReplyViewModel(
 
     companion object {
         /** 弹窗工厂：依赖自建（AppContainer 未加字段，导航挂载由 HomeScreen 统一合并）。 */
-        fun factory(container: AppContainer, tid: Long, fid: Long, onDone: (Long?) -> Unit): QuickReplyViewModel =
+        fun factory(
+            container: AppContainer,
+            tid: Long,
+            fid: Long,
+            onDone: (Long?) -> Unit,
+            smartPostEnabled: () -> Boolean = { false },
+        ): QuickReplyViewModel =
             QuickReplyViewModel(
                 replyApi = TopicReplyApi(container.ngaClient),
                 cache = container.topicReadCache,
@@ -317,6 +327,7 @@ class QuickReplyViewModel(
                 onDone = onDone,
                 // 12.6 最近附件 / 12.4 上传附件 / 话题标签走与发帖、编辑同一套仓库
                 postRepo = com.nga.next.data.DefaultPostRepository(com.nga.webapi.api.PostApi(container.ngaClient)),
+                smartPostEnabled = smartPostEnabled,
             )
     }
 }

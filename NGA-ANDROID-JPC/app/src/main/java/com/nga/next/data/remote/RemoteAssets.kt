@@ -21,10 +21,13 @@ object RemoteAssets {
     private var emoteRepo: ThirdPartyEmoteRepository? = null
 
     @Volatile
+    private var combineRepo: CombineDataRepository? = null
+
+    @Volatile
     private var bundledReader: BundledAssetReader? = null
 
     /**
-     * 装配第三方表情仓库与内置 assets 读取器；重复调用不覆盖。
+     * 装配第三方表情仓库、合并数据仓库与内置 assets 读取器；重复调用不覆盖。
      *
      * @param context 应用 Context；缓存落在 `cacheDir/remote_assets/`
      */
@@ -32,13 +35,20 @@ object RemoteAssets {
         if (bundledReader == null) {
             bundledReader = ContextBundledAssetReader(context)
         }
-        if (emoteRepo != null) return
         val clients = NgaClients(cookieHeader = { null })
         val store = FileRemoteCacheStore(File(context.cacheDir, "remote_assets"))
-        emoteRepo = ThirdPartyEmoteRepository(
-            fetcher = OkHttpRemoteAssetFetcher(clients.thirdParty),
-            cache = RemoteJsonCache(store, RemoteAssetConfig.EMOTE_INDEX_TTL_MILLIS),
-        )
+        if (emoteRepo == null) {
+            emoteRepo = ThirdPartyEmoteRepository(
+                fetcher = OkHttpRemoteAssetFetcher(clients.thirdParty),
+                cache = RemoteJsonCache(store, RemoteAssetConfig.EMOTE_INDEX_TTL_MILLIS),
+            )
+        }
+        if (combineRepo == null) {
+            combineRepo = CombineDataRepository(
+                fetcher = OkHttpRemoteAssetFetcher(clients.thirdParty),
+                cache = RemoteJsonCache(store, RemoteAssetConfig.COMBINE_DATA_TTL_MILLIS),
+            )
+        }
     }
 
     /**
@@ -49,6 +59,17 @@ object RemoteAssets {
      */
     suspend fun thirdPartyEmoteCategories(): List<ThirdPartyEmoteCategory> =
         emoteRepo?.load().orEmpty()
+
+    /**
+     * 合并数据脚本解析结果（15.8，`ResourceApi.md` §6）。
+     *
+     * 缓存优先、TTL 6h；远端 / 解析失败由仓库回退过期快照或 null，不抛异常。
+     * 未装配（install 未被宿主调用）时返回 null。
+     *
+     * @param force 跳过缓存直拉；失败仍回退过期快照 / null
+     */
+    suspend fun combineData(force: Boolean = false): CombineData? =
+        combineRepo?.load(force)
 
     /**
      * 壳脚本解析结果：只走内置 assets；未打包的官方 core/ui 脚本回 [WebAssetSource.MISSING]，

@@ -1,5 +1,7 @@
 package com.nga.next.ui.settings
 
+import com.nga.next.ui.common.NgaBackButton
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -60,7 +62,7 @@ fun AppReleaseScreen(
         topBar = {
             TopAppBar(
                 title = { Text("版本升级") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBack) },
             )
         },
     ) { padding ->

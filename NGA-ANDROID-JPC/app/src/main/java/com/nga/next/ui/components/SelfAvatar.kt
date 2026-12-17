@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import com.nga.next.app.AppContainer
 import com.nga.next.data.UnameDecoder
 import com.nga.next.ui.user.UserAvatar
-import com.nga.webapi.api.UserApi
 
 /**
  * 当前账号头像缓存的头像串（`ucp get` 的 `avatar`）。
@@ -84,7 +83,7 @@ private fun rememberSelfAvatar(container: AppContainer, uid: Long?): String? {
     LaunchedEffect(uid) {
         val self = uid ?: return@LaunchedEffect
         if (self <= 0 || selfAvatarCache.containsKey(self)) return@LaunchedEffect
-        val detail = runCatching { UserApi(container.ngaClient).info(self) }.getOrNull()
+        val detail = runCatching { container.userRepository.info(self) }.getOrNull()
             ?: return@LaunchedEffect
         selfAvatarCache[self] = detail.avatar
         avatar = detail.avatar

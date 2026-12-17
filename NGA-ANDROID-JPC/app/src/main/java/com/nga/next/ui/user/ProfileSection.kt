@@ -57,21 +57,11 @@ fun ProfileHeaderCard(
                     hidden = portrait.hidden,
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = u.username.ifBlank { "UID ${u.uid}" },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        // 账号状态（注销/锁定/NUKED），判定口径与楼层卡一致
-                        accountStatusOf(u.bit)?.let { status ->
-                            Text(
-                                text = "[${status.label}]",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
+                    Text(
+                        text = u.username.ifBlank { "UID ${u.uid}" },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Text(
                         text = buildString {
                             append("UID ${u.uid}")
@@ -179,6 +169,16 @@ fun ProfileHeaderCard(
                         )
                     }
                 }
+            }
+
+            // 账号状态（注销/锁定/NUKED）：放卡片右下角，避免长用户名把标记压扁
+            accountStatusOf(u.bit)?.let { status ->
+                Text(
+                    text = "[${status.label}]",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.align(Alignment.End),
+                )
             }
         }
     }

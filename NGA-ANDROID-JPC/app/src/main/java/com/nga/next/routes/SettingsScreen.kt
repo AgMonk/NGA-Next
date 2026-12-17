@@ -1,13 +1,18 @@
 package com.nga.next.routes
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -24,7 +29,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
@@ -36,6 +44,10 @@ import com.nga.next.ui.settings.BehaviorTab
 import com.nga.next.ui.settings.CacheTab
 import com.nga.next.ui.settings.EnhancementsTab
 import com.nga.next.ui.settings.ReleaseTab
+import com.nga.next.ui.theme.AdaptiveTwoPane
+import com.nga.next.ui.theme.PaneMode
+import com.nga.next.ui.theme.rememberPaneMode
+import com.nga.next.viewmodel.SettingsUiState
 import com.nga.next.viewmodel.SettingsViewModel
 import kotlinx.coroutines.launch
 
@@ -79,6 +91,20 @@ fun SettingsScreen(
     onOpenWebLogin: () -> Unit = {},
     /** 增强页「表情包」入口：打开独立表情包管理页（宿主路由到 `Screen.EmojiConfig`）；未接路由时给空 lambda。 */
     onOpenEmojiConfig: () -> Unit = {},
+    /** 增强页「额外屏蔽名单（用户 / 关键字）」入口（A04）：宿主路由到 `Screen.ExtraBlock`。 */
+    onOpenExtraBlock: () -> Unit = {},
+    /** 增强页「回复历史」入口（A09 / B1.6）：宿主路由到 `Screen.ReplyHistory`。 */
+    onOpenReplyHistory: () -> Unit = {},
+    /** 增强页「举报记录」入口（A10 / B1.7）：宿主路由到 `Screen.ReportHistory`。 */
+    onOpenReportHistory: () -> Unit = {},
+    /** 通用菜单「回复历史」入口（A09 / B1.6）。 */
+    onReplyHistory: (() -> Unit)? = null,
+    /** 通用菜单「举报记录」入口（A10 / B1.7）。 */
+    onReportHistory: (() -> Unit)? = null,
+    /** 增强页「匿名识破」历史入口（A20）；宿主路由到 `Screen.AnonymousReveal`。 */
+    onOpenAnonymousReveal: () -> Unit = {},
+    /** 增强页「用户画像分析」入口（A21）；宿主路由到 `Screen.ProfileAnalysis`。 */
+    onOpenProfileAnalysis: () -> Unit = {},
 ) {
     val vm: SettingsViewModel = viewModel { SettingsViewModel(container.storageRepository) }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -131,58 +157,174 @@ fun SettingsScreen(
                         Icon(NgaIcons.Refresh, contentDescription = "刷新缓存占用")
                     }
                     // 通用菜单的提醒 / 私信 / 收藏夹等跳转在本容器没有路由回调，按约定留空标「待接入」。
-                    NgaCommonMenuButton()
+                    NgaCommonMenuButton(
+                        onReplyHistory = onReplyHistory,
+                        onReportHistory = onReportHistory,
+                    )
                 },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-            TabRow(selectedTabIndex = pagerState.currentPage) {
-                Tab(
-                    selected = pagerState.currentPage == 0,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
-                    text = { Text("行为") },
+            val dual = rememberPaneMode() == PaneMode.DOUBLE
+            if (dual) {
+                // 16.9 宽屏双栏：左侧分页 rail + 右侧当前分页内容；pagerState 仍是真值，横向手势翻页不受影响。
+                AdaptiveTwoPane(
+                    modifier = Modifier.fillMaxSize(),
+                    splitRatio = 0.2f,
+                    primary = { railModifier ->
+                        SettingsRail(
+                            titles = settingsTabTitles,
+                            selected = pagerState.currentPage,
+                            onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
+                            modifier = railModifier,
+                        )
+                    },
+                    secondary = { contentModifier ->
+                        HorizontalPager(state = pagerState, modifier = contentModifier) { page ->
+                            SettingsPageContent(
+                                page = page,
+                                container = container,
+                                state = state,
+                                vm = vm,
+                                onOpenWebLogin = onOpenWebLogin,
+                                onOpenBlockList = onOpenBlockList,
+                                onOpenEmojiConfig = onOpenEmojiConfig,
+                                onOpenExtraBlock = onOpenExtraBlock,
+                                onOpenReplyHistory = onOpenReplyHistory,
+                                onOpenReportHistory = onOpenReportHistory,
+                                onOpenAnonymousReveal = onOpenAnonymousReveal,
+                                onOpenProfileAnalysis = onOpenProfileAnalysis,
+                            )
+                        }
+                    },
                 )
-                Tab(
-                    selected = pagerState.currentPage == 1,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    text = { Text("账号") },
-                )
-                Tab(
-                    selected = pagerState.currentPage == 2,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                    text = { Text("版本升级") },
-                )
-                Tab(
-                    selected = pagerState.currentPage == 3,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
-                    text = { Text("界面") },
-                )
-                Tab(
-                    selected = pagerState.currentPage == 4,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(4) } },
-                    text = { Text("缓存") },
-                )
-                Tab(
-                    selected = pagerState.currentPage == 5,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(5) } },
-                    text = { Text("增强") },
-                )
-            }
-            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
-                when (page) {
-                    0 -> BehaviorTab()
-                    1 -> AccountManagerTab(container, onOpenWebLogin = onOpenWebLogin)
-                    2 -> ReleaseTab(container)
-                    3 -> AppearanceTab()
-                    4 -> CacheTab(state = state, vm = vm)
-                    else -> EnhancementsTab(
+            } else {
+                TabRow(selectedTabIndex = pagerState.currentPage) {
+                    Tab(
+                        selected = pagerState.currentPage == 0,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                        text = { Text("行为") },
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 1,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                        text = { Text("账号") },
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 2,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
+                        text = { Text("版本升级") },
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 3,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
+                        text = { Text("界面") },
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 4,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(4) } },
+                        text = { Text("缓存") },
+                    )
+                    Tab(
+                        selected = pagerState.currentPage == 5,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(5) } },
+                        text = { Text("增强") },
+                    )
+                }
+                HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                    SettingsPageContent(
+                        page = page,
+                        container = container,
+                        state = state,
+                        vm = vm,
+                        onOpenWebLogin = onOpenWebLogin,
                         onOpenBlockList = onOpenBlockList,
                         onOpenEmojiConfig = onOpenEmojiConfig,
+                        onOpenExtraBlock = onOpenExtraBlock,
+                        onOpenReplyHistory = onOpenReplyHistory,
+                        onOpenReportHistory = onOpenReportHistory,
+                        onOpenAnonymousReveal = onOpenAnonymousReveal,
+                        onOpenProfileAnalysis = onOpenProfileAnalysis,
                     )
                 }
             }
+        }
+    }
+}
+
+/** 设置分页标题有序列表（索引与既有调用约定一致，不要挪动）。 */
+private val settingsTabTitles = listOf("行为", "账号", "版本升级", "界面", "缓存", "增强")
+
+/** 设置分页内容分流：窄屏 pager 与宽屏右栏共用这一份。 */
+@Composable
+private fun SettingsPageContent(
+    page: Int,
+    container: AppContainer,
+    state: SettingsUiState,
+    vm: SettingsViewModel,
+    onOpenWebLogin: () -> Unit,
+    onOpenBlockList: () -> Unit,
+    onOpenEmojiConfig: () -> Unit,
+    onOpenExtraBlock: () -> Unit,
+    onOpenReplyHistory: () -> Unit,
+    onOpenReportHistory: () -> Unit,
+    onOpenAnonymousReveal: () -> Unit = {},
+    onOpenProfileAnalysis: () -> Unit = {},
+) {
+    when (page) {
+        0 -> BehaviorTab()
+        1 -> AccountManagerTab(container, onOpenWebLogin = onOpenWebLogin)
+        2 -> ReleaseTab(container)
+        3 -> AppearanceTab(analyticsManager = container.analyticsDataManager)
+        4 -> CacheTab(state = state, vm = vm)
+        else -> EnhancementsTab(
+            onOpenBlockList = onOpenBlockList,
+            onOpenEmojiConfig = onOpenEmojiConfig,
+            onOpenExtraBlock = onOpenExtraBlock,
+            onOpenReplyHistory = onOpenReplyHistory,
+            onOpenReportHistory = onOpenReportHistory,
+            onOpenAnonymousReveal = onOpenAnonymousReveal,
+            onOpenProfileAnalysis = onOpenProfileAnalysis,
+        )
+    }
+}
+
+/** 16.9 宽屏双栏左栏：设置分页竖排 rail，选中态高亮；点击与顶部 tab 同一套 pager 跳转。 */
+@Composable
+private fun SettingsRail(
+    titles: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        titles.forEachIndexed { index, title ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (selected == index) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    style = if (selected == index) {
+                        MaterialTheme.typography.titleSmall
+                    } else {
+                        MaterialTheme.typography.bodyLarge
+                    },
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.nga.next.routes
 
+import com.nga.next.ui.common.NgaBackButton
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +38,7 @@ import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultPostRepository
 import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
+import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.post.AttachmentPanel
 import com.nga.next.ui.post.PostEditor
 import com.nga.next.ui.post.PostOptionsDialog
@@ -70,7 +73,12 @@ fun EditScreen(
     onSaved: (Long?) -> Unit = {},
 ) {
     val vm: EditViewModel = viewModel(key = "edit-$tid-$pid") {
-        EditViewModel(DefaultPostRepository(PostApi(container.ngaClient)), tid, pid)
+        EditViewModel(
+            DefaultPostRepository(PostApi(container.ngaClient)),
+            tid,
+            pid,
+            smartPostEnabled = { SettingsStore.smartPostOptimize },
+        )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -145,7 +153,7 @@ fun EditScreen(
         topBar = {
             TopAppBar(
                 title = { Text("编辑") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = { NgaBackButton(onClick = onBack) },
                 actions = {
                     val s = state
                     if (s is EditUiState.Ready) {

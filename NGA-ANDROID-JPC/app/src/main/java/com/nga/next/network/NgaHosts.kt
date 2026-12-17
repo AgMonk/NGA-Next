@@ -20,10 +20,19 @@ object NgaHosts {
     /** 域名 → 握手用 SNI（大写）。未列出的域名保持默认（小写真实域名）。 */
     val SNI_OVERRIDE: Map<String, String> = mapOf(
         WEB to "BBS.NGA.CN",
+        SLAVE_BBS to "NGABBS.COM",
         UPLOAD to "IMG8.NGA.CN",
         ATTACH to "IMG.NGA.CN",
         RES to "IMG4.NGA.CN",
     )
+
+    /**
+     * 备用站点主域（与 [CANDIDATE_DOMAINS] 对应，SNI / 池共用）。
+     *
+     * 只收实测与 bbs 同站点的域名：`ngabbs.com` 接口响应一致；
+     * `g.nga.cn` 只 302 跳 bbs、`app.nga.cn` 是 App 落地页（`*.php` 全 404），均不复用 WEB_POOL。
+     */
+    const val SLAVE_BBS = "ngabbs.com"
 
     /** 站点内容域（读 + 写，Host 固定 bbs.nga.cn）。 */
     val WEB_POOL: List<String> = listOf(
@@ -50,15 +59,15 @@ object NgaHosts {
     val UPLOAD_POOL: List<String> get() = WEB_POOL
 
     fun poolFor(host: String): List<String> = when (host) {
-        WEB, "ngabbs.com" -> WEB_POOL
+        WEB, SLAVE_BBS -> WEB_POOL
         UPLOAD -> UPLOAD_POOL
         ATTACH -> ATTACH_POOL
         RES -> RES_POOL
         else -> emptyList()
     }
 
-    fun sniFor(host: String): String? = SNI_OVERRIDE[host]
+    fun sniFor(host: String): String? = SNI_OVERRIDE[host.lowercase()]
 
-    /** 用户可在设置里切换的候选域名（D: 域名切换，M5）。 */
-    val CANDIDATE_DOMAINS: List<String> = listOf(WEB, "ngabbs.com", "g.nga.cn", "app.nga.cn")
+    /** 用户可在设置里切换的候选域名（A16 域名切换，M5）；仅保留实测与主站等效的域名。 */
+    val CANDIDATE_DOMAINS: List<String> = listOf(WEB, SLAVE_BBS)
 }

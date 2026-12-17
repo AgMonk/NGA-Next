@@ -3,7 +3,11 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.IpLocationLookup
+import com.nga.next.data.ReportHistoryRepository
+import com.nga.next.data.ReplyHistoryRepository
 import com.nga.next.data.TopicHistoryRepository
+import com.nga.next.data.replyHistoryRecordsOf
+import com.nga.next.data.reportHistoryRecordOf
 import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.network.NgaNetworkException
 import com.nga.next.data.TopicReadFlags
@@ -19,6 +23,7 @@ import com.nga.webapi.model.TopicPage
 import com.nga.webapi.model.TopicPost
 import com.nga.webapi.model.TopicUserMeta
 import com.nga.webapi.model.VoteData
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -139,7 +144,7 @@ data class TopicReadUiState(
 
     val isFiltered: Boolean get() = filter != TopicReadFilter.ALL
 
-    /** 筛选态下 `authorid` 是**过滤后的偏移**，楼层号不再连续，提示里要说清楚。 */
+    /** 筛选态下所有视角（含作者/匿名）仍按绝对 lou 槽位分页，总行数/页码口径一致。 */
     val filterHint: String?
         get() = when (filter) {
             TopicReadFilter.ALL -> null
@@ -194,7 +199,68 @@ data class ReportState(
     val error: String? = null,
     /** 成功回执文案（服务端原文，如「操作成功」）。 */
     val receipt: String? = null,
+    /** A10 / B1.7 举报落库用快照：目标主题标题（openReport 时带入，避免提交前翻页/刷新丢上下文）。 */
+    val targetTitle: String? = null,
+    /** A10 / B1.7 举报落库用快照：目标楼层正文（BBCode 原文）。 */
+    val targetContent: String? = null,
+    /** A10 / B1.7 举报落库用快照：目标楼层用户名。 */
+    val targetUsername: String? = null,
+    /** A10 / B1.7 举报落库用快照：目标楼层作者 uid（匿名/无 uid 为 null）。 */
+    val targetUserId: Long? = null,
 )
+
+/**
+ * 把一次赞 / 踩的服务端增量落到楼层列表上。
+ *
+ * - `value = 1` 改 `score`（赞数），`value = -1` 改 `score2`（踩数）；
+ * - 取消时服务端回 -1，计数下限为 0（旧缓存/并发脏数据也不显示负数）；
+ * - 只替换命中 `pid` 的那一层，其余楼层保持原对象；
+ * - 热评 / 评论（贴条）也带独立 pid，可单独赞踩，递归命中的子项一并更新。
+ */
+internal fun applyRateDelta(
+    posts: List<TopicPost>,
+    pid: Long,
+    value: Int,
+    delta: Int,
+): List<TopicPost> {
+    if (delta == 0) return posts
+    return posts.map { post -> applyRateDeltaToPost(post, pid, value, delta) }
+}
+
+private fun postContainsPid(post: TopicPost, pid: Long): Boolean =
+    post.pid == pid ||
+        post.comments.any { postContainsPid(it, pid) } ||
+        post.hotReplies.any { postContainsPid(it, pid) }
+
+private fun applyRateDeltaToPost(
+    post: TopicPost,
+    pid: Long,
+    value: Int,
+    delta: Int,
+): TopicPost {
+    if (!postContainsPid(post, pid)) return post
+    val updated = if (post.pid == pid) {
+        when (value) {
+            1 -> post.copy(score = (post.score + delta).coerceAtLeast(0))
+            -1 -> post.copy(score2 = (post.score2 + delta).coerceAtLeast(0))
+            else -> post
+        }
+    } else {
+        post
+    }
+    val comments = if (updated.comments.any { postContainsPid(it, pid) }) {
+        updated.comments.map { applyRateDeltaToPost(it, pid, value, delta) }
+    } else {
+        updated.comments
+    }
+    val hotReplies = if (updated.hotReplies.any { postContainsPid(it, pid) }) {
+        updated.hotReplies.map { applyRateDeltaToPost(it, pid, value, delta) }
+    } else {
+        updated.hotReplies
+    }
+    if (comments === updated.comments && hotReplies === updated.hotReplies) return updated
+    return updated.copy(comments = comments, hotReplies = hotReplies)
+}
 
 /**
  * 主题正文（`read.php?__output=8`）。
@@ -226,6 +292,10 @@ class TopicReadViewModel(
      * 只在「全部楼层」视角下记录：筛选视角的页码是过滤后的偏移，恢复回去会错位。
      */
     private val history: TopicHistoryRepository? = null,
+    /** A10 / B1.7 举报历史（本地 Room 表 `report_history`）；为 null 时不记录（测试场景）。 */
+    private val reportHistory: ReportHistoryRepository? = null,
+    /** A09 / B1.6 回复历史；为 null 时不记录（测试场景）。仅「全部楼层」视角落库。 */
+    private val replyHistory: ReplyHistoryRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TopicReadUiState())
@@ -233,6 +303,8 @@ class TopicReadViewModel(
 
     /** 已经发起过查询的 uid：翻页/重组会反复触发请求，这里去重（结果仍在 [ipLocation] 的缓存里）。 */
     private val ipRequested = mutableSetOf<Long>()
+    /** 空结果（无属地/失败）自动重查次数：避免限流或瞬时失败被当成最终结果永久不显示 */
+    private val ipNullRetries = mutableMapOf<Long, Int>()
 
     /** 本 VM 是否已完成首次进入；同实例回退（二级页返回）重复 open() 不再按默认参数重新定位。 */
     private var entered = false
@@ -270,11 +342,28 @@ class TopicReadViewModel(
         if (targets.isEmpty()) return
         ipRequested += targets
         viewModelScope.launch {
+            val retryLater = mutableListOf<Long>()
             for (uid in targets) {
                 val location = lookup.lookup(uid)
-                _uiState.value = _uiState.value.copy(
-                    ipLocations = _uiState.value.ipLocations + (uid to location),
-                )
+                if (location != null) {
+                    _uiState.value = _uiState.value.copy(
+                        ipLocations = _uiState.value.ipLocations + (uid to location),
+                    )
+                } else {
+                    // 不把 null 写成终态（503/瞬时失败时以后仍要能补查）；无属地由仓库会话内 missing 兜底
+                    val tries = ipNullRetries.getOrDefault(uid, 0)
+                    if (tries < 1) {
+                        ipNullRetries[uid] = tries + 1
+                        retryLater += uid
+                    } else {
+                        ipRequested.remove(uid)
+                    }
+                }
+            }
+            if (retryLater.isNotEmpty()) {
+                ipRequested -= retryLater.toSet()
+                delay(2_000)
+                requestIpLocations(retryLater)
             }
         }
     }
@@ -481,12 +570,34 @@ class TopicReadViewModel(
      *
      * @param fid 主题所在版面，理由表按版面给；@param stid 合集 id（没有传 0）
      */
-    fun openReport(tid: Long, pid: Long, fid: Long, stid: Long = 0) {
+    fun openReport(
+        tid: Long,
+        pid: Long,
+        fid: Long,
+        stid: Long = 0,
+        targetTitle: String? = null,
+        targetContent: String? = null,
+        targetUsername: String? = null,
+        targetUserId: Long? = null,
+    ) {
         if (tid <= 0) return
-        _report.value = ReportState(tid = tid, pid = pid, loading = true)
+        _report.value = ReportState(
+            tid = tid,
+            pid = pid,
+            loading = true,
+            targetTitle = targetTitle,
+            targetContent = targetContent,
+            targetUsername = targetUsername,
+            targetUserId = targetUserId,
+        )
         viewModelScope.launch {
             val reasons = runCatching { api.reportReasons(fid = fid, stid = stid) }.getOrDefault(emptyList())
-            _report.value = ReportState(tid = tid, pid = pid, reasons = reasons)
+            _report.value = _report.value?.copy(
+                tid = tid,
+                pid = pid,
+                reasons = reasons,
+                loading = false,
+            )
         }
     }
 
@@ -502,6 +613,20 @@ class TopicReadViewModel(
                     submitting = false,
                     receipt = receipt.ifBlank { "举报已提交" },
                 )
+                // A10 / B1.7 举报成功 → 本地留存一条（服务端无举报历史查询接口，仅本机记录）
+                val st = _uiState.value
+                val post = st.posts.firstOrNull { it.pid == current.pid }
+                val record = reportHistoryRecordOf(
+                    tid = current.tid,
+                    pid = current.pid,
+                    title = current.targetTitle ?: st.title,
+                    content = current.targetContent ?: post?.content,
+                    username = current.targetUsername ?: post?.let { st.users[it.authorid]?.username },
+                    userId = current.targetUserId ?: post?.authorid,
+                    reason = info,
+                    now = System.currentTimeMillis(),
+                )
+                runCatching { reportHistory?.record(record) }
             } catch (e: Exception) {
                 _report.value = _report.value?.copy(
                     submitting = false,
@@ -515,8 +640,44 @@ class TopicReadViewModel(
         _report.value = null
     }
 
+    // ---------------------------------------------------------------- 7.17 赞 / 踩
+
+    /** 同一楼同时只允许一个赞踩请求在途：服务端是 toggle，连点会互相抵消。 */
+    private val rateGate = Any()
+    private val ratingInFlight = mutableSetOf<String>()
+
+    /**
+     * 赞 / 踩当前页的某一楼（`value = 1` 赞、`-1` 踩）。
+     *
+     * 成功后按接口返回的 `delta`（`data[1]`：+1 生效 / -1 取消）更新 `_uiState.posts`
+     * 中对应楼层的 `score` / `score2`，并返回服务端提示文案供 UI 展示。
+     * 同一楼请求在途时返回 null（调用方忽略即可）。
+     */
+    suspend fun rateReply(tid: Long, pid: Long, value: Int): TopicReadApi.RateResult? {
+        if (tid <= 0L || (value != 1 && value != -1)) return null
+        val key = "$tid:$pid"
+        synchronized(rateGate) {
+            if (!ratingInFlight.add(key)) return null
+        }
+        return try {
+            val result = api.rateReply(tid = tid, pid = pid, value = value)
+            val current = _uiState.value
+            if (current.tid == tid) {
+                _uiState.value = current.copy(
+                    posts = applyRateDelta(current.posts, pid = pid, value = value, delta = result.delta),
+                )
+            }
+            result
+        } finally {
+            synchronized(rateGate) { ratingInFlight.remove(key) }
+        }
+    }
+
     /** 当前视图的账号维度：未登录一律 0，与登录态严格隔离。 */
     private val cacheUid: Long get() = uidProvider() ?: 0L
+
+    /** 贴条占位楼已尝试回填的 pid：避免同一页反复请求同一个 pid。 */
+    private val commentBackfillAttempted = mutableSetOf<Long>()
 
     /**
      * 缓存里的视图维度：未登录一律 `read_only`（D22），登录后按筛选视角区分
@@ -540,7 +701,15 @@ class TopicReadViewModel(
      * 同序号 = 同一次进入的返回重挂，跳过保持当前页（bug②）；不同序号 = 重新点进来，
      * 必须按本次入口参数（点按主题时设置 / 历史恢复 / 指定页）重新定位，否则会沿用上次留在 VM 里的页。
      */
-    fun open(tid: Long, startPage: Int = 1, startFloor: Int = 0, entryId: Long = 0L) {
+    fun open(
+        tid: Long,
+        startPage: Int = 1,
+        startFloor: Int = 0,
+        entryId: Long = 0L,
+        filter: TopicReadFilter = TopicReadFilter.ALL,
+        filterAuthorId: Long = 0L,
+        filterAnonPid: Long = 0L,
+    ) {
         val targetPage = startPage.coerceAtLeast(1)
         val s = _uiState.value
         // 同一次进入（同一 entryId）从二级页返回：已加载过本主题且有内容，保持当前页/楼层与已加载列表，
@@ -548,11 +717,18 @@ class TopicReadViewModel(
         if (shouldSkipReadOpen(entered, s.tid, tid, s.posts.isNotEmpty(), lastEntryId, entryId)) return
         entered = true
         lastEntryId = entryId
+        // open 会重置 uiState（含 ipLocations）；已请求集合也要一起清，
+        // 否则命中缓存快速回填时同一作者被去重掉，IP 属地永远不再查。
+        ipRequested.clear()
+        ipNullRetries.clear()
         _uiState.value = TopicReadUiState(
             tid = tid,
             loading = true,
             page = targetPage,
             pendingFloor = startFloor.takeIf { it > 0 },
+            filter = filter,
+            filterAuthorId = filterAuthorId,
+            filterAnonPid = filterAnonPid,
         )
         load(tid = tid, page = targetPage, force = false)
     }
@@ -576,6 +752,8 @@ class TopicReadViewModel(
         }
         entered = true
         lastEntryId = entryId
+        ipRequested.clear()
+        ipNullRetries.clear()
         _uiState.value = TopicReadUiState(
             tid = tid,
             loading = true,
@@ -621,12 +799,12 @@ class TopicReadViewModel(
      * 同 tid 覆盖更新，条数上限由仓库裁剪。
      */
     private fun recordHistory(state: TopicReadUiState) {
-        val repo = history ?: return
         if (state.tid <= 0L || state.page <= 0) return
         if (state.filter != TopicReadFilter.ALL) return
+        if (history == null && replyHistory == null) return
         viewModelScope.launch {
             runCatching {
-                repo.record(
+                history?.record(
                     tid = state.tid,
                     fid = state.fid,
                     title = state.title,
@@ -634,6 +812,18 @@ class TopicReadViewModel(
                     page = state.page,
                     floor = state.pendingFloor ?: 0,
                     replyCount = state.totalRows,
+                )
+            }
+            // A09 / B1.6 回复历史：把本页看到的回复（跳过主楼）落本地表，后续可按任务 / 主题 / 用户查询
+            runCatching {
+                replyHistory?.recordAll(
+                    replyHistoryRecordsOf(
+                        topicId = state.tid,
+                        topicTitle = state.title,
+                        posts = state.posts,
+                        users = state.users,
+                        now = System.currentTimeMillis(),
+                    ),
                 )
             }
         }
@@ -798,6 +988,7 @@ class TopicReadViewModel(
                     val next = applyPage(current, hit, pageHint, flags, fromCache = true)
                     _uiState.value = next
                     recordHistory(next)
+                    backfillEmptyContent()
                     return@launch
                 }
             }
@@ -816,6 +1007,7 @@ class TopicReadViewModel(
                 val next = applyPage(current, result, pageHint, flags, fromCache = false)
                 _uiState.value = next
                 recordHistory(next)
+                backfillEmptyContent()
                 runCatching {
                     cache.save(
                         tid = tid,
@@ -866,6 +1058,31 @@ class TopicReadViewModel(
         load(tid = tid, page = target, force = true, pidAnchor = null)
     }
 
+    /**
+     * 贴条占位楼层回填：服务端对楼中楼评论会额外下发一条 `content` 为空的占位楼层
+     * （`subject` 形如「对主题发表了一条评论」/「对回复(<pid>)发表了一条评论」），
+     * 评论正文不在这层里。这里用**非 `to=1`** 的单帖查询 `readReplyByPid(pid)` 取回该贴条，
+     * 拿到正文后按 pid 回填当前页状态。
+     */
+    private fun backfillEmptyContent() {
+        val targets = _uiState.value.posts
+            .filter { it.content.isBlank() && it.pid > 0L && it.pid !in commentBackfillAttempted }
+            .map { it.pid }
+            .distinct()
+        if (targets.isEmpty()) return
+        commentBackfillAttempted += targets
+        viewModelScope.launch {
+            for (pid in targets) {
+                val page = runCatching { api.readReplyByPid(pid) }.getOrNull() ?: continue
+                val resolved = pickPeekedPost(page.posts, pid) ?: continue
+                if (resolved.content.isBlank()) continue
+                val current = _uiState.value
+                if (current.posts.none { it.pid == pid && it.content.isBlank() }) continue
+                _uiState.value = current.copy(posts = fillPostContent(current.posts, pid, resolved.content))
+            }
+        }
+    }
+
     private fun applyPage(
         current: TopicReadUiState,
         page: TopicPage,
@@ -875,7 +1092,7 @@ class TopicReadViewModel(
     ): TopicReadUiState = current.copy(
         tid = current.tid,
         // 版面 id 只在 `__T.fid` 里给，老缓存没有就沿用上一页的值
-        fid = page.header?.fid?.takeIf { it > 0 } ?: current.fid,
+        fid = page.header?.fid?.takeIf { it != 0L } ?: current.fid,
         title = page.header?.subject ?: current.title,
         forumName = page.forumName ?: current.forumName,
         posts = page.posts,
@@ -909,6 +1126,12 @@ class TopicReadViewModel(
  */
 internal fun pickPeekedPost(posts: List<TopicPost>, pid: Long): TopicPost? =
     posts.firstOrNull { it.pid == pid }
+
+/** 贴条占位楼层回填：只改正文仍为空的目标 pid，内容已有则不覆盖。 */
+internal fun fillPostContent(posts: List<TopicPost>, pid: Long, content: String): List<TopicPost> =
+    posts.map { post ->
+        if (post.pid == pid && post.content.isBlank()) post.copy(content = content) else post
+    }
 
 /**
  * 正文页重复进入是否跳过本次 open：已进入过 + 同一 tid + 列表非空 + **同一次进入**（[lastEntryId] == [entryId]）。

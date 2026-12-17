@@ -14,12 +14,12 @@ import com.nga.webapi.model.AttachItem
  */
 
 /**
- * 「本版回复」是否可用：作者 uid 有效（`>0`）且当前版面号有效（`>0`）。
+ * 「本版回复」是否可用：作者 uid 有效（`>0`）且当前版面号有效（`!= 0`）。
  *
  * 匿名楼 `authorid` 为负数（见 `TopicReadScreen` 匿名判定），负 uid 查不到版面发言；
- * 个人版面 / 合集等 `fid <= 0` 的场景同样不挂入口。
+ * NGA 正式版面大量是负 `fid`（如大漩涡 `-7`、原神 `-344175`），只有 `fid == 0` 才代表缺失。
  */
-fun forumReplyEnabled(authorid: Long, fid: Long): Boolean = authorid > 0 && fid > 0
+fun forumReplyEnabled(authorid: Long, fid: Long): Boolean = authorid > 0 && fid != 0L
 
 /** 「附件」是否可用：存在带真实地址的附件条目（空串 / 空白源地址不算有效附件）。 */
 fun attachmentsAvailable(attachs: List<AttachItem>): Boolean =

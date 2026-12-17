@@ -5,12 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.nga.next.data.FavoriteRepository
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.FavoriteFolder
-import com.nga.webapi.model.FavoriteFolderGroup
 import com.nga.webapi.model.TopicListPage
 import com.nga.webapi.model.TopicSummary
-import com.nga.webapi.model.filterByGroup
-import com.nga.webapi.model.folderGroup
-import com.nga.webapi.model.folderGroups
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,8 +18,6 @@ sealed interface FavoriteUiState {
     data class FolderList(
         val folders: List<FavoriteFolder>,
         val hasMore: Boolean = false,
-        /** 夹列表当前筛选分组（B3.6 分组 tab）；夹内主题分页不随分组切换重置。 */
-        val selectedGroup: FavoriteFolderGroup = FavoriteFolderGroup.ALL,
     ) : FavoriteUiState
 
     data class LoadingTopics(val folder: FavoriteFolder) : FavoriteUiState
@@ -35,30 +29,47 @@ sealed interface FavoriteUiState {
         val hasPrev: Boolean,
         /** 服务端置空的页（page 超出深度）。 */
         val isEmptyPage: Boolean = false,
-    ) : FavoriteUiState
+        /** 夹内总数与每页容量：仅用于右下页码 chip 展示与跳页夹值，末页仍以 [hasNext] 为准。 */
+        val totalRows: Int = 0,
+        val rowsPage: Int = 0,
+    ) : FavoriteUiState {
+        val totalPages: Int
+            get() {
+                if (rowsPage <= 0 || totalRows <= 0) return page.coerceAtLeast(1)
+                val estimate = (totalRows + rowsPage - 1) / rowsPage
+                return estimate.coerceAtLeast(page.coerceAtLeast(1))
+            }
+    }
 
     data class Error(val message: String, val needLogin: Boolean) : FavoriteUiState
 }
 
 /**
- * 收藏夹只读 VM（10.1/10.2）：夹列表加载 + 夹内显式翻页（与主题列表同一套交互口径）。
- *
- * B3.6：夹列表按 `type` 位分组 tab（全部 / 默认 / 公开 / 私密，分组口径见
- * [FavoriteFolderGroup]）；分组只筛选夹列表，夹内主题分页沿用现有 `favorTopics` 链路，
- * 切分组不翻页、不丢当前夹内状态。
+ * 收藏夹只读 VM（10.1/10.2）：夹列表加载 + 夹内显式翻页（与主题列表同一套交互口径：
+ * 页脚上一页/下一页 + 右下浮动刷新/页码 chip + 跳页弹窗，换页回顶）。
  */
-class FavoriteViewModel(private val repo: FavoriteRepository) : ViewModel() {
+class FavoriteViewModel(
+    private val repo: FavoriteRepository,
+    /** 收藏同步动作（3.5）；未装配时空实现，既有单测构造调用保持兼容。 */
+    private val favorSync: suspend () -> String = { "" },
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow<FavoriteUiState>(FavoriteUiState.LoadingFolders)
     val uiState: StateFlow<FavoriteUiState> = _uiState.asStateFlow()
+
+    /** 收藏同步进行中（3.5）：防重复点击，按钮禁用。 */
+    private val _syncing = MutableStateFlow(false)
+    val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+
+    /** 同步结果一次性消息（成功 / 失败）；UI 收到后 [consumeSyncMessage] 清空。 */
+    private val _syncMessage = MutableStateFlow<String?>(null)
+    val syncMessage: StateFlow<String?> = _syncMessage.asStateFlow()
 
     init {
         loadFolders()
     }
 
     fun loadFolders() {
-        // 进入 LoadingFolders 前先记下上次分组：重载后保留仍存在的组，已空（夹被删 / 改位）回落全部。
-        val retainedGroup = (_uiState.value as? FavoriteUiState.FolderList)?.selectedGroup
         _uiState.value = FavoriteUiState.LoadingFolders
         viewModelScope.launch {
             runCatching { repo.folders() }
@@ -66,40 +77,15 @@ class FavoriteViewModel(private val repo: FavoriteRepository) : ViewModel() {
                     if (page.folders.isEmpty()) {
                         _uiState.value = FavoriteUiState.Error("还没有收藏夹或尚未登录", needLogin = false)
                     } else {
-                        val group = retainedGroup?.takeIf { candidate ->
-                            page.folders.any { it.folderGroup() == candidate }
-                        }
                         _uiState.value = FavoriteUiState.FolderList(
                             folders = page.folders,
                             hasMore = page.hasMore,
-                            selectedGroup = group ?: FavoriteFolderGroup.ALL,
                         )
                     }
                 }
                 .onFailure { _uiState.value = it.toFavoriteError() }
         }
     }
-
-    /**
-     * 切换夹列表分组 tab。目标组没有夹时不切（纯筛选态，不发请求、不动夹内分页）。
-     */
-    fun selectGroup(group: FavoriteFolderGroup) {
-        val current = _uiState.value as? FavoriteUiState.FolderList ?: return
-        if (current.selectedGroup == group) return
-        if (current.folders.none { it.folderGroup() == group }) return
-        _uiState.value = current.copy(selectedGroup = group)
-    }
-
-    /** 当前夹列表可见的分组 tab（纯函数，便于单测）。 */
-    val visibleGroups: List<FavoriteFolderGroup>
-        get() = ((_uiState.value as? FavoriteUiState.FolderList)?.folders ?: emptyList()).folderGroups()
-
-    /** 按当前分组筛出的夹（夹列表渲染用；夹内分页不经过这里）。 */
-    val filteredFolders: List<FavoriteFolder>
-        get() {
-            val current = _uiState.value as? FavoriteUiState.FolderList ?: return emptyList()
-            return current.folders.filterByGroup(current.selectedGroup)
-        }
 
     fun openFolder(folder: FavoriteFolder) {
         _uiState.value = FavoriteUiState.LoadingTopics(folder)
@@ -163,6 +149,30 @@ class FavoriteViewModel(private val repo: FavoriteRepository) : ViewModel() {
         }
     }
 
+    /**
+     * 同步收藏夹（3.5）：以服务端为准对齐本地收藏；进行中忽略重复点击，成功后重载夹列表。
+     * 失败只给提示，不动当前视图（与 10.4–10.6 写操作口径一致）。
+     */
+    fun syncFavorites() {
+        if (_syncing.value) return
+        _syncing.value = true
+        _syncMessage.value = null
+        viewModelScope.launch {
+            runCatching { favorSync() }
+                .onSuccess { msg ->
+                    _syncMessage.value = msg.ifBlank { "收藏已同步" }
+                    loadFolders()
+                }
+                .onFailure { _syncMessage.value = it.userMessage("同步收藏失败") }
+            _syncing.value = false
+        }
+    }
+
+    /** 消费一次性同步消息（Snackbar 展示后调用）。 */
+    fun consumeSyncMessage() {
+        _syncMessage.value = null
+    }
+
     private fun TopicListPage.toTopicList(folder: FavoriteFolder) =
         FavoriteUiState.TopicList(
             folder = folder,
@@ -171,6 +181,8 @@ class FavoriteViewModel(private val repo: FavoriteRepository) : ViewModel() {
             hasNext = rawRowCount > 0,
             hasPrev = page > 1,
             isEmptyPage = rawRowCount == 0,
+            totalRows = totalRows,
+            rowsPage = rowsPage,
         )
 
     private fun Throwable.toFavoriteError(): FavoriteUiState.Error = when (this) {

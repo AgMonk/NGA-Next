@@ -6,41 +6,34 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** `[randomblock]` 轮播图图片收集与归一纯逻辑。 */
+/** `[randomblock]` 对齐 web-vite：只从直接子标签里随机挑一个渲染。 */
 class RandomBlockCarouselTest {
 
     private fun firstTag(src: String): TagNode =
         parse(src).children.filterIsInstance<TagNode>().first()
 
     @Test
-    fun `多张图片按出现顺序收集并去重`() {
-        val tag = firstTag(
-            "[randomblock][img]https://img.nga.cn/a.jpg[/img]" +
-                "[img]./mon_202612/10/b.jpg[/img]" +
-                "[img]https://img.nga.cn/a.jpg[/img][/randomblock]",
-        )
-        val urls = randomBlockImageUrls(tag, emptyList(), null)
-        assertEquals(
-            listOf("https://img.nga.cn/a.jpg", "https://img.nga.cn/attachments/mon_202612/10/b.jpg"),
-            urls,
-        )
+    fun `直接子标签进入候选池`() {
+        val tag = firstTag("[randomblock][img]a[/img][img]b[/img][/randomblock]")
+        val pool = randomBlockChildPool(tag)
+        assertEquals(listOf("img", "img"), pool.map { it.name })
     }
 
     @Test
-    fun `裸地址与 url 包裹图片也能收集`() {
+    fun `随机块里整个 fixsize 版头只作为一个候选项`() {
         val tag = firstTag(
-            "[randomblock]https://img.nga.cn/c.jpg\n[url=https://img.nga.cn/d.jpg]x[/url][/randomblock]",
+            "[randomblock][fixsize height 19.3 width 90 153]" +
+                "[style width 50% height 100%][img]./bg.webp[/img][/style]" +
+                "[style left 0 top 0][img]./mask.png[/img][/style]" +
+                "[/fixsize][/randomblock]",
         )
-        val urls = randomBlockImageUrls(tag, emptyList(), "img.nga.cn/attachments")
-        assertTrue(urls.contains("https://img.nga.cn/c.jpg"))
-        assertTrue(urls.contains("https://img.nga.cn/d.jpg"))
+        val pool = randomBlockChildPool(tag)
+        assertEquals(listOf("fixsize"), pool.map { it.name })
     }
 
     @Test
-    fun `视频地址不进入轮播且无图返回空表`() {
-        val videoTag = firstTag("[randomblock][img]./v.mp4[/img][/randomblock]")
-        assertTrue(randomBlockImageUrls(videoTag, emptyList(), null).isEmpty())
-        val textTag = firstTag("[randomblock]纯文字[/randomblock]")
-        assertTrue(randomBlockImageUrls(textTag, emptyList(), null).isEmpty())
+    fun `纯文本随机块没有子标签候选`() {
+        val tag = firstTag("[randomblock]纯文字[/randomblock]")
+        assertTrue(randomBlockChildPool(tag).isEmpty())
     }
 }

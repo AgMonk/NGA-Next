@@ -147,6 +147,23 @@ class PostToolBarTest {
     }
 
     @Test
+    fun `多个骰子以加号拼接`() {
+        assertEquals(
+            "[dice]1d100+2d50[/dice]",
+            diceSnippet(listOf(DiceTerm(1, 100), DiceTerm(2, 50))),
+        )
+        assertEquals(null, diceSnippet(emptyList()))
+    }
+
+    @Test
+    fun `骰子输入取整并夹在合法范围`() {
+        assertEquals(DiceTerm(10, 2), diceTermOf("99", "1"))
+        assertEquals(DiceTerm(1, 100000), diceTermOf("", "999999"))
+        assertEquals(DiceTerm(2, 100), diceTermOf("2.4", "100"))
+        assertEquals(DiceTerm(1, 2), diceTermOf("abc", "-5"))
+    }
+
+    @Test
     fun `颜色开标签带 hex`() {
         assertEquals("[color=#ff0000]", colorColorTag("#ff0000"))
     }

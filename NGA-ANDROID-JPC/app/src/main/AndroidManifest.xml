@@ -25,6 +25,30 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- A14 深链：read.php?tid= / thread.php?fid= / nga://topic|forum -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="bbs.nga.cn" />
+                <data android:host="g.nga.cn" />
+                <data android:host="app.nga.cn" />
+                <data android:host="ngabbs.com" />
+                <data android:host="bbs.ngabbs.com" />
+                <data android:pathPrefix="/read.php" />
+                <data android:pathPrefix="/thread.php" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nga" />
+                <data android:host="topic" />
+                <data android:host="forum" />
+            </intent-filter>
         </activity>
     </application>
 

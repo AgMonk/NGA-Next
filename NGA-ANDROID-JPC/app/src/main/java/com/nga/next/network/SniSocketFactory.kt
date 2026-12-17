@@ -8,8 +8,11 @@ import javax.net.ssl.SSLSocketFactory
 import okhttp3.Dns
 
 /**
- * 大写 SNI 绕过（开发计划 §5.9）：把 `bbs.nga.cn` 的握手 SNI 换成 `BBS.NGA.CN`，
- * URL 与 `Host` 头仍用小写真实域名。
+ * 大写 SNI 绕过（开发计划 §5.9）：站点主域的握手 SNI 换成大写名（`bbs.nga.cn` → `BBS.NGA.CN`，
+ * A16 候选 `ngabbs.com` 同理大写），URL 与 `Host` 头仍用小写真实域名。
+ *
+ * SNI 表与 IP 池映射来自 [NgaHosts]（经 [NgaDomain] 透出）；候选主域共用 WEB_POOL，
+ * 资源域（img / img4 / img8）池子不混用。
  *
  * 为什么不用 `proxy_ssl_verify off`（nginx 的做法）：Android 上关闭校验会让整个 App
  * 暴露在中间人攻击下；SAN 匹配本来就忽略大小写，所以**保持默认校验**即可。
