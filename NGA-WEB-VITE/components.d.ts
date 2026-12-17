@@ -77,6 +77,7 @@ declare module 'vue' {
     PrivilegeDialog: typeof import('./src/components/PrivilegeDialog.vue')['default']
     ProfileDistribution: typeof import('./src/components/ProfileDistribution.vue')['default']
     QuickReplyDialog: typeof import('./src/components/QuickReplyDialog.vue')['default']
+    RandomBlockCarousel: typeof import('./src/components/RandomBlockCarousel.vue')['default']
     ReportDialog: typeof import('./src/components/ReportDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']

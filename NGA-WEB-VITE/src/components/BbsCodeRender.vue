@@ -37,6 +37,8 @@ import { isBiliUrl } from '@/utils/bili'
 import BrokenImage from '@/components/BrokenImage.vue'
 import BiliEmbed from '@/components/BiliEmbed.vue'
 import AlbumBlock from '@/components/AlbumBlock.vue'
+import RandomBlockCarousel from '@/components/RandomBlockCarousel.vue'
+import { randomBlockAttachNamesOf, randomBlockHasLayout, randomBlockImagesOf } from '@/utils/bbscode/randomBlock'
 import { usePidPeekStore } from '@/stores/pidPeek'
 import { useVideoPlayerStore } from '@/stores/videoPlayer'
 
@@ -664,10 +666,64 @@ export default defineComponent({
       })
     }
 
+    interface RandomBlockImage {
+      raw: string
+      display: string
+      preview: string
+    }
+
+    /** 连续 `[randomblock]` 收集的图片 → 轮播可加载条目（含 `[attach]` 落盘名、去重保序） */
+    function randomBlockImageEntries(tags: TagNode[]): RandomBlockImage[] {
+      const rawList = new Set<string>([
+        ...randomBlockImagesOf(tags),
+        ...randomBlockAttachNamesOf(tags),
+      ])
+      const out: RandomBlockImage[] = []
+      const seenDisplay = new Set<string>()
+      for (const raw of rawList) {
+        const kind = mediaKindOf(raw)
+        if (kind === 'video' || kind === 'audio') continue
+        const display = displaySrc(raw)
+        if (!display || seenDisplay.has(display)) continue
+        seenDisplay.add(display)
+        out.push({
+          raw,
+          display,
+          preview: displaySrc(originalImageUrl(raw)) ?? display,
+        })
+      }
+      return out
+    }
+
+    /**
+     * `[randomblock]` 渲染：与 Android / 共享 HTML 引擎对齐。
+     * - 含版头布局块或无图片：退回渲染子节点，保持原布局；
+     * - 其余按图片列表渲染为轮播图（连续多个随机块由 renderNodes 合并传入）。
+     */
+    function renderRandomBlock(tags: TagNode[]): VNode {
+      if (!randomBlockHasLayout(tags)) {
+        const images = randomBlockImageEntries(tags)
+        if (images.length) {
+          return h(RandomBlockCarousel, {
+            images,
+            previewSrcList: previewSrcs.value.length
+              ? previewSrcs.value
+              : images.map((i) => i.preview),
+          })
+        }
+      }
+      return h(
+        'div',
+        { class: 'bb-randomblock-fallback' },
+        tags.flatMap((tag) => renderNodes(tag.children)),
+      )
+    }
+
     function renderTag(node: TagNode): VNode | string {
-      // table/tr/td 自行处理子节点（要剔除换行），不预渲染，避免同一单元格渲染两次
+      // table/tr/td 自行处理子节点（要剔除换行），randomblock 由轮播 / 回退分支接管，
+      // 这里不预渲染子节点，避免同一份内容渲染两次
       const isTableTag = node.name === 'table' || node.name === 'tr' || node.name === 'td'
-      const kids = isTableTag ? [] : renderNodes(node.children)
+      const kids = isTableTag || node.name === 'randomblock' ? [] : renderNodes(node.children)
       const p = node.params
       const value = p.value ?? ''
       switch (node.name) {
@@ -799,11 +855,8 @@ export default defineComponent({
             h('summary', value || '折叠内容'),
             h('div', { class: 'bb-collapse-body' }, kids),
           ])
-        case 'randomblock': {
-          const pool = node.children.filter((c: BbscodeNode): c is TagNode => c.type === 'tag')
-          const pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : undefined
-          return pick ? renderTag(pick) : h('span', kids)
-        }
+        case 'randomblock':
+          return renderRandomBlock([node])
         case 'heading':
           return h('h4', { class: 'bb-heading' }, kids)
         case 'tid': {
@@ -1030,7 +1083,31 @@ export default defineComponent({
     }
 
     function renderNodes(nodes: BbscodeNode[], opts: RenderOptions = {}): VNode[] {
-      return nodes.map((n) => renderNode(n, opts))
+      const out: VNode[] = []
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i]
+        // 连续的多个 `[randomblock]`（中间允许空行/空白）合并为一个轮播图
+        if (n.type === 'tag' && n.name === 'randomblock') {
+          const tags: TagNode[] = [n]
+          let j = i + 1
+          while (j < nodes.length) {
+            let k = j
+            while (k < nodes.length && isTableBlank(nodes[k])) k++
+            const next = nodes[k]
+            if (next && next.type === 'tag' && next.name === 'randomblock') {
+              tags.push(next)
+              j = k + 1
+            } else {
+              break
+            }
+          }
+          out.push(renderRandomBlock(tags))
+          i = j - 1
+          continue
+        }
+        out.push(renderNode(n, opts))
+      }
+      return out
     }
 
     /** 块级标签：`[l]/[r]` 浮动块紧邻这些标签时，中间的裸空行应被折叠 */
@@ -1123,6 +1200,105 @@ export default defineComponent({
 .bbs-render .bb-style img {
   max-width: 100%;
   vertical-align: top;
+}
+/* `[randomblock]` 轮播图（对齐 Android / 共享 HTML 引擎观感） */
+.bbs-render .bb-carousel {
+  width: 100%;
+  margin: 6px 0;
+}
+.bbs-render .bb-carousel-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  touch-action: pan-y;
+}
+.bbs-render .bb-carousel-track {
+  display: flex;
+  width: 100%;
+  transition: transform 0.3s ease;
+  will-change: transform;
+}
+.bbs-render .bb-carousel-slide {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+}
+.bbs-render .bb-carousel-slide .bb-img {
+  display: block;
+  width: 100%;
+}
+.bbs-render .bb-carousel-slide .bb-img .el-image__inner {
+  width: 100%;
+  height: auto;
+  max-height: 60vh;
+}
+.bbs-render .bb-carousel-broken {
+  margin: 12px auto;
+}
+.bbs-render .bb-carousel-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #fff;
+  background: rgb(0 0 0 / 55%);
+  pointer-events: none;
+}
+.bbs-render .bb-carousel-prev,
+.bbs-render .bb-carousel-next {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(0 0 0 / 45%);
+  font-size: 20px;
+  line-height: 28px;
+  text-align: center;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.bbs-render .bb-carousel-prev {
+  left: 6px;
+}
+.bbs-render .bb-carousel-next {
+  right: 6px;
+}
+.bbs-render .bb-carousel-prev:hover,
+.bbs-render .bb-carousel-next:hover {
+  background: rgb(0 0 0 / 65%);
+}
+.bbs-render .bb-carousel-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 0 2px;
+}
+.bbs-render .bb-carousel-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--el-border-color, #dcdfe6);
+  cursor: pointer;
+}
+.bbs-render .bb-carousel-dot.is-active {
+  width: 8px;
+  height: 8px;
+  background: var(--nga-color-primary, #f0a020);
 }
 .bbs-render .bb-img {
   max-width: 100%;
