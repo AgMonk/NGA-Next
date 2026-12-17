@@ -19,6 +19,8 @@ class HtmlEntitiesTest {
         assertEquals("\"", decodeHtmlEntities("&quot;"))
         assertEquals("'", decodeHtmlEntities("&apos;"))
         assertEquals("空格\u00A0后文", decodeHtmlEntities("空格&nbsp;后文"))
+        assertEquals("\u2003\u2003标题", decodeHtmlEntities("&emsp;&emsp;标题"))
+        assertEquals("A\u2002B\u2009C", decodeHtmlEntities("A&ensp;B&thinsp;C"))
     }
 
     @Test

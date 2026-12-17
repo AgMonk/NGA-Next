@@ -40,7 +40,8 @@ object BbsCodeDice {
      * @param expression 原始表达式（已 trim）。
      * @param valid 表达式是否可解析；false 时 [total] 为 null，展示降级为 `[骰子: 表达式]`。
      * @param total 所有骰子结果与固定值之和；非法为 null。
-     * @param breakdown 明细，对齐官方输出，如 `+d6(4)+d6(2)+3`。
+     * @param breakdown 明细，对齐官方输出（无前导 `+`，如 `d6(4)+d6(2)+3`；
+     *   官方 `bbscode.js` 在拼 `ROLL : 表达式=明细=总和` 时用 `substr(1)` 去掉了首个 `+`）。
      */
     data class DiceResult(
         val expression: String,
@@ -85,14 +86,16 @@ object BbsCodeDice {
                     values.add(((current * faces / MOD) + 1).toInt())
                 }
                 for (v in values) {
-                    breakdown.append("+d").append(faces).append('(').append(v).append(')')
+                    if (breakdown.isNotEmpty()) breakdown.append('+')
+                    breakdown.append("d").append(faces).append('(').append(v).append(')')
                     total += v
                 }
                 rolls += Roll(faces, values, fixed = 0)
             } else {
                 val fixed = token.toIntOrNull() ?: return invalid(raw)
                 total += fixed
-                breakdown.append(if (fixed >= 0) "+$fixed" else "$fixed")
+                if (fixed >= 0 && breakdown.isNotEmpty()) breakdown.append('+')
+                breakdown.append(fixed)
                 rolls += Roll(faces = 0, values = emptyList(), fixed = fixed)
             }
         }

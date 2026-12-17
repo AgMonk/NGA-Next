@@ -225,20 +225,32 @@ class BbsCodeHtmlTest {
         val html = render("[collapse=点我看]内容[/collapse]")
         assertTrue(html.contains("""<details class="bb-collapse"><summary>点我看</summary>"""))
         assertTrue(html.contains("内容</details>"))
-        // randomblock 对齐 web-vite：无子标签渲染全部子内容；有子标签只随机挑一个渲染，不拼轮播
+        // randomblock 多图渲染为轮播；无图片/版头布局块退回子节点
         assertTrue(render("[randomblock]x[/randomblock]").contains("x"))
         val passthrough = object : HtmlUrlRewriter {
             override fun image(raw: String): String = raw
             override fun smile(node: TagNode): String? = null
         }
-        val picked = render(
+        val carousel = render(
             "[randomblock][img]https://img.nga.cn/a.jpg[/img][img]https://img.nga.cn/b.jpg[/img][/randomblock]",
             passthrough,
         )
-        assertFalse(picked.contains("bb-carousel"))
-        assertEquals(1, Regex("class=\"bb-img\"").findAll(picked).count())
-        assertTrue(picked.contains("a.jpg") xor picked.contains("b.jpg"))
-        // tid=38789197 的 randomblock 内是一整个 fixsize 版头：直接渲染该版头，不再把内部图片拆成轮播
+        assertTrue(carousel.contains("bb-carousel"))
+        assertEquals(2, Regex("bb-carousel-slide").findAll(carousel).count())
+        assertTrue(carousel.contains("a.jpg") && carousel.contains("b.jpg"))
+        assertEquals(2, Regex("class=\"bb-carousel-dot[ \"]").findAll(carousel).count())
+        // 连续的多个 randomblock（每块一张图）合并成一个轮播图
+        val grouped = render(
+            "[randomblock][img]https://img.nga.cn/a.jpg[/img][/randomblock]\n" +
+                "[randomblock][img]https://img.nga.cn/b.jpg[/img][/randomblock]\n" +
+                "[randomblock][img]https://img.nga.cn/c.jpg[/img][/randomblock]",
+            passthrough,
+        )
+        assertEquals(1, Regex("class=\"bb-carousel\"").findAll(grouped).count())
+        assertEquals(3, Regex("bb-carousel-slide").findAll(grouped).count())
+        assertTrue(grouped.contains("data-count=\"3\""))
+        assertTrue(grouped.contains("a.jpg") && grouped.contains("b.jpg") && grouped.contains("c.jpg"))
+        // tid=38789197 的 randomblock 内是一整个 fixsize 版头：直接渲染该版头，不拆成轮播
         val header = render(
             "[randomblock][fixsize height 19.3 width 90 153 background #080605]" +
                 "[style width 50% height 100% left 0 top 0][img]./mon_202603/17/mask.png[/img][/style]" +

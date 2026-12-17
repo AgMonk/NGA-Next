@@ -77,6 +77,16 @@ class BbsCodeDiceTest {
     }
 
     @Test
+    fun `等号后的明细不带前导加号`() {
+        for (expr in listOf("1d6", "2d6+3", "1d100+2d50", "5+2d6")) {
+            val r = BbsCodeDice.evaluate(expr, seed = 0L)
+            assertTrue(r.valid, expr)
+            assertFalse(r.breakdown.startsWith("+"), "[$expr] 明细不应以前导 + 开头：${r.breakdown}")
+            assertTrue(r.displayText.contains("=" + r.breakdown + "="), r.displayText)
+        }
+    }
+
+    @Test
     fun `非法与空表达式优雅降级不抛异常`() {
         for (bad in listOf("", "   ", "abc", "d0", "1d100001", "2d", "1d0", "xyz+2d6")) {
             val r = BbsCodeDice.evaluate(bad, seed = 0L)

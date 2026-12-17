@@ -197,6 +197,27 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         var i = 0
         while (i < nodes.size) {
             val node = nodes[i]
+            // 连续的多个 [randomblock] 合并为一个轮播图（官方旧帖常按每块一张图连续书写）
+            if (node is TagNode && node.name == "randomblock") {
+                val tags = mutableListOf(node)
+                var last = i
+                var j = i + 1
+                while (j < nodes.size) {
+                    val next = nodes[j]
+                    when {
+                        next is TagNode && next.name == "randomblock" -> {
+                            tags += next
+                            last = j
+                            j++
+                        }
+                        next is NewlineNode || (next is TextNode && next.content.trim().isEmpty()) -> j++
+                        else -> break
+                    }
+                }
+                renderRandomBlock(tags)
+                i = last + 1
+                continue
+            }
             renderNode(node)
             if (node is TagNode && (node.name == "left" || node.name == "right")) {
                 var j = i + 1
@@ -277,7 +298,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             "smile" -> renderSmile(tag)
             "quote" -> renderQuote(tag)
             "collapse" -> renderCollapse(tag, label = tag.params["value"] ?: "折叠内容")
-            "randomblock" -> renderRandomBlock(tag)
+            "randomblock" -> renderRandomBlock(listOf(tag))
             "list" -> renderList(tag)
             "code" -> {
                 val code = tag.children.filterIsInstance<TextNode>().joinToString("") { it.content }
@@ -535,20 +556,55 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
     }
 
     /**
-     * `[randomblock]`：对齐 web-vite —— 从直接子 TagNode 中随机挑一个渲染；
-     * 没有子标签时退回渲染全部子节点。**不再**把内部所有图片拼成轮播
-     * （tid=38789197 的 randomblock 里是一整个 fixsize 版头，拼轮播会把背景/按钮全拆出来）。
+     * `[randomblock]`：按顶部多图轮播渲染（对齐官方网页观感）；无图片或包含版头布局块
+     * （`fixsize`/`style`）时退回渲染子节点。轮播切换/指示点/自动播放由壳页 `bbscode.js`
+     * 处理，点击图片沿用图片桥。
      */
-    private fun renderRandomBlock(tag: TagNode) {
-        val pool = tag.children.filterIsInstance<TagNode>()
-        val pick = pool.randomOrNull()
-        if (pick != null) {
-            renderNode(pick)
+    private fun renderRandomBlock(tags: List<TagNode>) {
+        if (BbsCodeAlbum.randomBlockHasLayout(tags)) {
+            for (tag in tags) {
+                val mark = sb.length
+                renderFloatCollapse(tag.children)
+                if (sb.length == mark) sb.append("""<span class="bb-muted">[随机内容]</span>""")
+            }
             return
         }
-        val mark = sb.length
-        renderFloatCollapse(tag.children)
-        if (sb.length == mark) sb.append("""<span class="bb-muted">[随机内容]</span>""")
+        val rawImages = LinkedHashSet(BbsCodeAlbum.randomBlockImagesOf(tags))
+        for (name in BbsCodeAlbum.randomBlockAttachNamesOf(tags)) {
+            options.attachResolver?.attach(name)?.url?.let { rawImages += it }
+        }
+        val images = rawImages.mapNotNull { options.urlRewriter?.image(it) ?: it }.filter { it.isNotBlank() }
+        if (images.isEmpty()) {
+            for (tag in tags) {
+                val mark = sb.length
+                renderFloatCollapse(tag.children)
+                if (sb.length == mark) sb.append("""<span class="bb-muted">[随机内容]</span>""")
+            }
+            return
+        }
+        sb.append("<div class=\"bb-carousel\" data-count=\"").append(images.size).append("\" data-index=\"0\">")
+        sb.append("""<div class="bb-carousel-track">""")
+        images.forEachIndexed { index, url ->
+            sb.append("""<img class="bb-img bb-carousel-slide""")
+            if (index == 0) sb.append(" is-active")
+            sb.append("\" src=\"").append(esc(url)).append("\" alt=\"轮播图 ${index + 1}/${images.size}\">")
+        }
+        sb.append("</div>")
+        if (images.size > 1) {
+            sb.append("""<button type="button" class="bb-carousel-prev" aria-label="上一张">‹</button>""")
+            sb.append("""<button type="button" class="bb-carousel-next" aria-label="下一张">›</button>""")
+        }
+        sb.append("""<span class="bb-carousel-badge">1/""").append(images.size).append("</span>")
+        if (images.size > 1) {
+            sb.append("""<div class="bb-carousel-dots">""")
+            images.indices.forEach { i ->
+                sb.append("""<button type="button" class="bb-carousel-dot""")
+                if (i == 0) sb.append(" is-active")
+                sb.append("\" data-index=\"").append(i).append("\" aria-label=\"第 ").append(i + 1).append(" 张\"></button>")
+            }
+            sb.append("</div>")
+        }
+        sb.append("</div>")
     }
 
     private fun renderCollapse(tag: TagNode, label: String) {

@@ -59,6 +59,85 @@ object BbsCodeAlbum {
     }
 
     /**
+     * `[randomblock]` 是否包含版头布局块（`fixsize` / `style` / `parentfitwidth`）。
+     *
+     * 这类随机块（如 tid=38789197）里是一整个版头，必须按原布局整体渲染，不能把内部
+     * 背景/按钮图拆成轮播；普通随机块则按多图轮播渲染。
+     */
+    fun randomBlockHasLayout(tag: TagNode): Boolean {
+        fun hasLayout(nodes: List<BbsNode>): Boolean = nodes.any { node ->
+            node is TagNode && (
+                node.name == "fixsize" || node.name == "style" || node.name == "parentfitwidth" ||
+                    hasLayout(node.children)
+                )
+        }
+        return hasLayout(tag.children)
+    }
+
+    /** 连续的多个 `[randomblock]` 中只要有一个含版头布局块，就整体不走轮播。 */
+    fun randomBlockHasLayout(tags: List<TagNode>): Boolean = tags.any(::randomBlockHasLayout)
+
+    /** 连续 `[randomblock]` 合并后的图片地址（去重保序）；任一含版头布局块时返回空。 */
+    fun randomBlockImagesOf(tags: List<TagNode>): List<String> {
+        if (randomBlockHasLayout(tags)) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (tag in tags) out += randomBlockImagesOf(tag)
+        return out.toList()
+    }
+
+    /** `[randomblock]` 内的图片地址（只收真正的图片/图片媒体标签，不把 `[url]` 指向的页面当图片）。 */
+    fun randomBlockImagesOf(tag: TagNode): List<String> {
+        if (randomBlockHasLayout(tag)) return emptyList()
+        val out = LinkedHashSet<String>()
+        fun push(raw: String?) {
+            val value = raw?.trim().orEmpty()
+            if (value.isEmpty()) return
+            if (!looksLikeImageAddress(value)) return
+            out += value
+        }
+        fun walk(nodes: List<BbsNode>) {
+            for (node in nodes) {
+                when (node) {
+                    is TextNode -> {
+                        node.content.split(Regex("""[\s\u3000]+""")).forEach { token ->
+                            if (IMAGE_ADDRESS_RE.containsMatchIn(token)) push(token)
+                        }
+                    }
+                    is TagNode -> when (node.name) {
+                        "img" -> {
+                            val raw = BbsCodeMedia.addressOf(node)
+                            if (raw.isNotEmpty() && raw.toLongOrNull() == null) push(raw)
+                        }
+                        "media", "flash" -> {
+                            val raw = BbsCodeMedia.addressOf(node)
+                            if (BbsCodeMedia.kindOf(raw) == BbsMediaKind.IMAGE) push(raw)
+                        }
+                        "attach" -> Unit
+                        else -> walk(node.children)
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        walk(tag.children)
+        return out.toList()
+    }
+
+    /** `[randomblock]` 里以 `[attach]` 引用的附件落盘名（与 [randomBlockImagesOf] 共用版头保护）。 */
+    fun randomBlockAttachNamesOf(tag: TagNode): List<String> {
+        if (randomBlockHasLayout(tag)) return emptyList()
+        return attachNamesOf(tag)
+    }
+
+    /** 连续 `[randomblock]` 合并后的附件落盘名（去重保序）；任一含版头布局块时返回空。 */
+    fun randomBlockAttachNamesOf(tags: List<TagNode>): List<String> {
+        if (randomBlockHasLayout(tags)) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (tag in tags) out += randomBlockAttachNamesOf(tag)
+        return out.toList()
+    }
+
+    /**
      * 相册里以 `[attach]落盘名[/attach]` 引用附件的写法（官方编辑器允许），返回落盘名列表。
      *
      * 这类地址本身不是 URL，本对象判不出来，要由调用方拿**本楼附件表**解析——
