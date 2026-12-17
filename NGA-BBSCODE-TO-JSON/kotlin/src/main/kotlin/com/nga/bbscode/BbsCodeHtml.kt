@@ -169,11 +169,18 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         val t = raw.trim()
         if (t.isEmpty()) return null
         if (t == "auto") return "auto"
-        val n = t.toFloatOrNull() ?: return null
-        return if (t.endsWith("%")) "${num(n)}%" else "${num(n * FIX_EM)}px"
+        return if (t.endsWith("%")) {
+            val n = t.dropLast(1).toFloatOrNull() ?: return null
+            "${num(n)}%"
+        } else {
+            val n = t.toFloatOrNull() ?: return null
+            "${num(n * FIX_EM)}px"
+        }
     }
 
-    private fun emNum(raw: String?): Float = raw?.toFloatOrNull() ?: 0f
+    /** 与 web-vite `Number.parseFloat` 一致：`125%` → 125（忽略百分号）。 */
+    private fun emNum(raw: String?): Float =
+        raw?.trim()?.removeSuffix("%")?.toFloatOrNull() ?: 0f
 
     private fun hexColor(raw: String?): String? =
         raw?.trim()?.takeIf { Regex("^#[0-9a-fA-F]{3,8}$").matches(it) }
@@ -230,9 +237,18 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
     }
 
     /** 嵌套渲染：拦截内部输出，返回片段（用于包一层标签）。 */
-    private fun childrenInline(tag: TagNode): String {
+    private fun childrenInline(tag: TagNode): String = nodesInline(tag.children)
+
+    /** 版头块（fixsize/style）里的 `<br>` 占位换行要丢掉，否则绝对定位子块被整体下推。 */
+    private fun dropBlankNodes(nodes: List<BbsNode>): List<BbsNode> = nodes.filterNot {
+        it is NewlineNode || (it is TextNode && it.content.trim().isEmpty())
+    }
+
+    private fun childrenInlineDropBlank(tag: TagNode): String = nodesInline(dropBlankNodes(tag.children))
+
+    private fun nodesInline(nodes: List<BbsNode>): String {
         val mark = sb.length
-        renderFloatCollapse(tag.children)
+        renderFloatCollapse(nodes)
         // 渲染期间内容写进了主缓冲；截回入口长度，把片段作为返回值交给调用方包装
         val fragment = sb.substring(mark)
         sb.setLength(mark)
@@ -519,44 +535,20 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
     }
 
     /**
-     * `[randomblock]`：按顶部多图轮播渲染（对齐官方网页观感）；无图片时退回渲染子节点。
-     * 轮播切换/指示点/自动播放由壳页 `bbscode.js` 处理，点击图片沿用图片桥。
+     * `[randomblock]`：对齐 web-vite —— 从直接子 TagNode 中随机挑一个渲染；
+     * 没有子标签时退回渲染全部子节点。**不再**把内部所有图片拼成轮播
+     * （tid=38789197 的 randomblock 里是一整个 fixsize 版头，拼轮播会把背景/按钮全拆出来）。
      */
     private fun renderRandomBlock(tag: TagNode) {
-        val rawImages = LinkedHashSet(BbsCodeAlbum.imagesOf(tag))
-        for (name in BbsCodeAlbum.attachNamesOf(tag)) {
-            options.attachResolver?.attach(name)?.url?.let { rawImages += it }
-        }
-        val images = rawImages.mapNotNull { options.urlRewriter?.image(it) ?: it }.filter { it.isNotBlank() }
-        if (images.isEmpty()) {
-            val mark = sb.length
-            renderFloatCollapse(tag.children)
-            if (sb.length == mark) sb.append("""<span class="bb-muted">[随机内容]</span>""")
+        val pool = tag.children.filterIsInstance<TagNode>()
+        val pick = pool.randomOrNull()
+        if (pick != null) {
+            renderNode(pick)
             return
         }
-        sb.append("""<div class="bb-carousel" data-count=""").append(images.size).append("\" data-index=\"0\">")
-        sb.append("""<div class="bb-carousel-track">""")
-        images.forEachIndexed { index, url ->
-            sb.append("""<img class="bb-img bb-carousel-slide""")
-            if (index == 0) sb.append(" is-active")
-            sb.append("\" src=\"").append(esc(url)).append("\" alt=\"轮播图 ${index + 1}/${images.size}\">")
-        }
-        sb.append("</div>")
-        if (images.size > 1) {
-            sb.append("""<button type="button" class="bb-carousel-prev" aria-label="上一张">‹</button>""")
-            sb.append("""<button type="button" class="bb-carousel-next" aria-label="下一张">›</button>""")
-        }
-        sb.append("""<span class="bb-carousel-badge">1/""").append(images.size).append("</span>")
-        if (images.size > 1) {
-            sb.append("""<div class="bb-carousel-dots">""")
-            images.indices.forEach { i ->
-                sb.append("""<button type="button" class="bb-carousel-dot""")
-                if (i == 0) sb.append(" is-active")
-                sb.append("\" data-index=\"").append(i).append("\" aria-label=\"第 ").append(i + 1).append(" 张\"></button>")
-            }
-            sb.append("</div>")
-        }
-        sb.append("</div>")
+        val mark = sb.length
+        renderFloatCollapse(tag.children)
+        if (sb.length == mark) sb.append("""<span class="bb-muted">[随机内容]</span>""")
     }
 
     private fun renderCollapse(tag: TagNode, label: String) {
@@ -689,7 +681,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         val bg = hexColor(argsValues(args, "background").getOrNull(0))
         val bg2 = hexColor(argsValues(args, "background").getOrNull(1))
         if (!(boxW > 0 && boxW < 300 && boxH > 0 && boxH < 300)) {
-            sb.append("<div>").append(childrenInline(tag)).append("</div>")
+            sb.append("<div>").append(childrenInlineDropBlank(tag)).append("</div>")
             return
         }
         sb.append("""<div class="bb-fixblk" style="clear:both;overflow-x:auto;overflow-y:hidden">""")
@@ -704,7 +696,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         }
         if (bg2 != null) sb.append(";background:").append(bg2)
         sb.append("\">")
-        sb.append(childrenInline(tag))
+        sb.append(childrenInlineDropBlank(tag))
         sb.append("</div></div></div>")
     }
 
@@ -722,7 +714,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             }
         }
         sb.append("<div class=\"bb-style\" style=\"").append(css).append("\">")
-        sb.append(childrenInline(tag))
+        sb.append(childrenInlineDropBlank(tag))
         sb.append("</div>")
     }
 
@@ -789,11 +781,20 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
                 if (nums.isNotEmpty()) css.append("filter:drop-shadow(").append(nums.joinToString(" ")).append(' ').append(co).append(");")
             }
         }
-        // dybg：背景图（缩放%;x%;y%;横活动;纵活动;./路径）——v1 只铺图，不做鼠标平移
+        // dybg：背景图（缩放%;x%;y%;横向活动;纵向活动;./路径）——对齐 web-vite 铺图尺寸与初始位置
         argsFirst(args, "dybg")?.let { dybg ->
-            val path = dybg.split(';').firstOrNull { it.startsWith("./") || it.startsWith("http") }
+            val segs = dybg.split(';')
+            val path = segs.firstOrNull { it.startsWith("./") || it.startsWith("http") }
+            val nums = segs.filter { Regex("""^-?[\d.]+%?$""").matches(it) }
             val url = path?.let { options.urlRewriter?.image(it) }
-            if (url != null) css.append("background-image:url('").append(esc(url)).append("');background-size:cover;")
+            if (url != null) {
+                css.append("background-image:url('").append(esc(url)).append("');")
+                nums.getOrNull(0)?.let { css.append("background-size:").append(num(emNum(it))).append("%;") }
+                val px = nums.getOrNull(1) ?: "0%"
+                val py = nums.getOrNull(2) ?: "0%"
+                css.append("background-position:").append(px).append(' ').append(py).append(';')
+                css.append("background-repeat:no-repeat;transition:background-position 0.1s linear;")
+            }
         }
         return css.toString()
     }
@@ -802,10 +803,10 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
 
     private fun cssColor(arg: String?): String {
         val v = arg?.trim()?.lowercase() ?: return "inherit"
-        // CSS 认识的颜色名/rgb()/#hex 直接透传
+        // CSS 认识的颜色名/rgb()/#hex 直接透传（完整标准命名色表，含 tomato/chocolate/coral 等）
         return when {
             Regex("^rgb\\([0-9,\\s]+\\)$").matches(v) || v.startsWith("#") -> v
-            v in NAMED_COLORS -> v
+            CssColors.named(v) != null -> v
             else -> "inherit"
         }
     }
@@ -825,11 +826,5 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
 
     private companion object {
         const val FIX_EM = 13
-
-        val NAMED_COLORS = setOf(
-            "red", "darkred", "blue", "darkblue", "green", "darkgreen", "orange", "purple",
-            "silver", "gray", "grey", "black", "white", "skyblue", "darkorange", "crimson", "sienna",
-            "yellow", "brown", "pink", "cyan", "magenta", "violet", "indigo", "teal", "navy", "olive", "maroon",
-        )
     }
 }

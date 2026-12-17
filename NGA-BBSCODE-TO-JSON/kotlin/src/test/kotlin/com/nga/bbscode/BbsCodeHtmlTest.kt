@@ -118,8 +118,16 @@ class BbsCodeHtmlTest {
         assertTrue(render("[color=#ff0000]x[/color]").contains("""style="color:#ff0000""""))
         assertTrue(render("[color=rgb(1,2,3)]x[/color]").contains("color:rgb(1,2,3)"))
         assertTrue(render("[color=crimson]x[/color]").contains("color:crimson"))
+        // 标准 CSS 命名色（之前缺 tomato/chocolate/coral/orangered/deeppink 等）
+        assertTrue(render("[color=tomato]x[/color]").contains("color:tomato"))
+        assertTrue(render("[color=chocolate]x[/color]").contains("color:chocolate"))
+        assertTrue(render("[color=coral]x[/color]").contains("color:coral"))
+        assertTrue(render("[color=orangered]x[/color]").contains("color:orangered"))
+        assertTrue(render("[color=deeppink]x[/color]").contains("color:deeppink"))
+        assertTrue(render("[color=purple]x[/color]").contains("color:purple"))
         // 未知颜色名降级 inherit，不吞文本
         assertTrue(render("[color=nosuch]字[/color]").contains(">字<"))
+        assertTrue(render("[color=nosuch]字[/color]").contains("color:inherit"))
     }
 
     @Test
@@ -213,18 +221,32 @@ class BbsCodeHtmlTest {
     }
 
     @Test
-    fun `collapse details summary and randomblock carousel`() {
+    fun `collapse details summary and randomblock`() {
         val html = render("[collapse=点我看]内容[/collapse]")
         assertTrue(html.contains("""<details class="bb-collapse"><summary>点我看</summary>"""))
         assertTrue(html.contains("内容</details>"))
-        // randomblock 无图片时退回子内容；有图时输出轮播
+        // randomblock 对齐 web-vite：无子标签渲染全部子内容；有子标签只随机挑一个渲染，不拼轮播
         assertTrue(render("[randomblock]x[/randomblock]").contains("x"))
-        val carousel = render("[randomblock][img]https://img.nga.cn/a.jpg[/img][img]https://img.nga.cn/b.jpg[/img][/randomblock]")
-        assertTrue(carousel.contains("""class="bb-carousel""""))
-        assertTrue(carousel.contains("bb-carousel-slide"))
-        assertTrue(carousel.contains("bb-carousel-dot"))
-        assertTrue(carousel.contains("https://img.nga.cn/a.jpg"))
-        assertTrue(carousel.contains("https://img.nga.cn/b.jpg"))
+        val passthrough = object : HtmlUrlRewriter {
+            override fun image(raw: String): String = raw
+            override fun smile(node: TagNode): String? = null
+        }
+        val picked = render(
+            "[randomblock][img]https://img.nga.cn/a.jpg[/img][img]https://img.nga.cn/b.jpg[/img][/randomblock]",
+            passthrough,
+        )
+        assertFalse(picked.contains("bb-carousel"))
+        assertEquals(1, Regex("class=\"bb-img\"").findAll(picked).count())
+        assertTrue(picked.contains("a.jpg") xor picked.contains("b.jpg"))
+        // tid=38789197 的 randomblock 内是一整个 fixsize 版头：直接渲染该版头，不再把内部图片拆成轮播
+        val header = render(
+            "[randomblock][fixsize height 19.3 width 90 153 background #080605]" +
+                "[style width 50% height 100% left 0 top 0][img]./mon_202603/17/mask.png[/img][/style]" +
+                "[/fixsize][/randomblock]",
+        )
+        assertFalse(header.contains("bb-carousel"))
+        assertTrue(header.contains("bb-fixblk"))
+        assertTrue(header.contains("bb-style"))
     }
 
     @Test
@@ -304,6 +326,39 @@ class BbsCodeHtmlTest {
         assertTrue(html.contains("font-size:26px"))
         assertTrue(html.contains("color:#fff"))
         assertTrue(html.contains("font-family:serif"))
+    }
+
+    @Test
+    fun `style percent sizes drop blank newlines and dybg background`() {
+        val rewriter = object : HtmlUrlRewriter {
+            override fun image(raw: String): String? = "https://img.nga.cn/attachments/${raw.removePrefix("./")}".takeIf { raw.startsWith("./") }
+            override fun smile(node: TagNode): String? = null
+        }
+        val html = render(
+            "[style width 50% height 100% left 0 top 0 dybg 125%;50%;50%;8%;8%;./mon_202612/16/bg.webp]<br/>" +
+                "[img]./mon_202603/17/mask.png[/img][/style]",
+            rewriter,
+        )
+        // 百分比尺寸不再被 toFloatOrNull 吞掉
+        assertTrue(html.contains("width:50%"))
+        assertTrue(html.contains("height:100%"))
+        // style 内的空换行被过滤，不把绝对定位内容下推
+        assertFalse(html.contains("<br>"))
+        // dybg 输出背景图尺寸/位置/不重复/过渡，对齐 web-vite
+        assertTrue(html.contains("background-image:url('https://img.nga.cn/attachments/mon_202612/16/bg.webp')"))
+        assertTrue(html.contains("background-size:125%"))
+        assertTrue(html.contains("background-position:50% 50%"))
+        assertTrue(html.contains("background-repeat:no-repeat"))
+        assertTrue(html.contains("transition:background-position 0.1s linear"))
+    }
+
+    @Test
+    fun `fixsize drops blank lines before absolute children`() {
+        val html = render("[fixsize height 19.3 width 90 153]<br/><br/>[style left 0 top 0]x[/style][/fixsize]")
+        assertTrue(html.contains("bb-fixblk"))
+        assertTrue(html.contains("class=\"bb-style\""))
+        // 版头内容前不应有 <br><br> 把遮罩图往下推
+        assertFalse(Regex("bb-fix-inner\">\\s*<br>").containsMatchIn(html))
     }
 
     @Test
