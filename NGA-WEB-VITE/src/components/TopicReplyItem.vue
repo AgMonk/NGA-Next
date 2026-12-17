@@ -17,7 +17,7 @@
  *   威望与发帖数（一行，发帖 <100 标红）、IP 属地（dark tag，无前缀）与注册时长
  *   （不足 3 个月才显示）、徽章、匿名名。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { AttachItem, AlterLog, ReplyItem, TopicDetail, TopicUser } from '@/api/topicRead'
@@ -574,13 +574,17 @@ async function toggleNotice(off: boolean) {
   }
 }
 
-/** IP 属地：开启设置后按需订阅（缓存命中同步回调，未命中入队串行查询） */
-if (settings.showIpLoc && !isAnonymous.value && props.item.authorid > 0) {
+/** IP 属地：开启设置后按需订阅（缓存命中同步回调，未命中入队串行查询）
+ *  用 watchEffect 响应设置/作者/缓存变化，兼容设置后开、组件复用与 null 重试。 */
+watchEffect(() => {
+  if (!settings.showIpLoc || isAnonymous.value || props.item.authorid <= 0) return
   const key = String(props.item.authorid)
-  if (props.ipLocMap && props.ipLocMap[key] === undefined) {
+  if (!props.ipLocMap) return
+  const cur = props.ipLocMap[key]
+  if (cur === undefined || cur === null) {
     lookupIpLoc(key, (loc) => emit('ip-loc', key, loc))
   }
-}
+})
 </script>
 
 <template>

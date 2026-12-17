@@ -49,16 +49,19 @@ function pump() {
 
 async function run(uid: string) {
   let loc: string | null = null
+  let failed = false
   let limited = false
   try {
     loc = (await fetchIpLoc(uid)) ?? null
   } catch (e) {
+    failed = true
     limited = isRateLimited(e)
   }
   active--
 
-  // 503：本次结果不可信，放回队首等冷却；不写缓存、不回调订阅者
-  if (limited) {
+  // 失败（含 503）：结果不可信，不写缓存、入队重试；重试用尽也不写 null 缓存，
+  // 只向当前订阅者回 null（下次重新挂载/刷新页面仍会再试）。
+  if (failed) {
     const tries = (attempts.get(uid) ?? 0) + 1
     attempts.set(uid, tries)
     if (tries <= MAX_RETRY) {
@@ -66,15 +69,15 @@ async function run(uid: string) {
       cooldownTimer = setTimeout(() => {
         cooldownTimer = undefined
         pump()
-      }, COOLDOWN_MS)
+      }, limited ? COOLDOWN_MS : 1500)
       return
     }
-    // 重试用尽：按失败落缓存，避免同一 uid 反复撞限流
+    attempts.delete(uid)
+  } else {
+    cache.set(uid, loc)
+    attempts.delete(uid)
   }
-
-  cache.set(uid, loc)
-  attempts.delete(uid)
-  for (const cb of pending.get(uid) ?? []) cb(loc)
+  for (const cb of pending.get(uid) ?? []) cb(failed ? null : loc)
   pending.delete(uid)
   pump()
 }
