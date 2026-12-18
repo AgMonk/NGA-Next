@@ -230,6 +230,7 @@ data class TopicSummary(
  *
  * 对象形态下 key 前缀 `t` 表示合集（`t47206901`），与 bit 位 16 双保险判合集。
  */
+@Serializable
 data class SubForum(
     val id: Long,
     val name: String,
@@ -259,7 +260,7 @@ data class SubForum(
             (bit and (BIT_BLOCKED or BIT_MERGED_512)) == (BIT_BLOCKED or BIT_MERGED_512) ||
             (bit and (BIT_BLOCKED or BIT_BLOCKED_1024)) == (BIT_BLOCKED or BIT_BLOCKED_1024)
 
-    private companion object {
+    companion object {
         const val BIT_SELECTABLE = 2
         const val BIT_MERGED = 4
         const val BIT_COLLECTION = 16
@@ -270,6 +271,7 @@ data class SubForum(
 }
 
 /** 一页主题列表。`totalRows` 是版面总主题数，`rowsPage` 是本页声明容量（可能因屏蔽少于它）。 */
+@Serializable
 data class TopicListPage(
     val items: List<TopicSummary>,
     /**
