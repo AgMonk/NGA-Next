@@ -37,6 +37,7 @@ import com.nga.next.data.ProfileReportRecord
 import com.nga.next.data.ProfileStats
 import com.nga.next.database.ProfileReportPhase
 import com.nga.next.database.ProfileReportStatus
+import com.nga.next.ui.common.NgaDatePickerField
 import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.viewmodel.ProfileAnalysisUiState
@@ -67,7 +68,16 @@ fun ProfileAnalysisScreen(
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
 
-    val nameOf: (Long) -> String = { fid -> forumNames[fid] ?: "版面 $fid" }
+    val recordedNames: Map<Long, String> = buildMap {
+        state.buckets.forEach { if (it.name.isNotBlank()) put(it.fid, it.name) }
+        state.groups.forEach { if (it.name.isNotBlank()) put(it.fid, it.name) }
+        state.report?.records?.forEach { if (it.forumName.isNotBlank()) put(it.fid, it.forumName) }
+    }
+    val nameOf: (Long) -> String = { fid ->
+        forumNames[fid]?.takeIf { it.isNotBlank() }
+            ?: recordedNames[fid]?.takeIf { it.isNotBlank() }
+            ?: if (fid < 0L) "个人版面 ${-fid}" else "版面 $fid"
+    }
 
     Scaffold(
         topBar = {
@@ -82,6 +92,18 @@ fun ProfileAnalysisScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { QueryCard(state = state, vm = vm) }
+
+            if (state.history.isNotEmpty()) {
+                item {
+                    HistoryCard(
+                        history = state.history,
+                        onOpen = { vm.loadReport(it.id) },
+                        onResume = { vm.resume(it.id) },
+                        onDelete = { vm.deleteReport(it.id) },
+                        onFavorite = { vm.toggleFavorite(it) },
+                    )
+                }
+            }
 
             if (state.status != ProfileReportStatus.IDLE) {
                 item { ProgressCard(state = state) }
@@ -103,18 +125,6 @@ fun ProfileAnalysisScreen(
                         onExportBbcode = onExportBbcode,
                         onExportHtml = onExportHtml,
                         onExportPng = onExportPng,
-                    )
-                }
-            }
-
-            if (state.history.isNotEmpty()) {
-                item {
-                    HistoryCard(
-                        history = state.history,
-                        onOpen = { vm.loadReport(it.id) },
-                        onResume = { vm.resume(it.id) },
-                        onDelete = { vm.deleteReport(it.id) },
-                        onFavorite = { vm.toggleFavorite(it) },
                     )
                 }
             }
@@ -140,18 +150,16 @@ private fun QueryCard(state: ProfileAnalysisUiState, vm: ProfileAnalysisViewMode
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                NgaDatePickerField(
                     value = state.startDate,
                     onValueChange = vm::setStartDate,
-                    label = { Text("开始日期") },
-                    singleLine = true,
+                    label = "开始日期",
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedTextField(
+                NgaDatePickerField(
                     value = state.endDate,
                     onValueChange = vm::setEndDate,
-                    label = { Text("结束日期") },
-                    singleLine = true,
+                    label = "结束日期",
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -164,17 +172,7 @@ private fun QueryCard(state: ProfileAnalysisUiState, vm: ProfileAnalysisViewMode
                         Button(onClick = { vm.retry() }) { Text("继续") }
                     }
                     else -> {
-                        Button(
-                            onClick = {
-                                val uid = state.uidInput.trim().toLongOrNull() ?: 0L
-                                val uname = if (state.uidInput.trim().matches(Regex("""^\d+$"""))) {
-                                    ""
-                                } else {
-                                    state.uidInput.trim()
-                                }
-                                vm.start(uid, uname, state.startDate, state.endDate)
-                            },
-                        ) { Text("开始分析") }
+                        Button(onClick = { vm.startAnalysis(state.startDate, state.endDate) }) { Text("开始分析") }
                     }
                 }
             }
@@ -217,13 +215,16 @@ private fun ProgressCard(state: ProfileAnalysisUiState) {
             }
 
             val pct = state.progressPct
-            if (pct != null) {
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { pct / 100f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            // 仅查询进行中 / 暂停时展示进度条；分析完成后不再显示加载动画。
+            if (state.status == ProfileReportStatus.RUNNING || state.status == ProfileReportStatus.PAUSED) {
+                if (pct != null) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { pct / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else if (state.status == ProfileReportStatus.RUNNING) {
+                    androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
 
             if (state.topicsTotal != null) {
@@ -323,39 +324,6 @@ private fun DistributionSection(
             // 条形图：前 N 项，其余合并「其他」
             chartRows.forEach { row ->
                 BarRow(row = row, maxValue = maxValue)
-            }
-
-            HorizontalDivider()
-
-            // 完整表格：所有版面（含长尾）
-            rows.forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        row.name,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "主题 ${row.topics}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "回复 ${row.replies}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "${row.value}（${(row.ratio * 100).format1f()}%）",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
             }
         }
     }
@@ -531,12 +499,13 @@ private fun ExportCard(
         ) {
             Text("导出", style = MaterialTheme.typography.titleMedium)
             Text(
-                "三个分布区只出图（前 $CHART_TOP_N 个版面，其余归入「其他」）；完整明细见 HTML / BBCode。",
+                "三个分布区只出图（前 $CHART_TOP_N 个版面，其余归入「其他」）；完整明细见 HTML / BBCode。" +
+                    "BBCode 复制到剪贴板，HTML / PNG 保存到公共下载目录的 nga-next 文件夹。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onExportBbcode(report) }) { Text("BBCode") }
+                Button(onClick = { onExportBbcode(report) }) { Text("复制 BBCode") }
                 Button(onClick = { onExportHtml(report) }) { Text("HTML") }
                 Button(onClick = { onExportPng(report) }) { Text("PNG") }
             }

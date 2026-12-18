@@ -123,6 +123,20 @@ class ProfileExportTest {
         assertTrue(bb.contains("[i]（无主题记录）[/i]"))
     }
 
+    @Test
+    fun `记录内 forumName 在无外部映射时也可用于导出`() {
+        val recs = listOf(
+            ActivityRecord(ActivityKind.TOPIC, 4001, 999, "带版面名主题", 1765300000L, forumName = "已记录版面"),
+        )
+        val bb = ProfileExport.buildBbcode(report(recs), emptyMap(), emptyMap())
+        assertTrue(bb.contains("已记录版面"))
+        assertFalse(bb.contains("版面 999"))
+
+        val html = ProfileExport.buildStandaloneHtml(report(recs), emptyMap(), emptyMap())
+        assertTrue(html.contains("已记录版面"))
+        assertFalse(html.contains("版面 999"))
+    }
+
     // ==================== 单文件 HTML ====================
 
     @Test

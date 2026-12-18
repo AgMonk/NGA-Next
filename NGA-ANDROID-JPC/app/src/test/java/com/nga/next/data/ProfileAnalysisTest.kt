@@ -458,4 +458,64 @@ class ProfileAnalysisTest {
         advanceUntilIdle()
         assertTrue(vm.uiState.value.errorMessage.orEmpty().contains("日期"))
     }
+
+    @Test
+    fun `VM 从 uid 启动时解析用户名并写入报告`() = runTest {
+        val repo = FakeProfileAnalysisRepository()
+        val fetcher = FakeFetcher(
+            topics = listOf(AuthorPage(listOf(rec(ActivityKind.TOPIC, 1L, 100L, "主题", rangeStart + 100)))),
+        )
+        val holder = object { var cb: (suspend (ProfileJobState) -> Unit)? = null }
+        val engine = ProfileAnalysisEngine(
+            fetcher = fetcher,
+            repo = repo,
+            onState = { holder.cb?.invoke(it) },
+            sleeper = {},
+            clock = { CLOCK_MS },
+        )
+        var resolveCalls = 0
+        val vm = ProfileAnalysisViewModel(
+            repo = repo,
+            engine = engine,
+            zone = zone,
+            resolveUsername = { uid -> resolveCalls++; if (uid == 99L) "自动解析用户名" else "" },
+        )
+        holder.cb = vm::onEngineState
+
+        vm.setTargetUser(99L, "")
+        vm.startAnalysis("2023-11-15", "2023-11-16")
+        advanceUntilIdle()
+
+        assertEquals(1, resolveCalls)
+        assertEquals("自动解析用户名", vm.uiState.value.uname)
+        assertTrue(repo.records.any { it.uid == 99L && it.uname == "自动解析用户名" })
+    }
+
+    @Test
+    fun `VM 加载旧报告时回填记录内缺失的版面名`() = runTest {
+        val repo = FakeProfileAnalysisRepository()
+        val id = repo.upsert(
+            ProfileReportRecord(
+                uid = 99L,
+                uname = "旧用户",
+                rangeStart = rangeStart,
+                rangeEnd = rangeEnd,
+                records = listOf(rec(ActivityKind.TOPIC, 1L, 650L, "旧主题", rangeStart + 100)),
+                createdAt = 1L,
+                updatedAt = 1L,
+            ),
+        )
+        val vm = ProfileAnalysisViewModel(
+            repo = repo,
+            engine = engine(FakeFetcher(), repo),
+            zone = zone,
+            resolveForumName = { fid -> if (fid == 650L) "原神" else "" },
+        )
+        vm.loadReport(id)
+        advanceUntilIdle()
+
+        assertEquals("原神", vm.uiState.value.buckets.first().name)
+        assertEquals("原神", vm.uiState.value.report?.records?.first()?.forumName)
+        assertEquals("原神", repo.records.first { it.id == id }.records.first().forumName)
+    }
 }

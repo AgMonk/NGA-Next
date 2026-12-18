@@ -16,8 +16,11 @@ import org.junit.Test
 class SettingsGroupingTest {
 
     @Test
-    fun `行为 tab 只保留主题打开行为分组`() {
-        assertEquals(listOf(SettingsGrouping.GROUP_BEHAVIOR_OPEN), SettingsGrouping.behaviorTabGroups)
+    fun `行为 tab 包含主题打开行为与发帖回复分组`() {
+        assertEquals(
+            listOf(SettingsGrouping.GROUP_BEHAVIOR_OPEN, SettingsGrouping.GROUP_BEHAVIOR_POST),
+            SettingsGrouping.behaviorTabGroups,
+        )
         assertFalse(
             SettingsGrouping.behaviorTabGroups.contains(SettingsGrouping.GROUP_APPEARANCE_RENDER),
         )

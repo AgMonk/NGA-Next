@@ -151,12 +151,13 @@ class DefaultProfileAnalysisRepository(
             truncated = truncated,
             first = span?.first,
             last = span?.last,
-            buckets = buckets.map { BucketDto(it.fid, it.topics, it.replies, it.total) },
+            buckets = buckets.map { BucketDto(it.fid, it.topics, it.replies, it.total, it.name) },
             groups = groups.map { group ->
                 GroupDto(
                     fid = group.fid,
                     count = group.count,
                     topics = group.topics.map { it.toDto() },
+                    name = group.name,
                 )
             },
         )
@@ -216,6 +217,7 @@ class DefaultProfileAnalysisRepository(
         fid = fid,
         subject = subject,
         time = time,
+        forumName = forumName,
     )
 
     private fun RecordDto.toRecord(): ActivityRecord = ActivityRecord(
@@ -224,6 +226,7 @@ class DefaultProfileAnalysisRepository(
         fid = fid,
         subject = subject,
         time = time,
+        forumName = forumName,
     )
 
     private companion object {
@@ -247,6 +250,7 @@ internal data class RecordDto(
     val fid: Long,
     val subject: String,
     val time: Long,
+    val forumName: String = "",
 )
 
 /** 版面聚合行 DTO（`stats_json.buckets`）。 */
@@ -256,6 +260,7 @@ internal data class BucketDto(
     val topics: Int,
     val replies: Int,
     val total: Int,
+    val name: String = "",
 )
 
 /** 版面主题明细分组 DTO（`stats_json.groups`）。 */
@@ -264,6 +269,7 @@ internal data class GroupDto(
     val fid: Long,
     val count: Int,
     val topics: List<RecordDto>,
+    val name: String = "",
 )
 
 /** 聚合快照 DTO（`stats_json` 根对象；体积护栏由引擎在落库前校验）。 */

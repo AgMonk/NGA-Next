@@ -135,14 +135,13 @@ interface TopicReadCacheDao {
         ReplyHistoryEntity::class,
         ReplyHistoryTaskEntity::class,
         ReplyHistoryTaskLogEntity::class,
-        ReplyHistoryTopicEntity::class,
-        ReplyHistoryUserEntity::class,
+        ReplyHistoryObservationEntity::class,
         ReportHistoryEntity::class,
         // 第 37 批：A20 匿名识破结论（reveal_result） + A21 画像报告（profile_report）
         RevealResultEntity::class,
         ProfileReportEntity::class,
     ],
-    version = 9,
+    version = 11,
     exportSchema = true,
 )
 abstract class NgaDatabase : RoomDatabase() {
@@ -341,6 +340,115 @@ abstract class NgaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 → v10：回复历史重建。
+         *
+         * - `reply_history` 改为 `(topic_id, reply_id, item_timestamp)` 复合主键，旧记录按
+         *   `max(last_edit, post_date_time)` 折算条目时间戳后 `INSERT OR IGNORE` 迁入；
+         * - 重建旧 App 口径的三个检索组合索引；
+         * - 日志表追加 `page` / `attempt` / `result` 字段并回填旧日志结果；
+         * - 清空旧版自动归集的观察主题/用户，改为用户显式配置（记录、任务与日志保留）。
+         */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reply_history_new` (
+                        `reply_id` INTEGER NOT NULL,
+                        `topic_id` INTEGER NOT NULL,
+                        `item_timestamp` INTEGER NOT NULL,
+                        `topic_title` TEXT,
+                        `content` TEXT NOT NULL,
+                        `floor_number` INTEGER NOT NULL,
+                        `author_uid` INTEGER NOT NULL,
+                        `username` TEXT NOT NULL,
+                        `title` TEXT,
+                        `anonymous` INTEGER NOT NULL,
+                        `has_image` INTEGER NOT NULL,
+                        `post_date_time` INTEGER NOT NULL,
+                        `last_edit` INTEGER NOT NULL,
+                        `created_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`topic_id`, `reply_id`, `item_timestamp`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `reply_history_new` (
+                        `reply_id`, `topic_id`, `item_timestamp`, `topic_title`, `content`,
+                        `floor_number`, `author_uid`, `username`, `title`, `anonymous`,
+                        `has_image`, `post_date_time`, `last_edit`, `created_at`
+                    )
+                    SELECT
+                        `reply_id`, `topic_id`, MAX(`last_edit`, `post_date_time`), `topic_title`, `content`,
+                        `floor_number`, `author_uid`, `username`, `title`, `anonymous`,
+                        `has_image`, `post_date_time`, `last_edit`, `created_at`
+                    FROM `reply_history`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `reply_history`")
+                db.execSQL("ALTER TABLE `reply_history_new` RENAME TO `reply_history`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reply_history_reply_id` ON `reply_history` (`reply_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reply_history_topic_id` ON `reply_history` (`topic_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reply_history_author_uid` ON `reply_history` (`author_uid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reply_history_item_timestamp` ON `reply_history` (`item_timestamp`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reply_history_post_date_time` ON `reply_history` (`post_date_time`)")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `search_0` ON `reply_history` (`topic_id`, `item_timestamp`, `has_image`, `anonymous`, `author_uid`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `search_1` ON `reply_history` (`item_timestamp`, `has_image`, `anonymous`, `author_uid`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `search_2` ON `reply_history` (`has_image`, `anonymous`, `author_uid`)",
+                )
+
+                db.execSQL("ALTER TABLE `reply_history_task_log` ADD COLUMN `page` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `reply_history_task_log` ADD COLUMN `attempt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `reply_history_task_log` ADD COLUMN `result` TEXT NOT NULL DEFAULT 'INFO'")
+                db.execSQL(
+                    "UPDATE `reply_history_task_log` SET `result` = CASE WHEN `code` = 200 THEN 'SUCCESS' ELSE 'FAILED' END",
+                )
+
+                db.execSQL("DELETE FROM `reply_history_topic`")
+                db.execSQL("DELETE FROM `reply_history_user`")
+            }
+        }
+
+        /** v10 → v11：观察主题与观察用户合并为一张 reply_history_observation 表，保留已有数据。 */
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reply_history_observation` (
+                        `kind` TEXT NOT NULL,
+                        `target_id` INTEGER NOT NULL,
+                        `target_name` TEXT NOT NULL,
+                        `count` INTEGER NOT NULL,
+                        PRIMARY KEY(`kind`, `target_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_reply_history_observation_target_id` ON `reply_history_observation` (`target_id`)",
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `reply_history_observation` (`kind`, `target_id`, `target_name`, `count`)
+                    SELECT 'TOPIC', `topic_id`, `title`, `count` FROM `reply_history_topic`
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `reply_history_observation` (`kind`, `target_id`, `target_name`, `count`)
+                    SELECT 'USER', `user_id`, `username`, `count` FROM `reply_history_user`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `reply_history_topic`")
+                db.execSQL("DROP TABLE `reply_history_user`")
+            }
+        }
+
         fun create(context: Context): NgaDatabase =
             Room.databaseBuilder(context.applicationContext, NgaDatabase::class.java, NAME)
                 .addMigrations(
@@ -352,6 +460,8 @@ abstract class NgaDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
                 )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

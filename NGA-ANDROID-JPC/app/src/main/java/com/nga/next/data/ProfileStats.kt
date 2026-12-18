@@ -16,13 +16,15 @@ object ProfileStats {
     /** 按版面聚合并排序（合计数倒序；同数则主题数倒序，再按 fid 升序稳定）。 */
     fun buildForumBuckets(records: List<ActivityRecord>): List<ForumBucket> {
         val map = LinkedHashMap<Long, Triple<Int, Int, Int>>()
+        val names = HashMap<Long, String>()
         for (r in records) {
             val cur = map[r.fid] ?: Triple(0, 0, 0)
             val topics = cur.first + if (r.kind == ActivityKind.TOPIC) 1 else 0
             val replies = cur.second + if (r.kind == ActivityKind.REPLY) 1 else 0
             map[r.fid] = Triple(topics, replies, cur.third + 1)
+            if (r.forumName.isNotBlank() && names[r.fid].isNullOrBlank()) names[r.fid] = r.forumName
         }
-        return map.map { (fid, v) -> ForumBucket(fid, v.first, v.second, v.third) }
+        return map.map { (fid, v) -> ForumBucket(fid, v.first, v.second, v.third, names[fid].orEmpty()) }
             .sortedWith(compareByDescending<ForumBucket> { it.total }
                 .thenByDescending { it.topics }
                 .thenBy { it.fid })
@@ -34,13 +36,15 @@ object ProfileStats {
      */
     fun buildForumTopicGroups(records: List<ActivityRecord>): List<ForumTopicGroup> {
         val map = LinkedHashMap<Long, MutableList<ActivityRecord>>()
+        val names = HashMap<Long, String>()
         for (r in records) {
             if (r.kind != ActivityKind.TOPIC) continue
             map.getOrPut(r.fid) { mutableListOf() }.add(r)
+            if (r.forumName.isNotBlank() && names[r.fid].isNullOrBlank()) names[r.fid] = r.forumName
         }
         return map.map { (fid, list) ->
             val sorted = list.sortedWith(compareByDescending<ActivityRecord> { it.time }.thenBy { it.tid })
-            ForumTopicGroup(fid = fid, count = sorted.size, topics = sorted)
+            ForumTopicGroup(fid = fid, count = sorted.size, topics = sorted, name = names[fid].orEmpty())
         }.sortedWith(compareByDescending<ForumTopicGroup> { it.count }.thenBy { it.fid })
     }
 
@@ -56,7 +60,7 @@ object ProfileStats {
             DistributionMode.ALL -> b.total
         }
         val rows = buckets
-            .map { b -> DistributionRow(fid = b.fid, name = nameOf(b.fid), value = pick(b), ratio = 0.0, topics = b.topics, replies = b.replies) }
+            .map { b -> DistributionRow(fid = b.fid, name = b.name.ifBlank { nameOf(b.fid) }, value = pick(b), ratio = 0.0, topics = b.topics, replies = b.replies) }
             .filter { it.value > 0 }
             .sortedWith(compareByDescending<DistributionRow> { it.value }.thenBy { it.fid })
         val total = rows.sumOf { it.value }

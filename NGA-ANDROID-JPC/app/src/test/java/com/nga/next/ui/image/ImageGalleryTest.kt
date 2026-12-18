@@ -57,6 +57,23 @@ class ImageGalleryTest {
         assertTrue(collect("只是文字，没有附件").isEmpty())
     }
 
+    @Test
+    fun `正文图与附件图合并时相同地址只保留一份`() {
+        val body = collect("[img]./mon_202612/10/a.jpg[/img][img]./mon_202612/10/b.jpg[/img]")
+        val attaches = listOf(
+            "https://img.nga.cn/attachments/mon_202612/10/a.jpg",
+            "https://img.nga.cn/attachments/mon_202612/10/c.jpg",
+        )
+        assertEquals(
+            listOf(
+                "https://img.nga.cn/attachments/mon_202612/10/a.jpg",
+                "https://img.nga.cn/attachments/mon_202612/10/b.jpg",
+                "https://img.nga.cn/attachments/mon_202612/10/c.jpg",
+            ),
+            mergeImageGallery(body, attaches),
+        )
+    }
+
     /** 6.9：混写按后缀分派——`[img]` 里塞 mp4 不是图片，`[flash]` 里塞 jpg 是图片。 */
     @Test
     fun `视频音频不进图片查看器 图片混在媒体标签里要收`() {

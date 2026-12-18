@@ -251,7 +251,7 @@ fun EditScreen(
                                 pending = pending,
                                 existing = existing,
                                 busy = attBusy,
-                                onPick = vm::addAttachment,
+                                onPick = vm::addAttachments,
                                 onRemovePending = vm::removePending,
                                 onDeleteExisting = vm::deleteExisting,
                                 onInsert = { url, isImg, size ->

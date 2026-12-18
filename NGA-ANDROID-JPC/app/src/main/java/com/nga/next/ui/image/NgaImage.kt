@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,12 +26,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Precision
 import kotlinx.coroutines.launch
 
 /**
@@ -134,16 +137,27 @@ fun NgaImage(
             } else {
                 Modifier.size(36.dp)
             }
-            val imageModifier = if (fitted != null) {
-                Modifier.size(fitted.first.dp, fitted.second.dp)
-            } else {
-                placeholderModifier
+            // 请求尺寸按正文框宽度 / 高度上限换算成像素，避免首次加载被占位框尺寸下采样；
+            // INEXACT 禁止 Coil 放大原图，保证小图仍按原始像素尺寸（1px = 1dp）显示。
+            val density = LocalDensity.current
+            val requestWidth = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
+            val requestHeight = with(density) { MAX_IMAGE_HEIGHT.roundToPx() }.coerceAtLeast(1)
+            val request = remember(context, model, requestWidth, requestHeight) {
+                ImageRequest.Builder(context)
+                    .data(model)
+                    .size(requestWidth, requestHeight)
+                    .precision(Precision.INEXACT)
+                    .crossfade(true)
+                    .build()
+            }
+            val loadingIndicator = @Composable {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(if (fillWidth) 24.dp else 18.dp),
+                    strokeWidth = 2.dp,
+                )
             }
             SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(model)
-                    .crossfade(true)
-                    .build(),
+                model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Fit,
                 onSuccess = { state ->
@@ -152,19 +166,20 @@ fun NgaImage(
                         naturalSize = IntSize(intrinsic.width.toInt(), intrinsic.height.toInt())
                     }
                 },
-                modifier = imageModifier
+                // 加载中不给图片节点固定 36dp 占位约束，让 Coil 拿到的仍是正文可用宽度
+                modifier = (if (fitted != null) Modifier.size(fitted.first.dp, fitted.second.dp) else Modifier)
                     .clip(RoundedCornerShape(6.dp))
                     .then(clickable),
                 loading = {
                     Box(placeholderModifier, contentAlignment = Alignment.Center) {
-                        if (fillWidth) Text("图片加载中…", style = MaterialTheme.typography.labelMedium)
+                        loadingIndicator()
                     }
                 },
                 error = {
                     if (index < candidates.lastIndex) {
                         LaunchedEffect(index) { index += 1 }
                         Box(placeholderModifier, contentAlignment = Alignment.Center) {
-                            if (fillWidth) Text("换节点重试…", style = MaterialTheme.typography.labelMedium)
+                            loadingIndicator()
                         }
                     } else {
                         Box(placeholderModifier.padding(vertical = if (fillWidth) 8.dp else 0.dp), contentAlignment = Alignment.Center) {
@@ -185,6 +200,7 @@ fun NgaImage(
     SubcomposeAsyncImage(
         model = ImageRequest.Builder(context)
             .data(model)
+            .precision(Precision.INEXACT)
             .crossfade(true)
             .build(),
         contentDescription = contentDescription,
@@ -196,7 +212,7 @@ fun NgaImage(
             .then(clickable),
         loading = {
             Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
-                Text("图片加载中…", style = MaterialTheme.typography.labelMedium)
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
             }
         },
         error = {
@@ -204,7 +220,7 @@ fun NgaImage(
             if (index < candidates.lastIndex) {
                 LaunchedEffect(index) { index += 1 }
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    Text("换节点重试…", style = MaterialTheme.typography.labelMedium)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 }
             } else {
                 Box(

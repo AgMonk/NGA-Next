@@ -227,7 +227,7 @@ fun PostScreen(
                                 pending = attachments,
                                 existing = emptyList(),
                                 busy = uploading,
-                                onPick = vm::addAttachment,
+                                onPick = vm::addAttachments,
                                 onRemovePending = vm::removeAttachment,
                                 onDeleteExisting = {},
                                 onInsert = { url, isImg, size ->

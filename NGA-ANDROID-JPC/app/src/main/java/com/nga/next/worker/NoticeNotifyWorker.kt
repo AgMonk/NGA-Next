@@ -15,6 +15,7 @@ import androidx.work.workDataOf
 import com.nga.next.app.NgaApp
 import com.nga.next.data.DefaultNoticeRepository
 import com.nga.next.data.NoticeNotifyEntry
+import com.nga.next.data.NoticeUnreadCounter
 import com.nga.next.data.buildNoticeEntries
 import com.nga.next.data.unreadNoticeItems
 import com.nga.next.mmkv.MmkvNoticeCache
@@ -65,6 +66,7 @@ class NoticeNotifyWorker(
 
                 val fetched = repo.getAll()
                 val merged = MmkvNoticeCache.merge(uid, fetched)
+                NoticeUnreadCounter.refresh(uid)
                 val unread = unreadNoticeItems(
                     box = merged,
                     watermark = MmkvNoticeWatermark.get(uid),

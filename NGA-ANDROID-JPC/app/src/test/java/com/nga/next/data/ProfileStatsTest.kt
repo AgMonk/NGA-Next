@@ -38,6 +38,25 @@ class ProfileStatsTest {
     }
 
     @Test
+    fun `记录内保存的版面名进入聚合结果并优先于 fid 兜底`() {
+        val records = listOf(
+            ActivityRecord(ActivityKind.TOPIC, 1, 650L, "A", 1_700_000_100, forumName = "原神"),
+            ActivityRecord(ActivityKind.REPLY, 2, 650L, "B", 1_700_000_200),
+            ActivityRecord(ActivityKind.TOPIC, 3, 324L, "C", 1_700_000_300, forumName = "手游综合"),
+        )
+
+        val buckets = ProfileStats.buildForumBuckets(records)
+        val groups = ProfileStats.buildForumTopicGroups(records)
+
+        assertEquals("原神", buckets.first { it.fid == 650L }.name)
+        assertEquals("手游综合", buckets.first { it.fid == 324L }.name)
+        assertEquals("原神", groups.first { it.fid == 650L }.name)
+        val rows = ProfileStats.distributionOf(buckets, DistributionMode.ALL) { "版面 $it" }
+        assertEquals("原神", rows.first { it.fid == 650L }.name)
+        assertEquals("手游综合", rows.first { it.fid == 324L }.name)
+    }
+
+    @Test
     fun `groups 只收主题 按 count 降序 主题时间倒序`() {
         val records = listOf(
             rec(ActivityKind.TOPIC, 1, 100L, "旧", 1_700_000_100),

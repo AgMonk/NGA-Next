@@ -1,7 +1,9 @@
 package com.nga.next.ui.user
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,11 +15,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.nga.next.ui.image.ImageViewerDialog
 import com.nga.next.ui.image.NgaImage
+import com.nga.next.ui.image.NgaImageUrl
 import com.nga.next.viewmodel.UserUiState
 
 /**
@@ -41,6 +49,10 @@ fun ProfileHeaderCard(
     onToggleFollow: () -> Unit,
 ) {
     val u = state.user
+    val avatars = remember(u.avatar) {
+        NgaImageUrl.avatarUrls(u.avatar, "img.nga.cn/attachments")
+    }
+    var avatarPreviewIndex by remember(u.uid) { mutableStateOf<Int?>(null) }
     Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // ---- 基础资料 ----
@@ -80,6 +92,31 @@ fun ProfileHeaderCard(
                             color = if (u.isFollowed) MaterialTheme.colorScheme.onSurfaceVariant
                             else MaterialTheme.colorScheme.primary,
                         )
+                    }
+                }
+            }
+            // 头像相册（8.6）：多头像用户展示全部原图；本人即使没有头像也展示空态
+            if (avatars.size > 1 || selfUid == u.uid) {
+                HorizontalDivider()
+                SectionHeader("头像（${avatars.size}）")
+                if (avatars.isEmpty()) {
+                    Text(
+                        text = "未设置头像",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        avatars.forEachIndexed { index, url ->
+                            UserAvatar(
+                                avatar = url,
+                                size = 72.dp,
+                                modifier = Modifier.clickable { avatarPreviewIndex = index },
+                            )
+                        }
                     }
                 }
             }
@@ -181,6 +218,13 @@ fun ProfileHeaderCard(
                 )
             }
         }
+    }
+    avatarPreviewIndex?.let { index ->
+        ImageViewerDialog(
+            images = avatars,
+            startIndex = index,
+            onDismiss = { avatarPreviewIndex = null },
+        )
     }
 }
 

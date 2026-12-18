@@ -52,6 +52,8 @@ class NoticeViewModel(
     private val cache: NoticeCacheStore,
     private val readStore: NoticeReadStore,
     private val selfUidProvider: () -> Long?,
+    /** 本地缓存/已读/水位发生变化后通知顶栏角标刷新（独立可测，默认不触发）。 */
+    private val onUnreadChanged: (Long) -> Unit = {},
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<NoticeUiState>(NoticeUiState.Loading)
@@ -70,6 +72,15 @@ class NoticeViewModel(
     }
 
     fun reload() = load()
+
+    /**
+     * 页面打开时调用：VM 可能因 activity 级 key 复用而保留上次数据，
+     * 重新进入提醒页需要再查询一次；首次进入仍在 Loading 时复用进行中的请求，避免重复拉取。
+     */
+    fun onOpen() {
+        if (_uiState.value is NoticeUiState.Loading) return
+        load()
+    }
 
     /**
      * 清空提醒（9.2）。`remote=true` 追加 `__act=del`（不可逆）。
@@ -104,6 +115,7 @@ class NoticeViewModel(
                 watermark = maxTime,
                 readKeys = emptySet(),
             )
+            onUnreadChanged(uid)
             busy = false
         }
     }
@@ -121,6 +133,7 @@ class NoticeViewModel(
         readMap[key] = item.time
         readMap = trimNoticeReadMap(readMap).toMutableMap()
         readStore.save(uid, readMap)
+        onUnreadChanged(uid)
         val loaded = _uiState.value as? NoticeUiState.Loaded ?: return
         _uiState.value = loaded.copy(readKeys = readMap.keys.toSet())
     }
@@ -142,6 +155,7 @@ class NoticeViewModel(
         items.forEach { readMap[noticeKey(it)] = it.time }
         readMap = trimNoticeReadMap(readMap).toMutableMap()
         readStore.save(uid, readMap)
+        onUnreadChanged(uid)
         _uiState.value = loaded.copy(readKeys = readMap.keys.toSet())
         _message.value = "已全部标为已读"
     }
@@ -158,10 +172,12 @@ class NoticeViewModel(
         }
         _uiState.value = NoticeUiState.Loading
         readMap = readStore.load(uid).toMutableMap()
+        onUnreadChanged(uid)
         viewModelScope.launch {
             runCatching {
                 val fetched = repo.getAll()
                 val merged = cache.merge(uid, fetched)
+                onUnreadChanged(uid)
                 val wm = watermark.get(uid)
                 NoticeUiState.Loaded(
                     box = merged.filterBy(wm),

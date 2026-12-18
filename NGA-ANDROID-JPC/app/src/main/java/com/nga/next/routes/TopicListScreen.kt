@@ -66,6 +66,7 @@ import com.nga.next.app.AppContainer
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.common.ShareLinks
+import com.nga.next.ui.notice.NoticeActionButton
 import com.nga.next.ui.forum.TopicTitleStyle
 import com.nga.next.ui.common.PageJumpDialog
 import com.nga.next.ui.common.rememberFloatActionsVisible
@@ -337,14 +338,13 @@ fun TopicListScreen(
                 title = if (state.digestOnly) "[精]${state.title}" else state.title,
                 onBack = onBack,
                 actions = {
-                    // 旧 App `common_menu.xml`：提醒入口提到顶栏直接可见；菜单内不再重复「提醒」行。
-                    IconButton(onClick = onNotices) {
-                        Icon(NgaIcons.Notifications, contentDescription = "提醒")
-                    }
                     // 旧 App `search.xml`：搜索入口，打开现有列表内搜索弹窗（语义保持不变）
                     IconButton(onClick = { showSearchDialog = true }) {
                         Icon(NgaIcons.Search, contentDescription = "搜索")
                     }
+                    // 旧 App `common_menu.xml`：提醒入口提到顶栏直接可见（右侧第二个，最右为更多）；
+                    // 菜单内不再重复「提醒」行。
+                    NoticeActionButton(container = container, onClick = onNotices)
                     // 旧 App `common_menu.xml`：私信/历史/举报/收藏夹/找人本屏无回调，全传 null 显示「待接入」，
                     // 仅自带的 Base64 转换器可用；排序、精华区、复制链接/代码、收藏版面作为页面条目追加进同一个下拉。
                     NgaCommonMenuButton(

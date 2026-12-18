@@ -96,17 +96,22 @@ fun ReplyScreen(
             container = container,
             tid = tid,
             fid = fid,
-            onDone = { newPid ->
-                scope.launch { draftRepository.delete(draftKey) }
-                onPosted(newPid)
-            },
             smartPostEnabled = { SettingsStore.smartPostOptimize },
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
+    val posted by vm.posted.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(pid, kind) { vm.open(pid, kind) }
+    // 成功事件由当前页面生命周期消费；VM 不捕获旧页面的 scope/回调，
+    // 避免同一回复目标二次进入复用 VM 时事件仍发往已销毁的旧页面。
+    LaunchedEffect(posted) {
+        val done = posted ?: return@LaunchedEffect
+        vm.consumePosted()
+        draftRepository.delete(draftKey)
+        onPosted(done.newPid)
+    }
 
     // 受控标题 / 正文（prepare 预填晚到由下方 LaunchedEffect 回填）
     var title by remember { mutableStateOf(state.title) }
@@ -294,7 +299,7 @@ fun ReplyScreen(
                         pending = pendingList,
                         existing = existingList,
                         busy = attachBusy || state.submitting,
-                        onPick = vm::addAttachment,
+                        onPick = vm::addAttachments,
                         onRemovePending = vm::removePending,
                         onDeleteExisting = vm::deleteExisting,
                         onInsert = { url, isImg, size ->

@@ -75,6 +75,7 @@ import com.nga.next.mmkv.SettingsStore
 import com.nga.next.mmkv.hiddenEmojiGroupKeysOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -166,9 +167,12 @@ fun PostEditor(
             contentField.setTextAndPlaceCursorAtEnd(content)
         }
     }
-    // 用户输入 / 粘贴等对 TextFieldState 的改动统一回调给宿主
+    // 用户输入 / 粘贴等对 TextFieldState 的改动统一回调给宿主。
+    // 跳过 snapshotFlow 的初始值：外部预填正在通过 LaunchedEffect(content) 回填时，
+    // 初始空值会把宿主刚填好的正文反向覆盖为空（编辑页表现为正文框空白）。
     LaunchedEffect(contentField) {
         snapshotFlow { contentField.text.toString() }
+            .drop(1)
             .collect { onContentChange(it) }
     }
     val keyboard = LocalSoftwareKeyboardController.current

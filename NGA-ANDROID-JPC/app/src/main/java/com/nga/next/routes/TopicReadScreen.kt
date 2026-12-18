@@ -86,6 +86,7 @@ import com.nga.next.ui.bbcode.parseBbCode
 // 12.12：源码弹窗统一实体还原（库内纯函数，命名/十进制/十六进制实体一起解）
 import com.nga.bbscode.decodeHtmlEntities
 import com.nga.next.data.AppIpLocations
+import com.nga.next.database.ReplyHistoryObservationKind
 import com.nga.next.data.DefaultSearchRepository
 import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.bbcode.FromClient
@@ -113,6 +114,7 @@ import com.nga.next.ui.floor.PenaltyBadge
 import com.nga.next.ui.floor.penaltyHighlight
 import com.nga.next.ui.floor.registerDurationText
 import com.nga.next.ui.floor.ReportDialog
+import com.nga.next.ui.notice.NoticeActionButton
 import com.nga.next.ui.common.ShareLinks
 import com.nga.next.viewmodel.QuickReplyKind
 import com.nga.next.ui.bbcode.BbCodeContent
@@ -123,6 +125,7 @@ import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.common.FloorJumpDialog
 import com.nga.next.ui.common.PageJumpDialog
 import com.nga.next.ui.image.ImageViewerDialog
+import com.nga.next.ui.image.mergeImageGallery
 import com.nga.next.ui.image.LocalAttachBase
 import com.nga.next.ui.image.LocalImageOpener
 import com.nga.next.ui.image.NgaImageUrl
@@ -703,10 +706,8 @@ var showFloorJump by remember { mutableStateOf(false) }
                         Icon(NgaIcons.Search, contentDescription = "页内查找")
                     }
                     // 提醒入口与主题列表页同位置（用户口径：移除顶栏刷新按钮，换成提醒消息按钮）；
-                    // 正文刷新仍在右下浮动按钮组里的刷新按钮。
-                    IconButton(onClick = onNotices) {
-                        Icon(NgaIcons.Notifications, contentDescription = "提醒")
-                    }
+                    // 正文刷新仍在右下浮动按钮组里的刷新按钮；未读时显示数字角标。
+                    NoticeActionButton(container = container, onClick = onNotices)
                     NgaCommonMenuButton(
                         // 提醒已提到顶栏，通用菜单不再重复「提醒」行（对齐主题列表页）
                         showNotices = false,
@@ -718,6 +719,26 @@ var showFloorJump by remember { mutableStateOf(false) }
                         onFavorites = onFavorites,
                         onFindUser = onFindUser,
                         trailing = { dismiss ->
+                            // A09：观察主题入口放在主题详情页菜单；浏览该主题时会把楼层回复登记到回复历史
+                            DropdownMenuItem(
+                                text = { Text("观察此主题") },
+                                onClick = {
+                                    dismiss()
+                                    scope.launch {
+                                        runCatching {
+                                            container.replyHistoryRepository.addObservation(
+                                                kind = ReplyHistoryObservationKind.TOPIC,
+                                                targetId = tid,
+                                                targetName = currentTopicTitle,
+                                            )
+                                        }.onSuccess {
+                                            snackbar.showSnackbar("已加入观察主题")
+                                        }.onFailure {
+                                            snackbar.showSnackbar("添加观察主题失败")
+                                        }
+                                    }
+                                },
+                            )
                             // 复制组：复制官方链接 / 复制 BBCode（旧 App `mi_copy_link` 的延伸）；
                             // 系统分享入口已按 2026-12-16 口径移除。
                             DropdownMenuItem(
@@ -1298,7 +1319,9 @@ private fun FloorCard(
     val attachImages = remember(post.attachs, attachBase) {
         post.attachs.filter { it.isImage }.mapNotNull { NgaImageUrl.direct(it.source, attachBase) }
     }
-    val images = remember(ast, attachBase, attachImages) { collectImageUrls(ast, attachBase) + attachImages }
+    val images = remember(ast, attachBase, attachImages) {
+        mergeImageGallery(collectImageUrls(ast, attachBase), attachImages)
+    }
     var viewerIndex by remember(post.pid) { mutableStateOf<Int?>(null) }
     // 6.13 / D7 相册：点封面开整组图片（与本楼图集分开，相册可能包含未被 [img] 收进来的裸地址）
     var albumImages by remember(post.pid) { mutableStateOf<List<String>?>(null) }

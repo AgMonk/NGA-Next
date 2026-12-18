@@ -49,7 +49,7 @@ import java.time.format.DateTimeFormatter
  *   [onOpenTopicAtPid]（tid+pid，`to=1` 定位）；缺 tid 时回调 [onMissingTopic] 提示；
  * - 「查看主题」：[noticeTopicVisible]（tid>0 且非私信组），点击 [onOpenTopic]；
  * - 「查看私信」：[noticeMessageVisible]（bit=MSG），点击 [onOpenMessage]（mid=field 6，
- *   mid=0 进列表）；
+ *   含 `#SYSTEM#` 系统私信，实测字段 6 即系统会话 id）；
  * - 行点击：先标已读；有私信入口跳私信，其次主题入口；都没有则仅标为已读。
  *
  * 9.4 的行内「更多 → 关闭/开启该主题回复提醒」入口已按用户要求取消，本行不再有更多按钮。

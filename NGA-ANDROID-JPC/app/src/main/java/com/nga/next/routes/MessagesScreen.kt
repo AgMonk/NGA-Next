@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +71,7 @@ import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.bbcode.ReplyTemplate
 import com.nga.next.ui.bbcode.markdownCompatEnabled
 import com.nga.next.ui.bbcode.parseBbCode
+import com.nga.next.ui.user.UserAvatar
 import com.nga.next.viewmodel.MessageBlacklistUiState
 import com.nga.next.viewmodel.MessageBlacklistViewModel
 import com.nga.next.viewmodel.MessageListUiState
@@ -80,6 +82,7 @@ import com.nga.webapi.api.MessageApi
 import com.nga.webapi.api.SearchApi
 import com.nga.webapi.model.MessageParticipant
 import com.nga.webapi.model.MessageThread
+import com.nga.webapi.model.MessageUserCard
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -106,7 +109,7 @@ fun MessagesScreen(
     initialMid: Long = 0L,
 ) {
     // 阅读页是覆盖在 tab 容器之上的内部视图；其余情况停留在两页容器
-    var viewCode by rememberSaveable { mutableStateOf(if (initialMid > 0) VIEW_THREAD else VIEW_PAGER) }
+    var viewCode by rememberSaveable { mutableStateOf(if (initialMid > 0L) VIEW_THREAD else VIEW_PAGER) }
     var currentMid by rememberSaveable { mutableStateOf(initialMid) }
     BackHandler(enabled = viewCode == VIEW_THREAD) { viewCode = VIEW_PAGER }
 
@@ -155,6 +158,7 @@ private fun MessagesTabsContent(
         )
     }
     val listMessage by listVm.message.collectAsStateWithLifecycle()
+    val listState by listVm.uiState.collectAsStateWithLifecycle()
     val blacklistMessage by blacklistVm.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
@@ -426,12 +430,7 @@ private fun MessageThreadContent(
             vm.consumeMessage()
         }
     }
-    // 新消息追加后停到列表末尾（阅读页按时间正序，最新在最下）
-    LaunchedEffect((state as? MessageThreadUiState.Loaded)?.messages?.size) {
-        val n = (state as? MessageThreadUiState.Loaded)?.messages?.size ?: 0
-        if (n > 0) listState.animateScrollToItem(n - 1)
-    }
-
+    
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -471,6 +470,7 @@ private fun MessageThreadContent(
                 is MessageThreadUiState.Loaded -> {
                     ParticipantPanel(
                         participants = s.participants,
+                        users = s.users,
                         selfUid = selfUid,
                         systemSession = s.isSystemSession,
                         onInvite = { vm.invite(it) },
@@ -588,6 +588,7 @@ private fun MessageRow(
 @Composable
 private fun ParticipantPanel(
     participants: List<MessageParticipant>,
+    users: Map<String, MessageUserCard>,
     selfUid: Long?,
     systemSession: Boolean,
     onInvite: (String) -> Unit,
@@ -605,21 +606,35 @@ private fun ParticipantPanel(
             ) {
                 participants.forEach { p ->
                     val isSelf = selfUid != null && p.uid == selfUid
+                    val avatar = users[p.uid.toString()]?.avatar
+                    // 每个参与者固定行高 + 垂直居中，避免「移除」按钮撑高导致用户名上下错位
                     Row(
+                        modifier = Modifier.height(40.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (!avatar.isNullOrBlank()) {
+                            UserAvatar(
+                                avatar = avatar,
+                                size = 28.dp,
+                                placeholderText = p.username.take(1),
+                            )
+                        }
                         Text(
                             text = if (isSelf) "${p.username}（我）" else p.username.ifBlank { "UID ${p.uid}" },
                             style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         if (!isSelf) {
-                            TextButton(
-                                onClick = { onRemove(p.uid) },
-                                contentPadding = PaddingValues(horizontal = 4.dp),
-                            ) {
-                                Text("移除", color = MaterialTheme.colorScheme.error)
-                            }
+                            Text(
+                                text = "移除",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier
+                                    .clickable { onRemove(p.uid) }
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                            )
                         }
                     }
                 }

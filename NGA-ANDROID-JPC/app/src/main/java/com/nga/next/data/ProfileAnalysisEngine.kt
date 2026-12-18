@@ -421,12 +421,13 @@ class ProfileAnalysisEngine(
  */
 class UserApiProfileFetcher(
     private val api: UserApi,
+    private val forumNames: ProfileForumNameProvider = ProfileForumNameProvider.NONE,
 ) : ProfileActivityFetcher {
 
     override suspend fun fetchTopics(uid: Long, page: Int): AuthorPage {
         val list = api.userTopics(uid, page, null)
         return AuthorPage(
-            items = list.items.map { it.toTopicRecord() },
+            items = list.items.map { it.toTopicRecord() }.withForumNames(),
             totalRows = list.totalRows,
             pageSize = list.rowsPage,
             rawRows = list.rawRowCount,
@@ -436,11 +437,28 @@ class UserApiProfileFetcher(
     override suspend fun fetchReplies(uid: Long, page: Int): AuthorPage {
         val list = api.userReplies(uid, page, null)
         return AuthorPage(
-            items = list.items.map { it.toReplyRecord() },
+            items = list.items.map { it.toReplyRecord() }.withForumNames(),
             totalRows = null,
             pageSize = 20,
             rawRows = list.rawRowCount,
         )
+    }
+
+    /** 给本页每条记录解析并写入实际版面名（页内相同 fid 只解析一次）。 */
+    private suspend fun List<ActivityRecord>.withForumNames(): List<ActivityRecord> {
+        if (isEmpty()) return this
+        val pageCache = HashMap<Long, String>()
+        return map { record ->
+            val known = pageCache[record.fid]
+            if (known != null) {
+                if (record.forumName == known) record else record.copy(forumName = known)
+            } else {
+                val own = record.forumName.takeIf { it.isNotBlank() }
+                val name = own ?: runCatching { forumNames.nameOf(record.fid) }.getOrDefault("")
+                pageCache[record.fid] = name
+                if (record.forumName == name) record else record.copy(forumName = name)
+            }
+        }
     }
 
     private fun TopicSummary.toTopicRecord(): ActivityRecord = ActivityRecord(
@@ -473,5 +491,7 @@ class UserApiProfileFetcher(
 }
 
 /** 工厂：用给定 [NgaClient] 构造生产 Fetcher（AppContainer 传低优先级客户端实例）。 */
-fun defaultProfileFetcher(client: NgaClient): ProfileActivityFetcher =
-    UserApiProfileFetcher(UserApi(client))
+fun defaultProfileFetcher(
+    client: NgaClient,
+    forumNames: ProfileForumNameProvider = ProfileForumNameProvider.NONE,
+): ProfileActivityFetcher = UserApiProfileFetcher(UserApi(client), forumNames)

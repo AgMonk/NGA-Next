@@ -23,7 +23,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -42,6 +46,13 @@ private enum class AttachTab(val label: String) {
     Existing("已有附件"),
     Recent("最近附件"),
 }
+
+/** 用户从系统选择器选中的一个待上传附件。 */
+data class AttachmentPick(
+    val fileName: String,
+    val bytes: ByteArray,
+    val contentType: String,
+)
 
 /** 待插入附件的弹窗载荷：图片先选尺寸档，非图片直插。 */
 private sealed interface DialogTarget {
@@ -68,7 +79,7 @@ fun AttachmentPanel(
     pending: List<PostApi.UploadedAttachment>,
     existing: List<PostApi.ExistingAttachment>,
     busy: Boolean,
-    onPick: (fileName: String, bytes: ByteArray, contentType: String) -> Unit,
+    onPick: (files: List<AttachmentPick>) -> Unit,
     onRemovePending: (PostApi.UploadedAttachment) -> Unit,
     onDeleteExisting: (PostApi.ExistingAttachment) -> Unit,
     onInsert: ((url: String, isImg: Boolean, size: AttachSize) -> Unit)?,
@@ -186,23 +197,31 @@ fun AttachmentPanel(
 private fun UploadTab(
     pending: List<PostApi.UploadedAttachment>,
     busy: Boolean,
-    onPick: (fileName: String, bytes: ByteArray, contentType: String) -> Unit,
+    onPick: (files: List<AttachmentPick>) -> Unit,
     onRemovePending: (PostApi.UploadedAttachment) -> Unit,
     onInsert: (url: String, isImg: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val resolver = context.contentResolver
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@rememberLauncherForActivityResult
-            val name = resolver.query(uri, null, null, null, null)?.use { cursor ->
-                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
-            } ?: uri.lastPathSegment ?: "attachment"
-            val type = resolver.getType(uri) ?: "application/octet-stream"
-            Triple(name, bytes, type)
-        }.getOrNull()?.let { (name, bytes, type) -> onPick(name, bytes, type) }
+    val scope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val picks = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    runCatching {
+                        val resolver = context.contentResolver
+                        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@mapNotNull null
+                        val name = resolver.query(uri, null, null, null, null)?.use { cursor ->
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+                        } ?: uri.lastPathSegment ?: "attachment"
+                        val type = resolver.getType(uri) ?: "application/octet-stream"
+                        AttachmentPick(name, bytes, type)
+                    }.getOrNull()
+                }
+            }
+            if (picks.isNotEmpty()) onPick(picks)
+        }
     }
 
     Column(

@@ -25,11 +25,12 @@ class NoticeRowActionsTest {
         tid: Long = 48090001L,
         pid: Long = 0L,
         relatedPid: Long = 0L,
+        actorName: String = "某人",
     ) = NoticeItem(
         type = type,
         fid = 650,
         uid = 39841854,
-        actorName = "某人",
+        actorName = actorName,
         actorRef = "UID:39841854",
         subject = "标题",
         tid = tid,
@@ -61,6 +62,15 @@ class NoticeRowActionsTest {
         assertTrue(rowClickable(pm))
         assertTrue(noticeMessageVisible(pm))
         assertEquals(0L, noticeMessageMid(pm))
+    }
+
+    @Test
+    fun `system pm row uses field 6 as system conversation mid`() {
+        // 真机 2026-12-18 实测：type 11 / #SYSTEM# 提醒条目字段 6 即系统会话 id（1231981）
+        val sysPm = item(type = 11, bit = NoticeBit.MSG, tid = 1231981L, actorName = "#SYSTEM#")
+        assertTrue(rowClickable(sysPm))
+        assertTrue(noticeMessageVisible(sysPm))
+        assertEquals(1231981L, noticeMessageMid(sysPm))
     }
 
     @Test

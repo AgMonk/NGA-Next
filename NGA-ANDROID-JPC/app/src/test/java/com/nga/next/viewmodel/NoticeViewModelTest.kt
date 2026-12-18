@@ -51,6 +51,7 @@ class NoticeViewModelTest {
     ) : NoticeCacheStore {
         val store = initial.toMutableMap()
         val cleared = mutableListOf<Long>()
+        override fun load(uid: Long): NoticeBox = store[uid] ?: NoticeBox()
         override fun merge(uid: Long, fetched: NoticeBox): NoticeBox {
             val merged = mergeNoticeBox(store[uid] ?: NoticeBox(), fetched)
             store[uid] = merged
@@ -276,6 +277,22 @@ class NoticeViewModelTest {
         assertTrue(wm.advances.isEmpty())
         assertEquals(900L, wm.store[39841854L])
         assertEquals("当前没有可清空的提醒", vm.message.value)
+    }
+
+    @Test
+    fun `onOpen skips duplicate initial load and refreshes on later open`() = runTest {
+        val repo = FakeNoticeRepository()
+        val vm = NoticeViewModel(repo, FakeWatermark(), FakeNoticeCache(), FakeNoticeReadStore(), { 39841854L })
+
+        // 首次进入时 init 已在 Loading，onOpen 不重复发起请求
+        vm.onOpen()
+        advanceUntilIdle()
+        assertEquals(1, repo.getAllCalls.size)
+
+        // 再次打开提醒页（VM 复用已 Loaded 状态）应重新查询一次
+        vm.onOpen()
+        advanceUntilIdle()
+        assertEquals(2, repo.getAllCalls.size)
     }
 
     @Test

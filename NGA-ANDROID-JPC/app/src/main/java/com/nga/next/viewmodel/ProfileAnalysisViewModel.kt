@@ -94,6 +94,12 @@ class ProfileAnalysisViewModel(
     private val repo: ProfileAnalysisRepository,
     private val engine: ProfileAnalysisEngine,
     private val zone: ZoneId = ZoneId.systemDefault(),
+    /** uid → 用户名（分析开始时回查，写入报告的 uname 供结果 / 历史展示）。 */
+    private val resolveUsername: suspend (Long) -> String = { "" },
+    /** 用户名 → uid（输入框填用户名时解析）。解析不到返回 0。 */
+    private val resolveUidByUsername: suspend (String) -> Long = { 0L },
+    /** fid → 实际版面名（旧报告缺少 forumName 时回填）。 */
+    private val resolveForumName: suspend (Long) -> String = { "" },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -106,6 +112,13 @@ class ProfileAnalysisViewModel(
 
     /** 当前任务报告 id（重试 / 续跑 / 删除定位用）；无在跑任务为 0。 */
     private var currentReportId: Long = 0L
+
+    /** 从用户中心带入的 uid / 用户名提示，避免重复请求 ucp。 */
+    private var inputUidHint: Long? = null
+    private var inputUnameHint: String = ""
+
+    /** 已尝试回填用户名的 uid，避免历史 Flow 反复触发网络请求。 */
+    private val attemptedUnames = mutableSetOf<Long>()
 
     init {
         observeHistory()
@@ -120,6 +133,22 @@ class ProfileAnalysisViewModel(
         viewModelScope.launch {
             repo.observeAll().collect { records ->
                 _uiState.update { it.copy(history = records) }
+                backfillHistoryUsernames(records)
+            }
+        }
+    }
+
+    /** 旧报告未记录用户名时逐个回查并写回（每 uid 只尝试一次，串行避免占用 ucp 限流）。 */
+    private fun backfillHistoryUsernames(records: List<ProfileReportRecord>) {
+        val targets = records.filter { it.uname.isBlank() && it.uid > 0L && attemptedUnames.add(it.uid) }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            for (record in targets) {
+                val name = runCatching { resolveUsername(record.uid) }.getOrDefault("").trim()
+                if (name.isBlank()) continue
+                val latest = runCatching { repo.findById(record.id) }.getOrNull() ?: continue
+                if (latest.uname.isNotBlank()) continue
+                runCatching { repo.upsert(latest.copy(uname = name)) }
             }
         }
     }
@@ -133,13 +162,41 @@ class ProfileAnalysisViewModel(
                         _uiState.update { it.copy(errorMessage = "报告不存在或已删除") }
                         return@onSuccess
                     }
-                    currentReportId = record.id
-                    applyRecord(record)
+                    val enriched = enrichForumNames(record)
+                    currentReportId = enriched.id
+                    applyRecord(enriched)
                 }
                 .onFailure {
                     _uiState.update { s -> s.copy(errorMessage = it.userMessage("加载报告失败")) }
                 }
         }
+    }
+
+    /** 旧报告记录里没有实际版面名时，按 fid 解析并写回 Room；返回补齐后的报告。 */
+    private suspend fun enrichForumNames(record: ProfileReportRecord): ProfileReportRecord {
+        if (record.records.none { it.forumName.isBlank() }) return record
+        val idCache = HashMap<Long, String>()
+        var changed = false
+        val updated = record.records.map { r ->
+            if (r.forumName.isNotBlank()) return@map r
+            val name = if (idCache.containsKey(r.fid)) {
+                idCache[r.fid].orEmpty()
+            } else {
+                val resolved = runCatching { resolveForumName(r.fid) }.getOrDefault("").trim()
+                idCache[r.fid] = resolved
+                resolved
+            }
+            if (name.isBlank()) {
+                r
+            } else {
+                changed = true
+                r.copy(forumName = name)
+            }
+        }
+        if (!changed) return record
+        val fixed = record.copy(records = updated)
+        runCatching { repo.upsert(fixed) }
+        return fixed
     }
 
     /** 删除一份历史报告；若删的是当前查看报告则清空结果区。 */
@@ -189,7 +246,59 @@ class ProfileAnalysisViewModel(
         val rangeStart = ProfileStats.dayStartSec(startDate, zone)
         val rangeEnd = ProfileStats.dayEndSec(endDate, zone)
         viewModelScope.launch {
-            runCatching { engine.start(uid, uname.trim(), rangeStart, rangeEnd) }
+            val resolvedName = uname.trim().ifBlank {
+                runCatching { resolveUsername(uid) }.getOrDefault("").trim()
+            }
+            _uiState.update { it.copy(uname = resolvedName, errorMessage = null) }
+            runCatching { engine.start(uid, resolvedName, rangeStart, rangeEnd) }
+                .onSuccess { id ->
+                    currentReportId = id
+                    refreshFromRepo(id)
+                }
+                .onFailure {
+                    _uiState.update { s -> s.copy(errorMessage = it.userMessage("启动分析失败")) }
+                }
+        }
+    }
+
+    /**
+     * 从查询表单启动：输入框可填 uid 或用户名；填 uid 时回查用户名并写入报告，
+     * 填用户名时先解析 uid。解析结果与日期校验都落到 [ProfileAnalysisUiState.errorMessage]。
+     */
+    fun startAnalysis(startDate: String, endDate: String) {
+        val validation = validateDates(startDate, endDate)
+        if (validation != null) {
+            _uiState.update { it.copy(errorMessage = validation) }
+            return
+        }
+        val raw = _uiState.value.uidInput.trim()
+        if (raw.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "请填写用户 uid 或用户名") }
+            return
+        }
+        val rangeStart = ProfileStats.dayStartSec(startDate, zone)
+        val rangeEnd = ProfileStats.dayEndSec(endDate, zone)
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = null) }
+            val numericUid = raw.toLongOrNull()
+            val resolved = runCatching {
+                if (numericUid != null && numericUid > 0L) {
+                    val hint = inputUnameHint.takeIf { inputUidHint == numericUid && it.isNotBlank() }
+                    val name = hint ?: runCatching { resolveUsername(numericUid) }.getOrDefault("").trim()
+                    numericUid to name
+                } else {
+                    val uid = resolveUidByUsername(raw)
+                    if (uid <= 0L) error("未能解析用户名「$raw」")
+                    uid to raw
+                }
+            }
+            resolved.onFailure {
+                _uiState.update { s -> s.copy(errorMessage = it.message ?: "请填写有效的用户 uid 或用户名") }
+                return@launch
+            }
+            val (uid, uname) = resolved.getOrThrow()
+            _uiState.update { it.copy(uname = uname) }
+            runCatching { engine.start(uid, uname, rangeStart, rangeEnd) }
                 .onSuccess { id ->
                     currentReportId = id
                     refreshFromRepo(id)
@@ -222,8 +331,23 @@ class ProfileAnalysisViewModel(
         if (currentReportId > 0L) resume(currentReportId)
     }
 
-    /** 更新输入框内容（uid 数字串或用户名）。 */
-    fun setUidInput(value: String) = _uiState.update { it.copy(uidInput = value) }
+    /** 从用户中心带入目标用户（uid + 已知用户名）：填入输入框并缓存用户名提示。 */
+    fun setTargetUser(uid: Long, uname: String) {
+        if (uid <= 0L) return
+        inputUidHint = uid
+        inputUnameHint = uname.trim()
+        _uiState.update { it.copy(uidInput = uid.toString(), uname = inputUnameHint) }
+    }
+
+    /** 更新输入框内容（uid 数字串或用户名）；手动改动后丢弃之前带入的用户名提示。 */
+    fun setUidInput(value: String) {
+        val trimmed = value.trim()
+        if (inputUidHint != null && trimmed != inputUidHint.toString()) {
+            inputUidHint = null
+            inputUnameHint = ""
+        }
+        _uiState.update { it.copy(uidInput = value) }
+    }
 
     /** 更新时间窗起点（`YYYY-MM-DD` 文本，校验在 [start] 时完成）。 */
     fun setStartDate(value: String) = _uiState.update { it.copy(startDate = value) }
@@ -242,6 +366,7 @@ class ProfileAnalysisViewModel(
         val report = state.toReportData()
         _uiState.update {
             it.copy(
+                uname = state.uname,
                 status = state.status,
                 phase = state.phase,
                 cursorPage = state.cursorPage,
@@ -260,10 +385,12 @@ class ProfileAnalysisViewModel(
     }
 
     private suspend fun refreshFromRepo(id: Long) {
-        repo.findById(id)?.let { applyRecord(it) }
+        repo.findById(id)?.let { applyRecord(enrichForumNames(it)) }
     }
 
     private fun applyRecord(record: ProfileReportRecord) {
+        inputUidHint = record.uid
+        inputUnameHint = record.uname
         _uiState.update {
             it.copy(
                 uidInput = record.uid.toString(),
@@ -348,6 +475,9 @@ class ProfileAnalysisViewModel(
             fetcher: com.nga.next.data.ProfileActivityFetcher,
             config: ProfileAnalysisConfig = ProfileAnalysisConfig(),
             zone: ZoneId = ZoneId.systemDefault(),
+            resolveUsername: suspend (Long) -> String = { "" },
+            resolveUidByUsername: suspend (String) -> Long = { 0L },
+            resolveForumName: suspend (Long) -> String = { "" },
         ): ProfileAnalysisViewModel {
             val stateHolder = object {
                 var onState: (suspend (ProfileJobState) -> Unit)? = null
@@ -358,7 +488,14 @@ class ProfileAnalysisViewModel(
                 config = config,
                 onState = { stateHolder.onState?.invoke(it) },
             )
-            val vm = ProfileAnalysisViewModel(repo = repo, engine = engine, zone = zone)
+            val vm = ProfileAnalysisViewModel(
+                repo = repo,
+                engine = engine,
+                zone = zone,
+                resolveUsername = resolveUsername,
+                resolveUidByUsername = resolveUidByUsername,
+                resolveForumName = resolveForumName,
+            )
             stateHolder.onState = vm::onEngineState
             return vm
         }

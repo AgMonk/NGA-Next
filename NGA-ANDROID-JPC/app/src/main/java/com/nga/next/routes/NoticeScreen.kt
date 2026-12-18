@@ -40,6 +40,7 @@ import com.nga.next.data.DefaultNoticeRepository
 import com.nga.next.data.noticeKey
 import com.nga.next.mmkv.MmkvNoticeCache
 import com.nga.next.mmkv.MmkvNoticeReadStore
+import com.nga.next.data.NoticeUnreadCounter
 import com.nga.next.mmkv.MmkvNoticeWatermark
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.notice.NoticeRow
@@ -56,7 +57,7 @@ import kotlinx.coroutines.launch
  *
  * - 链接跳转口径对齐 web-vite `NoticesDrawer.vue`：楼层按钮走 [onOpenTopicAtPid]
  *   （tid+pid，`to=1` 定位）；「查看主题」走 [onOpenTopic]；「查看私信」走
- *   [onOpenMessage]（mid=field 6，mid=0 进列表）；缺 tid 的楼层按钮弹出同口径提示；
+ *   [onOpenMessage]（mid=field 6，含 `#SYSTEM#` 系统私信，实测即系统会话 id）；缺 tid 的楼层按钮弹出同口径提示；
  * - 本地未读（§9.21.1）：未读由本地已读表判定，未读条目显示「未读」角标 + 左侧红条；
  *   点击条目 / 「标为已读」/ 楼层与查看入口均标已读（跳转类点击同时进入目标页）；
  *   列表顶部提供「全部已读」；
@@ -81,11 +82,15 @@ fun NoticeScreen(
             cache = MmkvNoticeCache,
             readStore = MmkvNoticeReadStore,
             selfUidProvider = { container.accountRepository.cachedUid },
+            onUnreadChanged = { uid -> NoticeUnreadCounter.refresh(uid) },
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+
+    // 复用 activity 级 VM：每次重新打开提醒页都刷新一次（首次进入 Loading 不重复请求）。
+    LaunchedEffect(Unit) { vm.onOpen() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var pendingClear by remember { mutableStateOf(false) }

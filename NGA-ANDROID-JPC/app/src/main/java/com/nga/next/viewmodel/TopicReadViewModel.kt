@@ -6,7 +6,6 @@ import com.nga.next.data.IpLocationLookup
 import com.nga.next.data.ReportHistoryRepository
 import com.nga.next.data.ReplyHistoryRepository
 import com.nga.next.data.TopicHistoryRepository
-import com.nga.next.data.replyHistoryRecordsOf
 import com.nga.next.data.reportHistoryRecordOf
 import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.network.NgaNetworkException
@@ -814,16 +813,14 @@ class TopicReadViewModel(
                     replyCount = state.totalRows,
                 )
             }
-            // A09 / B1.6 回复历史：把本页看到的回复（跳过主楼）落本地表，后续可按任务 / 主题 / 用户查询
+            // A09 / B1.6 回复历史：仅当主题在观察列表，或本页楼层作者在观察用户列表时按过滤口径存入本地表
             runCatching {
-                replyHistory?.recordAll(
-                    replyHistoryRecordsOf(
-                        topicId = state.tid,
-                        topicTitle = state.title,
-                        posts = state.posts,
-                        users = state.users,
-                        now = System.currentTimeMillis(),
-                    ),
+                replyHistory?.recordBrowsed(
+                    topicId = state.tid,
+                    topicTitle = state.title,
+                    posts = state.posts,
+                    users = state.users,
+                    now = System.currentTimeMillis(),
                 )
             }
         }

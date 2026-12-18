@@ -1,11 +1,12 @@
 /*
- * ReplyHistory 纯逻辑单测（A09 / B1.6）：uuid 生成口径、recordsOf 映射（含图 / 匿名 /
- * 编辑时间 / 主楼跳过 / 空输入）、扫描对象上限、末两页区间、最小间隔校验、任务状态流转、
- * 日志实体构造。纯函数，不触 Android / Room / MMKV / WorkManager，不引 Robolectric。
+ * ReplyHistory 纯逻辑单测（A09 / B1.6）：复合键条目时间戳、recordsOf 映射（含图 / 匿名 /
+ * 主楼登记 / 登记时间 / 空输入）、检索 SQL 构造、末两页区间、任务状态流转、日志实体构造。
+ * 纯函数，不触 Android / Room / MMKV / WorkManager，不引 Robolectric。
  */
 
 package com.nga.next.data
 
+import com.nga.next.database.ReplyHistoryLogResult
 import com.nga.next.database.ReplyHistoryTaskStatus
 import com.nga.webapi.model.NgaUser
 import com.nga.webapi.model.TopicPost
@@ -38,16 +39,19 @@ class ReplyHistoryLogicTest {
     // ------------------------------------------------------------ 映射口径
 
     @Test
-    fun `uuid 由 replyId 与 lastEdit 秒级时间戳拼成`() {
+    fun `条目时间戳取编辑时间与发布时间较大值 登记时间取 now`() {
         val records = replyHistoryRecordsOf(
             topicId = 48000001L,
             topicTitle = "主题",
-            posts = listOf(post(pid = 1001L, postdateTimestamp = 1_700_000_000_500L)),
+            posts = listOf(post(pid = 1001L, postdate = 1_700_000_000_000L, postdateTimestamp = 1_700_000_000_500L)),
             users = mapOf(123L to NgaUser(uid = 123L, username = "张三")),
             now = 1_700_000_001_000L,
         )
         assertEquals(1, records.size)
-        assertEquals("1001_1700000000", records.first().uuid)
+        assertEquals(1_700_000_000_500L, records.first().itemTimestamp)
+        assertEquals(1_700_000_000_000L, records.first().postDateTime)
+        assertEquals(1_700_000_001_000L, records.first().createdAt)
+        assertEquals(1_700_000_001_000L, records.first().createdAt)
     }
 
     @Test
@@ -100,6 +104,21 @@ class ReplyHistoryLogicTest {
     }
 
     @Test
+    fun `匿名楼层用户名转换为中文匿名名`() {
+        val hex = "#anony_d336230eb421f412160655e58c448a62"
+        val records = replyHistoryRecordsOf(
+            topicId = 1L,
+            topicTitle = null,
+            posts = listOf(post(pid = 1L, authorid = -123L)),
+            users = mapOf(-123L to NgaUser(uid = -123L, username = hex)),
+            now = 1L,
+        )
+        assertTrue(records.first().anonymous)
+        assertEquals(com.nga.webapi.model.anonymousNameOf(hex), records.first().username)
+        assertTrue(records.first().username.any { it.code >= 0x4E00 })
+    }
+
+    @Test
     fun `普通作者用户名取自用户表`() {
         val records = replyHistoryRecordsOf(
             topicId = 1L,
@@ -126,6 +145,18 @@ class ReplyHistoryLogicTest {
     }
 
     @Test
+    fun `最后编辑时间早于发布时间时条目时间戳取发布时间`() {
+        val records = replyHistoryRecordsOf(
+            topicId = 1L,
+            topicTitle = null,
+            posts = listOf(post(pid = 1L, postdate = 1_700_000_100_000L, postdateTimestamp = 1_700_000_000_000L)),
+            users = null,
+            now = 1L,
+        )
+        assertEquals(1_700_000_100_000L, records.first().itemTimestamp)
+    }
+
+    @Test
     fun `编辑时间存在时优先取编辑时间戳`() {
         val records = replyHistoryRecordsOf(
             topicId = 1L,
@@ -137,6 +168,7 @@ class ReplyHistoryLogicTest {
             now = 1L,
         )
         assertEquals(1_700_000_100_000L, records.first().lastEdit)
+        assertEquals(1_700_000_100_000L, records.first().itemTimestamp)
     }
 
     @Test
@@ -150,20 +182,22 @@ class ReplyHistoryLogicTest {
         )
         assertEquals(1_797_272_160_000L, records.first().postDateTime)
         assertEquals(1_797_272_160_000L, records.first().lastEdit)
-        assertEquals("7_1797272160", records.first().uuid)
+        assertEquals(1_797_272_160_000L, records.first().itemTimestamp)
     }
 
     @Test
-    fun `主楼 lou 等于 0 跳过不记为回复历史`() {
+    fun `主楼 lou 等于 0 同样登记为历史记录`() {
         val records = replyHistoryRecordsOf(
             topicId = 1L,
             topicTitle = null,
-            posts = listOf(post(pid = 1L, lou = 0), post(pid = 2L, lou = 1)),
+            posts = listOf(post(pid = 1L, lou = 0, content = "主楼全文"), post(pid = 2L, lou = 1)),
             users = null,
             now = 1L,
         )
-        assertEquals(1, records.size)
-        assertEquals(2L, records.first().replyId)
+        assertEquals(2, records.size)
+        assertEquals(0, records.first().floorNumber)
+        assertEquals("主楼全文", records.first().content)
+        assertEquals(2L, records.last().replyId)
     }
 
     @Test
@@ -223,6 +257,38 @@ class ReplyHistoryLogicTest {
         assertEquals(listOf(1), tailPages(-3))
     }
 
+    // ------------------------------------------------------------ 编辑任务页数上限
+
+    @Test
+    fun `页数输入不超过已记录最大页时原样保留数字`() {
+        assertEquals("11327", sanitizeTaskPageInput("11327", 11327))
+        assertEquals("500", sanitizeTaskPageInput("500", 11327))
+    }
+
+    @Test
+    fun `页数输入包含非数字字符时拒绝本次变更`() {
+        assertNull(sanitizeTaskPageInput("12a3", 11327))
+        assertNull(sanitizeTaskPageInput("abc", 11327))
+        assertNull(sanitizeTaskPageInput("12.3", 11327))
+        assertNull(sanitizeTaskPageInput("-5", 11327))
+        assertNull(sanitizeTaskPageInput("１２３", 11327))
+    }
+
+    @Test
+    fun `页数输入超过已记录最大页时自动改为最大页`() {
+        assertEquals("11327", sanitizeTaskPageInput("11328", 11327))
+        assertEquals("11327", sanitizeTaskPageInput("39999999", 11327))
+        assertEquals("11327", sanitizeTaskPageInput("999999999999999999", 11327))
+        assertEquals("8", sanitizeTaskPageInput("99", 8))
+    }
+
+    @Test
+    fun `未记录最大页时不限制页数输入且允许清空`() {
+        assertEquals("39999999", sanitizeTaskPageInput("39999999", null))
+        assertEquals("", sanitizeTaskPageInput("", 11327))
+        assertNull(sanitizeTaskPageInput("abc", 11327))
+    }
+
     // ------------------------------------------------------------ 间隔校验
 
     @Test
@@ -272,5 +338,48 @@ class ReplyHistoryLogicTest {
         val log = taskLogOf(taskId = 7L, code = 400, message = "第 3 页，请求失败：SocketTimeoutException: timeout", now = 2L)
         assertEquals(400, log.code)
         assertTrue(log.message.contains("SocketTimeoutException"))
+    }
+
+    @Test
+    fun `结构化日志保留页码尝试次数与结果类型`() {
+        val log = taskLogOf(
+            taskId = 7L,
+            code = 400,
+            message = "第 3 页，重试",
+            now = 2L,
+            page = 3,
+            attempt = 2,
+            result = ReplyHistoryLogResult.RETRY,
+        )
+        assertEquals(3, log.page)
+        assertEquals(2, log.attempt)
+        assertEquals("RETRY", log.result)
+    }
+
+    @Test
+    fun `检索 SQL 多关键词全部命中并转义通配符`() {
+        val query = buildReplyHistoryQuerySpec(
+            ReplyHistoryFilter(
+                keyword = " 图  文本 ",
+                username = "张_三",
+                from = 100L,
+                to = 200L,
+                hasImage = 1,
+                anonymous = 0,
+            ),
+            limit = 30,
+        )
+        assertEquals(8, query.args.size)
+        assertEquals("%张\\_三%", query.args[0])
+        assertEquals("%图%", query.args[1])
+        assertEquals("%文本%", query.args[2])
+        assertEquals(100L, query.args[3])
+        assertEquals(200L, query.args[4])
+        assertEquals(1, query.args[5])
+        assertEquals(0, query.args[6])
+        assertEquals(30, query.args[7])
+        assertTrue(query.sql.contains("item_timestamp >= ?"))
+        assertTrue(query.sql.contains("has_image = ?"))
+        assertTrue(query.sql.endsWith("ORDER BY item_timestamp DESC, created_at DESC LIMIT ?"))
     }
 }

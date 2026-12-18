@@ -39,6 +39,9 @@ sealed interface DeepLinkTarget {
 
     /** 站内提醒消息页；提醒通知点击走 `nga://notices`。 */
     data object Notices : DeepLinkTarget
+
+    /** 回复历史页；回复历史任务失败通知点击走 `nga://reply-history`。 */
+    data object ReplyHistory : DeepLinkTarget
 }
 
 /**
@@ -92,6 +95,7 @@ fun parseDeepLink(raw: String?): DeepLinkTarget? {
 private fun resolveNgaScheme(uri: URI): DeepLinkTarget? {
     val kind = uri.host?.lowercase() ?: return null
     if (kind == "notices") return DeepLinkTarget.Notices
+    if (kind == "reply-history") return DeepLinkTarget.ReplyHistory
     val idText = uri.path.trim('/').substringBefore('/')
     val id = idText.toLongOrNull() ?: return null
     return when (kind) {

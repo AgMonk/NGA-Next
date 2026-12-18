@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.nga.next.app.AppContainer
 import com.nga.next.data.PostRepository
 import com.nga.next.data.TopicReadCacheRepository
+import com.nga.next.ui.post.AttachmentPick
 import com.nga.next.ui.post.attachmentExtAllowed
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.next.ui.post.smartPostPrefill
@@ -38,6 +39,9 @@ data class QuickReplyState(
     val message: String? = null,
 )
 
+/** 提交成功的一次性事件；与页面生命周期解耦，由当前回复页消费后再清位。 */
+data class QuickReplyPosted(val newPid: Long?)
+
 /**
  * 快速回复 VM（7.18）：prepare 预填 → sendPost 提交 → **失效该主题缓存**（§5.8 写操作
  * 失效联动，`topic_read_cache` 按 tid 整组删）→ 经 [onDone] 通知宿主刷新正文页。
@@ -54,7 +58,6 @@ class QuickReplyViewModel(
     private val cache: TopicReadCacheRepository,
     private val tid: Long,
     private val fid: Long,
-    private val onDone: (Long?) -> Unit,
     /** 12.6 最近附件 / 上传附件 / 话题标签共用同一套仓库；null 时相关入口静默降级。 */
     private val postRepo: PostRepository? = null,
     /** A06 智能发帖优化开关（默认关）；JVM 单测注入，生产由 Screen 传 `{ SettingsStore.smartPostOptimize }`。 */
@@ -63,6 +66,13 @@ class QuickReplyViewModel(
 
     private val _state = MutableStateFlow(QuickReplyState())
     val state: StateFlow<QuickReplyState> = _state.asStateFlow()
+
+    private val _posted = MutableStateFlow<QuickReplyPosted?>(null)
+    val posted: StateFlow<QuickReplyPosted?> = _posted.asStateFlow()
+
+    fun consumePosted() {
+        _posted.value = null
+    }
 
     /** 回复选项（弹窗确认后回写；贴条不展示选项，默认全关）。 */
     var options: AppPostOptions = AppPostOptions()
@@ -149,26 +159,42 @@ class QuickReplyViewModel(
 
     // ---- 附件（对齐旧 App PostAttachmentUploadFragment / UploadedAttachmentAdapter）----
 
-    /** 上传新附件（12.4）：校验扩展名白名单 → multipart 到 prepare 给的 attachUrl。 */
+    /** 上传新附件（12.4）：一次可多选，按顺序串行上传；校验扩展名后 multipart 到 attachUrl。 */
     fun addAttachment(fileName: String, bytes: ByteArray, contentType: String) {
-        if (!attachmentExtAllowed(fileName)) {
-            _state.value = _state.value.copy(error = "不支持的附件格式：$fileName（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）")
-            return
-        }
-        if (attachmentBusy.value) return
+        addAttachments(listOf(AttachmentPick(fileName, bytes, contentType)))
+    }
+
+    fun addAttachments(files: List<AttachmentPick>) {
+        if (files.isEmpty() || attachmentBusy.value) return
         val repo = postRepo ?: return
         attachmentBusy.value = true
         viewModelScope.launch {
-            runCatching {
-                val attachUrl = preparedAttachUrl
-                    ?: throw NgaApiException.ApiError(null, null, "缺少附件上传地址")
-                repo.uploadAttachment(attachUrl, preparedAuth, resolvedFid, fileName, bytes, contentType)
-            }
-                .onSuccess { up ->
-                    _pendingAttachments.value = _pendingAttachments.value + up
-                    _state.value = _state.value.copy(error = null, message = "已上传：${up.name}")
+            var failed = 0
+            for (file in files) {
+                if (!attachmentExtAllowed(file.fileName)) {
+                    failed += 1
+                    _state.value = _state.value.copy(
+                        error = "不支持的附件格式：${file.fileName}（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）",
+                    )
+                    continue
                 }
-                .onFailure { _state.value = _state.value.copy(error = it.userMessage()) }
+                runCatching {
+                    val attachUrl = preparedAttachUrl
+                        ?: throw NgaApiException.ApiError(null, null, "缺少附件上传地址")
+                    repo.uploadAttachment(attachUrl, preparedAuth, resolvedFid, file.fileName, file.bytes, file.contentType)
+                }
+                    .onSuccess { up ->
+                        _pendingAttachments.value = _pendingAttachments.value + up
+                        _state.value = _state.value.copy(error = null, message = "已上传：${up.name}")
+                    }
+                    .onFailure {
+                        failed += 1
+                        _state.value = _state.value.copy(error = it.userMessage())
+                    }
+            }
+            if (files.size > 1 && failed == 0) {
+                _state.value = _state.value.copy(message = "已上传 ${files.size} 个附件")
+            }
             attachmentBusy.value = false
         }
     }
@@ -294,8 +320,10 @@ class QuickReplyViewModel(
                     if (result.success) {
                         // §5.8：写操作成功 → 该主题缓存整组失效，宿主刷新走 force 重新拉页
                         viewModelScope.launch { cache.invalidateTopic(tid) }
-                        // 把服务端回包解析出的新楼层 pid 交给宿主，用于 `pid + to=1` 定位跳转
-                        onDone(result.newPid)
+                        // 清空旧状态并置回 preparing=true：同一楼层再次进入会复用本 VM，
+                        // open() 看到 preparing=true 会重新 prepare；同时清除上一次的“发布中”与旧正文。
+                        _state.value = QuickReplyState(kind = s.kind, pid = s.pid)
+                        _posted.value = QuickReplyPosted(result.newPid)
                     } else {
                         _state.value = s.copy(submitting = false, error = result.message.ifBlank { "提交失败" })
                     }
@@ -316,7 +344,6 @@ class QuickReplyViewModel(
             container: AppContainer,
             tid: Long,
             fid: Long,
-            onDone: (Long?) -> Unit,
             smartPostEnabled: () -> Boolean = { false },
         ): QuickReplyViewModel =
             QuickReplyViewModel(
@@ -324,7 +351,6 @@ class QuickReplyViewModel(
                 cache = container.topicReadCache,
                 tid = tid,
                 fid = fid,
-                onDone = onDone,
                 // 12.6 最近附件 / 12.4 上传附件 / 话题标签走与发帖、编辑同一套仓库
                 postRepo = com.nga.next.data.DefaultPostRepository(com.nga.webapi.api.PostApi(container.ngaClient)),
                 smartPostEnabled = smartPostEnabled,

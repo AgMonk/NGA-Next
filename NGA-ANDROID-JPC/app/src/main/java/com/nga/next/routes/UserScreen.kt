@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 import com.nga.next.app.AppContainer
 import com.nga.next.data.AppIpLocations
 import com.nga.next.data.DefaultSearchRepository
+import com.nga.next.database.ReplyHistoryObservationKind
 import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.bbcode.NgaRoute
 import com.nga.next.ui.bbcode.NgaUrlRoutes
@@ -267,6 +268,27 @@ onBack: () -> Unit,
                         // 页面级分享项（2026-12-16 用户口径：只保留「复制 BBCode」「复制官方链接」，
                         // 不再吊起系统分享面板）
                         trailing = { dismiss ->
+                            // A09：观察用户入口放在用户中心菜单；浏览到 observed 用户回复时登记到回复历史
+                            DropdownMenuItem(
+                                text = { Text("观察此用户") },
+                                onClick = {
+                                    dismiss()
+                                    if (uid <= 0L) return@DropdownMenuItem
+                                    scope.launch {
+                                        runCatching {
+                                            container.replyHistoryRepository.addObservation(
+                                                kind = ReplyHistoryObservationKind.USER,
+                                                targetId = uid,
+                                                targetName = username.ifBlank { "UID $uid" },
+                                            )
+                                        }.onSuccess {
+                                            snackbar.showSnackbar("已加入观察用户")
+                                        }.onFailure {
+                                            snackbar.showSnackbar("添加观察用户失败")
+                                        }
+                                    }
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("复制官方链接") },
                                 onClick = { dismiss(); ShareLinks.copy(context, profileUrl, "已复制官方链接") },

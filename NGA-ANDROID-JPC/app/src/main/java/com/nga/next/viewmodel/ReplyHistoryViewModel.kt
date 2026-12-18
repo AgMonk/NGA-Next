@@ -6,10 +6,10 @@ import com.nga.next.data.ReplyHistoryEntry
 import com.nga.next.data.ReplyHistoryFilter
 import com.nga.next.data.ReplyHistoryLogEntry
 import com.nga.next.data.ReplyHistoryRepository
+import com.nga.next.data.ReplyHistoryObservationEntry
 import com.nga.next.data.ReplyHistoryTaskEntry
+import com.nga.next.database.ReplyHistoryObservationKind
 import com.nga.next.database.ReplyHistoryTaskType
-import com.nga.next.data.ReplyHistoryTopicEntry
-import com.nga.next.data.ReplyHistoryUserEntry
 import com.nga.next.database.ReplyHistoryTaskStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,14 +18,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** 日志弹窗的过滤条件（result 空串=不限；page 空串/0=不限；keyword 空=不限）。 */
+data class ReplyHistoryLogFilter(
+    val result: String = "",
+    val page: String = "",
+    val keyword: String = "",
+)
+
 /**
  * 回复历史页状态（A09 / B1.6）。
  *
- * @param records 历史记录（按发布时间倒序）
- * @param tasks 扫描 / 监控任务
- * @param topics 被观察主题
- * @param users 被观察用户
- * @param logs 当前查看的任务日志
+ * @param records 历史记录（按条目时间戳倒序）
+ * @param tasks 扫描 / 监控任务（随 Room Flow 实时刷新状态）
+ * @param observations 被观察的主题和用户
+ * @param logs 当前查看的任务日志（随 Flow 实时新增）
+ * @param logTaskId 当前查看日志的任务 id；null 表示未打开日志弹窗
+ * @param logFilter 日志过滤条件
  * @param filter 记录过滤条件
  * @param message 一次性提示文案；null = 无
  * @param error 可读错误文案；null = 无错误
@@ -34,10 +42,13 @@ data class ReplyHistoryUiState(
     val loading: Boolean = false,
     val records: List<ReplyHistoryEntry> = emptyList(),
     val tasks: List<ReplyHistoryTaskEntry> = emptyList(),
-    val topics: List<ReplyHistoryTopicEntry> = emptyList(),
-    val users: List<ReplyHistoryUserEntry> = emptyList(),
+    val observations: List<ReplyHistoryObservationEntry> = emptyList(),
     val logs: List<ReplyHistoryLogEntry> = emptyList(),
+    val logTaskId: Long? = null,
+    val logFilter: ReplyHistoryLogFilter = ReplyHistoryLogFilter(),
     val filter: ReplyHistoryFilter = ReplyHistoryFilter(),
+    /** 记录列表当前页大小（每次「加载更多」+ [RECORD_PAGE_SIZE]）。 */
+    val recordLimit: Int = 50,
     val message: String? = null,
     val error: String? = null,
 ) {
@@ -45,16 +56,15 @@ data class ReplyHistoryUiState(
 }
 
 /**
- * 回复历史 VM：本地仓库的记录 / 任务 / 主题观察 / 用户观察 / 日志状态机。
+ * 回复历史 VM：本地仓库的记录 / 任务 / 观察（主题与用户） / 日志状态机。
  *
  * 所有仓库异常在 VM 内吞成可读文案落到 [ReplyHistoryUiState.error]，不向上抛；
  * 写操作成功后由 Flow 自动刷新列表。
- *
- * @param scanOnceAction 手动「立即扫描」回调；由 Screen 接线到 `ReplyHistoryWorker.scanOnce(context)`
  */
 class ReplyHistoryViewModel(
     private val repo: ReplyHistoryRepository,
-    private val scanOnceAction: () -> Unit = {},
+    /** 新增任务后若无在跑任务，用于立即触发对应执行链。 */
+    private val onTriggerTask: (ReplyHistoryTaskType) -> Unit = {},
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ReplyHistoryUiState())
@@ -65,28 +75,39 @@ class ReplyHistoryViewModel(
 
     init {
         observeTasks()
-        observeTopics()
-        observeUsers()
+        observeObservations()
         applyFilter(ReplyHistoryFilter())
     }
 
     // ------------------------------------------------------------ 记录
 
-    /** 应用过滤条件；记录列表 Flow 重新收集。 */
+    /** 应用过滤条件；记录列表 Flow 重新收集（分页回到第一页）。 */
     fun applyFilter(filter: ReplyHistoryFilter) {
-        _uiState.value = _uiState.value.copy(filter = filter)
+        _uiState.value = _uiState.value.copy(filter = filter, recordLimit = RECORD_PAGE_SIZE)
+        collectRecords(filter, RECORD_PAGE_SIZE)
+    }
+
+    /** 记录列表加载更多（分页扩大 limit，仍保持实时监听）。 */
+    fun loadMoreRecords() {
+        val current = _uiState.value
+        val nextLimit = current.recordLimit + RECORD_PAGE_SIZE
+        _uiState.update { it.copy(recordLimit = nextLimit) }
+        collectRecords(current.filter, nextLimit)
+    }
+
+    private fun collectRecords(filter: ReplyHistoryFilter, limit: Int) {
         recordsJob?.cancel()
         recordsJob = viewModelScope.launch {
-            repo.observeRecords(filter).collect { records ->
+            repo.observeRecords(filter, limit).collect { records ->
                 _uiState.update { it.copy(records = records) }
             }
         }
     }
 
     /** 单条删除；失败在 error 提示。 */
-    fun removeRecord(uuid: String) {
+    fun removeRecord(topicId: Long, replyId: Long, itemTimestamp: Long) {
         viewModelScope.launch {
-            runCatching { repo.removeRecord(uuid) }
+            runCatching { repo.removeRecord(topicId, replyId, itemTimestamp) }
                 .onFailure { _uiState.update { s -> s.copy(error = it.userMessage("删除记录失败")) } }
         }
     }
@@ -119,9 +140,41 @@ class ReplyHistoryViewModel(
             return
         }
         viewModelScope.launch {
-            runCatching { repo.addTask(topicId, title, remark, type, startPage, endPage) }
+            runCatching {
+                repo.addTask(topicId, title, remark, type, startPage, endPage)
+                val hasRunning = repo.listTasks().any {
+                    it.type == type && it.status == ReplyHistoryTaskStatus.IN_PROCESS
+                }
+                if (!hasRunning) onTriggerTask(type)
+            }
                 .onSuccess { _uiState.update { it.copy(message = "任务已创建") } }
                 .onFailure { _uiState.update { s -> s.copy(error = it.userMessage("创建任务失败")) } }
+        }
+    }
+
+    fun editTask(
+        id: Long,
+        topicId: Long,
+        title: String,
+        remark: String,
+        type: ReplyHistoryTaskType,
+        startPage: Int,
+        endPage: Int,
+    ) {
+        if (topicId <= 0L) {
+            _uiState.update { it.copy(error = "主题 ID 不能为空") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                repo.editTask(id, topicId, title, remark, type, startPage, endPage)
+                val hasRunning = repo.listTasks().any {
+                    it.id != id && it.type == type && it.status == ReplyHistoryTaskStatus.IN_PROCESS
+                }
+                if (!hasRunning) onTriggerTask(type)
+            }
+                .onSuccess { _uiState.update { it.copy(message = "任务已保存并重置") } }
+                .onFailure { _uiState.update { s -> s.copy(error = it.userMessage("保存任务失败")) } }
         }
     }
 
@@ -146,11 +199,29 @@ class ReplyHistoryViewModel(
         }
     }
 
-    /** 查看某任务的日志；再次调用切换目标任务。 */
+    /** 查看某任务的日志；再次调用切换目标任务（日志过滤条件重置）。 */
     fun openLogs(taskId: Long) {
+        _uiState.update { it.copy(logTaskId = taskId, logFilter = ReplyHistoryLogFilter(), logs = emptyList()) }
+        collectLogs(taskId, ReplyHistoryLogFilter())
+    }
+
+    /** 更新日志过滤条件并重新收集（保持实时新增）。 */
+    fun applyLogFilter(filter: ReplyHistoryLogFilter) {
+        val taskId = _uiState.value.logTaskId ?: return
+        _uiState.update { it.copy(logFilter = filter) }
+        collectLogs(taskId, filter)
+    }
+
+    private fun collectLogs(taskId: Long, filter: ReplyHistoryLogFilter) {
         logsJob?.cancel()
+        val page = filter.page.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
         logsJob = viewModelScope.launch {
-            repo.observeLogs(taskId).collect { logs ->
+            repo.observeLogs(
+                taskId = taskId,
+                result = filter.result,
+                page = page,
+                keyword = filter.keyword.trim(),
+            ).collect { logs ->
                 _uiState.update { it.copy(logs = logs) }
             }
         }
@@ -158,51 +229,17 @@ class ReplyHistoryViewModel(
 
     fun closeLogs() {
         logsJob?.cancel()
-        _uiState.update { it.copy(logs = emptyList()) }
+        _uiState.update { it.copy(logs = emptyList(), logTaskId = null) }
     }
 
     // ------------------------------------------------------------ 主题 / 用户观察
 
-    fun addTopicObservation(topicId: Long, title: String) {
-        if (topicId <= 0L) {
-            _uiState.update { it.copy(error = "主题 ID 不能为空") }
-            return
-        }
+    fun removeObservation(kind: ReplyHistoryObservationKind, targetId: Long) {
         viewModelScope.launch {
-            runCatching { repo.addTopicObservation(topicId, title) }
-                .onFailure { _uiState.update { s -> s.copy(error = it.userMessage("添加主题失败")) } }
+            runCatching { repo.removeObservation(kind, targetId) }
+                .onFailure { _uiState.update { s -> s.copy(error = it.userMessage("移除观察失败")) } }
         }
     }
-
-    fun removeTopicObservation(topicId: Long) {
-        viewModelScope.launch {
-            runCatching { repo.removeTopicObservation(topicId) }
-                .onFailure { _uiState.update { s -> s.copy(error = it.userMessage("移除主题失败")) } }
-        }
-    }
-
-    fun addUserObservation(userId: Long, username: String) {
-        if (userId <= 0L) {
-            _uiState.update { it.copy(error = "用户 ID 不能为空") }
-            return
-        }
-        viewModelScope.launch {
-            runCatching { repo.addUserObservation(userId, username) }
-                .onFailure { _uiState.update { s -> s.copy(error = it.userMessage("添加用户失败")) } }
-        }
-    }
-
-    fun removeUserObservation(userId: Long) {
-        viewModelScope.launch {
-            runCatching { repo.removeUserObservation(userId) }
-                .onFailure { _uiState.update { s -> s.copy(error = it.userMessage("移除用户失败")) } }
-        }
-    }
-
-    // ------------------------------------------------------------ 扫描触发
-
-    /** 手动触发一次扫描（回调由 Screen 接到 Worker.scanOnce）。 */
-    fun scanOnce() = scanOnceAction()
 
     fun consumeMessage() = _uiState.update { it.copy(message = null) }
 
@@ -218,24 +255,18 @@ class ReplyHistoryViewModel(
         }
     }
 
-    private fun observeTopics() {
+    private fun observeObservations() {
         viewModelScope.launch {
-            repo.observeTopics().collect { topics ->
-                _uiState.update { it.copy(topics = topics) }
-            }
-        }
-    }
-
-    private fun observeUsers() {
-        viewModelScope.launch {
-            repo.observeUsers().collect { users ->
-                _uiState.update { it.copy(users = users) }
+            repo.observeObservations().collect { observations ->
+                _uiState.update { it.copy(observations = observations) }
             }
         }
     }
 
     /** 任务状态展示文案（供 UI 直接取用）。 */
     companion object {
+        const val RECORD_PAGE_SIZE: Int = 50
+
         fun statusLabel(status: ReplyHistoryTaskStatus): String = when (status) {
             ReplyHistoryTaskStatus.PAUSED -> "已暂停"
             ReplyHistoryTaskStatus.IN_PROCESS -> "进行中"

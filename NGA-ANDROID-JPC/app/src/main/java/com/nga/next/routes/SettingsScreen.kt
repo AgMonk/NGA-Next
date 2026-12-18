@@ -85,8 +85,6 @@ fun SettingsScreen(
     forceInitialTab: Boolean = false,
     /** 顶栏显示返回箭头（二级页压栈进入时）；作为底栏 tab 根页进入时为 false（旧 App 设置页无返回键）。 */
     showBack: Boolean = false,
-    /** B2.7 / B3.5：打开屏蔽列表管理页（宿主路由到 `Screen.BlockList`）。 */
-    onOpenBlockList: () -> Unit = {},
     /** 账号页「网页登录」走新路由打开（宿主路由到 `Screen.WebLogin`），不再内嵌 WebView 屏。 */
     onOpenWebLogin: () -> Unit = {},
     /** 增强页「表情包」入口：打开独立表情包管理页（宿主路由到 `Screen.EmojiConfig`）；未接路由时给空 lambda。 */
@@ -204,7 +202,6 @@ fun SettingsScreen(
                                 state = state,
                                 vm = vm,
                                 onOpenWebLogin = onOpenWebLogin,
-                                onOpenBlockList = onOpenBlockList,
                                 onOpenEmojiConfig = onOpenEmojiConfig,
                                 onOpenExtraBlock = onOpenExtraBlock,
                                 onOpenReplyHistory = onOpenReplyHistory,
@@ -255,7 +252,6 @@ fun SettingsScreen(
                         state = state,
                         vm = vm,
                         onOpenWebLogin = onOpenWebLogin,
-                        onOpenBlockList = onOpenBlockList,
                         onOpenEmojiConfig = onOpenEmojiConfig,
                         onOpenExtraBlock = onOpenExtraBlock,
                         onOpenReplyHistory = onOpenReplyHistory,
@@ -280,7 +276,6 @@ private fun SettingsPageContent(
     state: SettingsUiState,
     vm: SettingsViewModel,
     onOpenWebLogin: () -> Unit,
-    onOpenBlockList: () -> Unit,
     onOpenEmojiConfig: () -> Unit,
     onOpenExtraBlock: () -> Unit,
     onOpenReplyHistory: () -> Unit,
@@ -295,7 +290,6 @@ private fun SettingsPageContent(
         3 -> AppearanceTab(analyticsManager = container.analyticsDataManager)
         4 -> CacheTab(state = state, vm = vm)
         else -> EnhancementsTab(
-            onOpenBlockList = onOpenBlockList,
             onOpenEmojiConfig = onOpenEmojiConfig,
             onOpenExtraBlock = onOpenExtraBlock,
             onOpenReplyHistory = onOpenReplyHistory,

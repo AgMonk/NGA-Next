@@ -8,48 +8,58 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 /**
- * A09 / B1.6 回复历史本地表（对齐旧 App `ReplyHistory` / `ReplyHistoryTask` /
- * `ReplyHistoryTaskLog` / `ReplyHistoryTopic` / `ReplyHistoryUser`）。
+ * A09 / B1.6 回复历史本地表（检索索引口径对齐旧 App `ReplyHistory`）。
  *
- * 全部时间统一 epoch 毫秒 Long（项目无 TypeConverter，不使用 java.time / ZonedDateTime）。
- * 表注册、版本迁移由 `NgaDatabase` 统一接线，本文件只交付实体、DAO 与建表 SQL 常量。
+ * 全部时间统一 epoch 毫秒 Long（项目无 TypeConverter）。
  */
 
 /**
  * 一条被记录下来的回复（历史记录）。
  *
- * 主键 [uuid] = `${replyId}_${lastEditEpochSecond}`：同一楼层被编辑后 `lastEdit` 变化，
- * 覆盖旧行而不是追加新行（口径对齐旧 App `ReplyHistory`）。
+ * 唯一 ID 为 `(topic_id, reply_id, item_timestamp)` 复合主键：
+ * - [itemTimestamp] = max(最后编辑时间, 发布时间)；
+ * - 写入只新增不修改（`OnConflictStrategy.IGNORE`）：同一楼重复抓取仍忽略，
+ *   回复被编辑后 itemTimestamp 变化会新增一行，旧行保留。
  *
  * @property replyId 楼层 pid
  * @property topicId 所属主题 tid
- * @property topicTitle 主题标题快照（可空，旧 App 口径允许缺省）
- * @property content 楼层 BBCode 原文
+ * @property itemTimestamp 条目时间戳 = max(最后编辑时间戳, 发布时间戳)
+ * @property topicTitle 主题标题快照
+ * @property content 楼层 BBCode 全文（含主楼）
  * @property floorNumber 主题内绝对楼层号 `lou`；主楼 0
  * @property authorUid 作者 uid；匿名 / 游客回 0
- * @property username 作者展示名（取自 `__U`，缺失回空串）
- * @property title 楼层标题（`subject`，可空）
+ * @property username 作者展示名
+ * @property title 楼层标题
  * @property anonymous 是否匿名回复
  * @property hasImage 正文是否含图片 / 附件标记
  * @property postDateTime 回复发布时间（epoch 毫秒）
  * @property lastEdit 最后编辑时间（epoch 毫秒）
- * @property createdAt 本条记录写入本地的时间（epoch 毫秒）
+ * @property createdAt 本地登记时间（创建记录的时间）
  */
 @Entity(
     tableName = "reply_history",
+    primaryKeys = ["topic_id", "reply_id", "item_timestamp"],
     indices = [
         Index(name = "index_reply_history_reply_id", value = ["reply_id"]),
         Index(name = "index_reply_history_topic_id", value = ["topic_id"]),
         Index(name = "index_reply_history_author_uid", value = ["author_uid"]),
+        Index(name = "index_reply_history_item_timestamp", value = ["item_timestamp"]),
+        Index(name = "index_reply_history_post_date_time", value = ["post_date_time"]),
+        // 对照旧 App 的检索用组合索引（把 postDateTime 换成条目时间戳）。
+        Index(name = "search_0", value = ["topic_id", "item_timestamp", "has_image", "anonymous", "author_uid"]),
+        Index(name = "search_1", value = ["item_timestamp", "has_image", "anonymous", "author_uid"]),
+        Index(name = "search_2", value = ["has_image", "anonymous", "author_uid"]),
     ],
 )
 data class ReplyHistoryEntity(
-    @PrimaryKey val uuid: String,
     @ColumnInfo(name = "reply_id") val replyId: Long,
     @ColumnInfo(name = "topic_id") val topicId: Long,
+    @ColumnInfo(name = "item_timestamp") val itemTimestamp: Long,
     @ColumnInfo(name = "topic_title") val topicTitle: String?,
     val content: String,
     @ColumnInfo(name = "floor_number") val floorNumber: Int,
@@ -63,7 +73,7 @@ data class ReplyHistoryEntity(
     @ColumnInfo(name = "created_at") val createdAt: Long,
 )
 
-/** 任务类型（SCANNER 扫指定起止页 / MONITOR 持续监控末两页），落库存枚举名字符串。 */
+/** 任务类型（SCANNER 扫指定起止页 / MONITOR 持续监控末两页）。 */
 enum class ReplyHistoryTaskType {
     SCANNER,
     MONITOR,
@@ -78,21 +88,14 @@ enum class ReplyHistoryTaskStatus {
     ERROR,
 }
 
-/**
- * 扫描 / 监控任务（对齐旧 App `ReplyHistoryTask`）。
- *
- * @property id 自增主键
- * @property topicId 目标主题 tid
- * @property title 主题标题快照
- * @property remark 备注
- * @property type 任务类型（落库 `ReplyHistoryTaskType.name`）
- * @property status 任务状态（落库 `ReplyHistoryTaskStatus.name`）
- * @property totalPage 主题总页数（请求完成后更新）
- * @property currentPage SCANNER 当前扫到的页码
- * @property startPage SCANNER 起始页（对应旧字段 `start`）
- * @property endPage SCANNER 结束页（对应旧字段 `end`）
- * @property updatedAt 状态更新时间（epoch 毫秒）
- */
+/** 日志结果分类（落库存枚举名字符串）。 */
+enum class ReplyHistoryLogResult {
+    SUCCESS,
+    RETRY,
+    FAILED,
+    INFO,
+}
+
 @Entity(tableName = "reply_history_task")
 data class ReplyHistoryTaskEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -109,16 +112,8 @@ data class ReplyHistoryTaskEntity(
 )
 
 /**
- * 任务执行日志（对齐旧 App `ReplyHistoryTaskLog`）。
- *
- * 复合索引 `(taskId, timestamp)` 与 Room 默认命名一致：
- * `index_reply_history_task_log_taskId_timestamp`。
- *
- * @property id 自增主键
- * @property taskId 所属任务 id
- * @property code 请求结果码（200 成功 / 400 失败 / 401 网络类）
- * @property message 结果文案
- * @property timestamp 日志时间（epoch 毫秒）
+ * 任务执行日志（支持按页码 / 结果 / 关键词过滤）。
+ * 新列带 DEFAULT，便于 v9→v10 通过 ALTER TABLE 增加并保留旧日志。
  */
 @Entity(
     tableName = "reply_history_task_log",
@@ -130,76 +125,48 @@ data class ReplyHistoryTaskLogEntity(
     val code: Int = 200,
     val message: String = "",
     val timestamp: Long,
+    @ColumnInfo(defaultValue = "0") val page: Int = 0,
+    @ColumnInfo(defaultValue = "0") val attempt: Int = 0,
+    @ColumnInfo(defaultValue = "'INFO'") val result: String = ReplyHistoryLogResult.INFO.name,
 )
 
-/** 需要观察回复的主题（对齐旧 App `ReplyHistoryTopic`）。 */
-@Entity(tableName = "reply_history_topic")
-data class ReplyHistoryTopicEntity(
-    @PrimaryKey @ColumnInfo(name = "topic_id") val topicId: Long,
-    val title: String,
-    val count: Int,
+/** 观察对象类型：主题按 tid 命中，用户按 uid 命中。 */
+enum class ReplyHistoryObservationKind {
+    TOPIC,
+    USER,
+}
+
+/** 需要观察回复的主题 / 用户（统一表，用户显式配置）。 */
+@Entity(
+    tableName = "reply_history_observation",
+    primaryKeys = ["kind", "target_id"],
+    indices = [Index(value = ["target_id"])],
+)
+data class ReplyHistoryObservationEntity(
+    val kind: String,
+    @ColumnInfo(name = "target_id") val targetId: Long,
+    @ColumnInfo(name = "target_name") val targetName: String,
+    val count: Int = 0,
 )
 
-/** 需要观察回复的用户（对齐旧 App `ReplyHistoryUser`）。 */
-@Entity(tableName = "reply_history_user")
-data class ReplyHistoryUserEntity(
-    @PrimaryKey @ColumnInfo(name = "user_id") val userId: Long,
-    val username: String,
-    val count: Int,
-)
-
-/**
- * 回复历史 DAO：记录 / 任务 / 主题观察 / 用户观察 / 日志 的 CRUD 与计数。
- *
- * 复杂过滤用一条标准 `@Query`，可选条件以「参数为默认值即不限」的 SQL 形态拼接，
- * 避免 Room 编译期不支持的动态 WHERE；枚举在仓库层与字符串之间映射。
- */
 @Dao
 interface ReplyHistoryDao {
 
     // ------------------------------------------------------------ 记录
 
-    /** 同 `uuid` 覆盖写入（REPLACE）。 */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: ReplyHistoryEntity)
+    /** 只新增不修改：唯一键冲突时忽略。 */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: ReplyHistoryEntity)
 
-    /** 批量覆盖写入（REPLACE）。 */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(entities: List<ReplyHistoryEntity>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnoreAll(entities: List<ReplyHistoryEntity>)
 
-    /** 最近记录，按发布时间倒序；条数上限由调用方给。 */
-    @Query("SELECT * FROM reply_history ORDER BY post_date_time DESC LIMIT :limit")
-    fun observeRecent(limit: Int): Flow<List<ReplyHistoryEntity>>
+    /** 动态条件检索（多关键词 AND / 时间区间等），由仓库构造参数化 SQL。 */
+    @RawQuery(observedEntities = [ReplyHistoryEntity::class])
+    fun observeFiltered(rawQuery: SupportSQLiteQuery): Flow<List<ReplyHistoryEntity>>
 
-    /**
-     * 组合过滤查询。不限条件时传默认值：
-     * `topicId = 0` / `authorUid = 0` / `keyword = ""` / `from <= 0` / `to <= 0` /
-     * `hasImage = -1` / `anonymous = -1`。
-     * 布尔落库 INTEGER：`hasImage` / `anonymous` 为 0/1，`-1` 表示不限。
-     */
-    @Query(
-        """
-        SELECT * FROM reply_history
-        WHERE (:topicId = 0 OR topic_id = :topicId)
-          AND (:authorUid = 0 OR author_uid = :authorUid)
-          AND (:keyword = '' OR content LIKE '%' || :keyword || '%' OR topic_title LIKE '%' || :keyword || '%' OR title LIKE '%' || :keyword || '%')
-          AND (:from <= 0 OR post_date_time >= :from)
-          AND (:to <= 0 OR post_date_time <= :to)
-          AND (:hasImage < 0 OR has_image = :hasImage)
-          AND (:anonymous < 0 OR anonymous = :anonymous)
-        ORDER BY post_date_time DESC LIMIT :limit
-        """,
-    )
-    fun observeFiltered(
-        topicId: Long,
-        authorUid: Long,
-        keyword: String,
-        from: Long,
-        to: Long,
-        hasImage: Int,
-        anonymous: Int,
-        limit: Int,
-    ): Flow<List<ReplyHistoryEntity>>
+    @RawQuery(observedEntities = [ReplyHistoryEntity::class])
+    suspend fun queryFiltered(rawQuery: SupportSQLiteQuery): List<ReplyHistoryEntity>
 
     @Query("SELECT COUNT(*) FROM reply_history")
     suspend fun count(): Int
@@ -210,8 +177,8 @@ interface ReplyHistoryDao {
     @Query("SELECT COUNT(*) FROM reply_history WHERE author_uid = :authorUid")
     suspend fun countByAuthor(authorUid: Long): Int
 
-    @Query("DELETE FROM reply_history WHERE uuid = :uuid")
-    suspend fun delete(uuid: String)
+    @Query("DELETE FROM reply_history WHERE topic_id = :topicId AND reply_id = :replyId AND item_timestamp = :itemTimestamp")
+    suspend fun delete(topicId: Long, replyId: Long, itemTimestamp: Long)
 
     @Query("DELETE FROM reply_history")
     suspend fun clearRecords()
@@ -223,6 +190,9 @@ interface ReplyHistoryDao {
 
     @Query("SELECT * FROM reply_history_task ORDER BY updated_at DESC")
     fun observeTasks(): Flow<List<ReplyHistoryTaskEntity>>
+
+    @Query("SELECT * FROM reply_history_task ORDER BY updated_at DESC")
+    suspend fun listTasks(): List<ReplyHistoryTaskEntity>
 
     @Query("SELECT * FROM reply_history_task WHERE id = :id LIMIT 1")
     suspend fun findTask(id: Long): ReplyHistoryTaskEntity?
@@ -236,62 +206,60 @@ interface ReplyHistoryDao {
     @Query("DELETE FROM reply_history_task")
     suspend fun clearTasks()
 
-    // ------------------------------------------------------------ 主题观察
+    // ------------------------------------------------------------ 观察（主题 / 用户）
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertTopic(topic: ReplyHistoryTopicEntity)
+    suspend fun upsertObservation(observation: ReplyHistoryObservationEntity)
 
-    @Query("SELECT * FROM reply_history_topic ORDER BY count DESC")
-    fun observeTopics(): Flow<List<ReplyHistoryTopicEntity>>
+    @Query(
+        """
+        SELECT o.kind AS kind, o.target_id AS target_id, o.target_name AS target_name, COUNT(r.reply_id) AS count
+        FROM reply_history_observation o
+        LEFT JOIN reply_history r ON
+            (o.kind = 'TOPIC' AND r.topic_id = o.target_id)
+            OR (o.kind = 'USER' AND r.author_uid = o.target_id)
+        GROUP BY o.kind, o.target_id, o.target_name
+        ORDER BY count DESC, o.target_name ASC
+        """,
+    )
+    fun observeObservations(): Flow<List<ReplyHistoryObservationEntity>>
 
-    @Query("SELECT * FROM reply_history_topic WHERE topic_id = :topicId LIMIT 1")
-    suspend fun findTopic(topicId: Long): ReplyHistoryTopicEntity?
+    @Query("SELECT * FROM reply_history_observation WHERE kind = :kind AND target_id = :targetId LIMIT 1")
+    suspend fun findObservation(kind: String, targetId: Long): ReplyHistoryObservationEntity?
 
-    @Query("DELETE FROM reply_history_topic WHERE topic_id = :topicId")
-    suspend fun deleteTopic(topicId: Long)
+    @Query("SELECT target_id FROM reply_history_observation WHERE kind = 'USER'")
+    suspend fun observedUserIds(): List<Long>
 
-    @Query("DELETE FROM reply_history_topic")
-    suspend fun clearTopics()
+    @Query("DELETE FROM reply_history_observation WHERE kind = :kind AND target_id = :targetId")
+    suspend fun deleteObservation(kind: String, targetId: Long)
 
-    // ------------------------------------------------------------ 用户观察
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertUser(user: ReplyHistoryUserEntity)
-
-    @Query("SELECT * FROM reply_history_user ORDER BY count DESC")
-    fun observeUsers(): Flow<List<ReplyHistoryUserEntity>>
-
-    @Query("SELECT * FROM reply_history_user WHERE user_id = :userId LIMIT 1")
-    suspend fun findUser(userId: Long): ReplyHistoryUserEntity?
-
-    @Query("DELETE FROM reply_history_user WHERE user_id = :userId")
-    suspend fun deleteUser(userId: Long)
-
-    @Query("DELETE FROM reply_history_user")
-    suspend fun clearUsers()
+    @Query("DELETE FROM reply_history_observation")
+    suspend fun clearObservations()
 
     // ------------------------------------------------------------ 日志
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addLog(log: ReplyHistoryTaskLogEntity)
 
-    @Query("SELECT * FROM reply_history_task_log WHERE taskId = :taskId ORDER BY timestamp DESC")
-    fun observeLogs(taskId: Long): Flow<List<ReplyHistoryTaskLogEntity>>
+    @Query(
+        """
+        SELECT * FROM reply_history_task_log
+        WHERE taskId = :taskId
+          AND (:result = '' OR result = :result)
+          AND (:page <= 0 OR page = :page)
+          AND (:keyword = '' OR message LIKE '%' || :keyword || '%')
+        ORDER BY timestamp DESC
+        """,
+    )
+    fun observeLogsFiltered(taskId: Long, result: String, page: Int, keyword: String): Flow<List<ReplyHistoryTaskLogEntity>>
 
     @Query("DELETE FROM reply_history_task_log WHERE taskId = :taskId")
     suspend fun clearLogs(taskId: Long)
 }
 
 /**
- * 与 Room 将生成的 schema 严格一致的建表 / 建索引 SQL（供 `MIGRATION_7_8` 直接执行）。
- *
- * 逐列核对口径：
- * - 自增主键列 `INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT`；
- * - 无默认值的 String / Boolean / Int 列 NOT NULL，可空类型列可 NULL；
- * - Boolean 落库 `INTEGER NOT NULL`；时间列 `INTEGER NOT NULL`；
- * - 索引名与 `@Entity(indices=...)` 声明一致。
- *
- * 迁移落地后以 `app/schemas` 导出的 v8 schema 为最终核对依据。
+ * v8 初始回复历史建表 SQL（供 `MIGRATION_7_8` 使用，不要再改）。
+ * v10 重建表结构见 `NgaDatabase.MIGRATION_9_10`。
  */
 val REPLY_HISTORY_CREATE_SQL: List<String> = listOf(
     """

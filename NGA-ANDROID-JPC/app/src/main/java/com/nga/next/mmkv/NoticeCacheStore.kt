@@ -17,6 +17,9 @@ import kotlinx.serialization.json.Json
  */
 interface NoticeCacheStore {
 
+    /** 读取某账号已合并的本地缓存；无缓存返回空信箱。 */
+    fun load(uid: Long): NoticeBox
+
     /**
      * 将本次接口结果与当前已有缓存合并并保存，返回合并后的数据。
      * 读改写在同一把锁内完成，避免前台与后台轮询并发写入互相覆盖。
@@ -33,6 +36,11 @@ object MmkvNoticeCache : NoticeCacheStore {
     private val kv: MMKV by lazy { MMKV.defaultMMKV() }
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Any()
+
+    override fun load(uid: Long): NoticeBox {
+        if (uid <= 0) return NoticeBox()
+        synchronized(lock) { return loadLocked(uid) }
+    }
 
     override fun merge(uid: Long, fetched: NoticeBox): NoticeBox {
         if (uid <= 0) return fetched

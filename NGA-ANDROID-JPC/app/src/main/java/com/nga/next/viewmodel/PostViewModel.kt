@@ -3,6 +3,7 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.PostRepository
+import com.nga.next.ui.post.AttachmentPick
 import com.nga.next.ui.post.attachmentExtAllowed
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.next.ui.post.smartPostSubmit
@@ -94,32 +95,46 @@ class PostViewModel(
         options = value
     }
 
-    /** 上传附件（12.4）：成功后入列（本地移除只影响提交串，不影响服务端临时文件）。 */
+    /** 上传附件（12.4）：支持一次选择多个，按选择顺序串行上传，成功后依次入列。 */
     fun addAttachment(fileName: String, bytes: ByteArray, contentType: String) {
-        if (!attachmentExtAllowed(fileName)) {
-            _message.value = "不支持的附件格式：$fileName（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）"
-            return
-        }
-        if (uploading.value) return
+        addAttachments(listOf(AttachmentPick(fileName, bytes, contentType)))
+    }
+
+    fun addAttachments(files: List<AttachmentPick>) {
+        if (files.isEmpty() || uploading.value) return
         uploading.value = true
         viewModelScope.launch {
-            runCatching {
-                val attachUrl = preparedAttachUrl
-                    ?: throw NgaApiException.ApiError(null, null, "缺少附件上传地址（prepare 未就绪）")
-                repo.uploadAttachment(
-                    attachUrl = attachUrl,
-                    auth = preparedAuth,
-                    fid = fid,
-                    fileName = fileName,
-                    bytes = bytes,
-                    contentType = contentType,
-                )
-            }
-                .onSuccess { up ->
-                    _attachments.value = _attachments.value + up
-                    _message.value = "已上传：${up.name}（随帖发布前为临时文件）"
+            var failed = 0
+            for (file in files) {
+                if (!attachmentExtAllowed(file.fileName)) {
+                    failed += 1
+                    _message.value = "不支持的附件格式：${file.fileName}（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）"
+                    continue
                 }
-                .onFailure { _message.value = it.userMessage() }
+                runCatching {
+                    val attachUrl = preparedAttachUrl
+                        ?: throw NgaApiException.ApiError(null, null, "缺少附件上传地址（prepare 未就绪）")
+                    repo.uploadAttachment(
+                        attachUrl = attachUrl,
+                        auth = preparedAuth,
+                        fid = fid,
+                        fileName = file.fileName,
+                        bytes = file.bytes,
+                        contentType = file.contentType,
+                    )
+                }
+                    .onSuccess { up ->
+                        _attachments.value = _attachments.value + up
+                        _message.value = "已上传：${up.name}（随帖发布前为临时文件）"
+                    }
+                    .onFailure {
+                        failed += 1
+                        _message.value = it.userMessage()
+                    }
+            }
+            if (files.size > 1 && failed == 0) {
+                _message.value = "已上传 ${files.size} 个附件"
+            }
             uploading.value = false
         }
     }

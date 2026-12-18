@@ -8,8 +8,9 @@ package com.nga.next.ui.settings
  */
 object SettingsGrouping {
 
-    /** 「行为」tab 的分组标题（仅主题打开行为；显示与渲染已归到「界面」tab）。 */
+    /** 「行为」tab 的分组标题：主题打开行为 + 发帖与回复（智能发帖优化）。 */
     const val GROUP_BEHAVIOR_OPEN = "主题打开行为"
+    const val GROUP_BEHAVIOR_POST = "发帖与回复"
 
     /** 「界面」tab 的分组标题：现有外观项之后接「显示与渲染」分组。 */
     const val GROUP_APPEARANCE_RENDER = "显示与渲染"
@@ -22,7 +23,7 @@ object SettingsGrouping {
     const val REMOVED_FORUM_HEADER_COLLAPSED = "版头默认折叠"
 
     /** 「行为」tab 当前归属的分组标题清单。 */
-    val behaviorTabGroups: List<String> = listOf(GROUP_BEHAVIOR_OPEN)
+    val behaviorTabGroups: List<String> = listOf(GROUP_BEHAVIOR_OPEN, GROUP_BEHAVIOR_POST)
 
     /** 「界面」tab 当前归属的分组标题清单。 */
     val appearanceTabGroups: List<String> = listOf(GROUP_APPEARANCE_RENDER)

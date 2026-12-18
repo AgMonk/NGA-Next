@@ -37,6 +37,8 @@ import com.nga.next.data.ReportHistoryRepository
 import com.nga.next.data.AnonymousRevealRepository
 import com.nga.next.data.DefaultAnonymousRevealRepository
 import com.nga.next.data.ProfileAnalysisRepository
+import com.nga.next.data.NgaProfileForumNameProvider
+import com.nga.next.data.ProfileForumNameProvider
 import com.nga.next.data.DefaultProfileAnalysisRepository
 import com.nga.next.data.StorageRepository
 import com.nga.next.data.TopicHistoryRepository
@@ -52,6 +54,7 @@ import com.nga.next.worker.CacheCleanupWorker
 import com.nga.next.worker.EmojiPreloadWorker
 import com.nga.next.worker.NoticeNotifyWorker
 import com.nga.next.worker.ReplyHistoryWorker
+import com.nga.next.worker.ReplyHistoryMonitorWorker
 import com.nga.webapi.api.AccountApi
 import com.tencent.mmkv.MMKV
 import com.nga.webapi.api.FavoriteApi
@@ -239,6 +242,14 @@ class AppContainer(context: Context) {
         ForumIndexRepository(forumIndexApi, cacheRepository)
     }
 
+    /** A21 画像分析版面名解析：索引 + 低优先级合集单查，抓取与旧报告回填共用。 */
+    val profileForumNameProvider: ProfileForumNameProvider by lazy {
+        NgaProfileForumNameProvider(
+            forumIndexRepository = forumIndexRepository,
+            topicListApi = TopicListApi(lowPriorityNgaClient),
+        )
+    }
+
     /** 设置页的占用统计 / 清空缓存（`clearImageCache` 由 Application 层塞进来，避免 repo 依赖 Coil 单例）。 */
     val storageRepository: StorageRepository by lazy {
         StorageRepository(
@@ -283,9 +294,9 @@ class NgaApp : Application(), SingletonImageLoader.Factory {
         // A08 WiFi 下预加载表情图：一次性任务 + UNMETERED 约束；是否执行由 Worker 内部读
         // SettingsStore.emojiPreloadWifi 门控（默认关）。
         EmojiPreloadWorker.enqueueOnStart(this)
-        // A09 / B1.6 回复历史自动扫描监控：30min 周期任务；是否真扫由 Worker 内部读
-        // SettingsStore.replyHistoryAutoScan 门控（默认关）。
+        // A09 / B1.6 回复历史：扫描（1 分钟）与监控（5 分钟）两条独立链式任务 + 15 分钟周期兜底，常态开启。
         ReplyHistoryWorker.enqueue(this)
+        ReplyHistoryMonitorWorker.enqueue(this)
         // 预热 BBCode 引擎设置（首次读取触发 MMKV 文件加载，避免主线程偶发 IO）
         SettingsStore.bbcodeEngine
     }

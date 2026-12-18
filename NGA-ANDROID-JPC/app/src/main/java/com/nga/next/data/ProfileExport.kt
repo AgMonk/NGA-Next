@@ -143,15 +143,22 @@ object ProfileExport {
         forumNames: Map<Long, String>,
         forumStids: Map<Long, Long>,
     ): ReportContent {
+        // 记录内已保存分析时解析出的实际版面名；调用方传入的映射作为覆盖 / 补充。
+        val recordedNames = data.records
+            .filter { it.forumName.isNotBlank() }
+            .associate { it.fid to it.forumName }
+        val names = recordedNames + forumNames.filterValues { it.isNotBlank() }
         val buckets = ProfileStats.buildForumBuckets(data.records)
         fun rows(mode: DistributionMode): List<DistributionRow> =
-            ProfileStats.distributionOf(buckets, mode) { resolveName(forumNames, it) }
+            ProfileStats.distributionOf(buckets, mode) { resolveName(names, it) }
                 .map { it.copy(stid = forumStids[it.fid]) }
         val groups = ProfileStats.buildForumTopicGroups(data.records).map { g ->
             ResolvedGroup(
                 fid = g.fid,
                 stid = forumStids[g.fid],
-                name = resolveName(forumNames, g.fid),
+                name = names[g.fid]?.takeIf { it.isNotBlank() }
+                    ?: g.name.takeIf { it.isNotBlank() }
+                    ?: resolveName(emptyMap(), g.fid),
                 count = g.count,
                 topics = g.topics,
             )

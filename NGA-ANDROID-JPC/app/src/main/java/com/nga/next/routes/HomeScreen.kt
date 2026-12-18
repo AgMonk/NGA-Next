@@ -46,10 +46,16 @@ import com.nga.next.viewmodel.AnonymousRevealViewModel
 import com.nga.next.viewmodel.ProfileAnalysisViewModel
 import com.nga.next.viewmodel.RevealCandidateInput
 import com.nga.next.data.ProfileExportFormat
+import com.nga.next.data.ProfileExport
 import com.nga.next.data.ProfileReportData
 import com.nga.next.data.ProfileExportWriter
+import com.nga.next.data.DefaultSearchRepository
 import com.nga.next.data.defaultProfileFetcher
+import com.nga.webapi.api.SearchApi
 import androidx.compose.runtime.rememberCoroutineScope
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import kotlinx.coroutines.launch
 
@@ -123,6 +129,8 @@ fun NgaAppRoot(
     // 「我的」当前 tab 由根持有：该页离开组合即销毁，页内 remember 的页号活不过一次跳转，
     // 提升到根上再回填才不会「点入口 → 返回 → tab 被重置」（2026-12-15 用户口径）
     var meTabIndex by rememberSaveable { mutableStateOf(0) }
+    // 回复历史当前 tab 同样由根持有：进入任务日志等子路由再返回时保留激活分页。
+    var replyHistoryTabIndex by rememberSaveable { mutableStateOf(0) }
     // A21 画像导出：根级协程作用域（写文件 + Toast 提示落盘路径）
     val appScope = rememberCoroutineScope()
 
@@ -180,6 +188,8 @@ fun NgaAppRoot(
                 Screen.TopicList(target.fid, target.stid, Screen.Home)
             is com.nga.next.app.DeepLinkTarget.Notices ->
                 Screen.Notices(Screen.Home)
+            is com.nga.next.app.DeepLinkTarget.ReplyHistory ->
+                Screen.ReplyHistory(Screen.Home)
         }
         pendingDeepLink.value = null
     }
@@ -280,7 +290,6 @@ Screen.Me -> MeScreen(
                     // 登录引导跳入：忽略上次停留分页，强制落到设置-账号，并给返回箭头
                     forceInitialTab = s.from != null,
                     showBack = s.from != null,
-                    onOpenBlockList = { screen = Screen.BlockList(s) },
                     onOpenWebLogin = { screen = Screen.WebLogin(s) },
                     onOpenEmojiConfig = { screen = Screen.EmojiConfig(s) },
                     onOpenExtraBlock = { screen = Screen.ExtraBlock(s) },
@@ -303,7 +312,15 @@ Screen.Me -> MeScreen(
                 is Screen.ReplyHistory -> ReplyHistoryScreen(
                     container = container,
                     onBack = { screen = s.from },
-                    onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
+                    initialTabIndex = replyHistoryTabIndex,
+                    onTabChanged = { replyHistoryTabIndex = it },
+                    onOpenRecord = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
+                    onOpenTaskLogs = { taskId -> screen = Screen.ReplyHistoryLogs(taskId, from = s) },
+                )
+                is Screen.ReplyHistoryLogs -> ReplyHistoryLogsScreen(
+                    container = container,
+                    taskId = s.taskId,
+                    onBack = { screen = s.from },
                 )
                 is Screen.ReportHistory -> ReportHistoryScreen(
                     container = container,
@@ -565,22 +582,49 @@ is Screen.TopicRead -> TopicReadScreen(
                 }
                 // A21 画像分析：用户中心更多菜单/设置增强页入口，独立分析页 + 三种导出
                 is Screen.ProfileAnalysis -> {
+                    val forumNames = container.profileForumNameProvider
+                    val userRepository = container.userRepository
+                    val searchRepository = remember(container) {
+                        DefaultSearchRepository(SearchApi(container.ngaClient))
+                    }
                     val vm: ProfileAnalysisViewModel = viewModel(key = "profile-analysis-${s.uid}") {
                         ProfileAnalysisViewModel.factory(
                             repo = container.profileAnalysisRepository,
-                            fetcher = defaultProfileFetcher(container.lowPriorityNgaClient),
+                            fetcher = defaultProfileFetcher(container.lowPriorityNgaClient, forumNames),
+                            resolveUsername = { uid ->
+                                runCatching { userRepository.info(uid).username }.getOrDefault("")
+                            },
+                            resolveUidByUsername = { name ->
+                                runCatching { searchRepository.resolveUidByUsername(name) }.getOrDefault(0L)
+                            },
+                            resolveForumName = { fid -> forumNames.nameOf(fid) },
                         )
                     }
                     LaunchedEffect(s.uid, s.uname) {
-                        if (s.uid > 0L) vm.setUidInput(s.uid.toString())
+                        if (s.uid > 0L) vm.setTargetUser(s.uid, s.uname)
                         else if (s.uname.isNotBlank()) vm.setUidInput(s.uname)
                     }
                     val exportContext = LocalContext.current
                     fun exportReport(data: ProfileReportData, format: ProfileExportFormat) {
+                        if (format == ProfileExportFormat.BBCode) {
+                            val text = ProfileExport.buildBbcode(data)
+                            val clipboard = exportContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            if (clipboard == null) {
+                                Toast.makeText(exportContext, "复制失败：无法访问剪贴板", Toast.LENGTH_LONG).show()
+                            } else {
+                                clipboard.setPrimaryClip(ClipData.newPlainText("用户画像分析", text))
+                                Toast.makeText(
+                                    exportContext,
+                                    "BBCode 已复制到剪贴板（${text.length} 字符）",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                            return
+                        }
                         appScope.launch {
                             val result = ProfileExportWriter.write(exportContext, data, format)
                             val text = result.fold(
-                                onSuccess = { "已导出：${it.path}" },
+                                onSuccess = { "已导出到 ${it.path}" },
                                 onFailure = { "导出失败：${it.message ?: "未知错误"}" },
                             )
                             Toast.makeText(exportContext, text, Toast.LENGTH_LONG).show()
@@ -845,6 +889,7 @@ internal fun Screen.parent(): Screen? = when (this) {
     is Screen.BlockList -> from
     is Screen.ExtraBlock -> from
     is Screen.ReplyHistory -> from
+    is Screen.ReplyHistoryLogs -> from
     is Screen.ReportHistory -> from
     is Screen.WebLogin -> from
     is Screen.Search -> from
@@ -891,6 +936,7 @@ private fun Screen.routeKey(): String = when (this) {
     is Screen.BlockList -> "block-list"
     is Screen.ExtraBlock -> "extra-block"
     is Screen.ReplyHistory -> "reply-history"
+    is Screen.ReplyHistoryLogs -> "reply-history-logs-$taskId"
     is Screen.ReportHistory -> "report-history"
     is Screen.WebLogin -> "web-login"
     is Screen.Search -> "search"
@@ -945,6 +991,9 @@ internal sealed interface Screen {
 
     /** 回复历史页（A09 / B1.6：记录 / 任务 / 主题 / 用户三维）；[from] 回来源屏。 */
     data class ReplyHistory(val from: Screen = Home) : Screen
+
+    /** 回复历史任务日志独立路由；[from] 回来源回复历史页。 */
+    data class ReplyHistoryLogs(val taskId: Long, val from: Screen = ReplyHistory()) : Screen
 
     /** 举报记录页（A10 / B1.7：本地留存查询）；[from] 回来源屏。 */
     data class ReportHistory(val from: Screen = Home) : Screen

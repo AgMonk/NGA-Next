@@ -114,6 +114,19 @@ class NgaImageUrlTest {
     }
 
     @Test
+    fun `多头像串拆成全部头像并补全变体路径`() {
+        assertEquals(
+            listOf(
+                "https://img.nga.cn/avatars/000/00/63/63137267_0.jpg",
+                "https://img.nga.cn/avatars/000/00/63/63137267_1.jpg?n",
+            ),
+            NgaImageUrl.avatarUrls(
+                "https://img.nga.cn/avatars/000/00/63/63137267_0.jpg|.a/63137267_1.jpg?n",
+            ),
+        )
+    }
+
+    @Test
     fun `站外域名不参与节点轮换`() {
         assertEquals(
             listOf("https://i.example.com/a.png"),

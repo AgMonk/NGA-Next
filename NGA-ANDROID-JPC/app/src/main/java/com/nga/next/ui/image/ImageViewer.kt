@@ -49,6 +49,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Precision
 import coil3.toBitmap
 import com.nga.bbscode.BbsCodeMedia
 import com.nga.bbscode.BbsMediaKind
@@ -107,6 +108,13 @@ fun collectImageUrls(nodes: List<BbsNode>, attachBase: String?): List<String> {
     walk(nodes)
     return out
 }
+
+/**
+ * 合并正文图集与附件图片：同一地址只保留第一次出现的位置，
+ * 避免正文 `[img]`/`[attach]` 与 `attachs` 表是同一张图时在查看器里重复计数。
+ */
+internal fun mergeImageGallery(bodyUrls: List<String>, attachUrls: List<String>): List<String> =
+    (bodyUrls + attachUrls).distinct()
 
 /**
  * 全屏图片查看器：左右翻页 + 双指缩放 + 双击放大 + 保存到相册。
@@ -215,7 +223,12 @@ private fun ZoomableImage(url: String, onLongPress: () -> Unit) {
     var offset by remember(url) { mutableStateOf(Offset.Zero) }
 
     SubcomposeAsyncImage(
-        model = ImageRequest.Builder(context).data(url).crossfade(true).build(),
+        model = ImageRequest.Builder(context)
+            .data(url)
+            // 不放大原图，避免大图查看器的缓存位图反过来影响正文图片的原始尺寸判断
+            .precision(Precision.INEXACT)
+            .crossfade(true)
+            .build(),
         contentDescription = null,
         contentScale = ContentScale.Fit,
         modifier = Modifier

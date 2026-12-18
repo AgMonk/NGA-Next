@@ -3,6 +3,7 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.PostRepository
+import com.nga.next.ui.post.AttachmentPick
 import com.nga.next.ui.post.attachmentExtAllowed
 import com.nga.next.ui.post.optionEnabled
 import com.nga.next.ui.post.PostOptions as AppPostOptions
@@ -125,26 +126,40 @@ class EditViewModel(
         options = optionEnabled(value, isNewTopic = false, isEditing = true)
     }
 
-    /** 上传新附件（12.4）：modify 的 auth/attachUrl 来自 prepare 响应。 */
+    /** 上传新附件（12.4）：一次可多选，按顺序串行上传；modify 的 auth/attachUrl 来自 prepare 响应。 */
     fun addAttachment(fileName: String, bytes: ByteArray, contentType: String) {
-        if (!attachmentExtAllowed(fileName)) {
-            _message.value = "不支持的附件格式：$fileName（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）"
-            return
-        }
-        if (attachmentBusy.value) return
+        addAttachments(listOf(AttachmentPick(fileName, bytes, contentType)))
+    }
+
+    fun addAttachments(files: List<AttachmentPick>) {
+        if (files.isEmpty() || attachmentBusy.value) return
         val r = ready ?: return
         attachmentBusy.value = true
         viewModelScope.launch {
-            runCatching {
-                val attachUrl = preparedAttachUrl
-                    ?: throw NgaApiException.ApiError(null, null, "缺少附件上传地址")
-                repo.uploadAttachment(attachUrl, preparedAuth, r.fid, fileName, bytes, contentType)
-            }
-                .onSuccess { up ->
-                    _pendingAttachments.value = _pendingAttachments.value + up
-                    _message.value = "已上传：${up.name}"
+            var failed = 0
+            for (file in files) {
+                if (!attachmentExtAllowed(file.fileName)) {
+                    failed += 1
+                    _message.value = "不支持的附件格式：${file.fileName}（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）"
+                    continue
                 }
-                .onFailure { _message.value = it.userMessage() }
+                runCatching {
+                    val attachUrl = preparedAttachUrl
+                        ?: throw NgaApiException.ApiError(null, null, "缺少附件上传地址")
+                    repo.uploadAttachment(attachUrl, preparedAuth, r.fid, file.fileName, file.bytes, file.contentType)
+                }
+                    .onSuccess { up ->
+                        _pendingAttachments.value = _pendingAttachments.value + up
+                        _message.value = "已上传：${up.name}"
+                    }
+                    .onFailure {
+                        failed += 1
+                        _message.value = it.userMessage()
+                    }
+            }
+            if (files.size > 1 && failed == 0) {
+                _message.value = "已上传 ${files.size} 个附件"
+            }
             attachmentBusy.value = false
         }
     }

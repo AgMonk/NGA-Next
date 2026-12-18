@@ -18,7 +18,7 @@ import com.nga.next.mmkv.SettingsStore
 import com.nga.next.worker.NoticeNotifyWorker
 
 /**
- * 「行为」分页：主题行点按 / 长按的翻页行为 + 提醒消息设置。
+ * 「行为」分页：主题行点按 / 长按的翻页行为 + 智能发帖优化 + 提醒消息设置。
  *
  * 分组口径对齐 web-vite `SettingsView` 的「行为」标签：交互行为归这里；
  * 纯外观项（配色 / 头像形状 / 签名）与「显示与渲染」分组（IP 属地开关 / 正文渲染引擎）见 [AppearanceTab]。
@@ -35,6 +35,7 @@ fun BehaviorTab() {
     var longPressMode by remember { mutableStateOf(SettingsStore.topicLongPressMode) }
     var noticeNotify by remember { mutableStateOf(SettingsStore.noticeNotifyEnabled) }
     var noticeClearMode by remember { mutableStateOf(SettingsStore.noticeClearMode) }
+    var smartPost by remember { mutableStateOf(SettingsStore.smartPostOptimize) }
     val context = LocalContext.current
 
     Column(
@@ -74,6 +75,17 @@ fun BehaviorTab() {
 
         // A16 域名切换：实测等效候选域名单选（默认项即默认域名）。
         DomainSwitchSection()
+
+        SettingsSectionHeader(SettingsGrouping.GROUP_BEHAVIOR_POST)
+        SettingsSwitchRow(
+            title = "智能发帖优化",
+            description = "开启后：引用内容超 250 字自动折叠、回复模板改写、发帖正文超 250 字自动加引用框；默认关闭。",
+            checked = smartPost,
+            onCheckedChange = {
+                smartPost = it
+                SettingsStore.smartPostOptimize = it
+            },
+        )
 
         SettingsSectionHeader("提醒消息")
         SettingsSwitchRow(

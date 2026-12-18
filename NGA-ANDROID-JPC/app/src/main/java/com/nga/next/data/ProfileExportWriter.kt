@@ -1,12 +1,16 @@
 package com.nga.next.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import com.nga.next.ui.profile.ProfilePngBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.OutputStream
 import java.nio.charset.Charset
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -36,14 +40,15 @@ data class ExportedFile(
 /**
  * 画像报告文件输出（A22）。
  *
- * 落盘位置：`context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)/profile_report/`；
- * 外部目录不可用（返回 null）或创建失败时回退到 `context.filesDir/profile_report/`。
+ * 落盘位置：手机公共下载目录下的 `Downloads/nga-next/`。
+ * - Android 10+ 通过 `MediaStore.Downloads` 写入 `Download/nga-next`，无需存储权限；
+ * - Android 10 以下直接写公共下载目录（失败时回退应用外部下载目录）。
  * BBCode / HTML 以 UTF-8 文本写入，PNG 由 [ProfilePngBitmap] 压缩为位图；
  * 全程纯工具，异常以 [Result] 透出，不弹系统弹窗。
  */
 object ProfileExportWriter {
 
-    private const val DIR_NAME = "profile_report"
+    private const val DIR_NAME = "nga-next"
 
     /** 文件名时间戳格式（yyyyMMdd_HHmmss）。 */
     private val FILE_TIME = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
@@ -70,11 +75,11 @@ object ProfileExportWriter {
     }
 
     /**
-     * 把报告按指定格式写出到应用外部下载目录（失败回退 filesDir）。
+     * 把报告按指定格式写出到手机公共下载目录的 `nga-next/`（Android 10+ 走 MediaStore，免权限）。
      *
      * 调用方应在后台协程中调用；本函数内部已切到 [Dispatchers.IO]。
      *
-     * @return [Result.success] 带落盘路径 / 字节数；写入异常以 [Result.failure] 透出。
+     * @return [Result.success] 带展示路径 / 字节数；写入异常以 [Result.failure] 透出。
      */
     suspend fun write(
         context: Context,
@@ -84,40 +89,122 @@ object ProfileExportWriter {
         forumStids: Map<Long, Long> = emptyMap(),
     ): Result<ExportedFile> = withContext(Dispatchers.IO) {
         runCatching {
-            val primaryDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            val baseDir = primaryDir ?: context.filesDir
-            val dir = File(baseDir, DIR_NAME)
-            if (!dir.exists()) dir.mkdirs()
-
-            val fallbackDir = File(context.filesDir, DIR_NAME)
-            val targetDir = when {
-                dir.isDirectory -> dir
-                fallbackDir.mkdirs() -> fallbackDir
-                else -> error("无法创建导出目录：${dir.absolutePath}")
+            val name = buildFileName(data.uid, data.uname, format, System.currentTimeMillis())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                writeToMediaStoreDownloads(context, name, format, data, forumNames, forumStids)
+            } else {
+                writeToLegacyDownloads(context, name, format, data, forumNames, forumStids)
             }
+        }
+    }
 
-            val file = File(
-                targetDir,
-                buildFileName(data.uid, data.uname, format, System.currentTimeMillis()),
+    /** Android 10+：MediaStore.Downloads → `Download/nga-next/<name>`。 */
+    private fun writeToMediaStoreDownloads(
+        context: Context,
+        name: String,
+        format: ProfileExportFormat,
+        data: ProfileReportData,
+        forumNames: Map<Long, String>,
+        forumStids: Map<Long, Long>,
+    ): ExportedFile {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, format.mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$DIR_NAME")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.insert(collection, values) ?: error("无法在公共下载目录创建文件")
+        val bytes: Long
+        try {
+            val counting = CountingOutputStream(
+                resolver.openOutputStream(uri) ?: error("无法打开导出文件输出流"),
             )
-            val utf8 = Charset.forName("UTF-8")
-            when (format) {
-                ProfileExportFormat.BBCode ->
-                    file.writeText(ProfileExport.buildBbcode(data, forumNames, forumStids), utf8)
-                ProfileExportFormat.HTML ->
-                    file.writeText(ProfileExport.buildStandaloneHtml(data, forumNames, forumStids), utf8)
-                ProfileExportFormat.PNG -> {
-                    val bitmap = ProfilePngBitmap.render(data, forumNames, forumStids)
-                    try {
-                        file.outputStream().use {
-                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
-                        }
-                    } finally {
-                        bitmap.recycle()
-                    }
+            counting.use {
+                writeContent(it, format, data, forumNames, forumStids)
+            }
+            bytes = counting.count
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+        return ExportedFile("下载/$DIR_NAME/$name", bytes, format)
+    }
+
+    /** Android 10 以下：直接写公共 `Download/nga-next/`；失败回退应用外部下载目录。 */
+    private fun writeToLegacyDownloads(
+        context: Context,
+        name: String,
+        format: ProfileExportFormat,
+        data: ProfileReportData,
+        forumNames: Map<Long, String>,
+        forumStids: Map<Long, Long>,
+    ): ExportedFile {
+        val publicDir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            DIR_NAME,
+        )
+        val fallbackDir = File(
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+            DIR_NAME,
+        )
+        val targetDir = when {
+            runCatching { publicDir.mkdirs() || publicDir.isDirectory }.getOrDefault(false) -> publicDir
+            runCatching { fallbackDir.mkdirs() || fallbackDir.isDirectory }.getOrDefault(false) -> fallbackDir
+            else -> error("无法创建导出目录：${publicDir.absolutePath}")
+        }
+        val file = File(targetDir, name)
+        file.outputStream().use { out ->
+            writeContent(out, format, data, forumNames, forumStids)
+        }
+        return ExportedFile(file.absolutePath, file.length(), format)
+    }
+
+    private fun writeContent(
+        out: OutputStream,
+        format: ProfileExportFormat,
+        data: ProfileReportData,
+        forumNames: Map<Long, String>,
+        forumStids: Map<Long, Long>,
+    ) {
+        val utf8 = Charsets.UTF_8
+        when (format) {
+            ProfileExportFormat.BBCode ->
+                out.write(ProfileExport.buildBbcode(data, forumNames, forumStids).toByteArray(utf8))
+            ProfileExportFormat.HTML ->
+                out.write(ProfileExport.buildStandaloneHtml(data, forumNames, forumStids).toByteArray(utf8))
+            ProfileExportFormat.PNG -> {
+                val bitmap = ProfilePngBitmap.render(data, forumNames, forumStids)
+                try {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                } finally {
+                    bitmap.recycle()
                 }
             }
-            ExportedFile(file.absolutePath, file.length(), format)
         }
+    }
+
+    /** 统计写出字节数的小包装。 */
+    private class CountingOutputStream(private val delegate: OutputStream) : OutputStream() {
+        var count: Long = 0L
+            private set
+
+        override fun write(b: Int) {
+            delegate.write(b)
+            count++
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            delegate.write(b, off, len)
+            count += len
+        }
+
+        override fun flush() = delegate.flush()
+
+        override fun close() = delegate.close()
     }
 }

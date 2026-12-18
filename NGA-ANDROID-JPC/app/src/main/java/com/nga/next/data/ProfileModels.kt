@@ -22,6 +22,8 @@ data class ActivityRecord(
     val subject: String,
     /** 该用户这次发言的时间（unix 秒）。 */
     val time: Long,
+    /** 实际版面名（分析时解析并随记录落库；旧报告可能为空，显示时再按 fid 回填）。 */
+    val forumName: String = "",
 )
 
 enum class ActivityKind { TOPIC, REPLY }
@@ -32,6 +34,8 @@ data class ForumBucket(
     val topics: Int,
     val replies: Int,
     val total: Int,
+    /** 记录中保存的实际版面名；空串表示旧记录尚未回填。 */
+    val name: String = "",
 )
 
 /** 某版面的主题明细（按时间倒序），用于「选版面 → 翻页看主题」。 */
@@ -39,6 +43,8 @@ data class ForumTopicGroup(
     val fid: Long,
     val count: Int,
     val topics: List<ActivityRecord>,
+    /** 记录中保存的实际版面名；空串表示旧记录尚未回填。 */
+    val name: String = "",
 )
 
 /** 图表 / 表格里的一行分布。 */

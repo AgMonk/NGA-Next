@@ -122,6 +122,11 @@ class DeepLinkTest {
     }
 
     @Test
+    fun `nga reply-history 深链指向回复历史页`() {
+        assertEquals(DeepLinkTarget.ReplyHistory, parseDeepLink("nga://reply-history"))
+    }
+
+    @Test
     fun `nga 未知段名返回 null`() {
         assertNull(parseDeepLink("nga://user/123"))
         assertNull(parseDeepLink("nga://post/123"))
