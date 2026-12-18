@@ -77,9 +77,12 @@ class BbsCodeHtmlTest {
             parse("[dice]2d6+3[/dice]").children,
             HtmlRenderOptions(authorId = 1L, topicId = 2L, postId = 3L),
         )
-        assertTrue(html.contains("ROLL : 2d6+3="), html)
+        assertTrue(html.contains("ROLL : 2d6+3</b>="), html)
         assertTrue(html.contains("+d6("), html)
         assertTrue(html.contains("<b>"), html)
+        // 官方 `table.dice` 是带边框的结果框：块级容器 + 表达式段与总和加粗
+        assertTrue(html.contains("""<div class="bb-dice"><b>ROLL : 2d6+3</b>="""), html)
+        assertTrue(html.contains("=<b>"), html)
         // 不再残留旧的纯占位文案 `[骰子: ...]`
         assertFalse(html.contains("[骰子:"), html)
     }

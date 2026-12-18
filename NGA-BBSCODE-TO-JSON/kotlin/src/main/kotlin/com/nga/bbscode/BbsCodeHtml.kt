@@ -315,9 +315,11 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
                 val expr = tagInnerText(tag)
                 val result = BbsCodeDice.evaluate(expr, options.authorId, options.topicId, options.postId)
                 if (result.valid) {
-                    sb.append("""<span class="bb-dice">ROLL : """)
-                        .append(esc(result.expression)).append('=').append(esc(result.breakdown))
-                        .append("=<b>").append(result.total).append("</b></span>")
+                    // 官方 bbscode.js 出 `<table class='dice'>`（带边框的结果框）：
+                    // 这里换成块级 `div.bb-dice`，边框/配色在 bbscode.css，表达式段与总和加粗同官方。
+                    sb.append("""<div class="bb-dice"><b>ROLL : """)
+                        .append(esc(result.expression)).append("</b>=").append(esc(result.breakdown))
+                        .append("=<b>").append(result.total).append("</b></div>")
                 } else {
                     sb.append("""<span class="bb-muted">[骰子: """).append(esc(result.expression)).append("]</span>")
                 }
