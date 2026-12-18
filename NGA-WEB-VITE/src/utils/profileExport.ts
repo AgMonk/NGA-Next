@@ -86,22 +86,43 @@ function bbUser(uid: number, name: string): string {
 /**
  * BBCode 版面链接：官方解析器不支持 `[fid=]` / `[stid=]` id 标签，
  * 只能用 `[url=…]名称[/url]`（NGA-WEB-API 00-conventions §9.61）；合集走 `stid=`。
+ * 地址取**站内相对形态**（不带域名，2026-12-18 口径，与安卓同源；正文渲染层
+ * `ngaLink.ts` 已支持 `/read.php?…` 这类相对写法）。
  */
 function bbForum(fid: number, stid: number | undefined, name: string): string {
-  if (stid) return `[url=${forumUrl(fid, stid)}]${name || `合集 ${stid}`}[/url]`
-  if (fid) return `[url=${forumUrl(fid)}]${name || `版面 ${fid}`}[/url]`
+  if (stid) return `[url=${forumPath(stid, fid)}]${name || `合集 ${stid}`}[/url]`
+  if (fid) return `[url=${forumPath(undefined, fid)}]${name || `版面 ${fid}`}[/url]`
   return name
+}
+
+/**
+ * 主题标题的话题标签（`[有剧透]` / `[攻略]` 这类中括号段，官方话题标签拼在标题前缀）。
+ * 只剥**开头连续**的标签段；整条标题全是标签时不剥（避免标题变空）。
+ */
+const SUBJECT_TAG_PREFIX = /^(?:\s*\[[^[\]]{1,24}\]\s*)+/
+
+/** 导出 / 明细展示前统一去掉标题开头的话题标签（BBCode / HTML / SVG 同口径）。 */
+export function stripSubjectTags(subject: string): string {
+  const raw = (subject || '').trim()
+  if (!raw) return raw
+  const stripped = raw.replace(SUBJECT_TAG_PREFIX, '').trim()
+  return stripped || raw
 }
 
 /** BBCode 主题链接：`[tid=]<标题>[/tid]` */
 function bbTopic(tid: number, subject: string): string {
-  const text = subject || '（无标题）'
+  const text = stripSubjectTags(subject) || '（无标题）'
   return tid ? `[tid=${tid}]${text}[/tid]` : text
 }
 
 /** 官方用户中心绝对地址 */
 function userUrl(uid: number): string {
   return `${OFFICIAL_BASE}/nuke.php?func=ucp&uid=${uid}`
+}
+
+/** 站内版面相对地址（BBCode 用）：合集走 `stid=`，普通 / 个人版面（含负 fid）走 `fid=` */
+function forumPath(stid: number | undefined, fid: number): string {
+  return stid ? `/thread.php?stid=${stid}` : `/thread.php?fid=${fid}`
 }
 
 /** 官方版面绝对地址：合集走 `stid=`，普通/个人版面（含负 fid）走 `fid=` */
@@ -276,7 +297,7 @@ function htmlForum(r: { fid: number; stid?: number; name: string }): string {
 
 /** 主题标题 HTML：有 tid 时链到官方主题页 */
 function htmlTopic(tid: number, subject: string): string {
-  const text = esc(subject || '（无标题）')
+  const text = esc(stripSubjectTags(subject) || '（无标题）')
   return tid
     ? `<a class="lnk" href="${topicUrl(tid)}" target="_blank" rel="noopener">${text}</a>`
     : text
@@ -463,7 +484,7 @@ export function buildReportSvg(d: ProfileReportData): string {
     y += ROW_H
   } else {
     for (const g of d.topicGroups.slice(0, 20)) {
-      const samples = g.topics.slice(0, 3).map((t) => t.subject || '（无标题）')
+      const samples = g.topics.slice(0, 3).map((t) => stripSubjectTags(t.subject) || '（无标题）')
       const line = `${g.name}（${g.count}）：${samples.join('、') || '—'}${
         g.topics.length > 3 ? ' …' : ''
       }`

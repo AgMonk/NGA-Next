@@ -118,6 +118,9 @@ async function goToReply(pid: number) {
             v-if="b.reply?.content"
             class="pid-block-html"
             :bbcode="b.reply.content"
+            :author-id="b.reply.authorid"
+            :topic-id="b.reply.tid || b.tid || 0"
+            :post-id="b.reply.pid || b.pid"
             :pid-plus="(pid: number) => onPlus(b, pid)"
           />
           <div v-else class="pid-block-empty">（该回复没有正文）</div>

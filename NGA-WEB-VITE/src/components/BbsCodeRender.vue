@@ -6,7 +6,10 @@
  * - 样式/引用/列表/表格/代码/折叠/图片/表情/内部链接等常用标签真实渲染；
  * - `img`/`flash`/`media` 混用按**地址后缀**分派（图 / mp4 弹窗播放 / 音频 / 链接）；
  *   `iframe` 按 ts-nga-local 的方式内嵌站内附件、bilibili 换官方播放器；
- * - album/dice/crypt 等降级为占位文本（本期范围外）；
+ * - `dice` 按官方 `bbscode.js` 口径求值（种子 = authorId + topicId + postId，见
+ *   `utils/bbscode/dice`）并渲染成带边框的结果框；缺上下文（三个 id 全 0）时同样按种子 0
+ *   求值，与 Android 共享库 `BbsCodeDice` 同参同结果；非法表达式降级灰色占位；
+ * - album 走轮播/相册组件；crypt 等降级为占位文本；
  * - 未知标签降级为原文文本。
  *
  * **站内链接识别**（utils/ngaLink）：`[url]` 与正文裸链只要指向 NGA 站点
@@ -39,6 +42,7 @@ import BiliEmbed from '@/components/BiliEmbed.vue'
 import AlbumBlock from '@/components/AlbumBlock.vue'
 import RandomBlockCarousel from '@/components/RandomBlockCarousel.vue'
 import { randomBlockAttachNamesOf, randomBlockHasLayout, randomBlockImagesOf } from '@/utils/bbscode/randomBlock'
+import { evaluateDice } from '@/utils/bbscode/dice'
 import { usePidPeekStore } from '@/stores/pidPeek'
 import { useVideoPlayerStore } from '@/stores/videoPlayer'
 
@@ -72,6 +76,14 @@ export default defineComponent({
     pidPlus: { type: Function as PropType<(pid: number) => void>, default: undefined },
     /** 楼中楼/热评：剥掉开头的「Reply to … Post by … (时间)」模板（用户要求 2026-12-10） */
     stripReplyTo: { type: Boolean, default: false },
+    /**
+     * 骰子种子上下文（`[dice]`）：官方 `bbscode.js` 的 `arg.authorId` / `arg.tId` / `arg.pId`。
+     * 三者相加即骰子初始种子——同一楼层每次渲染结果必须一致，所以由调用方传入楼层自身
+     * 的作者 / 主题 / 楼层 id；无法提供时保持 0（与 Android 引擎缺省口径一致）。
+     */
+    authorId: { type: Number, default: 0 },
+    topicId: { type: Number, default: 0 },
+    postId: { type: Number, default: 0 },
   },
   setup(props) {
     const router = useRouter()
@@ -941,8 +953,22 @@ export default defineComponent({
         }
         case 'atUser':
           return h('span', { class: 'bb-at' }, `@${value || textOf(node.children)}`)
-        case 'dice':
-          return h('span', { class: 'bb-muted' }, `🎲 ${textOf(node.children)}`)
+        case 'dice': {
+          // 官方 `bbscode.js:685-704`：`[dice]` 不显示原始表达式，而是按种子确定性地掷骰，
+          // 输出 `<table class='dice'><b>ROLL : 表达式</b>=明细=<b>总和</b></table>`。
+          // 求值口径统一在 `utils/bbscode/dice`（与 Android 同参同结果）；这里还原外观：
+          // 表达式段与总和加粗、明细不加粗，米黄底 + 棕色细边 + 深红字的结果框。
+          const expr = textOf(node.children)
+          const result = evaluateDice(expr, props.authorId, props.topicId, props.postId)
+          if (!result.valid || result.total === null) {
+            return h('span', { class: 'bb-muted' }, `[骰子: ${result.expression}]`)
+          }
+          return h('div', { class: 'bb-dice' }, [
+            h('b', {}, `ROLL : ${result.expression}`),
+            `=${result.breakdown}=`,
+            h('b', {}, String(result.total)),
+          ])
+        }
         case 'crypt':
           return h('span', { class: 'bb-muted' }, '[加密内容]')
         case 'iframe': {
@@ -1528,6 +1554,22 @@ export default defineComponent({
 .bbs-render .bb-table tr.th td {
   font-weight: 600;
   border-bottom-width: 2px;
+}
+/* 骰子（[dice]）：官方 `bbscode.js` 出的是 `<table class='dice'>`，观感为棕边、米黄底、
+   深红字的**结果框**；这里还原同一张卡片（色值与 Android 两套引擎的 bb-dice / 旧 App
+   `.dice-result` 一致），非法表达式不画框、只出灰色占位。 */
+.bbs-render .bb-dice {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 6px 0;
+  padding: 10px;
+  background: #e1c8a7;
+  border: 1px solid #b9986e;
+  color: #6b2d25;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: break-word;
 }
 .bbs-render .bb-heading {
   margin: 8px 0 4px;

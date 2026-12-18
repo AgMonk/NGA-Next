@@ -538,6 +538,9 @@ watch(
                   >
                     <BbsCodeRender
                       :bbcode="bodyOf(row)?.content || row.floorContent || ''"
+                      :author-id="row.floorAuthorid || row.authorid || 0"
+                      :topic-id="row.tid || 0"
+                      :post-id="row.floorPid || 0"
                     />
                     <span v-if="bodyOf(row)?.loading" class="floor-hint">正在加载原文…</span>
                     <span v-else-if="bodyOf(row)?.error" class="floor-hint is-error">

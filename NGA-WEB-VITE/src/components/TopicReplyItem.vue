@@ -819,7 +819,12 @@ watchEffect(() => {
 
       <!-- 正文：统一 BBCode 渲染（HTML 降级模式的 postcontent 内容同为 BBCode 源码） -->
       <div v-if="item.content" class="reply-content">
-        <BbsCodeRender :bbcode="item.content" /><span
+        <BbsCodeRender
+          :bbcode="item.content"
+          :author-id="item.authorid"
+          :topic-id="item.tid || detail.tid"
+          :post-id="item.pid"
+        /><span
           v-if="user?.avatarBuffAppend"
           class="buff-tail"
           :title="`道具换脸小尾巴（BUFF 131 v0=${user.buffs?.[131]?.v0}）`"
