@@ -140,4 +140,80 @@ class AppReleaseTest {
         assertFalse(isNewer("", "0.1.0"))
         assertFalse(isNewer("0.1.0", "latest"))
     }
+
+    // ---------- 开发版与代理（仓库内既有 v4.gh-proxy.org 前缀）----------
+
+    @Test
+    fun `devTagIsNotTreatedAsNewerStableVersion`() {
+        // android-jpc-dev 没有数字版本段，不能触发正式版更新提示
+        assertFalse(isNewer(DEV_RELEASE_TAG, "0.1.0"))
+        assertFalse(isNewer(DEV_RELEASE_TAG, "0.1.0-debug"))
+    }
+
+    @Test
+    fun `devReleaseUrlPointsToRollingPrereleaseTag`() {
+        assertEquals("android-jpc-dev", DEV_RELEASE_TAG)
+        assertEquals(
+            "https://api.github.com/repos/AgMonk/NGA-Next/releases/tags/android-jpc-dev",
+            DEV_RELEASE_URL,
+        )
+    }
+
+    @Test
+    fun `parsesDevPrereleaseJsonWithFixedAssetName`() {
+        val json = """
+            {
+              "tag_name": "android-jpc-dev",
+              "name": "Android 开发版 2026-12-18 18:35",
+              "body": "## 本地开发版构建",
+              "html_url": "https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-dev",
+              "prerelease": true,
+              "draft": false,
+              "assets": [
+                {"name": "NGA-Next-dev.apk", "browser_download_url": "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk"}
+              ],
+              "published_at": "2026-12-18T10:35:00Z"
+            }
+        """.trimIndent()
+
+        val release = parseRelease(json)
+        requireNotNull(release)
+        assertEquals("android-jpc-dev", release.tagName)
+        assertEquals("Android 开发版 2026-12-18 18:35", release.name)
+        assertEquals(
+            "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk",
+            release.apkAssetUrl,
+        )
+    }
+
+    @Test
+    fun `toGitHubProxyUrlUsesExistingRepoProxyPrefix`() {
+        val direct = "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk"
+        assertEquals(
+            "https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk",
+            toGitHubProxyUrl(direct),
+        )
+        // 已带前缀不重复拼接；空串/空白原样返回
+        assertEquals(toGitHubProxyUrl(direct), toGitHubProxyUrl(toGitHubProxyUrl(direct)))
+        assertEquals("", toGitHubProxyUrl(""))
+        assertEquals("", toGitHubProxyUrl("   "))
+    }
+
+    @Test
+    fun `requestUrlsPreferProxyThenFallbackToDirect`() {
+        val api = "https://api.github.com/repos/AgMonk/NGA-Next/releases/tags/android-jpc-dev"
+        assertEquals(
+            listOf("https://v4.gh-proxy.org/$api", api),
+            gitHubRequestUrls(api),
+        )
+        // 稳定版最新 Release 同样代理优先
+        assertEquals(
+            listOf("https://v4.gh-proxy.org/$LATEST_RELEASE_URL", LATEST_RELEASE_URL),
+            gitHubRequestUrls(LATEST_RELEASE_URL),
+        )
+        // 已是代理地址只保留自身；空串无候选
+        val proxied = toGitHubProxyUrl(api)
+        assertEquals(listOf(proxied), gitHubRequestUrls(proxied))
+        assertEquals(emptyList<String>(), gitHubRequestUrls("  "))
+    }
 }

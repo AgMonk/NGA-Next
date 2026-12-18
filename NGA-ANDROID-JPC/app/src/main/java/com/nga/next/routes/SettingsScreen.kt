@@ -227,7 +227,7 @@ fun SettingsScreen(
                     Tab(
                         selected = pagerState.currentPage == 2,
                         onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                        text = { Text("版本升级") },
+                        text = { Text("更新") },
                     )
                     Tab(
                         selected = pagerState.currentPage == 3,
@@ -266,7 +266,7 @@ fun SettingsScreen(
 }
 
 /** 设置分页标题有序列表（索引与既有调用约定一致，不要挪动）。 */
-private val settingsTabTitles = listOf("行为", "账号", "版本升级", "界面", "缓存", "增强")
+private val settingsTabTitles = listOf("行为", "账号", "更新", "界面", "缓存", "增强")
 
 /** 设置分页内容分流：窄屏 pager 与宽屏右栏共用这一份。 */
 @Composable

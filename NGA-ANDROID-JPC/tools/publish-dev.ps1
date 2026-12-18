@@ -44,6 +44,18 @@ $ErrorActionPreference = 'Stop'
 $moduleDir = Split-Path -Parent $PSScriptRoot          # NGA-ANDROID-JPC
 $repoRoot = Split-Path -Parent $moduleDir              # 仓库根
 $watchPaths = @('NGA-ANDROID-JPC', 'NGA-WEB-API/kotlin', 'NGA-BBSCODE-TO-JSON/kotlin')
+# 只统计会影响 APK 产物的路径（文档/脚本改动不算「APK 含未提交内容」）
+$dirtyPaths = @(
+    'NGA-ANDROID-JPC/app/src',
+    'NGA-ANDROID-JPC/app/build.gradle.kts',
+    'NGA-ANDROID-JPC/app/proguard-rules.pro',
+    'NGA-ANDROID-JPC/build.gradle.kts',
+    'NGA-ANDROID-JPC/settings.gradle.kts',
+    'NGA-ANDROID-JPC/gradle',
+    'NGA-ANDROID-JPC/gradle.properties',
+    'NGA-WEB-API/kotlin/src',
+    'NGA-BBSCODE-TO-JSON/kotlin/src'
+)
 
 function Write-Step([string]$Message) {
     Write-Host "==> $Message" -ForegroundColor Cyan
@@ -263,7 +275,7 @@ $now = Get-Date
 $commitFull = (& git -C $repoRoot rev-parse HEAD).Trim()
 $commitShort = $commitFull.Substring(0, [Math]::Min(7, $commitFull.Length))
 $branch = (& git -C $repoRoot branch --show-current).Trim()
-$statusLines = @(& git -C $repoRoot status --porcelain -- @watchPaths 2>$null)
+$statusLines = @(& git -C $repoRoot status --porcelain -- @dirtyPaths 2>$null)
 $dirty = $statusLines.Count -gt 0
 $sizeMb = [Math]::Round($apk.Length / 1MB, 1)
 
@@ -346,7 +358,7 @@ else {
 
 Write-Step "上传资产：$AssetName（$sizeMb MB）"
 $uploadUrl = ([string]$release.upload_url) -replace '\{.*$', ''
-$uploadUri = "$uploadUrl?name=$([uri]::EscapeDataString($AssetName))"
+$uploadUri = "${uploadUrl}?name=$([uri]::EscapeDataString($AssetName))"
 $uploadHeaders = $script:ghHeaders.Clone()
 $uploadHeaders['Content-Type'] = 'application/vnd.android.package-archive'
 $asset = Invoke-RestMethod -Method Post -Uri $uploadUri -Headers $uploadHeaders -InFile $apk.FullName -ErrorAction Stop

@@ -16,6 +16,10 @@ import okhttp3.Request
  * `src/views/InstallView.vue` 的 `RELEASE_ASSET`（`github.com/AgMonk/NGA-Next`），
  * 与开发计划 §14.10 发布链路 Secrets 中 `-R AgMonk/NGA-Next` 一致。
  *
+ * 网络访问沿用仓库内既有 GitHub 加速方式（`NGA-WEB-VITE/src/views/InstallView.vue`、
+ * `deploy-auto.ps1`、`installer/install.ps1.template` 的默认代理前缀 `https://v4.gh-proxy.org/`）：
+ * 请求与下载均**代理优先、直连兜底**。
+ *
  * 本文件不做任何自动下载 / 安装 / 写文件；网络只发 GET，下载动作交给系统浏览器 / 下载器。
  */
 
@@ -146,26 +150,70 @@ sealed interface ReleaseCheck {
     object Failed : ReleaseCheck
 }
 
+/** 开发版（滚动预发布）检查终态；开发版不做版本号比较，存在即可下载。 */
+sealed interface DevReleaseCheck {
+    /** 仓库里存在开发版 Release。 */
+    data class Available(val release: GithubRelease) : DevReleaseCheck
+
+    /** 还没发布过开发版（tag 不存在）。 */
+    object NotFound : DevReleaseCheck
+
+    /** 网络 / 解析失败，可重试。 */
+    object Failed : DevReleaseCheck
+}
+
+/** 单次候选地址的请求结果（用于代理→直连逐个回退）。 */
+private sealed interface ReleaseFetch {
+    data class Success(val release: GithubRelease) : ReleaseFetch
+    object NotFound : ReleaseFetch
+    object Failure : ReleaseFetch
+}
+
+/**
+ * 依次尝试候选地址拉取并解析 Release JSON：成功即返回；
+ * 全部失败时，只要有一个候选返回过 404 就归为 [ReleaseFetch.NotFound]，否则 [ReleaseFetch.Failure]。
+ */
+private fun fetchRelease(client: OkHttpClient, urls: List<String>): ReleaseFetch {
+    var sawNotFound = false
+    for (url in urls) {
+        val outcome = runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                when {
+                    response.code == 404 -> ReleaseFetch.NotFound
+                    !response.isSuccessful -> ReleaseFetch.Failure
+                    else -> parseRelease(response.body.string())
+                        ?.let { ReleaseFetch.Success(it) }
+                        ?: ReleaseFetch.Failure
+                }
+            }
+        }.getOrElse { ReleaseFetch.Failure }
+        when (outcome) {
+            is ReleaseFetch.Success -> return outcome
+            ReleaseFetch.NotFound -> sawNotFound = true
+            ReleaseFetch.Failure -> Unit
+        }
+    }
+    return if (sawNotFound) ReleaseFetch.NotFound else ReleaseFetch.Failure
+}
+
 /**
  * 拉取最新 Release 并与本地版本比对（升级页「检查更新 / 重试」用）。
  *
- * 只 GET 一次 GitHub `releases/latest`；任何异常都收敛成 [ReleaseCheck.Failed]。
+ * 只 GET GitHub `releases/latest`（代理优先、直连兜底）；任何异常都收敛成 [ReleaseCheck.Failed]。
  * 复用既有 OkHttp 客户端（建议 `AppContainer.clients.thirdParty`，第三方 30s 超时档），不新增依赖。
  */
 suspend fun checkRelease(
     client: OkHttpClient,
     currentVersion: String,
 ): ReleaseCheck = withContext(Dispatchers.IO) {
-    runCatching {
-        val request = Request.Builder()
-            .url(LATEST_RELEASE_URL)
-            .header("Accept", "application/vnd.github+json")
-            .get()
-            .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use ReleaseCheck.Failed
-            val payload = response.body.string()
-            val release = parseRelease(payload) ?: return@use ReleaseCheck.Failed
+    when (val outcome = fetchRelease(client, gitHubRequestUrls(LATEST_RELEASE_URL))) {
+        is ReleaseFetch.Success -> {
+            val release = outcome.release
             val tag = release.tagName!!
             if (isNewer(tag, currentVersion)) {
                 ReleaseCheck.UpdateAvailable(release)
@@ -173,7 +221,24 @@ suspend fun checkRelease(
                 ReleaseCheck.UpToDate(currentVersion)
             }
         }
-    }.getOrElse { ReleaseCheck.Failed }
+        ReleaseFetch.NotFound, ReleaseFetch.Failure -> ReleaseCheck.Failed
+    }
+}
+
+/**
+ * 拉取开发版 Release（固定滚动 tag [DEV_RELEASE_TAG] 的预发布）。
+ *
+ * 代理优先、直连兜底；tag 不存在（404）返回 [DevReleaseCheck.NotFound]，
+ * 其它网络 / 解析失败返回 [DevReleaseCheck.Failed]。
+ */
+suspend fun checkDevRelease(
+    client: OkHttpClient,
+): DevReleaseCheck = withContext(Dispatchers.IO) {
+    when (val outcome = fetchRelease(client, gitHubRequestUrls(DEV_RELEASE_URL))) {
+        is ReleaseFetch.Success -> DevReleaseCheck.Available(outcome.release)
+        ReleaseFetch.NotFound -> DevReleaseCheck.NotFound
+        ReleaseFetch.Failure -> DevReleaseCheck.Failed
+    }
 }
 
 /**
@@ -181,6 +246,7 @@ suspend fun checkRelease(
  *
  * 行为约定：**不弹窗、不下载、不安装**；网络失败 / 超时 / 解析失败 / 已是最新一律返回 null，
  * 只有「远端版本确实更新」时才返回解析后的 [GithubRelease]。主控拿到结果后自行决定提示方式。
+ * 只检查正式版（`releases/latest`），开发版由用户在「设置 → 更新」里手动切换查看。
  *
  * @param client 复用既有 OkHttp 客户端（建议 `AppContainer.clients.thirdParty`）
  * @param currentVersion 当前应用版本名（`BuildConfig.VERSION_NAME`）
@@ -193,8 +259,41 @@ suspend fun checkOnStartup(
     is ReleaseCheck.UpToDate, ReleaseCheck.Failed -> null
 }
 
-/** GitHub 最新 Release 接口；owner/repo 来源见文件头注释。 */
+/**
+ * 仓库内既有 GitHub 加速代理前缀（与 `NGA-WEB-VITE/src/views/InstallView.vue` 的
+ * `PROXY_PREFIX`、`deploy/deploy-auto.ps1` 的 `$GitHubProxy` 默认值保持一致）。
+ * 用法：`前缀 + 完整 GitHub 地址`，API 与 Release 资产下载均支持；失败回退直连。
+ */
+const val GITHUB_PROXY_PREFIX = "https://v4.gh-proxy.org/"
+
+/** GitHub 地址 → 代理地址（空串原样返回；已带代理前缀的不重复拼接）。 */
+fun toGitHubProxyUrl(url: String): String {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return trimmed
+    if (trimmed.startsWith(GITHUB_PROXY_PREFIX, ignoreCase = true)) return trimmed
+    return GITHUB_PROXY_PREFIX + trimmed
+}
+
+/**
+ * 请求候选地址：**代理优先、直连兜底**（去重）。
+ * 空串返回空列表；已是代理地址的只返回自身。
+ */
+fun gitHubRequestUrls(url: String): List<String> {
+    val direct = url.trim()
+    if (direct.isEmpty()) return emptyList()
+    if (direct.startsWith(GITHUB_PROXY_PREFIX, ignoreCase = true)) return listOf(direct)
+    return listOf(GITHUB_PROXY_PREFIX + direct, direct)
+}
+
+/** GitHub API 仓库前缀；owner/repo 来源见文件头注释。 */
 internal const val GITHUB_REPO_OWNER = "AgMonk"
 internal const val GITHUB_REPO_NAME = "NGA-Next"
-internal const val LATEST_RELEASE_URL =
-    "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"
+internal const val GITHUB_API_REPO_URL =
+    "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME"
+
+/** 正式版：最新正式 Release（GitHub 自动排除预发布与草稿）。 */
+internal const val LATEST_RELEASE_URL = "$GITHUB_API_REPO_URL/releases/latest"
+
+/** 开发版：本地发布脚本 `tools/publish-dev.ps1` 维护的滚动预发布 tag。 */
+internal const val DEV_RELEASE_TAG = "android-jpc-dev"
+internal const val DEV_RELEASE_URL = "$GITHUB_API_REPO_URL/releases/tags/$DEV_RELEASE_TAG"

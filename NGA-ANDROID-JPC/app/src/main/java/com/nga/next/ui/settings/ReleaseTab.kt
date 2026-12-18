@@ -21,13 +21,13 @@ import com.nga.next.app.AppContainer
 import com.nga.next.mmkv.SettingsStore
 
 /**
- * 设置页「版本升级」分页（B7.4）。
+ * 设置页「更新」分页（B7.4，原「版本升级」改名）。
  *
- * 保留本文件是为了让 `SettingsScreen` 的 tab 2 语义（「这一格是版本升级」）仍然显式可读，
+ * 保留本文件是为了让 `SettingsScreen` 的 tab 2 语义（「这一格是更新」）仍然显式可读，
  * 而不是直接在 pager 里调一个跨包 composable。
  *
- * 正文统一由 [AppReleaseContent] 出；页尾挂「启动时检查新版本」开关（B1.9）：
- * 关掉后冷启动不发那一次 `releases/latest` 请求，与页内手动「重新检查」互不影响。
+ * 正文统一由 [AppReleaseContent] 出（正式版 / 开发版通道切换）；页尾挂「启动时检查新版本」开关（B1.9）：
+ * 关掉后冷启动不发那一次 `releases/latest` 请求，与页内手动「重新检查」互不影响（只检查正式版）。
  */
 @Composable
 fun ReleaseTab(container: AppContainer, modifier: Modifier = Modifier) {
@@ -47,7 +47,7 @@ fun ReleaseTab(container: AppContainer, modifier: Modifier = Modifier) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = "启动时检查新版本", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "冷启动后最多每 24 小时查一次 GitHub Release；失败静默，不下载、不安装。",
+                            text = "冷启动后最多每 24 小时查一次 GitHub 正式版 Release；失败静默，不下载、不安装。开发版请在「更新」页切换到开发版通道手动下载。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

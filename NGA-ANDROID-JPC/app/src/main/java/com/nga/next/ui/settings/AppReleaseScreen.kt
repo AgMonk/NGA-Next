@@ -9,7 +9,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -18,11 +18,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,15 +41,19 @@ import com.nga.next.app.AppContainer
 import kotlinx.coroutines.launch
 
 /**
- * 版本升级页（B7.4）。
+ * 更新页（B7.4）。
  *
- * 状态机：加载中 → 已是最新 / 有新版本 / 失败（可重试）。
+ * 顶部「正式版 / 开发版」通道切换：
+ * - 正式版：GitHub `releases/latest`，与本地版本比较（有更新才显示下载）；
+ * - 开发版：本地发布脚本维护的滚动预发布 `android-jpc-dev`（`NGA-Next-dev.apk`），
+ *   不做版本号比较，存在即可下载。
  *
  * 安全口径（验收 §1）：本页**不下载、不安装、不写文件**；「下载」只通过
  * [Intent.ACTION_VIEW] 把 APK 地址交给系统浏览器 / 下载器。远端 Release 没有附带
  * APK 资产时，下载按钮置灰并提示去浏览器打开 Release 页。
  *
- * 数据来源：GitHub `releases/latest`（owner/repo 见 [AppRelease] 文件头注释），
+ * 网络访问优先走仓库内既有的 GitHub 代理前缀 `https://v4.gh-proxy.org/`（见 [GITHUB_PROXY_PREFIX]），
+ * 检查请求失败自动回退直连；下载按钮同时提供加速地址与 GitHub 原地址。
  * 网络复用 [AppContainer.clients] 的既有 OkHttp 客户端，不新增依赖。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,7 +65,7 @@ fun AppReleaseScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("版本升级") },
+                title = { Text("更新") },
                 navigationIcon = { NgaBackButton(onClick = onBack) },
             )
         },
@@ -73,11 +77,15 @@ fun AppReleaseScreen(
     }
 }
 
+/** 更新通道：正式版（最新 Release）/ 开发版（滚动预发布 Debug 包）。 */
+private enum class ReleaseChannel(val label: String) {
+    STABLE("正式版"),
+    DEV("开发版"),
+}
+
 /**
- * 版本升级页的正文（B7.4）：不带 Scaffold / 顶栏，供两处复用——
- * 独立页 [AppReleaseScreen]，以及设置页的「版本升级」分页（`SettingsScreen` 的 tab 2）。
- *
- * 状态机：加载中 → 已是最新 / 有新版本 / 失败（可重试）。
+ * 更新页正文（B7.4）：不带 Scaffold / 顶栏，供两处复用——
+ * 独立页 [AppReleaseScreen]，以及设置页的「更新」分页（`SettingsScreen` 的 tab 2）。
  */
 @Composable
 fun AppReleaseContent(
@@ -86,46 +94,102 @@ fun AppReleaseContent(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // null = 加载中；非空即 checkRelease 的终态。
-    var state by remember { mutableStateOf<ReleaseCheck?>(null) }
+    var channel by remember { mutableStateOf(ReleaseChannel.STABLE) }
+    // null = 加载中；非空即对应通道检查的终态。
+    var stableState by remember { mutableStateOf<ReleaseCheck?>(null) }
+    var devState by remember { mutableStateOf<DevReleaseCheck?>(null) }
 
-    val reload: () -> Unit = {
-        state = null
+    val reloadStable: () -> Unit = {
+        stableState = null
         scope.launch {
-            state = checkRelease(container.clients.thirdParty, BuildConfig.VERSION_NAME)
+            stableState = checkRelease(container.clients.thirdParty, BuildConfig.VERSION_NAME)
+        }
+    }
+    val reloadDev: () -> Unit = {
+        devState = null
+        scope.launch {
+            devState = checkDevRelease(container.clients.thirdParty)
         }
     }
 
-    LaunchedEffect(Unit) {
-        state = checkRelease(container.clients.thirdParty, BuildConfig.VERSION_NAME)
+    LaunchedEffect(channel) {
+        when (channel) {
+            ReleaseChannel.STABLE -> if (stableState == null) {
+                stableState = checkRelease(container.clients.thirdParty, BuildConfig.VERSION_NAME)
+            }
+            ReleaseChannel.DEV -> if (devState == null) {
+                devState = checkDevRelease(container.clients.thirdParty)
+            }
+        }
     }
 
-    when (val result = state) {
-        null -> LoadingBlock(modifier)
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = channel == ReleaseChannel.STABLE,
+                onClick = { channel = ReleaseChannel.STABLE },
+                label = { Text(ReleaseChannel.STABLE.label) },
+            )
+            FilterChip(
+                selected = channel == ReleaseChannel.DEV,
+                onClick = { channel = ReleaseChannel.DEV },
+                label = { Text(ReleaseChannel.DEV.label) },
+            )
+            if (channel == ReleaseChannel.DEV) {
+                Text(
+                    text = "Debug 滚动构建",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
-        is ReleaseCheck.UpToDate -> UpToDateBlock(
-            currentVersion = result.currentVersion,
-            versionCode = BuildConfig.VERSION_CODE,
-            onRetry = reload,
-            modifier = modifier,
-        )
+        when (channel) {
+            ReleaseChannel.STABLE -> when (val result = stableState) {
+                null -> LoadingBlock()
 
-        is ReleaseCheck.UpdateAvailable -> UpdateAvailableBlock(
-            release = result.release,
-            context = context,
-            modifier = modifier,
-        )
+                is ReleaseCheck.UpToDate -> UpToDateBlock(
+                    currentVersion = result.currentVersion,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    onRetry = reloadStable,
+                )
 
-        ReleaseCheck.Failed -> FailedBlock(
-            onRetry = reload,
-            modifier = modifier,
-        )
+                is ReleaseCheck.UpdateAvailable -> UpdateAvailableBlock(
+                    release = result.release,
+                    context = context,
+                )
+
+                ReleaseCheck.Failed -> FailedBlock(onRetry = reloadStable)
+            }
+
+            ReleaseChannel.DEV -> when (val result = devState) {
+                null -> LoadingBlock()
+
+                is DevReleaseCheck.Available -> DevAvailableBlock(
+                    release = result.release,
+                    context = context,
+                )
+
+                DevReleaseCheck.NotFound -> DevMissingBlock(onRetry = reloadDev)
+
+                DevReleaseCheck.Failed -> FailedBlock(onRetry = reloadDev)
+            }
+        }
     }
 }
 
 @Composable
 private fun LoadingBlock(modifier: Modifier = Modifier) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier.fillMaxWidth().padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         CircularProgressIndicator()
     }
 }
@@ -139,7 +203,7 @@ private fun UpToDateBlock(
 ) {
     Column(
         modifier = modifier
-            .fillMaxSize()
+            .fillMaxWidth()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -162,6 +226,7 @@ private fun UpToDateBlock(
     }
 }
 
+/** 正式版有新版本：展示说明 + 下载（代理加速优先，原地址兜底）。 */
 @Composable
 private fun UpdateAvailableBlock(
     release: GithubRelease,
@@ -169,11 +234,12 @@ private fun UpdateAvailableBlock(
     modifier: Modifier = Modifier,
 ) {
     val apkUrl = release.apkAssetUrl
+    val proxiedApkUrl = apkUrl?.let { toGitHubProxyUrl(it) }
     val releaseUrl = release.htmlUrl
 
     Column(
         modifier = modifier
-            .fillMaxSize()
+            .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -212,12 +278,22 @@ private fun UpdateAvailableBlock(
         }
 
         Button(
-            onClick = { openUrl(context, apkUrl) },
+            onClick = { openUrl(context, proxiedApkUrl) },
             enabled = apkUrl != null,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (apkUrl != null) "下载 APK" else "下载 APK（未附带）") }
+        ) { Text(if (apkUrl != null) "下载 APK（加速）" else "下载 APK（未附带）") }
 
-        if (apkUrl == null) {
+        if (apkUrl != null) {
+            OutlinedButton(
+                onClick = { openUrl(context, apkUrl) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("GitHub 原地址下载") }
+            Text(
+                text = "下载默认走 GitHub 加速代理（$GITHUB_PROXY_PREFIX）；打不开时可用原地址。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
             Text(
                 text = "该版本未附带 APK，请在浏览器打开 Release 页查看。",
                 style = MaterialTheme.typography.bodySmall,
@@ -232,11 +308,132 @@ private fun UpdateAvailableBlock(
     }
 }
 
+/** 开发版可用：滚动预发布 Debug 包，直接给下载入口（同样代理优先）。 */
 @Composable
-private fun FailedBlock(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun DevAvailableBlock(
+    release: GithubRelease,
+    context: Context,
+    modifier: Modifier = Modifier,
+) {
+    val apkUrl = release.apkAssetUrl
+    val proxiedApkUrl = apkUrl?.let { toGitHubProxyUrl(it) }
+    val releaseUrl = release.htmlUrl
+
     Column(
         modifier = modifier
-            .fillMaxSize()
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = release.name?.takeIf { it.isNotBlank() } ?: release.tagName.orEmpty(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "开发版 · 预发布（tag：${release.tagName.orEmpty()}）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                release.publishedAt?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        text = "构建时间：$it",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(text = "更新说明", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = release.body?.takeIf { it.isNotBlank() } ?: "（该开发版未附带更新说明）",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+
+        Button(
+            onClick = { openUrl(context, proxiedApkUrl) },
+            enabled = apkUrl != null,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (apkUrl != null) "下载开发版 APK（加速）" else "下载开发版 APK（未附带）") }
+
+        if (apkUrl != null) {
+            OutlinedButton(
+                onClick = { openUrl(context, apkUrl) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("GitHub 原地址下载") }
+            Text(
+                text = "下载默认走 GitHub 加速代理（$GITHUB_PROXY_PREFIX）；打不开时可用原地址。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = "该开发版未附带 APK，请在浏览器打开 Release 页查看。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        OutlinedButton(
+            onClick = { openUrl(context, releaseUrl) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("在浏览器打开 Release 页") }
+    }
+}
+
+/** 开发版通道：仓库还没有发布过开发版。 */
+@Composable
+private fun DevMissingBlock(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(text = "暂无开发版", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "仓库里还没有发布过开发版（预发布 tag：$DEV_RELEASE_TAG）。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+            Text("重新检查")
+        }
+    }
+}
+
+@Composable
+private fun FailedBlock(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
