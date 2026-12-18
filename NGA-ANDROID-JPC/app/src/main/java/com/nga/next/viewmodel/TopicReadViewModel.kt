@@ -67,6 +67,11 @@ data class TopicReadUiState(
     val totalRows: Int = 0,
     val rowsPage: Int = 20,
     val loading: Boolean = false,
+    /**
+     * 手动刷新进行中（下拉刷新 / 右下刷新按钮 / 错误条重试，都走同一个 [TopicReadViewModel.refresh]）。
+     * 只驱动下拉刷新指示器动画，与 [loading] 分开：翻页 / 切筛选只置 [loading]，不应弹刷新指示器。
+     */
+    val refreshing: Boolean = false,
     val error: String? = null,
     val needLogin: Boolean = false,
     val flags: Int = 0,
@@ -161,6 +166,16 @@ data class TopicReadUiState(
 
     fun medalsOf(user: NgaUser?): List<MedalInfo> = userMeta.medalsOf(user)
 }
+
+/**
+ * 手动刷新的起始状态：置 [TopicReadUiState.loading] 与 [TopicReadUiState.refreshing]，
+ * 同时清掉错误条与楼层定位高亮；已经在加载中时原样返回（连点不重置）。
+ *
+ * 下拉刷新与右下刷新按钮都走同一个 [TopicReadViewModel.refresh]，指示器动画只认
+ * [TopicReadUiState.refreshing]，不会被翻页 / 切筛选的 [TopicReadUiState.loading] 误触发。
+ */
+internal fun TopicReadUiState.beginManualRefresh(): TopicReadUiState =
+    if (loading) this else copy(loading = true, refreshing = true, error = null, highlightPid = null)
 
 /**
  * 5.12 编辑历史弹窗：版本列表 + 选中版本的正文。
@@ -907,12 +922,12 @@ class TopicReadViewModel(
 
     fun prev() = goto(_uiState.value.page - 1)
 
-    /** 手动刷新（D20）：忽略缓存强制重取。 */
+    /** 手动刷新（D20）：忽略缓存强制重取。下拉刷新与右下刷新按钮共用这一入口。 */
     fun refresh() {
         val s = _uiState.value
         if (s.loading) return
         // 手动刷新后不再维持定位高亮（回包含目标楼也不自动恢复，定位入口只在跳转时置位）
-        _uiState.value = s.copy(loading = true, error = null, highlightPid = null)
+        _uiState.value = s.beginManualRefresh()
         load(tid = s.tid, page = s.page, force = true)
     }
 
@@ -1023,6 +1038,7 @@ class TopicReadViewModel(
             } catch (e: NgaApiException.NotLoggedIn) {
                 _uiState.value = current.copy(
                     loading = false,
+                    refreshing = false,
                     needLogin = true,
                     flags = current.flags or TopicReadFlags.NEED_LOGIN,
                     error = e.detail ?: "该主题需要登录后查看",
@@ -1037,10 +1053,10 @@ class TopicReadViewModel(
                 if (generateSequence<Throwable>(e) { it.cause }.any { it is NgaNetworkException.Redirect }) {
                     reloadAtAnchorPage(tid, redirectPage)
                 } else {
-                    _uiState.value = current.copy(loading = false, error = e.message ?: "加载失败")
+                    _uiState.value = current.copy(loading = false, refreshing = false, error = e.message ?: "加载失败")
                 }
             } catch (e: Exception) {
-                _uiState.value = current.copy(loading = false, error = e.message ?: "加载失败")
+                _uiState.value = current.copy(loading = false, refreshing = false, error = e.message ?: "加载失败")
             }
         }
     }
@@ -1098,6 +1114,7 @@ class TopicReadViewModel(
         totalRows = page.totalRows,
         rowsPage = page.rowsPage,
         loading = false,
+        refreshing = false,
         error = null,
         needLogin = false,
         flags = flags,

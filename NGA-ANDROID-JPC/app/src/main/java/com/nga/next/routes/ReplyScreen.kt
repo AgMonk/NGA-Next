@@ -100,17 +100,24 @@ fun ReplyScreen(
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    val posted by vm.posted.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(pid, kind) { vm.open(pid, kind) }
     // 成功事件由当前页面生命周期消费；VM 不捕获旧页面的 scope/回调，
     // 避免同一回复目标二次进入复用 VM 时事件仍发往已销毁的旧页面。
-    LaunchedEffect(posted) {
-        val done = posted ?: return@LaunchedEffect
-        vm.consumePosted()
-        draftRepository.delete(draftKey)
-        onPosted(done.newPid)
+    //
+    // 注意（2026-12-18 修复发布后不跳新楼）：这里必须**直接 collect** 事件流，
+    // 不能写成 `LaunchedEffect(posted) { ... vm.consumePosted() ... }`。
+    // consumePosted() 把事件置回 null 会同步改掉 LaunchedEffect 的 key，
+    // 组合器随即取消当前协程——此时协程正挂在 delete() 的挂起点上，
+    // 后续 onPosted()（改路由跳新楼）永远不会执行，页面就卡在准备态。
+    LaunchedEffect(vm) {
+        vm.posted.collect { done ->
+            if (done == null) return@collect
+            vm.consumePosted()
+            runCatching { draftRepository.delete(draftKey) }
+            onPosted(done.newPid)
+        }
     }
 
     // 受控标题 / 正文（prepare 预填晚到由下方 LaunchedEffect 回填）

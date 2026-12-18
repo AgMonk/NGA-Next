@@ -37,12 +37,18 @@ class FloorActionsTest {
 
     @Test
     fun `举报理由与补充说明拼成一段文本`() {
-        assertEquals("不友善的发言", reportInfoOf("不友善的发言", ""))
-        assertEquals("补充说明", reportInfoOf(null, "补充说明"))
-        assertEquals("不友善的发言：补充说明", reportInfoOf("不友善的发言", "补充说明"))
+        assertEquals("不友善的发言", reportInfoOf(listOf("不友善的发言"), ""))
+        assertEquals("补充说明", reportInfoOf(emptyList(), "补充说明"))
+        // 与官方 join('；') 一致：理由在前、说明在最后
+        assertEquals("不友善的发言；补充说明", reportInfoOf(listOf("不友善的发言"), "补充说明"))
+        // 多选：按点选顺序排，说明在最后
+        assertEquals(
+            "违规广告；政治敏感内容；同一链接刷了三遍",
+            reportInfoOf(listOf("违规广告", "政治敏感内容"), "同一链接刷了三遍"),
+        )
         // 只有空白 = 什么都没填，提交按钮据此置灰
-        assertEquals("", reportInfoOf(null, "   "))
-        assertEquals("", reportInfoOf("  ", ""))
+        assertEquals("", reportInfoOf(emptyList(), "   "))
+        assertEquals("", reportInfoOf(listOf("  "), ""))
     }
 
     @Test

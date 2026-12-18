@@ -40,7 +40,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.nga.next.data.DefaultTopicListRepository
 import com.nga.next.viewmodel.SearchContent
 import com.nga.next.viewmodel.TopicSearchState
 import com.nga.next.viewmodel.userMessage
@@ -158,7 +157,7 @@ fun TopicListScreen(
 ) {
     val vm: TopicListViewModel = viewModel(key = "topic-list-$fid-$stid-${if (digest) "digest" else "normal"}") {
         TopicListViewModel(
-            repo = DefaultTopicListRepository(container.topicListApi),
+            repo = container.topicListRepository,
             // 6.18 版头：列表只给 `__F.topped_topic`，标题/正文再取一次 `read.php?tid=`
             headerRepo = com.nga.next.data.DefaultForumHeaderRepository(container.topicReadApi),
             // 设置页已移除「版头默认折叠」选项：版头初始统一展开，仍可手动收起/展开。

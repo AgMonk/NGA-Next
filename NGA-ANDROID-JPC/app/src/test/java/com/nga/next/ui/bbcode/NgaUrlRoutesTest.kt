@@ -57,7 +57,6 @@ class NgaUrlRoutesTest {
         assertNull(NgaUrlRoutes.parse("https://example.com/read.php?tid=1"))
         assertNull(NgaUrlRoutes.parse("https://img.nga.cn/attachments/a.jpg"))
         assertNull(NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?__lib=login"))
-        assertNull(NgaUrlRoutes.parse("https://bbs.nga.cn/thread.php?stid=123"))
         assertNull(NgaUrlRoutes.parse(""))
         assertNull(NgaUrlRoutes.parse(null))
         assertNull(NgaUrlRoutes.parse("不是链接"))
@@ -95,5 +94,47 @@ class NgaUrlRoutesTest {
             NgaRoute.User(25020670),
             NgaUrlRoutes.parse("https://bbs.nga.cn/nuke.php?func=ucp&amp;amp;uid=25020670"),
         )
+    }
+
+    // ==================== 2026-12-18：站内相对形态（`/xxx.php`） ====================
+
+    @Test
+    fun `不带域名的站内相对地址也能识别`() {
+        // 画像分析导出的 `[url=]` 就是这种写法，不能再当外链丢浏览器
+        assertEquals(NgaRoute.Forum(650), NgaUrlRoutes.parse("/thread.php?fid=650"))
+        assertEquals(NgaRoute.Forum(-993945), NgaUrlRoutes.parse("/thread.php?fid=-993945"))
+        assertEquals(NgaRoute.Topic(47928797), NgaUrlRoutes.parse("/read.php?tid=47928797"))
+        assertEquals(NgaRoute.Topic(47928797, 890499975), NgaUrlRoutes.parse("/read.php?tid=47928797&pid=890499975"))
+        assertEquals(NgaRoute.Floor(890499975), NgaUrlRoutes.parse("/read.php?pid=890499975"))
+        assertEquals(NgaRoute.User(39841854), NgaUrlRoutes.parse("/nuke.php?func=ucp&uid=39841854"))
+        assertEquals(NgaRoute.User(39841854), NgaUrlRoutes.parse("/space.php?uid=39841854"))
+    }
+
+    @Test
+    fun `相对形态的三种前缀都认`() {
+        assertEquals(NgaRoute.Topic(1), NgaUrlRoutes.parse("/read.php?tid=1"))
+        assertEquals(NgaRoute.Topic(1), NgaUrlRoutes.parse("./read.php?tid=1"))
+        assertEquals(NgaRoute.Topic(1), NgaUrlRoutes.parse("read.php?tid=1"))
+    }
+
+    @Test
+    fun `合集 stid 走合集通道 并给出 fid 镜像`() {
+        assertEquals(NgaRoute.Forum(fid = -61285727, stid = 61285727), NgaUrlRoutes.parse("/thread.php?stid=61285727"))
+        assertEquals(
+            NgaRoute.Forum(fid = -61285727, stid = 61285727),
+            NgaUrlRoutes.parse("https://bbs.nga.cn/thread.php?stid=61285727"),
+        )
+        assertEquals(
+            NgaRoute.Forum(fid = 650, stid = 61285727),
+            NgaUrlRoutes.parse("/thread.php?fid=650&stid=61285727"),
+        )
+    }
+
+    @Test
+    fun `相对形态也必须是官方入口脚本`() {
+        assertNull(NgaUrlRoutes.parse("/index.php?tid=1"))
+        assertNull(NgaUrlRoutes.parse("/read.phpx?tid=1"))
+        assertNull(NgaUrlRoutes.parse("/read.php"))
+        assertNull(NgaUrlRoutes.parse("/thread.php?fid=0"))
     }
 }

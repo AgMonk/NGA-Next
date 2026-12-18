@@ -26,11 +26,14 @@ import androidx.compose.ui.unit.dp
 import com.nga.next.viewmodel.ReportState
 
 /**
- * 5.13 举报弹窗（web-vite 的 `ReportDialog.vue`）。
+ * 5.13 举报弹窗（对齐 web-vite 的 `ReportDialog.vue`）。
  *
  * 理由来自服务端预定义（`log_post&__act=get_report_predef`，制表符分隔）；
  * 取不到时（游客 / 接口异常）回退 [DEFAULT_REPORT_REASONS]——**举报仍然可以提交**，
  * 手写理由也允许，所以「理由表空」绝不能变成「不能举报」。
+ *
+ * 理由**可多选**（再点一次取消），与补充说明一起拼成一段自由文本
+ * 「理由；理由；说明」提交，连接符与官方 `join('；')` 一致，见 [reportInfoOf]。
  *
  * 提交由宿主持有（[com.nga.next.viewmodel.TopicReadViewModel.submitReport]），成功后
  * 服务端回执（`操作成功`）原样展示：**重复举报不会去重**，会再开一单，回执是唯一凭据。
@@ -41,7 +44,7 @@ fun ReportDialog(
     onSubmit: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var picked by remember(state.tid, state.pid) { mutableStateOf<String?>(null) }
+    var picked by remember(state.tid, state.pid) { mutableStateOf<List<String>>(emptyList()) }
     var detail by remember(state.tid, state.pid) { mutableStateOf("") }
     val reasons = state.reasons.ifEmpty { DEFAULT_REPORT_REASONS }
     val info = reportInfoOf(picked, detail)
@@ -73,15 +76,15 @@ fun ReportDialog(
                             modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
                         ) {
                             reasons.forEach { reason ->
-                                val selected = picked == reason
+                                val selected = reason in picked
                                 Text(
-                                    text = (if (selected) "● " else "○ ") + reason,
+                                    text = (if (selected) "☑ " else "☐ ") + reason,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (selected) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { picked = if (selected) null else reason }
+                                        .clickable { picked = if (selected) picked - reason else picked + reason }
                                         .heightIn(min = 32.dp)
                                         .padding(vertical = 6.dp),
                                 )
@@ -101,6 +104,15 @@ fun ReportDialog(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
+                        // 行为说明：把「多选理由 + 说明怎么拼、什么算没填」讲清楚，
+                        // 免得用户以为选中理由后输入框会被忽略（或反过来）。
+                        Text(
+                            text = "理由可多选（再点一次取消），补充说明可留空。" +
+                                "提交时会把选中的理由和说明按点选顺序拼成一段文本（用「；」连接）发给版主，" +
+                                "只选理由或只写说明都能提交；两者都空时「提交」不可点。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -140,16 +152,18 @@ internal val DEFAULT_REPORT_REASONS = listOf(
 )
 
 /**
- * 举报理由拼装：`info` 是**一整段自由文本**，官方前端直接塞用户选中的理由。
+ * 举报内容拼装：`info` 是**一整段自由文本**，口径对齐官方前端
+ * `ReportDialog.vue` 的 `info = [...picked, extra].join('；')`。
  *
- * 选中理由 + 补充说明拼成「理由：说明」，两者都没有时返回空串（提交按钮据此置灰）。
+ * 顺序：先按点选顺序排选中的理由，补充说明放最后；空白项直接丢掉，
+ * 两者都空时返回空串（提交按钮据此置灰）。
+ *
+ * 例：选「违规广告」「政治敏感内容」并写「同一链接刷了三遍」→
+ * `违规广告；政治敏感内容；同一链接刷了三遍`。
  */
-internal fun reportInfoOf(reason: String?, detail: String): String {
-    val head = reason?.trim().orEmpty()
+internal fun reportInfoOf(reasons: List<String>, detail: String): String {
+    val parts = reasons.map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
     val tail = detail.trim()
-    return when {
-        head.isEmpty() -> tail
-        tail.isEmpty() -> head
-        else -> "$head：$tail"
-    }
+    if (tail.isNotEmpty()) parts += tail
+    return parts.joinToString("；")
 }

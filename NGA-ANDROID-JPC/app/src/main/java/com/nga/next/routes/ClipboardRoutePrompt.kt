@@ -50,7 +50,8 @@ internal fun routeFromClipboardText(text: String?): NgaRoute? {
 internal fun clipboardRouteLabel(route: NgaRoute): String = when (route) {
     is NgaRoute.Topic -> "主题 ${route.tid}"
     is NgaRoute.Floor -> "楼层 ${route.pid}"
-    is NgaRoute.Forum -> "版面 ${route.fid}"
+    // 合集链接（`thread.php?stid=`）没有 fid 时按合集口径描述
+    is NgaRoute.Forum -> if (route.stid != null) "合集 ${route.stid}" else "版面 ${route.fid}"
     is NgaRoute.User -> "用户 ${route.uid}"
 }
 

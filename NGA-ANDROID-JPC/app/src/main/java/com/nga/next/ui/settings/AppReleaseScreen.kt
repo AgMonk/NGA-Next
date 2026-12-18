@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -19,6 +20,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -38,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nga.next.BuildConfig
 import com.nga.next.app.AppContainer
+import com.nga.next.ui.components.NgaIcons
 import kotlinx.coroutines.launch
 
 /**
@@ -102,23 +106,40 @@ fun AppReleaseContent(
     val reloadStable: () -> Unit = {
         stableState = null
         scope.launch {
-            stableState = checkRelease(container.clients.thirdParty, BuildConfig.VERSION_NAME)
+            // 手动刷新一律 force：不吃 6 小时缓存，结果照常回写缓存。
+            stableState = checkRelease(
+                client = container.clients.thirdParty,
+                currentVersion = BuildConfig.VERSION_NAME,
+                cache = container.cacheRepository,
+                force = true,
+            )
         }
     }
     val reloadDev: () -> Unit = {
         devState = null
         scope.launch {
-            devState = checkDevRelease(container.clients.thirdParty)
+            devState = checkDevRelease(
+                client = container.clients.thirdParty,
+                cache = container.cacheRepository,
+                force = true,
+            )
         }
     }
 
     LaunchedEffect(channel) {
         when (channel) {
             ReleaseChannel.STABLE -> if (stableState == null) {
-                stableState = checkRelease(container.clients.thirdParty, BuildConfig.VERSION_NAME)
+                stableState = checkRelease(
+                    client = container.clients.thirdParty,
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    cache = container.cacheRepository,
+                )
             }
             ReleaseChannel.DEV -> if (devState == null) {
-                devState = checkDevRelease(container.clients.thirdParty)
+                devState = checkDevRelease(
+                    client = container.clients.thirdParty,
+                    cache = container.cacheRepository,
+                )
             }
         }
     }
@@ -148,7 +169,26 @@ fun AppReleaseContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Spacer(modifier = Modifier.weight(1f))
+            // 手动刷新：忽略 6 小时缓存重新打接口（正式版 / 开发版都按当前通道走）。
+            IconButton(
+                onClick = {
+                    when (channel) {
+                        ReleaseChannel.STABLE -> reloadStable()
+                        ReleaseChannel.DEV -> reloadDev()
+                    }
+                },
+            ) {
+                Icon(NgaIcons.Refresh, contentDescription = "刷新（忽略缓存）")
+            }
         }
+
+        Text(
+            text = "检查结果缓存 6 小时；要立刻重查，点右上角刷新。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
 
         when (channel) {
             ReleaseChannel.STABLE -> when (val result = stableState) {

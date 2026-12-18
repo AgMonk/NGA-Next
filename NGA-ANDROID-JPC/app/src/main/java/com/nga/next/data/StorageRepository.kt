@@ -11,7 +11,7 @@ import java.io.File
  *
  * | 分区 | 位置 | 清空后影响 |
  * |---|---|---|
- * | 通用缓存 `cache_entry` | Room 主库 | 版面索引/版面信息等 12h 级别的缓存，下个页面重取即可 |
+ * | 通用缓存 `cache_entry` | Room 主库 | 版面索引/版面信息等 12h 级别的缓存、更新检查 6h，下个页面重取即可 |
  * | 用户信息缓存 `cache_entry#user` | Room 主库（scope=`user`） | 用户资料 / 曾用名 3h 级缓存，进用户中心重取 |
  * | 正文缓存 `topic_read_cache` | Room 主库 | 2 分钟 TTL 的正文页，重开主题重取 |
  * | 图片缓存 | `cacheDir/image_cache`（Coil DiskCache） | 缩略图/配图全部回源重下 |
@@ -99,7 +99,7 @@ open class StorageRepository(
                 rows = usage.cacheCount,
                 bytes = usage.cacheBytes,
                 clearable = true,
-                ttlHint = "版面索引 12h，任务信息/签到状态次日 00:00 失效",
+                ttlHint = "版面索引 12h，任务信息/签到状态次日 00:00 失效，主题列表 2 分钟，更新检查 6 小时",
             ),
             StoreRow(
                 label = "用户信息缓存",

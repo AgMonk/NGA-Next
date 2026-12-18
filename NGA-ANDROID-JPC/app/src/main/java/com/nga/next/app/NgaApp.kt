@@ -17,6 +17,8 @@ import com.nga.next.data.CacheRepository
 import com.nga.next.data.CheckInRepository
 import com.nga.next.data.DefaultCheckInRepository
 import com.nga.next.data.DefaultFavoriteRepository
+import com.nga.next.data.DefaultTopicListRepository
+import com.nga.next.data.TopicListRepository
 import com.nga.next.data.DefaultPostDraftRepository
 import com.nga.next.data.DefaultTopicHistoryRepository
 import com.nga.next.data.DefaultTopicBookmarkRepository
@@ -228,6 +230,18 @@ class AppContainer(context: Context) {
     val forumApi: ForumApi by lazy { ForumApi(ngaClient) }
     val topicListApi: TopicListApi by lazy { TopicListApi(ngaClient) }
     val topicReadApi: TopicReadApi by lazy { TopicReadApi(ngaClient) }
+
+    /**
+     * 主题列表仓库：列表页缓存走 `cache_entry`(scope=`topic_list`) 2 分钟，按当前登录账号隔离；
+     * 全站共用一份，避免页面各自 new 出不同缓存口径。
+     */
+    val topicListRepository: TopicListRepository by lazy {
+        DefaultTopicListRepository(
+            api = topicListApi,
+            cache = cacheRepository,
+            currentUid = { accountRepository.cachedUid ?: 0L },
+        )
+    }
 
     /** 5.21 回复不可见诊断（`read.php?pid=` 定位 + `post.php` 只读 prepare）；纯读，不写。 */
     val replyDiagnosisApi: ReplyDiagnosisApi by lazy { ReplyDiagnosisApi(ngaClient) }

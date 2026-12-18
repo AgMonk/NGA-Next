@@ -195,7 +195,12 @@ fun SettingsScreen(
                         )
                     },
                     secondary = { contentModifier ->
-                        HorizontalPager(state = pagerState, modifier = contentModifier) { page ->
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = contentModifier,
+                            // 内容不满一屏的分页（如「更新」在「已是最新」时）要贴顶，不能垂直居中。
+                            verticalAlignment = Alignment.Top,
+                        ) { page ->
                             SettingsPageContent(
                                 page = page,
                                 container = container,
@@ -245,7 +250,12 @@ fun SettingsScreen(
                         text = { Text("增强") },
                     )
                 }
-                HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f),
+                    // 同宽屏右栏：分页内容不满一屏时贴顶（否则「更新」页会被 pager 垂直居中）。
+                    verticalAlignment = Alignment.Top,
+                ) { page ->
                     SettingsPageContent(
                         page = page,
                         container = container,

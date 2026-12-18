@@ -187,6 +187,23 @@ body {
 }
 .bbs-render .bb-table img { max-width: 100%; }
 
+/* 骰子（[dice]）：官方 `bbscode.js` 出的是 `<table class='dice'>`，观感为棕边、米黄底、
+   深红字的**结果框**；这里用块级 div 还原同一张卡片（色值与引擎 A DiceBlock、
+   旧 App `.dice-result` 一致），非法表达式不画框、只出灰色占位。 */
+.bbs-render .bb-dice {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 6px 0;
+  padding: 10px;
+  background: #e1c8a7;
+  border: 1px solid #b9986e;
+  color: #6b2d25;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
 /* 版头（[fixsize]/[style]）：官方 parseFix 的三层结构，样式在节点 style 里，这里只补交互底座。
    R8 / 6.4 口径：版头里带宽表（少前2 版头就是 3 列宽表）时，宽内容不能再被卡片右边缘硬裁掉——
    外层盒子允许横向滚动，内层盒子仍按内容宽度排版。 */

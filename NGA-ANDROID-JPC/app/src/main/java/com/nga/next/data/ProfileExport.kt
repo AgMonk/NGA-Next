@@ -59,17 +59,21 @@ object ProfileExport {
         if (stid != null) "$OFFICIAL_BASE/thread.php?stid=$stid"
         else "$OFFICIAL_BASE/thread.php?fid=$fid"
 
+    /**
+     * 站内版面**相对**地址（`/thread.php?fid=…`）：BBCode 导出用这种不带域名的写法
+     * （2026-12-18 口径，省字节也更贴合站内贴子；正文渲染层按站内路由解析，见
+     * `NgaUrlRoutes`）。HTML 导出仍走 [forumUrl] 的绝对地址，单文件离线也能点。
+     */
+    internal fun forumPath(fid: Long, stid: Long? = null): String =
+        if (stid != null) "/thread.php?stid=$stid" else "/thread.php?fid=$fid"
+
     /** 官方主题绝对地址。 */
     internal fun topicUrl(tid: Long): String = "$OFFICIAL_BASE/read.php?tid=$tid"
 
     /** BBCode 用户链接：`[uid=]<名字>[/uid]`。 */
     private fun bbUser(uid: Long, name: String): String = "[uid=$uid]$name[/uid]"
 
-    /**
-     * BBCode 版面链接：官方解析器不支持 `[fid=]` / `[stid=]` id 标签，
-     * 只能用 `[url=…]名称[/url]`（NGA-WEB-API 00-conventions §9.61）；合集走 `stid=`。
-     * 名称为空时回退「合集 <stid>」/「版面 <fid>」。
-     */
+    /** BBCode 版面链接：`[url=]<名称>[/url]`，地址取站内相对形态（[forumPath]）。 */
     private fun bbForum(fid: Long, stid: Long?, rawName: String): String {
         val name = rawName.ifBlank {
             when {
@@ -78,12 +82,28 @@ object ProfileExport {
                 else -> ""
             }
         }
-        return if (fid != 0L || stid != null) "[url=${forumUrl(fid, stid)}]$name[/url]" else name
+        return if (fid != 0L || stid != null) "[url=${forumPath(fid, stid)}]$name[/url]" else name
+    }
+
+    /**
+     * 主题标题里的话题标签（`[有剧透]` / `[攻略]` 这类中括号段，官方话题标签就拼在标题前缀）。
+     *
+     * 只剥**开头连续**的标签段：正文里带内容的中括号（如 `[数据]说明`）虽也可能被剥，
+     * 但标题首段的中括号在实际数据里都是话题标签；若整条标题全是标签则不剥（避免标题变空）。
+     */
+    private val SUBJECT_TAG_PREFIX = Regex("""^(\s*\[[^\[\]]{1,24}\]\s*)+""")
+
+    /** 导出 / 明细展示前统一去掉标题开头的话题标签（画像分析三种导出与结果页同口径）。 */
+    fun stripSubjectTags(subject: String): String {
+        val raw = subject.trim()
+        if (raw.isEmpty()) return raw
+        val stripped = raw.replace(SUBJECT_TAG_PREFIX, "").trim()
+        return stripped.ifEmpty { raw }
     }
 
     /** BBCode 主题链接：`[tid=]<标题>[/tid]`；标题为空兜底「（无标题）」。 */
     private fun bbTopic(tid: Long, subject: String): String {
-        val text = subject.ifBlank { "（无标题）" }
+        val text = stripSubjectTags(subject).ifBlank { "（无标题）" }
         return if (tid != 0L) "[tid=$tid]$text[/tid]" else text
     }
 
@@ -312,7 +332,7 @@ object ProfileExport {
 
     /** 主题标题 HTML：有 tid 时链到官方主题页。 */
     private fun htmlTopic(tid: Long, subject: String): String {
-        val text = escapeHtml(subject.ifBlank { "（无标题）" })
+        val text = escapeHtml(stripSubjectTags(subject).ifBlank { "（无标题）" })
         return if (tid != 0L) {
             "<a class=\"lnk\" href=\"${topicUrl(tid)}\" target=\"_blank\" rel=\"noopener\">$text</a>"
         } else {

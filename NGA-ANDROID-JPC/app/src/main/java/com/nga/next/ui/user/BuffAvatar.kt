@@ -50,13 +50,19 @@ object BuffAvatar {
 
     /**
      * 原始头像 + buff → 实际展示头像。顺序与官方一致：原头像 → 131 换脸 → 111 隐藏。
+     *
+     * @param pickOriginal 原头像有**多张**（`a|b|c`）时的选择策略。官方 `commonui.selectAvatar`
+     *   是 `Math.floor(Math.random()*a.l)` 随机取一张，所以主题楼层传入随机策略；用户中心等
+     *   单头像展示入口保持默认「取第一张」，行为不变。
      */
     fun resolvePortrait(
         rawAvatar: String?,
         attachBase: String?,
         buffs: BuffMap,
+        pickOriginal: (List<String>) -> String? = { it.firstOrNull() },
     ): Portrait {
-        val original = NgaImageUrl.avatarUrls(rawAvatar, attachBase).firstOrNull()
+        val originals = NgaImageUrl.avatarUrls(rawAvatar, attachBase)
+        val original = pickOriginal(originals) ?: originals.firstOrNull()
         val faceBuff = buffs[BID_FACE]?.firstOrNull()
         val faceFile = faceBuff?.let { FACE_AVATARS[it.v0] }
         val face = faceFile?.let { FACE_BASE + it }

@@ -37,7 +37,9 @@ fun ReleaseTab(container: AppContainer, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        AppReleaseContent(container = container, modifier = Modifier.weight(1f, fill = false))
+        // 不再给正文加 weight：分页内容按自身高度从顶部排（pager 侧也设了 Top 对齐），
+        // 避免「已是最新」这种不满一屏的态在垂直方向上被居中。
+        AppReleaseContent(container = container)
         Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

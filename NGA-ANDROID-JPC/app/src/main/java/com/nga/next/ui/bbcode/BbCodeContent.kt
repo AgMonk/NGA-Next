@@ -1140,17 +1140,7 @@ private fun BlockTag(
         "lessernuke" -> NukeBlock(tag, context, textAlign)
         "crypt" -> CryptBlock(tag, context, textAlign)
         "fixsize", "style", "parentfitwidth" -> FixedBlock(tag, context)
-        "dice" -> {
-            val expr = tagInnerText(tag)
-            val result = remember(expr, context.authorId, context.topicId, context.postId) {
-                BbsCodeDice.evaluate(expr, context.authorId, context.topicId, context.postId)
-            }
-            Text(
-                text = result.displayText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        "dice" -> DiceBlock(tagInnerText(tag), context)
         else -> BbCodeContent(tag.children, context = context)
     }
 }
@@ -1796,6 +1786,59 @@ private fun CodeBlock(tag: TagNode) {
             modifier = Modifier.horizontalScroll(rememberScrollState()),
         )
     }
+}
+
+/**
+ * 骰子结果框配色：官方 `bbscode.js` 把结果包在 `<table class='dice'>` 里，观感是
+ * 米黄底 + 棕色细边 + 深红字的卡片（旧 App `style.css` 的 `.dice-result` 是同一组色值）。
+ * 两套主题都保持这张米色卡片，与官方「固定皮色结果框」一致。
+ */
+private object DicePalette {
+    val background = Color(0xFFE1C8A7)
+    val border = Color(0xFFB9986E)
+    val text = Color(0xFF6B2D25)
+}
+
+/**
+ * 骰子（`[dice]`，6.2x）：官方 JS 输出的是**带边框的结果框**，不是一行裸文本。
+ *
+ * 文案与求值都在 [BbsCodeDice]（两引擎共用），这里只补外观与加粗位置（对齐官方
+ * `<b>ROLL : 表达式</b>=明细=<b>总和</b>`）：表达式段与总和加粗，明细不加粗。
+ * 非法表达式仍降级成灰色 `[骰子: 表达式]`，不画空框。
+ */
+@Composable
+private fun DiceBlock(expr: String, context: BbCodeContext) {
+    val result = remember(expr, context.authorId, context.topicId, context.postId) {
+        BbsCodeDice.evaluate(expr, context.authorId, context.topicId, context.postId)
+    }
+    val total = result.total
+    if (!result.valid || total == null) {
+        Text(
+            text = result.displayText,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    Text(
+        text = buildAnnotatedString {
+            withStyleCompat(this, SpanStyle(fontWeight = FontWeight.Bold)) {
+                append("ROLL : ")
+                append(result.expression)
+            }
+            append('=')
+            append(result.breakdown)
+            append('=')
+            withStyleCompat(this, SpanStyle(fontWeight = FontWeight.Bold)) { append(total.toString()) }
+        },
+        modifier = Modifier
+            .padding(vertical = 6.dp)
+            .background(DicePalette.background)
+            .border(1.dp, DicePalette.border)
+            .padding(10.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = DicePalette.text,
+    )
 }
 
 /**

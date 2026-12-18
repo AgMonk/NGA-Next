@@ -197,7 +197,7 @@ class TopicListViewModel(
         // 版头跟着一起刷新，避免「列表更新了、版头还是旧内容」
         s.forumHeaderTid?.let { loadHeader(it, force = true) }
         _uiState.value = s.copy(loading = true, error = null, needLogin = false)
-        load(page = s.page.coerceAtLeast(1), stid = stid)
+        load(page = s.page.coerceAtLeast(1), stid = stid, force = true)
     }
 
     fun goto(page: Int, stid: Long? = null) {
@@ -332,7 +332,7 @@ class TopicListViewModel(
         return msg
     }
 
-    private fun load(page: Int, stid: Long?) {
+    private fun load(page: Int, stid: Long?, force: Boolean = false) {
         viewModelScope.launch {
             val current = _uiState.value
             val order = current.order
@@ -344,6 +344,7 @@ class TopicListViewModel(
                     page = page,
                     orderBy = order,
                     digestOnly = digest,
+                    force = force,
                 )
                 // 同一页内也可能有重复 tid（置顶 + 合集镜像），去重以保住 LazyColumn 的 key
                 _uiState.value = current.copy(

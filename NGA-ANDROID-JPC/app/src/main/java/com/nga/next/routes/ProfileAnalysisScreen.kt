@@ -32,6 +32,7 @@ import com.nga.next.data.DistributionMode
 import com.nga.next.data.DistributionRow
 import com.nga.next.data.ForumBucket
 import com.nga.next.data.ForumTopicGroup
+import com.nga.next.data.ProfileExport
 import com.nga.next.data.ProfileReportData
 import com.nga.next.data.ProfileReportRecord
 import com.nga.next.data.ProfileStats
@@ -412,7 +413,7 @@ private fun TopicDetailSection(
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(
-                                topic.subject.ifBlank { "（无标题）" },
+                                ProfileExport.stripSubjectTags(topic.subject).ifBlank { "（无标题）" },
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

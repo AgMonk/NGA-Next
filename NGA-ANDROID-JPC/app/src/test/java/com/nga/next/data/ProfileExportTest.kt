@@ -102,8 +102,70 @@ class ProfileExportTest {
     @Test
     fun `BBCode 合集链接走 stid 普通版面走 fid`() {
         val bb = ProfileExport.buildBbcode(report(), forumNames, forumStids)
-        assertTrue(bb.contains("https://bbs.nga.cn/thread.php?stid=61285727"))
-        assertTrue(bb.contains("https://bbs.nga.cn/thread.php?fid=650"))
+        assertTrue(bb.contains("/thread.php?stid=61285727"))
+        assertTrue(bb.contains("/thread.php?fid=650"))
+    }
+
+    /**
+     * 2026-12-18 口径：`[url=]` 里的官方地址**不带域名**，直接写站内相对路径 `/xxx.php`；
+     * 正文渲染层按站内路由解析（安卓 `NgaUrlRoutes` / web-vite `ngaLink.toSitePath`）。
+     */
+    @Test
+    fun `BBCode 版面链接不带域名 走站内相对路径`() {
+        val bb = ProfileExport.buildBbcode(report(), forumNames, forumStids)
+        assertFalse(bb.contains("https://bbs.nga.cn/thread.php"))
+        assertTrue(bb.contains("[url=/thread.php?fid=650]"))
+        assertTrue(bb.contains("[url=/thread.php?stid=61285727]"))
+        // 负载正则是 `[url=]` 里只认站点相对路径，不能出现协议前缀
+        assertFalse(Regex("""\[url=(?!\s*/)[^\]]*://""").containsMatchIn(bb))
+    }
+
+    @Test
+    fun `HTML 导出仍保留绝对版面地址`() {
+        val html = ProfileExport.buildStandaloneHtml(report(), forumNames, forumStids)
+        assertTrue(html.contains("href=\"https://bbs.nga.cn/thread.php?fid=650\""))
+        assertTrue(html.contains("href=\"https://bbs.nga.cn/thread.php?stid=61285727\""))
+    }
+
+    // ==================== 标题话题标签 ====================
+
+    @Test
+    fun `stripSubjectTags 去掉开头连续话题标签`() {
+        assertEquals("标题在这", ProfileExport.stripSubjectTags("[有剧透]标题在这"))
+        assertEquals("标题在这", ProfileExport.stripSubjectTags("[有剧透][攻略] 标题在这"))
+        assertEquals("标题在这", ProfileExport.stripSubjectTags("  [有剧透]  标题在这  "))
+        // 中间/结尾的中括号不动
+        assertEquals("标题[有剧透]在这", ProfileExport.stripSubjectTags("标题[有剧透]在这"))
+        assertEquals("A [B] C", ProfileExport.stripSubjectTags("A [B] C"))
+        // 整条标题只有标签时保留原文，不要导出空标题
+        assertEquals("[有剧透]", ProfileExport.stripSubjectTags("[有剧透]"))
+        assertEquals("", ProfileExport.stripSubjectTags("   "))
+        // 超过 24 字的中括号段不是话题标签（比如被截断的长引用），不剥
+        val long = "[" + "x".repeat(30) + "]标题"
+        assertEquals(long, ProfileExport.stripSubjectTags(long))
+    }
+
+    @Test
+    fun `导出主题标题不带话题标签`() {
+        val tagged = listOf(
+            ActivityRecord(ActivityKind.TOPIC, 7001, 650, "[有剧透]带标签的主题", 1765300000L),
+            ActivityRecord(ActivityKind.TOPIC, 7002, 650, "[攻略][数据]另一个", 1765301000L),
+        )
+        val data = report(tagged)
+        val bb = ProfileExport.buildBbcode(data, forumNames, forumStids)
+        assertFalse(bb.contains("[有剧透]"))
+        assertFalse(bb.contains("[攻略]"))
+        assertTrue(bb.contains("[tid=7001]带标签的主题[/tid]"))
+        assertTrue(bb.contains("[tid=7002]另一个[/tid]"))
+
+        val html = ProfileExport.buildStandaloneHtml(data, forumNames, forumStids)
+        assertFalse(html.contains("[有剧透]"))
+        assertTrue(html.contains("带标签的主题"))
+
+        val plan = ProfilePngRenderer.buildPngLayout(data, forumNames, forumStids)
+        val samples = plan.details.flatMap { it.samples }
+        assertTrue(samples.isNotEmpty())
+        assertFalse(samples.any { it.contains("[有剧透]") || it.contains("[攻略]") })
     }
 
     @Test
@@ -205,6 +267,38 @@ class ProfileExportTest {
         assertEquals("松下村塾（uid 993945）", plan.userName)
         assertTrue(plan.metaLines.any { it == "主题 5 条 / 回复 2 条" })
         assertTrue(plan.heightPx >= ProfilePngRenderer.MIN_HEIGHT)
+    }
+
+    /**
+     * 回归：布局 y 累计是「基准宽 [ProfilePngRenderer.BASE_WIDTH]」口径，画布高度必须按
+     * `sx = widthPx / BASE_WIDTH` 一起放大，否则默认 1080 宽时底部被裁掉约 8%
+     * （2026-12-18「PNG 导出内容不全、疑似被高度截断」）。
+     */
+    @Test
+    fun `PNG 布局 高度随画布宽度等比放大`() {
+        val base = ProfilePngRenderer.buildPngLayout(report(), forumNames, forumStids, widthPx = 1000)
+        val hd = ProfilePngRenderer.buildPngLayout(report(), forumNames, forumStids, widthPx = 1080)
+
+        assertTrue(base.heightPx >= ProfilePngRenderer.MIN_HEIGHT)
+        // 1.08 倍宽 → 高度同比放大（允许 ±2px 的取整误差）
+        val expected = base.heightPx * 1080.0 / 1000.0
+        assertTrue(
+            "1080 宽高度 ${hd.heightPx} 应约等于 $expected",
+            kotlin.math.abs(hd.heightPx - expected) <= 2.0,
+        )
+        assertTrue(hd.heightPx > base.heightPx)
+    }
+
+    @Test
+    fun `PNG 布局 大记录集高度同样按宽度放大`() {
+        val data = report(bigRecords())
+        val base = ProfilePngRenderer.buildPngLayout(data, forumNames, forumStids, widthPx = 1000)
+        val hd = ProfilePngRenderer.buildPngLayout(data, forumNames, forumStids, widthPx = 1080)
+        val expected = base.heightPx * 1080.0 / 1000.0
+        assertTrue(
+            "大记录集 1080 宽高度 ${hd.heightPx} 应约等于 $expected",
+            kotlin.math.abs(hd.heightPx - expected) <= 2.0,
+        )
     }
 
     @Test

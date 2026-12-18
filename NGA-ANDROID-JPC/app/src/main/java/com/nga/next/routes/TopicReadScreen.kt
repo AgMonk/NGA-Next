@@ -50,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -161,6 +162,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.random.Random
 import kotlinx.coroutines.launch
 
 /**
@@ -899,6 +901,14 @@ var showFloorJump by remember { mutableStateOf(false) }
                 }
             }
 
+            // 下拉刷新：与右下角刷新按钮 / 错误条重试共用 `vm.refresh()`，指示器动画统一由
+            // `state.refreshing` 驱动——PullToRefreshBox 在 isRefreshing 变 true 时自己把指示器
+            // 动画到阈值位，所以点刷新按钮与下拉触发的是同一套动画。
+            PullToRefreshBox(
+                isRefreshing = state.refreshing,
+                onRefresh = { vm.refresh() },
+                modifier = Modifier.fillMaxSize(),
+            ) {
             when {
                 state.loading && state.posts.isEmpty() -> Column(
                     modifier = Modifier.fillMaxSize(),
@@ -906,11 +916,14 @@ var showFloorJump by remember { mutableStateOf(false) }
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) { CircularProgressIndicator() }
 
-                slots.isEmpty() -> Column(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
+                // 空态 / 错误态也包一层可滚动列表：否则没有可滚动内容时下拉手势传不到外层刷新容器
+                slots.isEmpty() -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillParentMaxSize().padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
                     // 5.6 只看匿名：视图为空是合法终态（主题里本来就没有匿名楼），
                     // 不能套「审核中或已删除」那句，否则用户会以为数据丢了。
                     if (state.filter == TopicReadFilter.ANON) {
@@ -928,6 +941,8 @@ var showFloorJump by remember { mutableStateOf(false) }
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                        }
                     }
                 }
 
@@ -1134,6 +1149,7 @@ LazyColumn(
                         }
                 }
             }
+            }
         }
             },
             secondary = { railModifier ->
@@ -1335,8 +1351,12 @@ private fun FloorCard(
     val penaltyLevel = remember(alterInfo) { AlterInfoParser.penaltyLevelOf(alterInfo.logs) }
     // 换脸 / 隐藏头像 / 正文小尾巴（bid=131 / 111）
     val buffs = remember(user?.uid, user?.buffs) { BuffAvatar.normalize(user?.buffs) }
+    // 多头像用户：对齐官方 `commonui.selectAvatar`（`Math.random()*a.l`）在楼层里随机取一张。
+    // remember 以头像串 / buff 为键：同一楼在重组、翻页回来时不会来回跳；整页重新加载才重新抽。
     val portrait = remember(buffs, user?.avatar, attachBase) {
-        BuffAvatar.resolvePortrait(user?.avatar, attachBase, buffs)
+        BuffAvatar.resolvePortrait(user?.avatar, attachBase, buffs) { urls ->
+            if (urls.size > 1) urls[Random.nextInt(urls.size)] else urls.firstOrNull()
+        }
     }
     val showGroupAndReputation = floorShowsGroupAndReputation(post.authorid)
     val groupName = if (showGroupAndReputation) meta.groupNameOf(user) else null

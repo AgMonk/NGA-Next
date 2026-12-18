@@ -35,6 +35,11 @@ class ReplyHistoryMonitorWorker(
 
     override suspend fun doWork(): Result {
         val chained = inputData.getBoolean(KEY_CHAIN, false)
+        // 与扫描 Worker 同口径：周期兜底只续链、不执行业务，避免与 5 分钟链式任务并发处理同一任务。
+        if (!chained) {
+            ensureChain(applicationContext)
+            return Result.success()
+        }
         try {
             val app = applicationContext as? NgaApp ?: return Result.success()
             val container = app.container
@@ -50,23 +55,39 @@ class ReplyHistoryMonitorWorker(
 
             tasks.forEachIndexed { index, task ->
                 if (index > 0) delay(SCAN_PAGE_DELAY_MS)
-                runCatching { runMonitor(applicationContext, api, repo, task) }
-                    .onFailure { e ->
-                        repo.addLog(
-                            taskId = task.id,
-                            code = CODE_FAILURE,
-                            message = "监控任务执行异常：${describeError(e)}",
-                            page = task.currentPage,
-                            result = ReplyHistoryLogResult.FAILED,
-                        )
-                    }
+                if (!ReplyHistoryTaskLease.tryAcquire(task.id)) {
+                    repo.addLog(
+                        taskId = task.id,
+                        code = CODE_OK,
+                        message = "同一任务正在执行，本轮跳过（防重复）",
+                        page = task.currentPage,
+                        result = ReplyHistoryLogResult.INFO,
+                    )
+                    return@forEachIndexed
+                }
+                try {
+                    runMonitor(applicationContext, api, repo, task)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    repo.addLog(
+                        taskId = task.id,
+                        code = CODE_FAILURE,
+                        message = "监控任务执行异常：${describeError(e)}",
+                        page = task.currentPage,
+                        result = ReplyHistoryLogResult.FAILED,
+                    )
+                } finally {
+                    ReplyHistoryTaskLease.release(task.id)
+                }
             }
             return Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Throwable) {
             return Result.success()
         } finally {
-            if (chained) scheduleNextChain(applicationContext, REPLY_HISTORY_MONITOR_CHAIN_INTERVAL_SECONDS)
-            else ensureChain(applicationContext)
+            scheduleNextChain(applicationContext, REPLY_HISTORY_MONITOR_CHAIN_INTERVAL_SECONDS)
         }
     }
 
@@ -231,8 +252,8 @@ class ReplyHistoryMonitorWorker(
 
         /** 新增监控任务且当前没有在跑任务时立即触发一次监控。 */
         fun triggerNow(context: Context) {
-            WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag(TAG_CHAIN)
-            enqueueUniqueChain(context.applicationContext, 0L, ExistingWorkPolicy.REPLACE)
+            // 与扫描链同口径：追加而不是 REPLACE，避免取消旧链时新旧两轮同时抓到同一任务。
+            enqueueUniqueChain(context.applicationContext, 0L, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
 
         /** 本轮完成后续排下一轮（追加在唯一链尾，避免取消正在执行的自己）。 */

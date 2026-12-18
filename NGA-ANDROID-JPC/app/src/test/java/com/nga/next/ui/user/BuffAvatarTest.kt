@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /**
  * 道具 buff 头像解析（移植 web-vite `buffAvatar.ts`）。
@@ -136,6 +137,69 @@ class BuffAvatarTest {
         val portrait = BuffAvatar.resolvePortrait("", null, emptyMap())
         assertNull(portrait.url)
         assertFalse(portrait.hidden)
+    }
+
+    /**
+     * 多头像用户（`a|b|c`）：官方 `selectAvatar` 用 `Math.random()` 取一张。
+     * 主题楼层传随机策略；不传时保持「取第一张」（用户中心等入口行为不变）。
+     */
+    @Test
+    fun `多头像按策略选择且默认取第一张`() {
+        val raw = "https://img.nga.cn/attachments/a/1_1.jpg|https://img.nga.cn/attachments/a/1_2.jpg"
+
+        assertEquals(
+            "默认取第一张",
+            "https://img.nga.cn/attachments/a/1_1.jpg",
+            BuffAvatar.resolvePortrait(raw, null, emptyMap()).url,
+        )
+        assertEquals(
+            "自定义策略生效",
+            "https://img.nga.cn/attachments/a/1_2.jpg",
+            BuffAvatar.resolvePortrait(raw, null, emptyMap()) { it.last() }.url,
+        )
+    }
+
+    /** 随机策略必须落在候选内；换脸 buff 仍然覆盖抽中的原头像。 */
+    @Test
+    fun `多头像随机策略落在候选内且换脸优先`() {
+        val first = "https://img.nga.cn/attachments/a/1_1.jpg"
+        val second = "https://img.nga.cn/attachments/a/1_2.jpg"
+        val raw = "$first|$second"
+        repeat(20) {
+            val url = BuffAvatar.resolvePortrait(raw, null, emptyMap()) { urls ->
+                urls[Random.nextInt(urls.size)]
+            }.url
+            assertTrue(url == first || url == second)
+        }
+
+        val buffs = BuffAvatar.normalize(
+            obj("""{"131":{"0":{"0":1719416,"1":131,"2":0,"3":0,"4":1790000000,"5":1890000000,"6":1,"7":0}}}"""),
+            nowSec = 1794000000,
+        )
+        val portrait = BuffAvatar.resolvePortrait(raw, null, buffs) { it.last() }
+        assertEquals("https://img4.nga.cn/ngabbs/face/a_sheep.png", portrait.url)
+        assertTrue(portrait.faceBuffed)
+    }
+
+    /** 真实多头像串（`|.a` 变体）：拆分后 5 张，随机策略拿到的是其中一张。 */
+    @Test
+    fun `真实多头像串拆分后按策略选择`() {
+        val raw = "https://img.nga.cn/avatars/2002/03e/5ff/002/39841854_0.jpg?91" +
+            "|.a/39841854_2.jpg?63|.a/39841854_4.jpg?95|.a/39841854_1.jpg?36|.a/39841854_3.jpg?36"
+
+        var seen: List<String> = emptyList()
+        val portrait = BuffAvatar.resolvePortrait(raw, null, emptyMap()) { urls ->
+            seen = urls
+            urls.last()
+        }
+
+        assertEquals("5 张头像都拆出来了", 5, seen.size)
+        assertEquals(
+            "变体地址补成同目录完整 URL",
+            "https://img.nga.cn/avatars/2002/03e/5ff/002/39841854_1.jpg?36",
+            seen[3],
+        )
+        assertEquals("按策略取最后一张", seen.last(), portrait.url)
     }
 
     private fun JsonElement.toObj(): JsonObject = this as JsonObject

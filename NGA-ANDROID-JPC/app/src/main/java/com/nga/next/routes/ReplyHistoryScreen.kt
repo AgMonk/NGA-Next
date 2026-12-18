@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
+import com.nga.next.data.ProfileStats
 import com.nga.next.data.ReplyHistoryEntry
 import com.nga.next.data.ReplyHistoryFilter
 import com.nga.next.data.ReplyHistoryLogEntry
@@ -533,6 +534,13 @@ private fun RecordRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                )
+                // 本地登记时间（`reply_history.created_at`）：这条记录是什么时候被记下来的，
+                // 与上面那行「楼层发布时间 / 最后编辑」是两件事，别混在一起。
+                Text(
+                    text = "记录时间：${ProfileStats.fmtMs(entry.createdAt)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (entry.title?.isNotBlank() == true) {
                     Text(

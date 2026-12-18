@@ -99,6 +99,22 @@ class TopicListViewModelTest {
     }
 
     @Test
+    fun `手动刷新跳过列表缓存 其余入口允许命中缓存`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7)
+        advanceUntilIdle()
+        vm.goto(page = 2)
+        advanceUntilIdle()
+        vm.refresh()
+        advanceUntilIdle()
+        vm.toggleDigest()
+        advanceUntilIdle()
+
+        // open / 翻页 / 切精华都允许吃 2 分钟缓存；只有手动刷新 force=true 必须回源。
+        assertEquals(listOf(false, false, true, false), repo.listCalls.map { it.force })
+    }
+
+    @Test
     fun `精华开关 换入口并回第一页`() = runTest(main.dispatcher) {
         val vm = TopicListViewModel(repo)
         vm.open(fid = 7)
@@ -405,6 +421,8 @@ data class ListCall(
     val page: Int,
     val order: TopicOrder?,
     val digest: Boolean,
+    /** 是否跳过列表缓存（手动刷新为 true）。 */
+    val force: Boolean = false,
 )
 
 data class SearchRequestCall(
@@ -434,8 +452,9 @@ class FakeTopicListRepository(
         page: Int,
         orderBy: TopicOrder?,
         digestOnly: Boolean,
+        force: Boolean,
     ): TopicListPage {
-        listCalls += ListCall(fid, stid, page, orderBy, digestOnly)
+        listCalls += ListCall(fid, stid, page, orderBy, digestOnly, force)
         return onList(fid, stid, page, orderBy, digestOnly)
     }
 

@@ -142,6 +142,13 @@ class ReplyHistoryWorker(
 
     override suspend fun doWork(): Result {
         val chained = inputData.getBoolean(KEY_CHAIN, false)
+        // 15 分钟周期兜底只负责「链断了就补一条」，自己不再执行业务：
+        // 周期任务与链式任务是两条独立工作，若周期任务也扫任务，会与链式任务同时抓到同一条
+        // 任务、同一页码，按同一参数各发一次请求、各写一条日志（同参数执行两次）。
+        if (!chained) {
+            ensureChain(applicationContext)
+            return Result.success()
+        }
         try {
             val app = applicationContext as? NgaApp ?: return Result.success()
             val container = app.container
@@ -163,22 +170,41 @@ class ReplyHistoryWorker(
                 )
                 .firstOrNull() ?: return Result.success()
 
-            runCatching { runScanner(applicationContext, api, repo, task) }
-                .onFailure { e ->
-                    repo.addLog(
-                        taskId = task.id,
-                        code = CODE_FAILURE,
-                        message = "任务执行异常：${describeError(e)}",
-                        page = task.currentPage,
-                        result = ReplyHistoryLogResult.FAILED,
-                    )
-                }
+            if (!ReplyHistoryTaskLease.tryAcquire(task.id)) {
+                // 同一条任务已被另一轮执行（周期兜底 / 被 REPLACE 打断但尚未收尾的上一轮）：
+                // 本轮跳过，页码交给持有者推进。不跳过就会按同一页码并发请求、写出两条同参数日志。
+                repo.addLog(
+                    taskId = task.id,
+                    code = CODE_OK,
+                    message = "同一任务正在执行，本轮跳过（防重复）",
+                    page = task.currentPage,
+                    result = ReplyHistoryLogResult.INFO,
+                )
+                return Result.success()
+            }
+            try {
+                runScanner(applicationContext, api, repo, task)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 取消不是失败：不要把取消写成「任务执行异常」，也不要吞掉取消信号
+                throw e
+            } catch (e: Throwable) {
+                repo.addLog(
+                    taskId = task.id,
+                    code = CODE_FAILURE,
+                    message = "任务执行异常：${describeError(e)}",
+                    page = task.currentPage,
+                    result = ReplyHistoryLogResult.FAILED,
+                )
+            } finally {
+                ReplyHistoryTaskLease.release(task.id)
+            }
             return Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Throwable) {
             return Result.success()
         } finally {
-            if (chained) scheduleNextChain(applicationContext, REPLY_HISTORY_SCANNER_CHAIN_INTERVAL_SECONDS)
-            else ensureChain(applicationContext)
+            scheduleNextChain(applicationContext, REPLY_HISTORY_SCANNER_CHAIN_INTERVAL_SECONDS)
         }
     }
 
@@ -310,8 +336,10 @@ class ReplyHistoryWorker(
 
         /** 新增扫描任务且当前没有在跑任务时立即触发一次扫描。 */
         fun triggerNow(context: Context) {
-            WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag(TAG_CHAIN)
-            enqueueUniqueChain(context.applicationContext, 0L, ExistingWorkPolicy.REPLACE)
+            // 追加到唯一链尾而不是 REPLACE：REPLACE 的取消是异步的，旧 Worker 可能正卡在
+            // 请求里，新 Worker 同时起步就会按同一任务、同一页码并发执行（同参数两次）。
+            // 追加不打断当前轮，链空闲（或只剩一条 1 分钟延迟任务）时最多等一个轮询间隔。
+            enqueueUniqueChain(context.applicationContext, 0L, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
 
         /** 本轮完成后续排下一轮（追加在唯一链尾，避免取消正在执行的自己）。 */

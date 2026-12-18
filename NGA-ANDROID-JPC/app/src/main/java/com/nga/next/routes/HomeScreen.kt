@@ -782,7 +782,7 @@ is Screen.TopicRead -> TopicReadScreen(
                                 ClipboardPromptMemory.lastHandled = text.trim()
                                 screen = when (route) {
                                     is NgaRoute.Topic -> enterTopicRead(route.tid, Screen.Home, pid = route.pid)
-                                    is NgaRoute.Forum -> Screen.TopicList(route.fid, null, Screen.Home)
+                                    is NgaRoute.Forum -> Screen.TopicList(route.fid, route.stid, Screen.Home)
                                     is NgaRoute.User -> Screen.User(route.uid, Screen.Home)
                                     is NgaRoute.Floor -> Screen.Home
                                 }
@@ -812,7 +812,7 @@ is Screen.TopicRead -> TopicReadScreen(
                         clipboardRoute = null
                         screen = when (promptRoute) {
                             is NgaRoute.Topic -> enterTopicRead(promptRoute.tid, Screen.Home, pid = promptRoute.pid)
-                            is NgaRoute.Forum -> Screen.TopicList(promptRoute.fid, null, Screen.Home)
+                            is NgaRoute.Forum -> Screen.TopicList(promptRoute.fid, promptRoute.stid, Screen.Home)
                             is NgaRoute.User -> Screen.User(promptRoute.uid, Screen.Home)
                             // Floor 在上面已经被过滤掉，这里只是补全 when 的穷尽性
                             is NgaRoute.Floor -> Screen.Home

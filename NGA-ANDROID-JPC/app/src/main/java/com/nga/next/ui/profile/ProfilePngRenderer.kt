@@ -18,6 +18,9 @@ object ProfilePngRenderer {
     /** 左右留白（px，基准宽度 1000）。 */
     internal const val PAD = 32
 
+    /** 布局基准宽度（px）：坐标 / 字号 / 行高都按这个宽度算，绘制时按实际宽等比缩放。 */
+    internal const val BASE_WIDTH = 1000
+
     /** 普通柱行高（px）。 */
     internal const val ROW_H = 26
 
@@ -121,7 +124,9 @@ object ProfilePngRenderer {
         )
 
         val detailGroups = content.groups.take(DETAIL_GROUP_LIMIT).map { g ->
-            val samples = g.topics.take(DETAIL_SAMPLE_LIMIT).map { it.subject.ifBlank { "（无标题）" } }
+            val samples = g.topics.take(DETAIL_SAMPLE_LIMIT).map {
+                ProfileExport.stripSubjectTags(it.subject).ifBlank { "（无标题）" }
+            }
             PngDetailGroup(
                 name = g.name,
                 count = g.count,
@@ -163,7 +168,14 @@ object ProfilePngRenderer {
             if (overflowNote != null) y += 22
         }
         y += PAD
-        val heightPx = maxOf(MIN_HEIGHT, y)
+        // 高度必须和坐标同口径缩放：上面的 y 是**基准宽 1000** 下的累计值，
+        // 而绘制层所有坐标都乘了 sx = widthPx / BASE_WIDTH。之前直接把基准值当像素高，
+        // 宽度 1080 时底部就会被裁掉约 8%（2026-12-18 修复「PNG 导出内容不全」）。
+        val sx = widthPx.toDouble() / BASE_WIDTH
+        val heightPx = maxOf(
+            (MIN_HEIGHT * sx).toInt(),
+            kotlin.math.ceil(y * sx).toInt(),
+        )
 
         return ProfilePngLayoutPlan(
             title = "用户画像分析",

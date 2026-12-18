@@ -23,8 +23,8 @@ import com.nga.next.data.ProfileReportData
  */
 object ProfilePngBitmap {
 
-    /** 基准宽度（px），实际画布宽 / 基准宽 = 坐标与字号的缩放系数。 */
-    private const val BASE_WIDTH = 1000
+    /** 基准宽度（px），实际画布宽 / 基准宽 = 坐标与字号的缩放系数（口径见 [ProfilePngRenderer.BASE_WIDTH]）。 */
+    private const val BASE_WIDTH = ProfilePngRenderer.BASE_WIDTH
 
     /** 条形圆角半径（px，基准宽度）。 */
     private const val BAR_RADIUS = 8f

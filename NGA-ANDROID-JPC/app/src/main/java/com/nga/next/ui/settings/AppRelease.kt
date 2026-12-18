@@ -1,5 +1,6 @@
 package com.nga.next.ui.settings
 
+import com.nga.next.data.CacheRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -164,7 +165,11 @@ sealed interface DevReleaseCheck {
 
 /** 单次候选地址的请求结果（用于代理→直连逐个回退）。 */
 private sealed interface ReleaseFetch {
-    data class Success(val release: GithubRelease) : ReleaseFetch
+    /**
+     * 成功；[json] 保留服务端原文，供 `cache_entry` 落缓存（命中时用同一份解析器再还原，
+     * 避免给 sealed 结果类型另造一套序列化）。
+     */
+    data class Success(val release: GithubRelease, val json: String) : ReleaseFetch
     object NotFound : ReleaseFetch
     object Failure : ReleaseFetch
 }
@@ -186,9 +191,12 @@ private fun fetchRelease(client: OkHttpClient, urls: List<String>): ReleaseFetch
                 when {
                     response.code == 404 -> ReleaseFetch.NotFound
                     !response.isSuccessful -> ReleaseFetch.Failure
-                    else -> parseRelease(response.body.string())
-                        ?.let { ReleaseFetch.Success(it) }
-                        ?: ReleaseFetch.Failure
+                    else -> {
+                        val body = response.body.string()
+                        parseRelease(body)
+                            ?.let { ReleaseFetch.Success(it, body) }
+                            ?: ReleaseFetch.Failure
+                    }
                 }
             }
         }.getOrElse { ReleaseFetch.Failure }
@@ -202,24 +210,68 @@ private fun fetchRelease(client: OkHttpClient, urls: List<String>): ReleaseFetch
 }
 
 /**
+ * 更新检查结果的缓存口径：与主题列表 / 用户信息共用同一张 `cache_entry`，
+ * 但单独分区（scope=`release`），在设置-缓存里归入「通用缓存」统计与清空范围。
+ *
+ * 为什么 6 小时：GitHub 正式版 Release 不会分钟级变化，页面来回切换不该每次都打一次
+ * `api.github.com`（未登录时每小时只有 60 次额度）；6 小时既够用，也能保证一天内
+ * 至少看到两轮更新。手动「刷新」用 `force = true` 绕过读取，不受 TTL 限制。
+ */
+const val RELEASE_CACHE_SCOPE = "release"
+
+/** 更新检查结果缓存时长：6 小时。 */
+const val RELEASE_CACHE_TTL_MILLIS = 6 * 60 * 60 * 1000L
+
+/** 正式版缓存键带本地版本：升级装包后本地版本变了，旧判定不能复用。 */
+internal fun stableReleaseCacheKey(currentVersion: String): String = "release:stable:$currentVersion"
+
+/** 开发版缓存键（滚动 tag 固定，不参与版本比较）。 */
+internal const val DEV_RELEASE_CACHE_KEY = "release:dev"
+
+/** 版本比较的判定口径（缓存的远端 JSON 也要走同一套，保证命中与回源结果一致）。 */
+private fun judgeStable(release: GithubRelease, currentVersion: String): ReleaseCheck =
+    if (isNewer(release.tagName.orEmpty(), currentVersion)) {
+        ReleaseCheck.UpdateAvailable(release)
+    } else {
+        ReleaseCheck.UpToDate(currentVersion)
+    }
+
+/**
  * 拉取最新 Release 并与本地版本比对（升级页「检查更新 / 重试」用）。
  *
  * 只 GET GitHub `releases/latest`（代理优先、直连兜底）；任何异常都收敛成 [ReleaseCheck.Failed]。
  * 复用既有 OkHttp 客户端（建议 `AppContainer.clients.thirdParty`，第三方 30s 超时档），不新增依赖。
+ *
+ * @param cache 传 `AppContainer.cacheRepository` 即启用 6 小时缓存（scope=`release`）；
+ *   命中直接用缓存原文重新判定，不打网络。失败 / 解析不出不写缓存，避免把一次网络抖动固化 6 小时。
+ * @param force 手动刷新：跳过缓存读取，仍把新结果写回缓存
+ * @param now 时钟（单测注入，TTL 边界由此判定）
  */
 suspend fun checkRelease(
     client: OkHttpClient,
     currentVersion: String,
+    cache: CacheRepository? = null,
+    force: Boolean = false,
+    now: () -> Long = { System.currentTimeMillis() },
 ): ReleaseCheck = withContext(Dispatchers.IO) {
+    val key = stableReleaseCacheKey(currentVersion)
+    if (!force && cache != null) {
+        val cached = cache.getEntry(key, RELEASE_CACHE_SCOPE, now = now())?.payload
+        val release = cached?.let { parseRelease(it) }
+        if (release != null) return@withContext judgeStable(release, currentVersion)
+        // 坏行（比如老口径写入的残缺 JSON）清掉，别一直占着位置又命中不了。
+        if (cached != null) cache.invalidate(key)
+    }
     when (val outcome = fetchRelease(client, gitHubRequestUrls(LATEST_RELEASE_URL))) {
         is ReleaseFetch.Success -> {
-            val release = outcome.release
-            val tag = release.tagName!!
-            if (isNewer(tag, currentVersion)) {
-                ReleaseCheck.UpdateAvailable(release)
-            } else {
-                ReleaseCheck.UpToDate(currentVersion)
-            }
+            cache?.put(
+                key = key,
+                scope = RELEASE_CACHE_SCOPE,
+                payload = outcome.json,
+                ttlMillis = RELEASE_CACHE_TTL_MILLIS,
+                now = now(),
+            )
+            judgeStable(outcome.release, currentVersion)
         }
         ReleaseFetch.NotFound, ReleaseFetch.Failure -> ReleaseCheck.Failed
     }
@@ -230,13 +282,38 @@ suspend fun checkRelease(
  *
  * 代理优先、直连兜底；tag 不存在（404）返回 [DevReleaseCheck.NotFound]，
  * 其它网络 / 解析失败返回 [DevReleaseCheck.Failed]。
+ *
+ * @param cache 同 [checkRelease]：命中 6 小时缓存不打网络；404 不写缓存，并清掉旧缓存
+ *   （刚发布的开发版不应被旧条目挡住）
+ * @param force 手动刷新：跳过缓存读取
  */
 suspend fun checkDevRelease(
     client: OkHttpClient,
+    cache: CacheRepository? = null,
+    force: Boolean = false,
+    now: () -> Long = { System.currentTimeMillis() },
 ): DevReleaseCheck = withContext(Dispatchers.IO) {
+    if (!force && cache != null) {
+        val cached = cache.getEntry(DEV_RELEASE_CACHE_KEY, RELEASE_CACHE_SCOPE, now = now())?.payload
+        val release = cached?.let { parseRelease(it) }
+        if (release != null) return@withContext DevReleaseCheck.Available(release)
+        if (cached != null) cache.invalidate(DEV_RELEASE_CACHE_KEY)
+    }
     when (val outcome = fetchRelease(client, gitHubRequestUrls(DEV_RELEASE_URL))) {
-        is ReleaseFetch.Success -> DevReleaseCheck.Available(outcome.release)
-        ReleaseFetch.NotFound -> DevReleaseCheck.NotFound
+        is ReleaseFetch.Success -> {
+            cache?.put(
+                key = DEV_RELEASE_CACHE_KEY,
+                scope = RELEASE_CACHE_SCOPE,
+                payload = outcome.json,
+                ttlMillis = RELEASE_CACHE_TTL_MILLIS,
+                now = now(),
+            )
+            DevReleaseCheck.Available(outcome.release)
+        }
+        ReleaseFetch.NotFound -> {
+            cache?.invalidate(DEV_RELEASE_CACHE_KEY)
+            DevReleaseCheck.NotFound
+        }
         ReleaseFetch.Failure -> DevReleaseCheck.Failed
     }
 }
