@@ -224,6 +224,13 @@ function onItemClick(item: NoticeItem) {
   store.markRead(item)
 }
 
+/** 私信跳转：普通私信直达 mid；系统私信缺 mid 时带 system=1 由私信页定位系统会话。 */
+function messageRoute(item: NoticeItem) {
+  if (item.tid) return { name: 'messages', query: { mid: String(item.tid) } }
+  if (!item.fromUid && !item.fromAnonymous) return { name: 'messages', query: { system: '1' } }
+  return { name: 'messages' }
+}
+
 /** 该条目可跳转的楼层目标 */
 function floorsOf(item: NoticeItem): Array<{ label: string; pid: number }> {
   switch (item.type) {
@@ -380,7 +387,7 @@ async function onClear() {
               <router-link
                 v-if="item.bit === NoticeBit.MSG"
                 class="u-link"
-                :to="item.tid ? { name: 'messages', query: { mid: String(item.tid) } } : { name: 'messages' }"
+                :to="messageRoute(item)"
                 @click.stop="onNoticeLink(item)"
               >查看私信</router-link>
             </div>

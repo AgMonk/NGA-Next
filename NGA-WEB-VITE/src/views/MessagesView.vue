@@ -262,6 +262,10 @@ onMounted(async () => {
   }
   await loadList(true)
   if (selectedMid.value) await openConversation(selectedMid.value)
+  else if (route.query.system === '1') {
+    const systemThread = conversations.value.find((c) => Number(c.from) === 0)
+    if (systemThread) await openConversation(systemThread.mid)
+  }
 })
 </script>
 
