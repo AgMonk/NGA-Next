@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,9 +27,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.nga.next.ui.components.NgaIcons
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -43,6 +43,19 @@ import kotlinx.coroutines.launch
  * 每层加一个几乎恒定不变的参数只会让签名越来越长。
  */
 val LocalAttachBase = staticCompositionLocalOf<String?> { null }
+
+/** 正文图片加载失败占位：裂开的图片图标（不显示文字）。 */
+@Composable
+internal fun BrokenImagePlaceholder(modifier: Modifier = Modifier, iconSize: androidx.compose.ui.unit.Dp = 40.dp) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = NgaIcons.BrokenImage,
+            contentDescription = "图片加载失败",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
 
 /** 楼层正文配图的最大高度：长截图按比例缩到这个高度以内，避免一楼占满整屏。 */
 private val MAX_IMAGE_HEIGHT = 520.dp
@@ -116,9 +129,10 @@ fun NgaImage(
     )
     val candidates = remember(direct) { direct?.let(NgaImageUrl::candidates).orEmpty() }
     if (candidates.isEmpty()) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text("图片地址不可用", style = MaterialTheme.typography.labelMedium)
-        }
+        BrokenImagePlaceholder(
+            modifier = if (fillWidth) modifier.fillMaxWidth().heightIn(min = 72.dp) else modifier.size(36.dp),
+            iconSize = if (fillWidth) 40.dp else 18.dp,
+        )
         return
     }
 
@@ -184,14 +198,10 @@ fun NgaImage(
                             loadingIndicator()
                         }
                     } else {
-                        Box(placeholderModifier.padding(vertical = if (fillWidth) 8.dp else 0.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (fillWidth) "图片加载失败" else "[图片]",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                        BrokenImagePlaceholder(
+                            modifier = placeholderModifier.padding(vertical = if (fillWidth) 8.dp else 0.dp),
+                            iconSize = if (fillWidth) 40.dp else 18.dp,
+                        )
                     }
                 },
             )
@@ -225,17 +235,10 @@ fun NgaImage(
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 }
             } else {
-                Box(
-                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "图片加载失败",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                BrokenImagePlaceholder(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 8.dp),
+                    iconSize = 40.dp,
+                )
             }
         },
     )

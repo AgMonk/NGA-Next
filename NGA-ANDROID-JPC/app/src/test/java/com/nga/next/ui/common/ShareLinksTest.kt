@@ -130,6 +130,20 @@ class ShareLinksTest {
         assertFalse(bbCode.contains("[stid="))
     }
 
+    // ---- 图片（大图查看器复制 BBCode）----
+
+    @Test
+    fun `imageBbCode 用 img 标签包裹原图地址`() {
+        assertEquals(
+            "[img]https://img.nga.cn/attachments/mon_202105/06/test.jpg[/img]",
+            ShareLinks.imageBbCode("https://img.nga.cn/attachments/mon_202105/06/test.jpg"),
+        )
+        assertEquals(
+            "[img]https://example.com/a.png[/img]",
+            ShareLinks.imageBbCode("  https://example.com/a.png  "),
+        )
+    }
+
     // ---- 楼层链接：只带 pid（可见楼层必有 pid） ----
 
     @Test

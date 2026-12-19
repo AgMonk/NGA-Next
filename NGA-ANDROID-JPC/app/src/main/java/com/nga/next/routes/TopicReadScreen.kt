@@ -162,6 +162,7 @@ import com.nga.webapi.model.MedalInfo
 import com.nga.webapi.model.NgaUser
 import com.nga.webapi.model.AlterInfoParser
 import com.nga.webapi.model.TopicPost
+import com.nga.webapi.model.TypeBadge
 import com.nga.webapi.api.UserApi
 import java.time.Instant
 import java.time.ZoneId
@@ -1569,17 +1570,11 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 if (medals.isNotEmpty()) {
                     MedalRow(medals)
                 }
-                // 7.15 楼层礼物（只读展示）：官方把「道具」画在帖子信息区下方（`postDispAtitems`），
-                // 这里跟勋章同一列；`post.gifts` 解析失败时是空列表，整行不出现（不占位、不报错）。
-                if (post.gifts.isNotEmpty()) {
-                    FloorGifts(gifts = post.gifts, modifier = Modifier.padding(top = 2.dp))
-                }
             }
             Spacer(Modifier.width(6.dp))
-            // 右上角一组（2026-12-15 用户口径）：属地 · 客户端 · 处罚徽标 · 楼层号。
-            // - 属地不带「IP」前缀，紧贴客户端左侧；
-            // - 这一组是左侧信息列的**兄弟节点**（不是在列内部再起一行），所以最后一个
-            //   `Text` 的右边缘就是行尾，楼层号天然右对齐，长用户名/长等级名下也不会被顶开。
+            // 右上角一组（2026-12-15 用户口径）：属地 · 客户端 · 处罚徽标 · 楼层号；
+            // 楼层礼物移到楼层号下方并右对齐（2026-12-19 用户口径）。
+            Column(horizontalAlignment = Alignment.End) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 匿名楼层不展示 IP 属地，在属地槽位固定标注「[匿名]」
                 val locLabel = if (isAnonymousFloor) "[匿名]" else ipLoc
@@ -1638,6 +1633,11 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         ),
                 )
             }
+            // 7.15 楼层礼物（只读展示）：楼层号下方右对齐；空列表不占位、不报错。
+            if (post.gifts.isNotEmpty()) {
+                FloorGifts(gifts = post.gifts, modifier = Modifier.padding(top = 4.dp))
+            }
+            }
         }
 
         if (blockedUser != null) {
@@ -1651,6 +1651,10 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 2.dp),
             )
+        }
+        // 楼层 type 状态位徽章（锁定/隐藏/审核/编辑/不提示/举报/合集入口/版面入口）移到标题下方
+        if (post.statusBadges.isNotEmpty()) {
+            FloorStatusBadges(post.statusBadges, modifier = Modifier.padding(top = 2.dp))
         }
 
         // 正文双引擎（§6.4）：按设置选原生/WebView；auto 规则见 BbCodeEngine。
@@ -2238,39 +2242,47 @@ private fun CommentRow(
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = name,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .clickable(enabled = comment.authorid > 0L) {
-                        actions.onOpenUser(comment.authorid)
-                    },
-            )
-            status?.let {
-                Spacer(Modifier.width(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = "[${it.label}]",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (it.nuked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                    text = name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clickable(enabled = comment.authorid > 0L) {
+                            actions.onOpenUser(comment.authorid)
+                        },
                 )
+                status?.let {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "[${it.label}]",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (it.nuked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                    )
+                }
+                if (comment.commentToId > 0L) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "回复 ${comment.commentToId}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
             }
-            if (comment.commentToId > 0L) {
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "回复 ${comment.commentToId}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.weight(1f))
             if (isHot) {
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = "跳转",
                     style = MaterialTheme.typography.labelSmall,
@@ -2280,11 +2292,16 @@ private fun CommentRow(
                         .padding(horizontal = 4.dp),
                 )
             }
+            Spacer(Modifier.width(4.dp))
             Text(
                 text = formatDate(comment.postdate),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        // 热评/评论子项同样按 type 状态位展示（与主楼及 web-vite 同口径）
+        if (comment.statusBadges.isNotEmpty()) {
+            FloorStatusBadges(comment.statusBadges)
         }
         // 楼中楼开头是官方客户端塞的「Reply to … Post by …（时间）」模板，作者/时间已在头部，
         // 直接剥掉（对齐 web-vite `stripReplyTo`）；正文与主楼同一套 AST 渲染
@@ -2333,6 +2350,34 @@ private fun CommentRow(
             startIndex = index,
             onDismiss = { viewerIndex = null },
         )
+    }
+}
+
+/**
+ * 楼层 type 状态位徽章（`锁定/隐藏/审核/编辑/不提示/举报/合集入口/版面入口`）。
+ * 展示形式与主题列表一致：方括号 + 按 kind 着色。
+ */
+@Composable
+private fun FloorStatusBadges(
+    badges: List<TypeBadge>,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        badges.forEach { badge ->
+            Text(
+                text = "[${badge.label}]",
+                style = MaterialTheme.typography.labelSmall,
+                color = when (badge.kind) {
+                    "warn" -> MaterialTheme.colorScheme.error
+                    "info" -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
+        }
     }
 }
 

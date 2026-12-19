@@ -55,6 +55,23 @@ body {
   margin: 4px 0;
 }
 
+/* 正文图片最终加载失败：裂开的图片 icon 占位（对齐原生 NgaImage） */
+.bbs-render .bb-img-broken {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 4px 0;
+  vertical-align: middle;
+  color: var(--fg-muted);
+}
+.bbs-render .bb-img-broken svg {
+  width: 28px;
+  height: 28px;
+  fill: currentColor;
+}
+
 .bbs-render .bb-muted { color: var(--fg-muted); }
 .bbs-render .bb-at { color: var(--link); font-weight: bold; }
 
@@ -220,6 +237,10 @@ body {
 
 /* `[randomblock]` 轮播图（对齐官方顶部多图轮播观感） */
 .bbs-render .bb-carousel { position: relative; width: 100%; overflow: hidden; border-radius: 6px; }
+/* 轮播里的失败占位跟随对应 slide 的 is-active 切换显隐 */
+.bbs-render .bb-carousel .bb-img-broken { display: none; }
+.bbs-render .bb-carousel .bb-carousel-slide.is-active + .bb-img-broken { display: inline-flex; }
+
 .bbs-render .bb-carousel-track { position: relative; width: 100%; }
 .bbs-render .bb-carousel-slide { display: none; width: 100%; height: auto; }
 .bbs-render .bb-carousel-slide.is-active { display: block; }

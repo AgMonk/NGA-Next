@@ -460,4 +460,34 @@ object NgaIcons {
             close()
         }
     }
+
+    /** Outlined.BrokenImage（来自 material-icons 1.7.8 的矢量路径）：图片加载失败占位。 */
+    val BrokenImage: ImageVector = icon("BrokenImage") {
+        ngaPath {
+            moveTo(21.0f, 5.0f)
+            verticalLineToRelative(6.59f)
+            lineToRelative(-3.0f, -3.01f)
+            lineToRelative(-4.0f, 4.01f)
+            lineToRelative(-4.0f, -4.0f)
+            lineToRelative(-4.0f, 4.0f)
+            lineToRelative(-3.0f, -3.01f)
+            verticalLineTo(5.0f)
+            curveToRelative(0.0f, -1.1f, 0.9f, -2.0f, 2.0f, -2.0f)
+            horizontalLineToRelative(14.0f)
+            curveToRelative(1.1f, 0.0f, 2.0f, 0.9f, 2.0f, 2.0f)
+            close()
+            moveToRelative(-3.0f, 6.42f)
+            lineToRelative(3.0f, 3.01f)
+            verticalLineTo(19.0f)
+            curveToRelative(0.0f, 1.1f, -0.9f, 2.0f, -2.0f, 2.0f)
+            horizontalLineTo(5.0f)
+            curveToRelative(-1.1f, 0.0f, -2.0f, -0.9f, -2.0f, -2.0f)
+            verticalLineToRelative(-6.58f)
+            lineToRelative(3.0f, 2.99f)
+            lineToRelative(4.0f, -4.0f)
+            lineToRelative(4.0f, 4.0f)
+            lineToRelative(4.0f, -3.99f)
+            close()
+        }
+    }
 }

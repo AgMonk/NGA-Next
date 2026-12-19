@@ -90,6 +90,9 @@ internal object ShareLinks {
         return "[pid=$pid]$user 在 $topic 的回复 $pid[/pid]"
     }
 
+    /** 图片 BBCode：`[img]原图地址[/img]`（全屏大图查看器复制用）。 */
+    fun imageBbCode(url: String): String = "[img]${url.trim()}[/img]"
+
     /** 写入剪贴板并轻提示（与正文页楼层复制同一套系统 `ClipboardManager` 写法）。 */
     fun copy(context: Context, text: String, tip: String = "已复制") {
         val clipboard = context.getSystemService(ClipboardManager::class.java)

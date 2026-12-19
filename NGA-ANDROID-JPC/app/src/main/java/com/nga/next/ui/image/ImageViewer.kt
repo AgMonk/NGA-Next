@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +58,8 @@ import com.nga.bbscode.BbsMediaKind
 import com.nga.bbscode.BbsNode
 import com.nga.bbscode.TagNode
 import com.nga.bbscode.TextNode
+import com.nga.next.ui.common.ShareLinks
+import com.nga.next.ui.components.NgaIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -177,6 +181,12 @@ fun ImageViewerDialog(
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.weight(1f),
                     )
+                    TextButton(
+                        onClick = {
+                            val url = images[pagerState.currentPage]
+                            ShareLinks.copy(context, ShareLinks.imageBbCode(url), "已复制 BBCode")
+                        },
+                    ) { Text("复制 BBCode", color = Color.White) }
                     if (saving) {
                         CircularProgressIndicator(
                             modifier = Modifier.padding(end = 12.dp),
@@ -276,7 +286,12 @@ private fun ZoomableImage(url: String, onLongPress: () -> Unit) {
         },
         error = {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("图片加载失败", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                Icon(
+                    imageVector = NgaIcons.BrokenImage,
+                    contentDescription = "图片加载失败",
+                    tint = Color.White,
+                    modifier = Modifier.size(56.dp),
+                )
             }
         },
     )
