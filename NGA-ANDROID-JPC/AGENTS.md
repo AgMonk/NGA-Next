@@ -77,3 +77,102 @@ NGA-ANDROID-JPC/
 - **不要 `git clean -fdx`**：会删掉 `local.properties` 与 `jks/`，两者不入库，删了要手工恢复。
 - **同一时刻最多 2 个 Gradle 编译**：每个 daemon 约 2 GB 堆，再多会拖慢全场。
 - **模拟器起不来**：先看 `adb devices` 是否只剩 `offline` 的旧实例，`adb kill-server` 再试，必要时 `-wipe-data`。
+
+## 8. 整合未推送改动到 main 并同步 android/base（仅用户明确要求时）
+
+默认日常开发只提交到 `android/base`、不推送；**只有用户明确要求，触发词为「整合并推送」「整合并push」时**才执行本节流程。
+
+1. **核对现状**
+   - `git status --short`、`git branch -vv`、`git log --oneline -5`
+   - `git log main..HEAD --pretty=format:'===%h %s' --name-only`：列出未进入 `main` 的提交及涉及文件，按目录确认所属模块（`NGA-ANDROID-JPC` / `NGA-WEB-API` / `NGA-WEB-VITE` / `NGA-BBSCODE-TO-JSON`）。
+   - `git diff --name-status main HEAD`：确认是否有删除/重命名文件。
+   - 工作区有未提交改动时，先在 `android/base` 上做一次临时提交（如 `git commit -m "tmp"`）保存完整快照，记下短哈希，避免切分支丢内容；确认工作区里没有与本轮无关、不应整合的改动。
+
+2. **切到 `main`，按模块从快照取文件并提交**
+   - 每个模块目录执行 `git checkout <快照> -- <模块目录>`，再以模块前缀提交（如 `android-jpc: ...`、`web-api: ...`），**每个模块 1 个 commit**。
+   - 每步用 `git status --short` 确认暂存内容只属于该模块。
+   - 全部提交后 `git diff --stat main <快照>` 应为空，证明 main 内容与快照完全一致、无遗漏。
+
+3. **推送 `main`**
+   - 先直接 `git push origin main`；若直连 GitHub 超时，可临时指定本机代理重试（`git -c http.proxy=http://127.0.0.1:<端口> push origin main`），不要把代理写进仓库配置。
+   - 推送后 `git fetch origin` 核对 `origin/main` 指向。
+
+4. **同步 `android/base` 到 `main`**
+   - 切回 `android/base` 尝试 `git rebase main`；旧提交内容已进入 main，可能被自动跳过、发生冲突，或重放出净变更为零的冗余提交。
+   - 出现冲突或冗余提交时：`git rebase --abort`，再 `git reset --hard main`，让 `android/base` 直接指向 `main`。
+   - **`android/base` 不 push，也不要 force-push 远端分支**；只调整本地指针。
+
+5. **最终核验**
+   - `git status --porcelain` 为空；
+   - `git rev-parse --short android/base`、`main`、`origin/main` 三者一致；
+   - `git diff --stat main android/base` 为空。
+
+安全口径：全程保留临时提交快照再拆分；推送前以 `main` 与快照的 diff 为空作为内容完整性校验；不修改用户或其他会话的无关改动；不动远端 `android/base`。
+
+## 9. 开发版打包与发布（本地 → GitHub Release）
+
+触发词：「发开发版」「开发版发布」「打包开发版」（命中时直接执行本脚本，不要只给方案）：
+
+```powershell
+pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1
+```
+
+脚本做什么（`tools/publish-dev.ps1`，需 PowerShell 7+）：
+
+1. 自动探测构建环境：`JAVA_HOME` 缺失时从 `~/.jdks/ms-17*` 找 JDK 17+；`ANDROID_HOME` 缺失时读 `local.properties` 的 `sdk.dir`。
+2. 执行 `gradlew.bat --offline :app:assembleDebug --console=plain`，产物落在 `app/build/outputs/apk/debug/NGA-Next-debug-<yyyyMMdd-HHmm>.apk`。
+3. 生成 Release notes：构建时间、本地提交（`android/base`）、是否有影响 APK 的未提交改动、自上次开发版以来的提交（`<!-- dev-sha:... -->` 记录上次发布提交）。
+4. 更新固定 tag `android-jpc-dev` 的**预发布**（prerelease）Release：删除旧资产并上传固定命名 `NGA-Next-dev.apk`，校验远端字节数与本地一致。下载链接保持不变：
+   - 原地址：`https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk`
+   - 加速（仓库约定的 `v4.gh-proxy.org` 前缀）：`https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk`
+
+常用参数：`-SkipBuild`（复用现有最新 debug APK 只发布）、`-Online`（新增依赖时去掉 `--offline`）、`-DryRun`（只构建并打印 notes、不写 GitHub）、`-Tag` / `-AssetName`（一般不改，改了会改变下载链接）。
+
+Token 顺序：`-Token` → `GH_TOKEN` → `GITHUB_TOKEN` → `gh auth token` → `git credential fill`（本机 Windows 凭据管理器）。
+
+注意：
+
+- 开发版用本地 debug 签名，可覆盖安装并保留登录态；正式版仍走 GitHub Actions（tag `android-jpc-v*`，见 `.github/workflows/android-jpc-release.yml`），两者通道互不冲突。
+- 打包只构建/上传，**不会自动提交**：工作区若有影响 APK 的未提交源码改动，Release notes 会标明「未提交改动：是」，发版前先确认提交归属（只提交本会话改动）。
+- 用户要下载地址时给**完整 URL**，不要给短链（用户明确反感短链预览）。
+- 脚本依赖 `pwsh`、Gradle 依赖缓存（`GRADLE_USER_HOME`）与可用的 Android SDK；若当前在云主机环境，需切回本机（`DESKTOP-2I9ES8H`）再执行。
+
+## 10. 正式版发布流程（GitHub Actions）
+
+用户说「发正式版」「正式版发布」「打包正式版」时，按以下流程直接执行，不要只给方案。
+
+**机制**（与 Web 的 `web-vite-release.yml` 对齐，定时巡检 tag + 版本号单一来源）：
+
+- 版本号唯一来源：`NGA-ANDROID-JPC/version.properties` 的 `versionName=X.Y.Z`；`app/build.gradle.kts` 读取它并推导 `versionCode = major*10000 + minor*100 + patch`（如 `0.1.2` → `102`），也可用 `-PngaVersionName` 临时覆盖。
+- tag 规则：`android-jpc-v<versionName>`（如 `android-jpc-v0.1.2`），由 workflow 发布 Release 时自动创建，同时作为幂等标记（tag 已存在 = 该版本已发布过）。
+- workflow：`.github/workflows/android-jpc-release.yml`
+  - 触发：每天 UTC 14:00（北京时间 22:00）cron 巡检；`workflow_dispatch` 手动触发（输入 `force=true` 可覆盖同名 Release）；push `android-jpc-v*` tag 时校验 tag 与 `version.properties` 一致，不一致直接失败。
+  - `check` job：读 `version.properties` → 推导 tag → `git ls-remote --tags --refs origin refs/tags/<tag>` 判断是否已存在；已存在且非 force 则跳过构建。
+  - `build` job：校验 4 个签名 Secrets 非空（`ANDROID_KEYSTORE_BASE64` / `ANDROID_STORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`，取自 `jks/release.jks` + `jks/props.properties`）→ JDK 17 → 用 runner 自带 `$ANDROID_HOME` 的 `sdkmanager` 补装 `platforms;android-37.1`、`build-tools;37.0.0`、`platform-tools`（不用 `android-actions/setup-android`，Ubuntu 26.04 上会失败）→ 还原 keystore → `./gradlew :app:assembleRelease -PngaVersionName="$VERSION" --no-daemon` → `apksigner verify` 并校验证书 SHA-256 与 keystore 导出一致（`awk -F': ' '/SHA-256 digest/ {print $NF; exit}'`）→ 产物重命名为 `NGA-Next-<version>.apk` 并生成 SHA-256 → 生成 Release notes（自上一个 `android-jpc-v*` tag 以来的提交 + 安装说明）→ `gh release create "<tag>" ... --target "$GITHUB_SHA"` → 校验 Release 资产存在。
+  - CI 环境（`CI` 非空）下 `settings.gradle.kts` 会跳过 aliyun / mavenLocal 镜像，直接走 Google / Maven Central / Gradle Plugin Portal（aliyun 偶发 502 会导致插件解析直接失败）。
+- 注意仓库同时有 `web-*` 正式 Release，App 内正式版检查是拉 `/releases` 列表并筛选 tag 为 `android-jpc-v*` 的非草稿非预发布条目，不用 `releases/latest`。
+
+**执行步骤**：
+
+1. 改版本号：编辑 `NGA-ANDROID-JPC/version.properties` 的 `versionName`（只升不降，三段数字）。
+2. 提交并推送 `main`：只 `git add` 本次改动（如 `NGA-ANDROID-JPC/version.properties`），commit 前缀 `android-jpc:`（如 `android-jpc: 版本号升至 0.1.3`）；按 §8 推送到 `main`（注意 workflow 从 `main` 读取代码与版本号，不 push 不会生效）。
+3. 手动触发（或等每日 cron）：在 GitHub Actions 页面运行 `Android JPC Release` 工作流，或调用 API：
+
+   ```powershell
+   $out = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
+   $tok = (($out | Where-Object { $_ -like 'password=*' }) -replace '^password=','').Trim()
+   $h = @{ Authorization = "Bearer $tok"; Accept = 'application/vnd.github+json'; 'User-Agent'='nga-next-setup' }
+   Invoke-RestMethod -Method Post -Uri 'https://api.github.com/repos/AgMonk/NGA-Next/actions/workflows/android-jpc-release.yml/dispatches' -Headers $h -ContentType 'application/json' -Body '{"ref":"main"}'
+   ```
+
+4. 轮询 run 状态直到 `completed`，核对 `conclusion=success`；失败时下载该 run 的 job log 定位后再修（常规检查：Secrets 是否存在、Gradle 依赖源、`gradlew` 可执行位、证书校验脚本）。
+5. 核验 Release 与资产：`GET /repos/AgMonk/NGA-Next/releases/tags/android-jpc-v<version>` 应返回非 draft、非 prerelease，资产名 `NGA-Next-<version>.apk`；下载链接：
+   - 原地址：`https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-v<version>/NGA-Next-<version>.apk`
+   - 加速：`https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-v<version>/NGA-Next-<version>.apk`
+   - 用户要链接时给**完整 URL**，不要给短链。
+
+**排障备忘**：
+
+- 旧版本 App 的更新检查依赖已安装 APK 里的解析代码；如果修复的是更新检查本身，旧 APK 仍可能有 bug，需要让用户手动装一次新版（或重发开发版）。
+- 正式版构建失败且日志中 Gradle 插件解析报 aliyun 502：确认 `settings.gradle.kts` 的 `System.getenv("CI")` 分支生效。
+- `gradlew` 报 `Permission denied`（exit 126）：检查 git 索引权限（`git ls-files -s NGA-ANDROID-JPC/gradlew` 应为 `100755`）。
