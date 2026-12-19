@@ -71,6 +71,7 @@ declare module 'vue' {
     ItemUseDialog: typeof import('./src/components/ItemUseDialog.vue')['default']
     NewMessageDialog: typeof import('./src/components/NewMessageDialog.vue')['default']
     NoticesDrawer: typeof import('./src/components/NoticesDrawer.vue')['default']
+    OpenOfficialLinkDialog: typeof import('./src/components/OpenOfficialLinkDialog.vue')['default']
     PidPeekDialog: typeof import('./src/components/PidPeekDialog.vue')['default']
     PostForm: typeof import('./src/components/PostForm.vue')['default']
     PostTextArea: typeof import('./src/components/PostTextArea.vue')['default']

@@ -23,9 +23,10 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
-import { Bell, ChatDotRound, Checked, DataAnalysis, Download, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
+import { Bell, ChatDotRound, Checked, DataAnalysis, Download, Link, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
+import OpenOfficialLinkDialog from '@/components/OpenOfficialLinkDialog.vue'
 import PidPeekDialog from '@/components/PidPeekDialog.vue'
 import VideoPlayerDialog from '@/components/VideoPlayerDialog.vue'
 import { useAccountsStore } from '@/stores/accounts'
@@ -52,6 +53,8 @@ const themeStore = useThemeStore()
 watchEffect(() => setImageMode(settings.imageMode))
 
 const drawerVisible = ref(false)
+/** 「打开官方链接」弹窗显隐 */
+const openLinkVisible = ref(false)
 
 /** 版面导航：三个路由入口（收进导航栏的版面图标按钮） */
 const forumNavs = [
@@ -229,6 +232,16 @@ onBeforeUnmount(() => {
         >
           <el-icon><Checked /></el-icon>
         </button>
+        <!-- 打开官方链接：粘贴 NGA 官方地址，换算成本站路由后跳转 -->
+        <button
+          type="button"
+          class="nav-item nav-open-link"
+          title="打开官方链接"
+          aria-label="打开官方链接"
+          @click="openLinkVisible = true"
+        >
+          <el-icon><Link /></el-icon>
+        </button>
         <!-- 提醒消息与设置已移到右侧主题选择按钮原位置 -->
       </nav>
       <div class="spacer" />
@@ -260,6 +273,8 @@ onBeforeUnmount(() => {
     <el-backtop target=".app-main" :right="28" :bottom="32" />
 
     <NoticesDrawer v-model="drawerVisible" />
+    <!-- 「打开官方链接」弹窗：粘贴官方链接换算成本站路由跳转 -->
+    <OpenOfficialLinkDialog v-model="openLinkVisible" />
     <!-- `[pid]` 回复速览弹窗：正文里任意 `[pid]` 的「+」都开这一个框 -->
     <PidPeekDialog />
     <!-- 正文视频（`[flash]`/`[media]`/`[img]` 里后缀为 mp4 等的地址）播放弹窗 -->
@@ -439,6 +454,21 @@ onBeforeUnmount(() => {
 }
 .nav-checkin:hover,
 .nav-checkin.is-checkin-active {
+  color: var(--nga-color-primary);
+  border-bottom-color: var(--nga-color-primary);
+}
+/* 打开官方链接入口：样式对齐签到/铃铛 */
+.nav-open-link {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  outline: none;
+}
+.nav-open-link:hover {
   color: var(--nga-color-primary);
   border-bottom-color: var(--nga-color-primary);
 }

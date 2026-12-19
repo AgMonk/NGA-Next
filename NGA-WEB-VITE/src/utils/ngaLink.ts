@@ -75,6 +75,12 @@ function toSitePath(raw: string): string | undefined {
     return m[2] || '/'
   }
 
+  // 无协议裸域名形态（如 bbs.nga.cn/read.php?tid=1）：仅白名单 NGA 域名按站内处理
+  const bare = /^([a-z0-9.-]+)(?=[/?#]|$)/i.exec(text)
+  if (bare && NGA_HOSTS.has(bare[1].toLowerCase())) {
+    return text.slice(bare[0].length) || '/'
+  }
+
   // 站内相对形态：./read.php、/read.php、read.php
   return text.startsWith('./') ? text.slice(1) : text
 }
