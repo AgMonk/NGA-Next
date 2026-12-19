@@ -1382,7 +1382,7 @@ private fun FloorCard(
     }
     // 7.14：附件里的图片并入同一条预览序列——正文图和附件图可以一起翻
     val attachImages = remember(post.attachs, attachBase) {
-        post.attachs.filter { it.isImage }.mapNotNull { NgaImageUrl.direct(it.source, attachBase) }
+        post.attachs.filter { it.isImage }.mapNotNull { NgaImageUrl.original(it.source, attachBase) }
     }
     val images = remember(ast, attachBase, attachImages) {
         mergeImageGallery(collectImageUrls(ast, attachBase), attachImages)
@@ -1667,7 +1667,7 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             postId = post.pid,
             onOpenAlbum = { raw ->
                 // 相册给的是原始地址，归一成可加载 URL 后再交给查看器
-                val urls = raw.mapNotNull { NgaImageUrl.direct(it, attachBase) }
+                val urls = raw.mapNotNull { NgaImageUrl.original(it, attachBase) }
                 if (urls.isNotEmpty()) albumImages = urls
             },
         )

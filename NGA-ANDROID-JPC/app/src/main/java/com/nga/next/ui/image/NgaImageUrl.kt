@@ -59,6 +59,21 @@ object NgaImageUrl {
     )
 
     /**
+     * NGA 帖子导出/粘贴时可能带上的缩略图后缀（对齐官方 `post.js` 的 `getDispThumb` 与
+     * web-vite `originalImageUrl`）。图床会把 `.medium.jpg` 等 302 到原图（实测
+     * pid=513779288：`...jpg.medium.jpg` → 302 → `...jpg`）；查看器/保存直接取原图，
+     * 也避免图片客户端把 302 当成站点跳转处理。
+     */
+    private val THUMB_SUFFIX = Regex("""\.(?:medium|thumb|thumb_s|thumb_ss)\.(?:jpg|jpeg)$""", RegexOption.IGNORE_CASE)
+
+    /** 去掉官方缩略图后缀，得到原图地址；无后缀时原样返回。 */
+    fun stripThumb(url: String): String = url.replace(THUMB_SUFFIX, "")
+
+    /** 直连地址 → 原图地址（用于全屏查看器 / 保存 / 缩略图 404 回退）。 */
+    fun original(url: String?, attachBase: String? = null): String? =
+        direct(url, attachBase)?.let(::stripThumb)
+
+    /**
      * 原始地址 → 直连地址。不可用时返回 null（调用方按「无图」处理，不要拼出半截 URL）。
      *
      * @param attachBase `__GLOBAL._ATTACH_BASE_VIEW`，形如 `img.nga.cn/attachments`
@@ -134,13 +149,18 @@ object NgaImageUrl {
         val scheme = when {
             u.startsWith("https://", ignoreCase = true) -> "https://"
             u.startsWith("http://", ignoreCase = true) -> "https://"
-            else -> return listOf(u)
+            else -> return (listOf(u) + stripThumb(u)).distinct()
         }
         val rest = u.substring(u.indexOf("://") + 3)
         val host = rest.substringBefore('/')
-        if (host.lowercase() !in NODE_HOSTS) return listOf(u)
         val tail = rest.substring(host.length)
-        val ordered = listOf(host.lowercase()) + NODE_HOSTS.filter { it != host.lowercase() }
-        return ordered.map { "$scheme$it$tail" }.distinct()
+        val primary = if (host.lowercase() in NODE_HOSTS) {
+            val ordered = listOf(host.lowercase()) + NODE_HOSTS.filter { it != host.lowercase() }
+            ordered.map { "$scheme$it$tail" }
+        } else {
+            listOf(u)
+        }
+        // 缩略图地址优先（命中时省流量），404 时由调用方换到去掉后缀的原图地址
+        return (primary + primary.map(::stripThumb)).distinct()
     }
 }

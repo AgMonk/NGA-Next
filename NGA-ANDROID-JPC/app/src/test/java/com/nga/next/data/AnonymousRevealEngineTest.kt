@@ -329,6 +329,10 @@ class AnonymousRevealEngineTest {
         override suspend fun delete(id: Long) {
             records.remove(id)
         }
+
+        override suspend fun clearAll() {
+            records.clear()
+        }
     }
 
     private fun buildVm(

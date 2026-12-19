@@ -12,10 +12,7 @@ object SettingsGrouping {
     const val GROUP_BEHAVIOR_OPEN = "主题打开行为"
     const val GROUP_BEHAVIOR_POST = "发帖与回复"
 
-    /** 「界面」tab 的分组标题：现有外观项之后接「显示与渲染」分组。 */
-    const val GROUP_APPEARANCE_RENDER = "显示与渲染"
-
-    /** 「显示与渲染」分组下的选项标题：IP 属地开关 + 正文渲染引擎。 */
+    /** 界面 tab 的选项标题：IP 属地开关 + 正文渲染引擎（不展示分组小标题）。 */
     const val OPTION_SHOW_IP_LOC = "显示作者 IP 属地"
     const val OPTION_RENDER_ENGINE = "正文渲染引擎"
 
@@ -25,9 +22,9 @@ object SettingsGrouping {
     /** 「行为」tab 当前归属的分组标题清单。 */
     val behaviorTabGroups: List<String> = listOf(GROUP_BEHAVIOR_OPEN, GROUP_BEHAVIOR_POST)
 
-    /** 「界面」tab 当前归属的分组标题清单。 */
-    val appearanceTabGroups: List<String> = listOf(GROUP_APPEARANCE_RENDER)
+    /** 「界面」tab 当前不展示任何分组小标题。 */
+    val appearanceTabGroups: List<String> = emptyList()
 
-    /** 「显示与渲染」分组下的选项标题清单。 */
+    /** 「界面」tab 的选项标题清单。 */
     val appearanceRenderOptions: List<String> = listOf(OPTION_SHOW_IP_LOC, OPTION_RENDER_ENGINE)
 }

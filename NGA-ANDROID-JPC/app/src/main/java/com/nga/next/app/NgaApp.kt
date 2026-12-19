@@ -275,6 +275,7 @@ class AppContainer(context: Context) {
                 // Coil 的 DiskCache 是它自己的目录，必须让它自己清（不然索引还指着一堆死文件）
                 SingletonImageLoader.get(context).diskCache?.clear()
             },
+            ipTraceDao = database.ipTraceDao(),
         )
     }
 

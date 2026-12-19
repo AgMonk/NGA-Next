@@ -85,6 +85,9 @@ interface ProfileAnalysisRepository {
 
     suspend fun setFavorite(id: Long, favorite: Boolean)
 
+    /** 清空本机全部画像报告（画像分析页顶栏清空按钮）。 */
+    suspend fun clearAll()
+
     /** 记录列表 → JSON（供 `records_json` 持久化 / 续跑）。 */
     fun encodeRecords(records: List<ActivityRecord>): String
 
@@ -127,6 +130,8 @@ class DefaultProfileAnalysisRepository(
 
     override suspend fun setFavorite(id: Long, favorite: Boolean) =
         dao.toggleFavorite(id, favorite, System.currentTimeMillis())
+
+    override suspend fun clearAll() = dao.clear()
 
     // ------------------------------------------------------------ JSON 编解码
 

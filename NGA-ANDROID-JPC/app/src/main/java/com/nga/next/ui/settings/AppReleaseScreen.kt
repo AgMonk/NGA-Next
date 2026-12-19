@@ -197,7 +197,6 @@ fun AppReleaseContent(
                 is ReleaseCheck.UpToDate -> UpToDateBlock(
                     currentVersion = result.currentVersion,
                     versionCode = BuildConfig.VERSION_CODE,
-                    onRetry = reloadStable,
                 )
 
                 is ReleaseCheck.UpdateAvailable -> UpdateAvailableBlock(
@@ -216,7 +215,7 @@ fun AppReleaseContent(
                     context = context,
                 )
 
-                DevReleaseCheck.NotFound -> DevMissingBlock(onRetry = reloadDev)
+                DevReleaseCheck.NotFound -> DevMissingBlock()
 
                 DevReleaseCheck.Failed -> FailedBlock(onRetry = reloadDev)
             }
@@ -238,7 +237,6 @@ private fun LoadingBlock(modifier: Modifier = Modifier) {
 private fun UpToDateBlock(
     currentVersion: String,
     versionCode: Int,
-    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -259,9 +257,6 @@ private fun UpToDateBlock(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
-        OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-            Text("重新检查")
         }
     }
 }
@@ -438,7 +433,6 @@ private fun DevAvailableBlock(
 /** 开发版通道：仓库还没有发布过开发版。 */
 @Composable
 private fun DevMissingBlock(
-    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -459,9 +453,6 @@ private fun DevMissingBlock(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
-        OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-            Text("重新检查")
         }
     }
 }

@@ -47,6 +47,10 @@ class CacheScopeStatsTest {
             rows.values.removeIf { it.scope == scope }
         }
 
+        override suspend fun clearExceptScope(scope: String) {
+            rows.values.removeIf { it.scope != scope }
+        }
+
         override suspend fun put(entry: CacheEntry) {
             rows[key(entry.key, entry.uid)] = entry
         }
@@ -218,6 +222,24 @@ class CacheScopeStatsTest {
     }
 
     @Test
+    fun `clearStore 逐项清理通用缓存与用户信息缓存互不影响`() = runTest {
+        val dao = FakeCacheDao()
+        val cache = CacheRepository(dao)
+        seed(cache)
+        val storage = TestStorage(cache)
+
+        val freedGeneric = storage.clearStore(StorageRepository.LOCATION_GENERIC_CACHE)
+        assertEquals(30L, freedGeneric)
+        assertEquals(0, cache.countByScope("forum"))
+        assertEquals(2, cache.countByScope("user"))
+        assertEquals(70L, cache.bytesByScope("user"))
+
+        val freedUser = storage.clearStore(StorageRepository.LOCATION_USER_CACHE)
+        assertEquals(70L, freedUser)
+        assertEquals(0, cache.count())
+    }
+
+    @Test
     fun `clearAll 不触碰账号表：条数不变且没有写操作调用`() = runTest {
         val dao = FakeCacheDao()
         val cache = CacheRepository(dao)
@@ -246,7 +268,7 @@ class CacheScopeStatsTest {
         val rows = storage.stores()
 
         assertFalse(rows.any { it.location == "account" })
-        assertEquals(4, rows.size)
+        assertEquals(5, rows.size)
         val generic = rows.first { it.label == "通用缓存" }
         // 4 条 cache_entry − 2 条 user scope = 2 条通用；账号那条不计入
         assertEquals(2, generic.rows)

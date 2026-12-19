@@ -243,6 +243,33 @@ class AnonymousRevealViewModel(
         }
     }
 
+    /** 清空本机全部识破记录（顶栏清空按钮；任务进行中不处理）。 */
+    fun clearAll() {
+        if (_uiState.value.running) return
+        viewModelScope.launch {
+            runCatching { repository.clearAll() }
+                .onSuccess {
+                    currentRecordId = 0L
+                    _uiState.update {
+                        it.copy(
+                            history = emptyList(),
+                            hasResumable = false,
+                            verdict = null,
+                            matches = emptyList(),
+                            scanInfo = "",
+                            error = null,
+                            abortedHint = null,
+                            message = "已清空匿名识破数据",
+                        )
+                    }
+                    loadHistory()
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(message = error.userMessage("清空识破记录失败")) }
+                }
+        }
+    }
+
     /** 消费一次性提示文案。 */
     fun consumeMessage() {
         _uiState.update { it.copy(message = null) }

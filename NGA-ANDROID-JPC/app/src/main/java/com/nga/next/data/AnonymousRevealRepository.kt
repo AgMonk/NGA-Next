@@ -63,6 +63,9 @@ interface AnonymousRevealRepository {
 
     /** 按主键删除。 */
     suspend fun delete(id: Long)
+
+    /** 清空本机全部识破结论（匿名识破页顶栏清空按钮）。 */
+    suspend fun clearAll()
 }
 
 /** Room 实现：实体 ↔ 领域模型互转，楼层号集合走逗号串。 */
@@ -97,6 +100,8 @@ class DefaultAnonymousRevealRepository(
     }
 
     override suspend fun delete(id: Long) = dao.delete(id)
+
+    override suspend fun clearAll() = dao.clear()
 
     private fun RevealResultEntity.toRecord() = RevealRecord(
         id = id,

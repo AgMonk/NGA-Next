@@ -42,7 +42,7 @@ internal fun routeFromClipboardText(text: String?): NgaRoute? {
         if (t.isEmpty()) continue
         NgaUrlRoutes.parse(t)?.let { return it }
     }
-    // 只有 `read.php?pid=`（不带 tid）的楼层链接没有落地页，当作不可路由
+    // `read.php?pid=`（不带 tid）解析为 Floor，由宿主用 readReplyByPid 反查 tid 后再定位楼层
     return null
 }
 

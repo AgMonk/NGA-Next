@@ -66,13 +66,19 @@ fun AnonymousRevealScreen(
     }
     // 跑前提醒确认弹窗待触发动作：null = 未弹出
     var pendingAction by remember { mutableStateOf<PendingAction?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             NgaSectionTopBar(
                 title = "匿名识破",
                 onBack = onBack,
-                actions = {},
+                actions = {
+                    TextButton(
+                        onClick = { confirmClear = true },
+                        enabled = !state.running && state.history.isNotEmpty(),
+                    ) { Text("清空") }
+                },
             )
         },
     ) { padding ->
@@ -134,6 +140,28 @@ fun AnonymousRevealScreen(
                 onOpenTopic = onOpenTopic,
             )
         }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空匿名识破数据？") },
+            text = {
+                Text(
+                    "将删除本机保存的全部匿名识破记录（共 ${state.history.size} 条），此操作不可撤销。" +
+                        "登录账号、设置与缓存不受影响。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    vm.clearAll()
+                }) { Text("清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("取消") }
+            },
+        )
     }
 
     pendingAction?.let { action ->

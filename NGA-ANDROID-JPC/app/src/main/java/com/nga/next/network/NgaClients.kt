@@ -32,33 +32,49 @@ class NgaClients(
 
     private val connectionPool = ConnectionPool(5, 5, TimeUnit.MINUTES)
 
-    private val base: OkHttpClient = OkHttpClient.Builder()
-        .dispatcher(dispatcher)
-        .connectionPool(connectionPool)
-        .sslSocketFactory(SniSocketFactory(), defaultTrustManager())
-        .dns(NgaDns())
-        .protocols(listOf(Protocol.HTTP_1_1))
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .retryOnConnectionFailure(true)
-        .addInterceptor(DomainRewriteInterceptor(currentDomain))
-        .addInterceptor(SizeGuardInterceptor())
-        .addInterceptor(RedirectInterceptor())
-        .addInterceptor { chain ->
+    /**
+     * 公共基础配置：Dns / SNI / 协议 / 域名改写 / 体积护栏 / UA+Referer 注入。
+     *
+     * 图片客户端不能挂 [RedirectInterceptor]：图床会把 `.medium.jpg` 等缩略图 302 到原图
+     * （实测 `img.nga.cn/...jpg.medium.jpg` → 302 → `...jpg`），必须交给 OkHttp 自动跟随；
+     * 站点接口的 302 另有语义（登录失效/楼层定位/候选域切换），仍由拦截器转成异常。
+     */
+    private fun newBaseBuilder(
+        followRedirects: Boolean,
+        interceptRedirect: Boolean,
+    ): OkHttpClient.Builder {
+        val builder = OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(connectionPool)
+            .sslSocketFactory(SniSocketFactory(), defaultTrustManager())
+            .dns(NgaDns())
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .followRedirects(followRedirects)
+            .followSslRedirects(followRedirects)
+            .retryOnConnectionFailure(true)
+            .addInterceptor(DomainRewriteInterceptor(currentDomain))
+            .addInterceptor(SizeGuardInterceptor())
+        if (interceptRedirect) builder.addInterceptor(RedirectInterceptor())
+        return builder.addInterceptor { chain ->
             val original = chain.request()
             val referer = if (original.url.host.equals("user-file.nga.cn", ignoreCase = true)) "https://bbs.nga.cn/" else "https://${original.url.host}/"
-            val builder = original.newBuilder()
+            val req = original.newBuilder()
                 .header("User-Agent", userAgent)
                 .header("Referer", referer)
             // 不设 Accept-Encoding：让 OkHttp 自己协商 gzip 并透明解压（能压缩就压缩）。
             // 服务端**概率性**截断长响应（与是否压缩无关，见 00-conventions §9.5），
             // 容错在 API 层 TopicReadApi.readTopic：JSON 解析失败 → 重试 → HTML 降级。
             if (original.url.encodedPath.endsWith(".php")) {
-                cookieHeader()?.let { builder.header("Cookie", it) }
+                cookieHeader()?.let { req.header("Cookie", it) }
             }
-            chain.proceed(builder.build())
+            chain.proceed(req.build())
         }
-        .build()
+    }
+
+    private val base: OkHttpClient = newBaseBuilder(
+        followRedirects = false,
+        interceptRedirect = true,
+    ).build()
 
     val api: OkHttpClient = base.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -72,7 +88,10 @@ class NgaClients(
         .writeTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    val image: OkHttpClient = base.newBuilder()
+    val image: OkHttpClient = newBaseBuilder(
+        followRedirects = true,
+        interceptRedirect = false,
+    )
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)

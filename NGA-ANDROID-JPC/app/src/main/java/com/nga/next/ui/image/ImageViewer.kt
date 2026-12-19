@@ -88,7 +88,7 @@ fun collectImageUrls(nodes: List<BbsNode>, attachBase: String?): List<String> {
         if (src.isEmpty() || src.toLongOrNull() != null) return
         val kind = BbsCodeMedia.kindOf(src)
         if (kind == BbsMediaKind.VIDEO || kind == BbsMediaKind.AUDIO) return
-        NgaImageUrl.direct(src, attachBase)?.let { if (it !in out) out += it }
+        NgaImageUrl.original(src, attachBase)?.let { if (it !in out) out += it }
     }
     fun walk(list: List<BbsNode>) {
         for (node in list) {

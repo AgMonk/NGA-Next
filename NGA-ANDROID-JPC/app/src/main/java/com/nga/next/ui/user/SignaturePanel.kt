@@ -63,7 +63,7 @@ fun SignaturePanel(
     val context = remember(bbContext) {
         bbContext.copy(
             onOpenAlbum = { rawUrls ->
-                val urls = rawUrls.mapNotNull { NgaImageUrl.direct(it, null) }
+                val urls = rawUrls.mapNotNull { NgaImageUrl.original(it, null) }
                 if (urls.isNotEmpty()) albumImages = urls
             },
         )

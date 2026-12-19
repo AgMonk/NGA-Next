@@ -27,7 +27,7 @@ import com.nga.next.mmkv.SettingsStore
  * 而不是直接在 pager 里调一个跨包 composable。
  *
  * 正文统一由 [AppReleaseContent] 出（正式版 / 开发版通道切换）；页尾挂「启动时检查新版本」开关（B1.9）：
- * 关掉后冷启动不发那一次 `releases/latest` 请求，与页内手动「重新检查」互不影响（只检查正式版）。
+ * 关掉后冷启动不发那一次 `releases/latest` 请求，与页内手动刷新互不影响（只检查正式版）。
  */
 @Composable
 fun ReleaseTab(container: AppContainer, modifier: Modifier = Modifier) {

@@ -1,5 +1,6 @@
 package com.nga.next.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +45,7 @@ fun CacheTab(
     vm: SettingsViewModel,
 ) {
     var confirmClear by remember { mutableStateOf(false) }
+    var pendingClear by remember { mutableStateOf<StorageRepository.StoreRow?>(null) }
 
     Column(
         modifier = Modifier
@@ -53,16 +55,24 @@ fun CacheTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CacheUsageCard(state)
-        state.stores.forEach { row -> StoreRowCard(row) }
+        state.stores.forEach { row ->
+            val hasData = row.rows > 0 || row.bytes > 0
+            StoreRowCard(
+                row = row,
+                enabled = !state.loading && !state.clearing && state.clearingStore == null && hasData,
+                clearing = state.clearingStore == row.location,
+                onClick = { pendingClear = row },
+            )
+        }
         Button(
             onClick = { confirmClear = true },
-            enabled = !state.loading && !state.clearing && state.usage.clearableBytes > 0,
+            enabled = !state.loading && !state.clearing && state.clearingStore == null && state.usage.clearableBytes > 0,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(if (state.clearing) "正在清理…" else "清空缓存")
         }
         Text(
-            text = "只清通用缓存、正文缓存和图片缓存；登录账号、IP 轨迹等用户数据不动。",
+            text = "可点击上方任意一项单独清理；登录账号与设置不受影响。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -90,6 +100,33 @@ fun CacheTab(
             },
         )
     }
+
+    pendingClear?.let { row ->
+        AlertDialog(
+            onDismissRequest = { pendingClear = null },
+            title = { Text("清空${row.label}？") },
+            text = {
+                Text(
+                    buildString {
+                        append("将删除「${row.label}」（")
+                        if (row.rows > 0) append("${row.rows} 条，")
+                        append("占用 ${formatBytes(row.bytes)}），此操作不可撤销。")
+                        append("登录账号、设置与其它缓存项不受影响。")
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = row.location
+                    pendingClear = null
+                    vm.clearStore(target)
+                }) { Text("清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClear = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 /** 缓存占用合计：可清理部分（不含数据库文件本身，它清不掉）。 */
@@ -114,10 +151,19 @@ private fun CacheUsageCard(state: SettingsUiState) {
     }
 }
 
-/** 一行缓存：名称 + 条数/占用 + TTL 说明；不可清理的行用灰字标注。 */
+/** 一行缓存：名称 + 条数/占用 + TTL 说明；点击卡片单独清理该项。 */
 @Composable
-private fun StoreRowCard(row: StorageRepository.StoreRow) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+private fun StoreRowCard(
+    row: StorageRepository.StoreRow,
+    enabled: Boolean,
+    clearing: Boolean,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled && !clearing, onClick = onClick),
+    ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -126,13 +172,16 @@ private fun StoreRowCard(row: StorageRepository.StoreRow) {
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = buildString {
-                        if (row.rows > 0) append("${row.rows} 条 · ")
-                        append(formatBytes(row.bytes))
-                        if (!row.clearable) append(" · 不清")
+                    text = if (clearing) {
+                        "正在清理…"
+                    } else {
+                        buildString {
+                            if (row.rows > 0) append("${row.rows} 条 · ")
+                            append(formatBytes(row.bytes))
+                        }
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (row.clearable) {
+                    color = if (enabled || clearing) {
                         MaterialTheme.colorScheme.onSurface
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant

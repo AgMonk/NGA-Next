@@ -199,6 +199,22 @@ class ProfileAnalysisViewModel(
         return fixed
     }
 
+    /** 清空本机全部画像报告（顶栏清空按钮；任务运行中由界面禁用入口）。 */
+    fun clearAllReports() {
+        if (_uiState.value.status == ProfileReportStatus.RUNNING) return
+        viewModelScope.launch {
+            runCatching { repo.clearAll() }
+                .onSuccess {
+                    currentReportId = 0L
+                    clearCurrentReport()
+                    _uiState.update { it.copy(history = emptyList()) }
+                }
+                .onFailure {
+                    _uiState.update { s -> s.copy(errorMessage = it.userMessage("清空画像报告失败")) }
+                }
+        }
+    }
+
     /** 删除一份历史报告；若删的是当前查看报告则清空结果区。 */
     fun deleteReport(id: Long) {
         viewModelScope.launch {

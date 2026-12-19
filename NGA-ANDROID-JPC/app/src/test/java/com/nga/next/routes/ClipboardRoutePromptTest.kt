@@ -73,7 +73,7 @@ class ClipboardRoutePromptTest {
     }
 
     @Test
-    fun `只有 pid 的楼层链接 解析出 Floor 由宿主过滤`() {
+    fun `只有 pid 的楼层链接 解析出 Floor 由宿主反查 tid`() {
         assertEquals(
             NgaRoute.Floor(890696567),
             routeFromClipboardText("https://bbs.nga.cn/read.php?pid=890696567"),

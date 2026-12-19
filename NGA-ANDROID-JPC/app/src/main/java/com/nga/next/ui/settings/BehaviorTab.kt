@@ -21,7 +21,7 @@ import com.nga.next.worker.NoticeNotifyWorker
  * 「行为」分页：主题行点按 / 长按的翻页行为 + 智能发帖优化 + 提醒消息设置。
  *
  * 分组口径对齐 web-vite `SettingsView` 的「行为」标签：交互行为归这里；
- * 纯外观项（配色 / 头像形状 / 签名）与「显示与渲染」分组（IP 属地开关 / 正文渲染引擎）见 [AppearanceTab]。
+ * 纯外观项（配色 / 头像形状 / 签名）与显示渲染项（IP 属地开关 / 正文渲染引擎）见 [AppearanceTab]。
  *
  * MMKV 的读写都是普通 `var`，**不是 Compose 状态**：开关 / 单选用「本地 state 立即反映 + 同时写 MMKV」，
  * 重进页面时从 MMKV 取初值（口径同旧全局配置页）。

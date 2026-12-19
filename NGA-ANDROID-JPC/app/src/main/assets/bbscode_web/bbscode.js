@@ -53,7 +53,8 @@
       }
       if (node.tagName === 'IMG' && node.classList.contains('bb-img')) {
         ev.preventDefault();
-        var src = node.getAttribute('src');
+        // 有 data-fallback 时优先传给查看器原图地址（与原生图集/collectImageUrls 口径一致）
+        var src = node.getAttribute('data-fallback') || node.getAttribute('src');
         if (window.android && android.onImageClick) android.onImageClick(src);
         return;
       }
@@ -67,7 +68,16 @@
       if (imgs[i].dataset.hooked) continue;
       imgs[i].dataset.hooked = '1';
       imgs[i].addEventListener('load', post);
-      imgs[i].addEventListener('error', post);
+      imgs[i].addEventListener('error', function () {
+        // 缩略图地址加载失败（302 失败/404）时切到 data-fallback 指定的原图
+        var fallback = this.getAttribute('data-fallback');
+        if (fallback && this.getAttribute('src') !== fallback) {
+          this.removeAttribute('data-fallback');
+          this.src = fallback;
+          return;
+        }
+        post();
+      });
     }
   }
 

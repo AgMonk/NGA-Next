@@ -51,6 +51,10 @@ class TopicListCacheTest {
             rows.values.removeIf { it.scope == scope }
         }
 
+        override suspend fun clearExceptScope(scope: String) {
+            rows.values.removeIf { it.scope != scope }
+        }
+
         override suspend fun put(entry: CacheEntry) {
             rows[k(entry.key, entry.uid)] = entry
         }

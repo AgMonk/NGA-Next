@@ -21,16 +21,14 @@ class SettingsGroupingTest {
             listOf(SettingsGrouping.GROUP_BEHAVIOR_OPEN, SettingsGrouping.GROUP_BEHAVIOR_POST),
             SettingsGrouping.behaviorTabGroups,
         )
-        assertFalse(
-            SettingsGrouping.behaviorTabGroups.contains(SettingsGrouping.GROUP_APPEARANCE_RENDER),
+        assertTrue(
+            SettingsGrouping.behaviorTabGroups.none { it == "显示与渲染" },
         )
     }
 
     @Test
-    fun `界面 tab 归属显示与渲染分组`() {
-        assertTrue(
-            SettingsGrouping.appearanceTabGroups.contains(SettingsGrouping.GROUP_APPEARANCE_RENDER),
-        )
+    fun `界面 tab 不展示分组小标题`() {
+        assertTrue(SettingsGrouping.appearanceTabGroups.isEmpty())
     }
 
     @Test

@@ -180,8 +180,7 @@ fun NgaAppRoot(
             val text = readClipboardText(cm, clipboardContext)
             if (ClipboardPromptMemory.shouldPrompt(text)) {
                 val route = routeFromClipboardText(text)
-                // 只有 read.php?pid= 不带 tid 的楼层链接没有落地页，不提示
-                if (route != null && route !is NgaRoute.Floor) {
+                if (route != null) {
                     clipboardRoute = route
                     ClipboardPromptMemory.lastHandled = text?.trim()
                 }
@@ -189,6 +188,32 @@ fun NgaAppRoot(
         }
         clipboardView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
         onDispose { clipboardView.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
+    }
+
+    // 站内路由统一入口：`read.php?pid=` 不带 tid 时先用 readReplyByPid 反查所属主题，
+    // 再按 tid + pid 打开正文并定位楼层。
+    fun openNgaRoute(route: NgaRoute) {
+        when (route) {
+            is NgaRoute.Topic -> screen = enterTopicRead(route.tid, Screen.Home, pid = route.pid)
+            is NgaRoute.Forum -> screen = enterTopicList(route.fid, route.stid, from = Screen.Home)
+            is NgaRoute.User -> screen = Screen.User(route.uid, Screen.Home)
+            is NgaRoute.Floor -> appScope.launch {
+                val tid = runCatching {
+                    val page = container.topicReadApi.readReplyByPid(route.pid)
+                    val post = page.posts.firstOrNull { it.pid == route.pid } ?: page.posts.firstOrNull()
+                    post?.tid?.takeIf { it > 0L } ?: page.header?.tid?.takeIf { it > 0L }
+                }.getOrNull()
+                if (tid != null && tid > 0L) {
+                    screen = enterTopicRead(tid, Screen.Home, pid = route.pid)
+                } else {
+                    Toast.makeText(
+                        clipboardContext,
+                        "楼层定位失败：找不到对应楼层",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
     }
 
     // 系统返回键：二级页先回上一级，只在 tab 根页才交给系统退出。
@@ -794,19 +819,14 @@ is Screen.TopicRead -> TopicReadScreen(
                                 "剪贴板为空，请先复制 NGA 官方链接",
                                 Toast.LENGTH_SHORT,
                             ).show()
-                            route == null || route is NgaRoute.Floor -> Toast.makeText(
+                            route == null -> Toast.makeText(
                                 clipboardContext,
                                 "剪贴板中没有可打开的 NGA 官方链接",
                                 Toast.LENGTH_SHORT,
                             ).show()
                             else -> {
                                 ClipboardPromptMemory.lastHandled = text.trim()
-                                screen = when (route) {
-                                    is NgaRoute.Topic -> enterTopicRead(route.tid, Screen.Home, pid = route.pid)
-                                    is NgaRoute.Forum -> enterTopicList(route.fid, route.stid, from = Screen.Home)
-                                    is NgaRoute.User -> Screen.User(route.uid, Screen.Home)
-                                    is NgaRoute.Floor -> Screen.Home
-                                }
+                                openNgaRoute(route)
                             }
                         }
                     },
@@ -831,13 +851,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     label = clipboardRouteLabel(promptRoute),
                     onOpen = {
                         clipboardRoute = null
-                        screen = when (promptRoute) {
-                            is NgaRoute.Topic -> enterTopicRead(promptRoute.tid, Screen.Home, pid = promptRoute.pid)
-                            is NgaRoute.Forum -> enterTopicList(promptRoute.fid, promptRoute.stid, from = Screen.Home)
-                            is NgaRoute.User -> Screen.User(promptRoute.uid, Screen.Home)
-                            // Floor 在上面已经被过滤掉，这里只是补全 when 的穷尽性
-                            is NgaRoute.Floor -> Screen.Home
-                        }
+                        openNgaRoute(promptRoute)
                     },
                     onDismiss = { clipboardRoute = null },
                     // 状态栏安全区：真机 SDK 37（1080×2400@450）实测裸 TopCenter 会被状态栏压住，

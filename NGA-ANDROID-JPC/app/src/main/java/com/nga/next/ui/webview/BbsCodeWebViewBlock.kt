@@ -63,6 +63,8 @@ fun BbsCodeWebViewBlock(
     val html = remember(nodes, attaches, attachBase, authorId, topicId, postId) {
         val rewriter = object : HtmlUrlRewriter {
             override fun image(raw: String): String? = NgaImageUrl.direct(raw, attachBase)
+            override fun imageFallback(raw: String): String? =
+                NgaImageUrl.original(raw, attachBase)?.takeIf { it != NgaImageUrl.direct(raw, attachBase) }
             override fun smile(node: TagNode): String? = Smiles.urlOf(node)
         }
         val attachResolver = object : HtmlAttachResolver {

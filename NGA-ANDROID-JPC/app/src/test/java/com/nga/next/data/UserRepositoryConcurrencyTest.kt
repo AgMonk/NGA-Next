@@ -37,6 +37,9 @@ class UserRepositoryConcurrencyTest {
         override suspend fun clearScope(scope: String) {
             rows.values.removeIf { it.scope == scope }
         }
+        override suspend fun clearExceptScope(scope: String) {
+            rows.values.removeIf { it.scope != scope }
+        }
         override suspend fun put(entry: CacheEntry) {
             rows[mapKey(entry.key, entry.uid)] = entry
         }

@@ -2,6 +2,7 @@ package com.nga.next.data
 
 import android.content.Context
 import com.nga.next.database.AccountDao
+import com.nga.next.database.IpTraceDao
 import java.io.File
 
 /**
@@ -37,6 +38,8 @@ open class StorageRepository(
     private val accountDao: AccountDao,
     /** Coil 磁盘缓存的清理入口（由 `NgaApp` 注入，避免 repo 层依赖 Coil 单例）。 */
     private val clearImageCache: suspend () -> Unit,
+    /** IP 属地轨迹表（`ip_trace`）：用户数据，只在缓存页单独展示 / 单独清理，不参与 [clearAll]。 */
+    private val ipTraceDao: IpTraceDao? = null,
 ) {
 
     /** 一份占用快照；单位都是字节。 */
@@ -50,8 +53,11 @@ open class StorageRepository(
         /** scope=`user` 的用户资料 / 曾用名缓存（与通用缓存同表，单独分区统计）。 */
         val userBytes: Long = 0,
         val userCount: Int = 0,
+        /** IP 属地轨迹条数与文案占用（字符数口径，与缓存行同口径）。 */
+        val ipTraceCount: Int = 0,
+        val ipTraceBytes: Long = 0,
     ) {
-        /** 可清理部分（不含数据库文件本身，它清不掉）。 */
+        /** 可清理缓存部分（不含数据库文件与 IP 属地用户数据）。 */
         val clearableBytes: Long get() = cacheBytes + userBytes + topicBytes + imageBytes
     }
 
@@ -66,7 +72,7 @@ open class StorageRepository(
         val location: String,
         val rows: Int,
         val bytes: Long,
-        /** 是否属于「清空缓存」的范围。账号等用户数据不在范围内，清了要重新登录。 */
+        /** 是否可清理（缓存项参与「清空缓存」，IP 属地数据只能点对应卡片单独清理）。 */
         val clearable: Boolean,
         /** 失效口径（TTL 说明），帮用户理解为什么有些数字会自己变小。 */
         val ttlHint: String,
@@ -86,6 +92,8 @@ open class StorageRepository(
             databaseBytes = databaseBytes(),
             userBytes = userBytes,
             userCount = userCount,
+            ipTraceCount = ipTraceDao?.count() ?: 0,
+            ipTraceBytes = ipTraceDao?.bytes() ?: 0L,
         )
     }
 
@@ -95,7 +103,7 @@ open class StorageRepository(
         return listOf(
             StoreRow(
                 label = "通用缓存",
-                location = "cache_entry",
+                location = LOCATION_GENERIC_CACHE,
                 rows = usage.cacheCount,
                 bytes = usage.cacheBytes,
                 clearable = true,
@@ -103,7 +111,7 @@ open class StorageRepository(
             ),
             StoreRow(
                 label = "用户信息缓存",
-                location = "cache_entry#user",
+                location = LOCATION_USER_CACHE,
                 rows = usage.userCount,
                 bytes = usage.userBytes,
                 clearable = true,
@@ -111,7 +119,7 @@ open class StorageRepository(
             ),
             StoreRow(
                 label = "正文缓存",
-                location = "topic_read_cache",
+                location = LOCATION_TOPIC_CACHE,
                 rows = usage.topicCount,
                 bytes = usage.topicBytes,
                 clearable = true,
@@ -125,10 +133,53 @@ open class StorageRepository(
                 clearable = true,
                 ttlHint = "图片磁盘缓存，上限 256 MB，超出上限按最近最少使用淘汰",
             ),
+            StoreRow(
+                label = "IP 属地数据",
+                location = IP_TRACE_LOCATION,
+                rows = usage.ipTraceCount,
+                bytes = usage.ipTraceBytes,
+                clearable = true,
+                ttlHint = "本机记录的作者 IP 属地轨迹；点击卡片可单独清空，不随“清空缓存”一起删除",
+            ),
         )
     }
 
-    /** 清空可清理的三块；返回清理前的字节数，供设置页提示「已释放 X」。 */
+    /** 单独清空 IP 属地轨迹；返回清理前占用（字符数口径）。不触碰缓存与账号。 */
+    suspend fun clearIpTrace(): Long {
+        val dao = ipTraceDao ?: return 0L
+        val before = dao.bytes()
+        dao.clear()
+        return before
+    }
+
+    /** 按缓存清单的一项单独清空；返回清理前占用，供提示「已释放 X」。 */
+    suspend fun clearStore(location: String): Long = when (location) {
+        LOCATION_GENERIC_CACHE -> {
+            val userBytes = cacheRepository.bytesByScope(DefaultUserRepository.SCOPE_USER)
+            val before = (cacheRepository.usedBytes() - userBytes).coerceAtLeast(0L)
+            cacheRepository.clearExceptScope(DefaultUserRepository.SCOPE_USER)
+            before
+        }
+        LOCATION_USER_CACHE -> {
+            val before = cacheRepository.bytesByScope(DefaultUserRepository.SCOPE_USER)
+            cacheRepository.clearScope(DefaultUserRepository.SCOPE_USER)
+            before
+        }
+        LOCATION_TOPIC_CACHE -> {
+            val before = topicReadCache.usedBytes()
+            topicReadCache.clearAll()
+            before
+        }
+        IMAGE_DIR -> {
+            val before = imageCacheBytes()
+            clearImageCache()
+            before
+        }
+        IP_TRACE_LOCATION -> clearIpTrace()
+        else -> 0L
+    }
+
+    /** 清空可清理的缓存；返回清理前的字节数，供设置页提示「已释放 X」。 */
     suspend fun clearAll(): Long {
         val before = usage().clearableBytes
         cacheRepository.clearAll()
@@ -163,6 +214,12 @@ open class StorageRepository(
     companion object {
         /** 与 `NgaApp.newImageLoader` 的 `DiskCache` 目录保持一致。 */
         const val IMAGE_DIR = "image_cache"
+
+        /** 缓存清单里各分区的定位键（与 `StoreRow.location` 对应）。 */
+        const val LOCATION_GENERIC_CACHE = "cache_entry"
+        const val LOCATION_USER_CACHE = "cache_entry#user"
+        const val LOCATION_TOPIC_CACHE = "topic_read_cache"
+        const val IP_TRACE_LOCATION = "ip_trace"
 
         /** 与 `NgaDatabase` 的库名保持一致。 */
         const val DB_NAME = "nga-next.db"

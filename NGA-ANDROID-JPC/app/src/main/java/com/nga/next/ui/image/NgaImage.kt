@@ -94,16 +94,18 @@ fun NgaImage(
     val opener = LocalImageOpener.current
     val scope = rememberCoroutineScope()
     val direct = remember(url, attachBase) { NgaImageUrl.direct(url, attachBase) }
-    val clickAction: (() -> Unit)? = onClick ?: if (opener != null && direct != null) {
-        { opener(direct) }
+    // 查看器/保存统一用原图地址（去掉 `.medium.jpg` 等后缀），也与 collectImageUrls 的口径一致
+    val original = remember(direct) { direct?.let(NgaImageUrl::stripThumb) }
+    val clickAction: (() -> Unit)? = onClick ?: if (opener != null && original != null) {
+        { opener(original) }
     } else {
         null
     }
-    val clickable = if (direct == null || clickAction == null) Modifier else Modifier.combinedClickable(
+    val clickable = if (original == null || clickAction == null) Modifier else Modifier.combinedClickable(
         onClick = { clickAction() },
         onLongClick = {
             scope.launch {
-                val outcome = saveToGallery(context, direct)
+                val outcome = saveToGallery(context, original)
                 val text = outcome.fold(
                     onSuccess = { "已保存到 $it" },
                     onFailure = { "保存失败：${it.message ?: "未知错误"}" },

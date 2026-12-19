@@ -78,6 +78,9 @@ class CacheRepository(private val dao: CacheEntryDao) {
 
     /** 只清指定 scope；其它分区（如通用缓存）保留。 */
     suspend fun clearScope(scope: String) = dao.clearScope(scope)
+
+    /** 清空指定 scope 以外的全部缓存（设置页逐项清「通用缓存」，保留用户信息分区）。 */
+    suspend fun clearExceptScope(scope: String) = dao.clearExceptScope(scope)
 }
 
 /** D19：自然日口径（本地时区次日 00:00 过期），用于任务信息、签到状态。 */

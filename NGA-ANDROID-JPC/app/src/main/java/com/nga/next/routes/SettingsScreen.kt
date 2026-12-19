@@ -297,7 +297,7 @@ private fun SettingsPageContent(
         0 -> BehaviorTab()
         1 -> AccountManagerTab(container, onOpenWebLogin = onOpenWebLogin)
         2 -> ReleaseTab(container)
-        3 -> AppearanceTab(analyticsManager = container.analyticsDataManager)
+        3 -> AppearanceTab()
         4 -> CacheTab(state = state, vm = vm)
         else -> EnhancementsTab(
             onOpenEmojiConfig = onOpenEmojiConfig,

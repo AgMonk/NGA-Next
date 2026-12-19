@@ -133,4 +133,27 @@ class NgaImageUrlTest {
             NgaImageUrl.candidates("https://i.example.com/a.png"),
         )
     }
+
+    @Test
+    fun `缩略图后缀去掉后得到原图且作为候选回退`() {
+        val medium = "https://img.nga.cn/attachments/mon_202105/06/-bqqbQj2r-6zv7KtT1kSe9-e8.jpg.medium.jpg"
+        assertEquals(
+            "https://img.nga.cn/attachments/mon_202105/06/-bqqbQj2r-6zv7KtT1kSe9-e8.jpg",
+            NgaImageUrl.stripThumb(medium),
+        )
+        assertEquals(
+            listOf(
+                medium,
+                "https://img.nga.cn/attachments/mon_202105/06/-bqqbQj2r-6zv7KtT1kSe9-e8.jpg",
+            ),
+            NgaImageUrl.candidates(medium),
+        )
+        assertEquals(
+            "https://img.nga.cn/attachments/mon_202105/06/-bqqbQj2r-6zv7KtT1kSe9-e8.jpg",
+            NgaImageUrl.original("./mon_202105/06/-bqqbQj2r-6zv7KtT1kSe9-e8.jpg.medium.jpg"),
+        )
+        // 其它官方缩略后缀同样处理；无后缀不变
+        assertEquals("https://img.nga.cn/a.jpg", NgaImageUrl.stripThumb("https://img.nga.cn/a.jpg.thumb_s.jpg"))
+        assertEquals("https://img.nga.cn/a.jpg", NgaImageUrl.stripThumb("https://img.nga.cn/a.jpg"))
+    }
 }

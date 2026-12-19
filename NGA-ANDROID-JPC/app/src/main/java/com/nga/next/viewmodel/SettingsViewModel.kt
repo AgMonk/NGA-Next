@@ -15,6 +15,8 @@ data class SettingsUiState(
     val usage: StorageRepository.Usage = StorageRepository.Usage(),
     val stores: List<StorageRepository.StoreRow> = emptyList(),
     val clearing: Boolean = false,
+    /** 正在单独清理的缓存项 location；null = 无。 */
+    val clearingStore: String? = null,
     /** 上一次操作的提示文案（清理完成/失败），消费后置 null。 */
     val message: String? = null,
 )
@@ -47,7 +49,7 @@ class SettingsViewModel(private val storage: StorageRepository) : ViewModel() {
     }
 
     fun clearCache() {
-        if (_uiState.value.clearing) return
+        if (_uiState.value.clearing || _uiState.value.clearingStore != null) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(clearing = true)
             val result = runCatching { storage.clearAll() }
@@ -59,6 +61,26 @@ class SettingsViewModel(private val storage: StorageRepository) : ViewModel() {
                 message = result.fold(
                     onSuccess = { freed -> "已清空缓存，释放 ${formatBytes(freed)}" },
                     onFailure = { e -> "清空失败：${e.message ?: e::class.simpleName}" },
+                ),
+            )
+        }
+    }
+
+    /** 单独清空缓存清单中的某一项（含 IP 属地数据），不影响其它项与账号。 */
+    fun clearStore(location: String) {
+        if (_uiState.value.clearing || _uiState.value.clearingStore != null) return
+        val label = _uiState.value.stores.firstOrNull { it.location == location }?.label ?: "该项数据"
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(clearingStore = location)
+            val result = runCatching { storage.clearStore(location) }
+            val stores = runCatching { storage.stores() }.getOrElse { emptyList() }
+            _uiState.value = _uiState.value.copy(
+                clearingStore = null,
+                stores = stores,
+                usage = runCatching { storage.usage() }.getOrElse { StorageRepository.Usage() },
+                message = result.fold(
+                    onSuccess = { freed -> "已清空${label}，释放 ${formatBytes(freed)}" },
+                    onFailure = { e -> "清空${label}失败：${e.message ?: e::class.simpleName}" },
                 ),
             )
         }

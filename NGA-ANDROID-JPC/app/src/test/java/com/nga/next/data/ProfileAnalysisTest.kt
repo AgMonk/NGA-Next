@@ -76,6 +76,11 @@ class ProfileAnalysisTest {
             flow.value = sorted()
         }
 
+        override suspend fun clearAll() {
+            records.clear()
+            flow.value = emptyList()
+        }
+
         override fun encodeRecords(records: List<ActivityRecord>): String = "[]"
         override fun decodeRecords(raw: String?): List<ActivityRecord> = emptyList()
         override fun encodeStats(records: List<ActivityRecord>, truncated: Boolean): String = ""

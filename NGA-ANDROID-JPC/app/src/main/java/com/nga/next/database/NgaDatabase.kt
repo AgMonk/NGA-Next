@@ -80,6 +80,10 @@ interface CacheEntryDao {
     @Query("DELETE FROM cache_entry WHERE scope = :scope")
     suspend fun clearScope(scope: String)
 
+    /** 清空指定 scope 以外的全部通用缓存（设置页逐项清空「通用缓存」，保留 `user` 分区）。 */
+    @Query("DELETE FROM cache_entry WHERE scope != :scope")
+    suspend fun clearExceptScope(scope: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entry: CacheEntry)
 
