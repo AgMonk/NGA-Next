@@ -151,7 +151,7 @@ class BbsCodeHtmlTest {
     fun `url with and without arg`() {
         val withArg = render("[url=https://bbs.nga.cn]文字[/url]")
         assertTrue(withArg.contains("""href="https://bbs.nga.cn""""))
-        assertTrue(withArg.contains(">文字</a>"))
+        assertTrue(withArg.contains(">[文字]</a>"))
         val noArg = render("[url]https://bbs.nga.cn[/url]")
         assertTrue(noArg.contains("""href="https://bbs.nga.cn""""))
     }
@@ -161,7 +161,7 @@ class BbsCodeHtmlTest {
         val html = render("[tid=47389174]看看[/tid]")
         assertTrue(html.contains("""data-tag="tid""""))
         assertTrue(html.contains("""data-id="47389174""""))
-        assertTrue(html.contains(">看看</a>"))
+        assertTrue(html.contains(">[看看]</a>"))
         assertTrue(html.contains("nga-int"))
     }
 
@@ -175,7 +175,7 @@ class BbsCodeHtmlTest {
     @Test
     fun `linkify plain text urls`() {
         val html = render("看这个 https://img4.nga.cn/a.gif 看完")
-        assertTrue(html.contains("""<a class="bb-link" href="https://img4.nga.cn/a.gif">"""))
+        assertTrue(html.contains("""<a class="bb-link" href="https://img4.nga.cn/a.gif">[https://img4.nga.cn/a.gif]</a>"""))
         // URL 之外的原文本不丢
         assertTrue(html.contains("看这个 "))
     }
@@ -267,15 +267,15 @@ class BbsCodeHtmlTest {
     @Test
     fun `link tags render rich inner children and bbslink`() {
         val urlHtml = render("[url=https://a.com][b]粗体[/b]链接[/url]")
-        assertTrue(urlHtml.contains("""<a class="bb-link" href="https://a.com"><b>粗体</b>链接</a>"""))
+        assertTrue(urlHtml.contains("""<a class="bb-link" href="https://a.com">[<b>粗体</b>链接]</a>"""))
         val tidHtml = render("[tid=42][i]主题[/i][/tid]")
-        assertTrue(tidHtml.contains("""data-tag="tid" data-id="42"><i>主题</i></a>"""))
+        assertTrue(tidHtml.contains("""data-tag="tid" data-id="42">[<i>主题</i>]</a>"""))
         val pidHtml = render("[pid=9001][b]回复[/b][/pid]")
-        assertTrue(pidHtml.contains("""data-tag="pid" data-id="9001"><b>回复</b></a>"""))
+        assertTrue(pidHtml.contains("""data-tag="pid" data-id="9001">[<b>回复</b>]</a>"""))
         val bbsHtml = render("[bbslink=https://bbs.nga.cn/read.php?tid=1][b]看帖[/b][/bbslink]")
-        assertTrue(bbsHtml.contains("""<a class="bb-link" href="https://bbs.nga.cn/read.php?tid=1"><b>看帖</b></a>"""))
+        assertTrue(bbsHtml.contains("""<a class="bb-link" href="https://bbs.nga.cn/read.php?tid=1">[<b>看帖</b>]</a>"""))
         val fallbackTid = render("[tid=42][/tid]")
-        assertTrue(fallbackTid.contains("""data-tag="tid" data-id="42">[tid=42]</a>"""))
+        assertTrue(fallbackTid.contains("""data-tag="tid" data-id="42">[[tid=42]]</a>"""))
     }
 
     @Test

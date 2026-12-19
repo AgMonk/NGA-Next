@@ -251,7 +251,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         for (m in re.findAll(escaped)) {
             if (m.range.first > last) sb.append(escaped, last, m.range.first)
             val url = m.value
-            sb.append("<a class=\"bb-link\" href=\"").append(url).append("\">").append(url).append("</a>")
+            sb.append("<a class=\"bb-link\" href=\"").append(url).append("\">[").append(url).append("]</a>")
             last = m.range.last + 1
         }
         if (last < escaped.length) sb.append(escaped, last, escaped.length)
@@ -370,7 +370,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             val fallback = innerText.trim().ifEmpty { href }
             inner = esc(fallback)
         }
-        sb.append("<a class=\"bb-link\" href=\"").append(esc(href)).append("\">").append(inner).append("</a>")
+        sb.append("<a class=\"bb-link\" href=\"").append(esc(href)).append("\">[").append(inner).append("]</a>")
     }
 
     private fun renderInternalLink(tag: TagNode) {
@@ -395,7 +395,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             .append(attr("data-tag", tag.name))
             .append(attr("data-id", id))
         if (tid != null) sb.append(attr("data-tid", tid.toString()))
-        sb.append(">").append(inner).append("</a>")
+        sb.append(">[").append(inner).append("]</a>")
         if (tag.name == "pid") {
             // 对齐 web-vite `.bb-pid-plus`：尾部方框「+」按钮，点击走速览回调
             sb.append("""<span class="bb-pid-plus" data-pid=""").append(esc(id)).append(""">+</span>""")
@@ -472,7 +472,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
                 sb.append("""<span class="bb-muted">[附件 #""").append(esc(needle)).append("]</span>")
             href != null ->
                 sb.append("<a class=\"bb-link bb-attach\" href=\"").append(esc(href))
-                    .append("\">📎 ").append(label).append(sizeSuffix).append("</a>")
+                    .append("\">[📎 ").append(label).append(sizeSuffix).append("]</a>")
             else ->
                 sb.append("<span class=\"bb-attach\">📎 ").append(label).append(sizeSuffix).append("</span>")
         }
@@ -503,7 +503,7 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             BbsMediaKind.OTHER -> {
                 // 站外媒体（B 站/优酷页、老 swf）：给可点链接，由壳页统一处理
                 sb.append("<a class=\"bb-link bb-media\" href=\"").append(esc(absoluteOrSelf(raw)))
-                    .append("\">▶ ").append(esc(BbsCodeMedia.nameOf(raw))).append("</a>")
+                    .append("\">[▶ ").append(esc(BbsCodeMedia.nameOf(raw))).append("]</a>")
             }
         }
     }
