@@ -28,6 +28,30 @@ val releaseKeyPassword = signingValue("ANDROID_KEY_PASSWORD", "RELEASE_KEY_PASSW
 val hasReleaseSigning = releaseStoreFile != null && releaseKeyAlias != null &&
     releaseStorePassword != null && releaseKeyPassword != null
 
+// 版本号单一来源：根目录 version.properties（workflow 同样读它推导 tag `android-jpc-v<versionName>`）。
+// -PngaVersionName 仅供 CI/脚本显式覆盖；正常本地构建与定时发布都读文件。
+// versionCode 由 X.Y.Z 推导：major*10000 + minor*100 + patch（0.1.0 -> 100，1.2.10 -> 10210），
+// 保证每个正式版递增，Android 才能覆盖安装、App 内更新检查（tag vs VERSION_NAME）也才对得上。
+val versionPropsFile = rootProject.file("version.properties")
+val versionProps = Properties().apply {
+    if (versionPropsFile.exists()) versionPropsFile.inputStream().use { load(it) }
+}
+
+fun resolveVersionName(): String =
+    (providers.gradleProperty("ngaVersionName").orNull?.takeIf { it.isNotBlank() }
+        ?: versionProps.getProperty("versionName")?.takeIf { it.isNotBlank() }
+        ?: error("缺少版本号：请在 NGA-ANDROID-JPC/version.properties 配置 versionName=X.Y.Z")).trim()
+
+fun versionCodeOf(versionName: String): Int {
+    val m = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(versionName)
+        ?: error("versionName 必须是 X.Y.Z 三段数字：$versionName")
+    val (major, minor, patch) = m.destructured
+    return major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
+}
+
+val appVersionName = resolveVersionName()
+val appVersionCode = versionCodeOf(appVersionName)
+
 fun buildTime(): String = SimpleDateFormat("yyyyMMdd-HHmm").format(Date())
 
 android {
@@ -43,8 +67,8 @@ android {
         applicationId = "com.nga.next"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

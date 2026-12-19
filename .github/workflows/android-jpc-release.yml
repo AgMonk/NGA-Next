@@ -1,17 +1,29 @@
 name: android-jpc-release
 
-# tag `android-jpc-v*` 触发打 Release APK（§10 / D4：GitHub Actions 出包，签名走 Secrets）。
-# tag 做幂等标记：Release 已存在就跳过，重复触发不会覆盖线上包。
+# 与 web-vite-release 同款发布模型：
+#   每天北京时间 22:00 检查 tag `android-jpc-v<versionName>` 是否存在，不存在则构建并发布；
+#   tag 即幂等标记：tag 已存在 = 该版本已发布过，直接跳过（手动 force 可覆盖同名 Release）。
+#   另保留两种立即触发：push tag `android-jpc-v*`、workflow_dispatch。
+# 版本号唯一来源：NGA-ANDROID-JPC/version.properties 的 versionName（X.Y.Z），
+#   versionCode 由 app/build.gradle.kts 按 major*10000 + minor*100 + patch 推导。
 # API 模块（NGA-WEB-API/kotlin）与 BBCode 库（NGA-BBSCODE-TO-JSON/kotlin）走 includeBuild
 # 源码编译（D9），CI 只需整仓 checkout，不需要发布步骤。
 
 on:
+  schedule:
+    # 每天 UTC 14:00 = 北京时间 22:00（中国无夏令时，全年固定）
+    - cron: '0 14 * * *'
   push:
     tags: ['android-jpc-v*']
-  workflow_dispatch: # 允许手动补发
+  workflow_dispatch: # 允许手动触发
+    inputs:
+      force:
+        description: '强制重新打包并发布（tag 已存在时覆盖同名 Release）'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write # 创建 Release 必需（仓库默认只读时 GITHUB_TOKEN 会 403）
+  contents: read
 
 concurrency:
   group: android-jpc-release
@@ -19,20 +31,122 @@ concurrency:
 
 env:
   APP_DIR: NGA-ANDROID-JPC
+  VERSION_FILE: NGA-ANDROID-JPC/version.properties
   KEYSTORE_PATH: NGA-ANDROID-JPC/jks/release.jks
 
 jobs:
-  build:
-    name: 构建 Release APK
+  check:
+    name: 检查版本与 tag
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      versionCode: ${{ steps.version.outputs.versionCode }}
+      tag: ${{ steps.version.outputs.tag }}
+      build: ${{ steps.tag.outputs.build }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+
+      - name: 读取 version.properties 的版本号
+        id: version
+        run: |
+          VERSION=$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*$/\1/p' "$VERSION_FILE" | tr -d '\r' | head -n 1)
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "无法从 $VERSION_FILE 读取合法的 versionName（需要 X.Y.Z）：[$VERSION]" >&2
+            exit 1
+          fi
+          IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+          VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+          if [ "$VERSION_CODE" -gt 2100000000 ]; then
+            echo "versionCode 超出 Android 上限：$VERSION_CODE" >&2
+            exit 1
+          fi
+          TAG="android-jpc-v$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "versionCode=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "版本号：$VERSION（versionCode $VERSION_CODE）"
+          echo "目标 tag：$TAG"
+
+      - name: 校验 push tag 与版本号一致
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "推送的 tag（$GITHUB_REF_NAME）与 $VERSION_FILE 推导出的 tag（$TAG）不一致：" >&2
+            echo "请先把 version.properties 的 versionName 改成对应版本并提交，再打匹配的 tag。" >&2
+            exit 1
+          fi
+
+      - name: 检查 tag 是否存在
+        id: tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          FORCE: ${{ inputs.force }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            # push tag 本身就是发布动作：直接构建，Release 幂等由发布步骤兜底
+            echo "push tag 触发（$TAG），开始打包"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$(git ls-remote --tags --refs origin "refs/tags/$TAG")" ]; then
+            if [ "$FORCE" = "true" ]; then
+              echo "tag $TAG 已存在，本次为手动强制发布，继续执行"
+              echo "build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag $TAG 已存在，该版本已发布过，跳过打包"
+              echo "build=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "tag $TAG 不存在，开始打包"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: 构建并发布 Release APK
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 创建 Release 必需（仓库默认只读时 GITHUB_TOKEN 会 403）
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      VERSION_CODE: ${{ needs.check.outputs.versionCode }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 生成 Release notes 需要完整历史
+          fetch-tags: true # 需要已有 android-jpc-v* tag 作为对比基线
+
+      - name: 检查签名 Secrets 是否齐全
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KEYSTORE_BASE64" ] && missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -z "$STORE_PASSWORD" ] && missing="$missing ANDROID_STORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && missing="$missing ANDROID_KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "缺少仓库 Secrets：$missing —— 请到 Settings → Secrets and variables → Actions 配置" >&2
+            exit 1
+          fi
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 SDK 组件（platform 37.1 / build-tools 37.0.0）
+        run: sdkmanager --install "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
 
       - name: Setup Gradle（缓存 ~/.gradle，复用 wrapper 与依赖）
         uses: gradle/actions/setup-gradle@v4
@@ -40,13 +154,14 @@ jobs:
       - name: 还原签名文件
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           mkdir -p "$(dirname "$KEYSTORE_PATH")"
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
           chmod 600 "$KEYSTORE_PATH"
           # 只验证能打开 keystore，不打印密码
           keytool -list -keystore "$KEYSTORE_PATH" \
-            -storepass "${{ secrets.ANDROID_STORE_PASSWORD }}" > /dev/null
+            -storepass "$ANDROID_STORE_PASSWORD" > /dev/null
 
       - name: 构建 Release APK
         working-directory: ${{ env.APP_DIR }}
@@ -55,22 +170,110 @@ jobs:
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: ./gradlew :app:assembleRelease -PngaVersionName="$VERSION" --no-daemon
 
-      - name: 校验签名
+      - name: 校验签名证书与密钥库一致
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          APK=$(ls "$APP_DIR"/app/build/outputs/apk/release/*.apk | head -n1)
-          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)
-          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK"
+          APK=$(ls "$APP_DIR"/app/build/outputs/apk/release/*.apk | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "未找到 Release APK" >&2
+            exit 1
+          fi
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.out"
+          # 证书指纹必须与 Secrets 里的 keystore 一致（防误用 debug 签名或别的 keystore）
+          APK_CERT=$(awk -F': ' '/certificate SHA-256 digest/ {print $2; exit}' "$RUNNER_TEMP/apksigner.out" \
+            | tr -d '[:space:]' | tr 'A-F' 'a-f')
+          KEY_CERT=$(keytool -exportcert -keystore "$KEYSTORE_PATH" \
+            -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" \
+            | openssl sha256 | awk '{print $NF}' | tr 'A-F' 'a-f')
+          echo "APK 证书 SHA-256：$APK_CERT"
+          echo "密钥库证书 SHA-256：$KEY_CERT"
+          if [ -z "$APK_CERT" ] || [ "$APK_CERT" != "$KEY_CERT" ]; then
+            echo "签名证书不一致：APK 不是用仓库 Secrets 里的 keystore 签的" >&2
+            exit 1
+          fi
+
+      - name: 整理产物（固定文件名 + SHA-256）
+        id: package
+        run: |
+          APK=$(ls "$APP_DIR"/app/build/outputs/apk/release/*.apk | head -n 1)
+          mkdir -p release
+          NAME="NGA-Next-$VERSION.apk"
+          cp "$APK" "release/$NAME"
+          SHA=$(sha256sum "release/$NAME" | awk '{print $1}')
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "path=$GITHUB_WORKSPACE/release/$NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          ls -lh "release/$NAME"
+          echo "SHA-256：$SHA"
+
+      - name: 生成 Release notes
+        env:
+          NAME: ${{ steps.package.outputs.name }}
+          SHA: ${{ steps.package.outputs.sha256 }}
+        run: |
+          # 上一个 android-jpc-v* 正式版标签（按创建时间倒序，排除本次要发布的 tag）
+          PREV=$(git tag -l 'android-jpc-v*' --sort=-creatordate | grep -vx "$TAG" | head -n 1 || true)
+          WATCH_PATHS='NGA-ANDROID-JPC NGA-WEB-API/kotlin NGA-BBSCODE-TO-JSON/kotlin'
+          if [ -n "$PREV" ]; then
+            HEADER="自 \`$PREV\` 以来的提交"
+            BODY=$(git log "$PREV..HEAD" --no-merges --pretty=format:'- %s (%h)' -- $WATCH_PATHS)
+          else
+            HEADER="首个 Android 正式版，最近 20 条提交"
+            BODY=$(git log -20 --no-merges --pretty=format:'- %s (%h)' -- $WATCH_PATHS)
+          fi
+          [ -z "$BODY" ] && BODY="（本次没有相关模块的提交记录）"
+
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## 变更
+
+          $HEADER：
+
+          $BODY
+
+          ## 安装包
+
+          - \`$NAME\`（versionName \`$VERSION\`，versionCode \`$VERSION_CODE\`）
+          - SHA-256：\`$SHA\`
+
+          ## 安装说明
+
+          1. 系统要求：Android 8.0（API 26）及以上。
+          2. 下载 APK 后按系统提示允许「安装未知应用」即可安装。
+          3. 后续版本可直接覆盖安装，保留登录态与本地数据；遇到安装失败请检查未知来源权限，不要卸载旧版（卸载会清空本地数据与登录态）。
+          EOF
+          cat "$RUNNER_TEMP/notes.md"
 
       - name: 发布 Release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          FORCE: ${{ inputs.force }}
+          EVENT: ${{ github.event_name }}
+          APK_PATH: ${{ steps.package.outputs.path }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG 已存在，跳过"
-            exit 0
+            if [ "$FORCE" = "true" ] && [ "$EVENT" != "push" ]; then
+              echo "强制发布：删除已存在的 Release $TAG（保留 tag）"
+              gh release delete "$TAG" --yes
+            else
+              echo "Release $TAG 已存在，跳过发布（不覆盖线上包）"
+              exit 0
+            fi
           fi
-          gh release create "$TAG" "$APP_DIR"/app/build/outputs/apk/release/*.apk \
-            --title "$TAG" --generate-notes --target "$GITHUB_SHA"
+          # tag 不存在时 gh 自动按 --target 指向的提交创建 tag（即幂等标记生效）
+          gh release create "$TAG" "$APK_PATH" \
+            --title "NGA-Next Android $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --target "$GITHUB_SHA"
+          echo "已发布：$TAG"
+
+      - name: 校验 Release 资产
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          NAME: ${{ steps.package.outputs.name }}
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx "$NAME"
