@@ -43,3 +43,11 @@ private fun AutoCheckInResult.missionText(): String =
     if (missionsDone > 0) "，完成 ${missionsDone} 个任务" else ""
 
 private fun AutoCheckInResult.reasonText(): String = message.ifBlank { "未知原因" }
+
+/**
+ * 签到成功 Toast 文案（手动签到与后台自动签到共用）：`{账号用户名} 签到成功`。
+ *
+ * 用户名缺失（本地账号行被删 / 还没修好）时退回 `UID {uid}`，避免出现「 签到成功」这种空名字。
+ */
+fun checkInSuccessToast(uname: String?, uid: Long): String =
+    "${uname?.trim().orEmpty().ifEmpty { "UID $uid" }} 签到成功"

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.MessageRepository
 import com.nga.next.data.joinRecipients
+import com.nga.next.data.messageThreadDisplayMessages
 import com.nga.next.data.normalizeRecipients
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.MessageEntry
@@ -198,7 +199,8 @@ class MessageThreadViewModel(
                 val d = repo.read(mid, page)
                 MessageThreadUiState.Loaded(
                     page = page,
-                    messages = d.messages,
+                    // 系统私信按时间降序展示（最新通知置顶）；普通会话保持服务端升序
+                    messages = messageThreadDisplayMessages(d.messages, d.isSystemSession),
                     users = d.users,
                     participants = d.participants,
                     isSystemSession = d.isSystemSession,

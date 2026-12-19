@@ -86,6 +86,26 @@ fun NgaAppRoot(
     // 序号随 Screen.TopicRead 存进来源链（二级页返回时原样带回），VM 才能只在重新点进来时
     // 按入口参数（行为-点按主题时 / 主题历史 / 指定页）重新定位。见 TopicReadViewModel.open。
     var topicReadEntrySeq by remember { mutableStateOf(0L) }
+    // 版面列表入口序号：每次「重新进入版面」自增一次；同一版面返回重挂时原样带回，
+    // 列表 VM 才能区分「二级页返回保留页码」与「退出后再进回到第 1 页」。
+    var topicListEntrySeq by remember { mutableStateOf(0L) }
+    fun enterTopicList(
+        fid: Long,
+        stid: Long? = null,
+        from: Screen,
+        titleHint: String? = null,
+        digest: Boolean = false,
+    ): Screen.TopicList {
+        topicListEntrySeq += 1
+        return Screen.TopicList(
+            fid = fid,
+            stid = stid,
+            from = from,
+            titleHint = titleHint,
+            digest = digest,
+            entryId = topicListEntrySeq,
+        )
+    }
     // 正文页返回刷新令牌：编辑楼层保存成功回到正文时递增，触发当前页 force 重拉
     var topicRefreshSeq by remember { mutableStateOf(0L) }
     /** 回到来源正文页并刷新；来源不是正文页时原样返回。 */
@@ -185,7 +205,7 @@ fun NgaAppRoot(
             is com.nga.next.app.DeepLinkTarget.Topic ->
                 enterTopicRead(target.tid, Screen.Home, page = target.page, pid = target.pid)
             is com.nga.next.app.DeepLinkTarget.Forum ->
-                Screen.TopicList(target.fid, target.stid, Screen.Home)
+                enterTopicList(target.fid, target.stid, from = Screen.Home)
             is com.nga.next.app.DeepLinkTarget.Notices ->
                 Screen.Notices(Screen.Home)
             is com.nga.next.app.DeepLinkTarget.ReplyHistory ->
@@ -354,7 +374,7 @@ Screen.Me -> MeScreen(
                     // 11.4「搜版面」：合集条目（stid 非空）走合集通道、普通版面走 fid 通道。
                     // 之前这里没接线，点结果整行无反应（4.6/4.7 两次打回的直接原因之一）。
                     onOpenForum = { fid, stid, name ->
-                        screen = Screen.TopicList(fid, stid, s, name)
+                        screen = enterTopicList(fid, stid, from = s, titleHint = name)
                     },
                     initialTab = s.initialTab,
                     requestId = s.requestId,
@@ -374,7 +394,7 @@ is Screen.User -> UserScreen(
                     onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
                     onOpenTopicAtPid = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
                     onOpenUser = { uid -> screen = Screen.User(uid, s) },
-                    onOpenForum = { fid -> screen = Screen.TopicList(fid, null, s) },
+                    onOpenForum = { fid -> screen = enterTopicList(fid, null, from = s) },
                     onOpenPidDiscussion = { tid, pid, topicTitle ->
                         screen = Screen.ReplyPeek(tid = tid, pid = pid, topicTitle = topicTitle, from = s)
                     },
@@ -413,6 +433,7 @@ is Screen.User -> UserScreen(
                     stid = s.stid,
                     titleHint = s.titleHint,
                     digest = s.digest,
+                    entryId = s.entryId,
                     onBack = { screen = s.from },
                     onNeedLogin = { screen = loginRoute(s) },
                     onOpenTopic = { tid, title -> screen = enterTopicRead(tid, s, title = title) },
@@ -420,11 +441,11 @@ is Screen.User -> UserScreen(
                     // 4.5 合集 / 版面入口：列表里的合集入口行、行内「合集·xxx」角标、面包屑与子版面 chip
                     // 都从这里跳；from 传当前列表，返回就回到上一层列表（合集套合集也能一路退）
                     onOpenForum = { nfid, nstid, name ->
-                        screen = Screen.TopicList(nfid, nstid, s, name)
+                        screen = enterTopicList(nfid, nstid, from = s, titleHint = name)
                     },
                     // 4.3 / 4.7 精华区：独立路由压栈，返回回原列表（原页码/排序/滚动位置保留）
                     onOpenDigest = { nfid, nstid, name ->
-                        screen = Screen.TopicList(nfid, nstid, s, name, digest = true)
+                        screen = enterTopicList(nfid, nstid, from = s, titleHint = name, digest = true)
                     },
                     // 12.1 发新帖：版面列表浮动按钮组进 PostScreen，发出后直接进新帖
                     onComposeTopic = { fid -> screen = Screen.Post(fid, s) },
@@ -493,7 +514,7 @@ is Screen.TopicRead -> TopicReadScreen(
                         }
                     },
                     // 7.17「本版主题」：进该主题所在版面的列表，返回回到这篇主题
-                    onOpenForum = { fid -> screen = Screen.TopicList(fid, null, s) },
+                    onOpenForum = { fid -> screen = enterTopicList(fid, null, from = s) },
                     // 8.1 用户中心：楼层头像 / 用户名直跳
                     onOpenUser = { uid -> screen = Screen.User(uid, s) },
                     // 16.8 站内链接：正文里 read.php?tid= 指向别的主题时站内切过去（之前默认空 lambda，
@@ -691,7 +712,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     onOpenPid = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
                     onOpenUser = { uid -> screen = Screen.User(uid, s) },
                     onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
-                    onOpenForum = { fid -> screen = Screen.TopicList(fid, null, s) },
+                    onOpenForum = { fid -> screen = enterTopicList(fid, null, from = s) },
                 )
                 // 12.11 第三方表情包上传：图片作为回复附件 + [code] JSON；发布成功回来源屏
                 is Screen.EmoteUpload -> EmoteUploadScreen(
@@ -758,7 +779,7 @@ is Screen.TopicRead -> TopicReadScreen(
                 Screen.Home -> ForumIndexScreen(
                     container = container,
                     onOpenForum = { fid, stid, name ->
-                        screen = Screen.TopicList(fid, stid, Screen.Home, name)
+                        screen = enterTopicList(fid, stid, from = Screen.Home, titleHint = name)
                     },
                     onAccount = { screen = loginRoute(Screen.Home) },
                     onSearch = { screen = newSearch(Screen.Home) },
@@ -782,7 +803,7 @@ is Screen.TopicRead -> TopicReadScreen(
                                 ClipboardPromptMemory.lastHandled = text.trim()
                                 screen = when (route) {
                                     is NgaRoute.Topic -> enterTopicRead(route.tid, Screen.Home, pid = route.pid)
-                                    is NgaRoute.Forum -> Screen.TopicList(route.fid, route.stid, Screen.Home)
+                                    is NgaRoute.Forum -> enterTopicList(route.fid, route.stid, from = Screen.Home)
                                     is NgaRoute.User -> Screen.User(route.uid, Screen.Home)
                                     is NgaRoute.Floor -> Screen.Home
                                 }
@@ -812,7 +833,7 @@ is Screen.TopicRead -> TopicReadScreen(
                         clipboardRoute = null
                         screen = when (promptRoute) {
                             is NgaRoute.Topic -> enterTopicRead(promptRoute.tid, Screen.Home, pid = promptRoute.pid)
-                            is NgaRoute.Forum -> Screen.TopicList(promptRoute.fid, promptRoute.stid, Screen.Home)
+                            is NgaRoute.Forum -> enterTopicList(promptRoute.fid, promptRoute.stid, from = Screen.Home)
                             is NgaRoute.User -> Screen.User(promptRoute.uid, Screen.Home)
                             // Floor 在上面已经被过滤掉，这里只是补全 when 的穷尽性
                             is NgaRoute.Floor -> Screen.Home
@@ -926,7 +947,8 @@ private fun Screen.depth(): Int {
 
 /**
  * 路由保活 key：按目的地类型 + 自身身份参数生成，不含 [Screen.from] 父链——父链是导航结构而不是
- * 目的地身份；同一版面/用户从不同来源进入共用一份滚动态即可。key 稳定才能在摘树后按原样恢复。
+ * 目的地身份。key 稳定才能在摘树后按原样恢复；版面列表额外带 [Screen.TopicList.entryId]，
+ * 使「同一次进入返回重挂」恢复页码/滚动，而「退出后重新进入」不继承上次页码与滚动位置。
  */
 private fun Screen.routeKey(): String = when (this) {
     Screen.Home -> "home"
@@ -944,7 +966,7 @@ private fun Screen.routeKey(): String = when (this) {
     is Screen.User -> "user-$uid"
     is Screen.UserFavorites -> "user-favorites-$uid"
     is Screen.Follows -> "follows"
-    is Screen.TopicList -> if (digest) "topic-list-$fid-${stid ?: 0}-digest" else "topic-list-$fid-${stid ?: 0}"
+    is Screen.TopicList -> if (digest) "topic-list-$fid-${stid ?: 0}-digest-${entryId}" else "topic-list-$fid-${stid ?: 0}-$entryId"
     is Screen.TopicRead -> when (filter) {
             TopicReadFilter.ALL -> "topic-read-$tid"
             TopicReadFilter.TOPIC_AUTHOR -> "topic-read-$tid-topic-author"
@@ -1031,6 +1053,12 @@ internal sealed interface Screen {
         val titleHint: String? = null,
         /** 4.3 / 4.7 精华区独立路由：true 时进入即精华模式（不复用普通列表状态，返回回到来源列表）。 */
         val digest: Boolean = false,
+        /**
+         * 宿主分配的进入序号（见 [enterTopicList]）：同一序号 = 同一次进入（二级页返回重挂，
+         * 保留页码与滚动位置），不同序号 = 重新进入版面（回第 1 页、列表回顶）。
+         * 不参与深度计算。
+         */
+        val entryId: Long = 0L,
     ) : Screen
 
     /** 正文从列表进，返回时回到原来的列表（丢了这个就回不到合集/版面）。 */

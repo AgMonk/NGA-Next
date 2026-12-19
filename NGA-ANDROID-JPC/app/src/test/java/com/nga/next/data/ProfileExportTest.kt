@@ -125,24 +125,44 @@ class ProfileExportTest {
         val html = ProfileExport.buildStandaloneHtml(report(), forumNames, forumStids)
         assertTrue(html.contains("href=\"https://bbs.nga.cn/thread.php?fid=650\""))
         assertTrue(html.contains("href=\"https://bbs.nga.cn/thread.php?stid=61285727\""))
+        // 渲染出来的链接文字两端带方括号（对齐 NGA 链接显示口径）
+        assertTrue(html.contains(">[原神]</a>"))
+        assertTrue(html.contains(">[原神版主题A]</a>"))
+        assertTrue(html.contains(">[松下村塾]</a>"))
     }
 
     // ==================== 标题话题标签 ====================
 
     @Test
-    fun `stripSubjectTags 去掉开头连续话题标签`() {
+    fun `stripSubjectTags 去掉任意位置的话题标签`() {
         assertEquals("标题在这", ProfileExport.stripSubjectTags("[有剧透]标题在这"))
         assertEquals("标题在这", ProfileExport.stripSubjectTags("[有剧透][攻略] 标题在这"))
         assertEquals("标题在这", ProfileExport.stripSubjectTags("  [有剧透]  标题在这  "))
-        // 中间/结尾的中括号不动
-        assertEquals("标题[有剧透]在这", ProfileExport.stripSubjectTags("标题[有剧透]在这"))
-        assertEquals("A [B] C", ProfileExport.stripSubjectTags("A [B] C"))
-        // 整条标题只有标签时保留原文，不要导出空标题
-        assertEquals("[有剧透]", ProfileExport.stripSubjectTags("[有剧透]"))
-        assertEquals("", ProfileExport.stripSubjectTags("   "))
+        // 中间/结尾的标签同样剥离，残留连续空白合并
+        assertEquals("标题在这", ProfileExport.stripSubjectTags("标题[有剧透]在这"))
+        assertEquals("标题 在这", ProfileExport.stripSubjectTags("标题 [有剧透] 在这"))
+        assertEquals("A C", ProfileExport.stripSubjectTags("A [B] C"))
+        // 剥完为空退化为「主题」
+        assertEquals("主题", ProfileExport.stripSubjectTags("[有剧透]"))
+        assertEquals("主题", ProfileExport.stripSubjectTags("[有剧透][攻略]"))
+        assertEquals("主题", ProfileExport.stripSubjectTags("   "))
         // 超过 24 字的中括号段不是话题标签（比如被截断的长引用），不剥
         val long = "[" + "x".repeat(30) + "]标题"
         assertEquals(long, ProfileExport.stripSubjectTags(long))
+    }
+
+    @Test
+    fun `导出用户与版面链接文案同样剥话题标签`() {
+        val data = report().copy(uname = "[标签]松下村塾")
+        val bb = ProfileExport.buildBbcode(
+            data,
+            mapOf(650L to "[公告]原神", 324L to "手游综合", 146L to "NGA 版务"),
+            forumStids,
+        )
+        assertTrue(bb.contains("[uid=993945]松下村塾[/uid]"))
+        assertTrue(bb.contains("[url=/thread.php?fid=650]原神[/url]"))
+        assertFalse(bb.contains("[标签]"))
+        assertFalse(bb.contains("[公告]"))
     }
 
     @Test
@@ -171,11 +191,11 @@ class ProfileExportTest {
     @Test
     fun `BBCode 标题按口径原样插入 不转义方括号`() {
         val escRecords = listOf(
-            ActivityRecord(ActivityKind.TOPIC, 3001, 650, "A < B & \"C\" [D]", 1765300000L),
+            ActivityRecord(ActivityKind.TOPIC, 3001, 650, "A < B & \"C\" [abcdefghijklmnopqrstuvwxyz]", 1765300000L),
         )
         val bb = ProfileExport.buildBbcode(report(escRecords), forumNames, forumStids)
-        // web-vite BBCode 不转义 `[` `]`，标题原样插入
-        assertTrue(bb.contains("A < B & \"C\" [D]"))
+        // web-vite BBCode 不转义 `[` `]`，标题原样插入（超长方括号段不当话题标签）
+        assertTrue(bb.contains("A < B & \"C\" [abcdefghijklmnopqrstuvwxyz]"))
     }
 
     @Test
@@ -219,8 +239,10 @@ class ProfileExportTest {
             ActivityRecord(ActivityKind.TOPIC, 3001, 650, "A < B & \"C\" [D]", 1765300000L),
         )
         val html = ProfileExport.buildStandaloneHtml(report(escRecords), forumNames, forumStids)
-        assertTrue(html.contains("A &lt; B &amp; &quot;C&quot; [D]"))
-        assertFalse(html.contains("A < B & \"C\" [D]"))
+        // `[D]` 作为话题标签被剥离，其余 HTML 特殊字符仍正常转义
+        assertTrue(html.contains("A &lt; B &amp; &quot;C&quot;"))
+        assertFalse(html.contains("[D]"))
+        assertFalse(html.contains("A < B & \"C\""))
     }
 
     @Test

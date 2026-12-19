@@ -87,7 +87,12 @@ import com.nga.next.ui.bbcode.parseBbCode
 // 12.12：源码弹窗统一实体还原（库内纯函数，命名/十进制/十六进制实体一起解）
 import com.nga.bbscode.decodeHtmlEntities
 import com.nga.next.data.AppIpLocations
+import com.nga.next.data.activeScannerTaskOf
+import com.nga.next.data.scannerTaskDraftOf
 import com.nga.next.database.ReplyHistoryObservationKind
+import com.nga.next.database.ReplyHistoryTaskStatus
+import com.nga.next.database.ReplyHistoryTaskType
+import com.nga.next.worker.ReplyHistoryWorker
 import com.nga.next.data.DefaultSearchRepository
 import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.bbcode.FromClient
@@ -737,6 +742,50 @@ var showFloorJump by remember { mutableStateOf(false) }
                                             snackbar.showSnackbar("已加入观察主题")
                                         }.onFailure {
                                             snackbar.showSnackbar("添加观察主题失败")
+                                        }
+                                    }
+                                },
+                            )
+                            // 回复历史扫描任务快捷入口：不做弹窗，直接按当前主题最大页数建一条
+                            // SCANNER 任务（起始页 1、结束页 = 当前总页数），并立即触发扫描链。
+                            // 已在跑/排队的同主题扫描任务不重复添加（防止同页并发两次）。
+                            DropdownMenuItem(
+                                text = { Text("扫描此主题") },
+                                onClick = {
+                                    dismiss()
+                                    scope.launch {
+                                        runCatching {
+                                            val repo = container.replyHistoryRepository
+                                            val active = activeScannerTaskOf(repo.listTasks(), tid)
+                                            if (active != null) {
+                                                null to active
+                                            } else {
+                                                val draft = scannerTaskDraftOf(tid, currentTopicTitle, state.totalPages)
+                                                repo.addTask(
+                                                    topicId = draft.topicId,
+                                                    title = draft.title,
+                                                    remark = draft.remark,
+                                                    type = draft.type,
+                                                    startPage = draft.startPage,
+                                                    endPage = draft.endPage,
+                                                )
+                                                val hasRunning = repo.listTasks().any {
+                                                    it.type == ReplyHistoryTaskType.SCANNER &&
+                                                        it.status == ReplyHistoryTaskStatus.IN_PROCESS
+                                                }
+                                                if (!hasRunning) ReplyHistoryWorker.triggerNow(appContext)
+                                                draft to null
+                                            }
+                                        }.onSuccess { (draft, active) ->
+                                            if (draft != null) {
+                                                snackbar.showSnackbar("已添加扫描任务：第 ${draft.startPage}~${draft.endPage} 页")
+                                            } else if (active != null) {
+                                                snackbar.showSnackbar(
+                                                    "该主题已有扫描任务（第 ${active.currentPage}/${active.endPage.coerceAtLeast(active.totalPage)} 页），未重复添加",
+                                                )
+                                            }
+                                        }.onFailure {
+                                            snackbar.showSnackbar("添加扫描任务失败")
                                         }
                                     }
                                 },

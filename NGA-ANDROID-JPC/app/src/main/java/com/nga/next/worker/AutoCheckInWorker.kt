@@ -1,6 +1,9 @@
 package com.nga.next.worker
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -12,6 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.nga.next.app.NgaApp
 import com.nga.next.data.AutoCheckInResult
+import com.nga.next.data.checkInSuccessToast
 import com.nga.next.data.formatAutoCheckInReport
 import com.nga.webapi.core.NgaApiException
 import java.util.concurrent.TimeUnit
@@ -49,6 +53,12 @@ class AutoCheckInWorker(
                 AutoCheckInResult(uid, false, 0, reasonOf(e), failed = true)
             }
             results += result
+            // 只有本次真的新签成功才弹 Toast（原本已签 / 失败都不弹）：
+            // 文案与手动签到一致——`{账号用户名} 签到成功`。
+            if (result.signed && !result.failed) {
+                val uname = runCatching { container.accountRepository.unameOf(uid) }.getOrNull()
+                showToast(applicationContext, checkInSuccessToast(uname, uid))
+            }
         }
 
         autoStore.setLastReport(
@@ -89,6 +99,13 @@ class AutoCheckInWorker(
                 ExistingPeriodicWorkPolicy.KEEP,
                 request,
             )
+        }
+
+        /** 后台线程（Worker 的协程）里弹 Toast 要切回主线程。 */
+        private fun showToast(context: Context, text: String) {
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show()
+            }
         }
 
         /** 异常挑一句可读原因：服务端错误优先取 detail，兜底通用文案。 */

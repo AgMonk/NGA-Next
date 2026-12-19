@@ -26,8 +26,8 @@ import kotlinx.coroutines.delay
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** 回复历史扫描链式轮询间隔：扫描任务每 1 分钟执行一次。 */
-internal const val REPLY_HISTORY_SCANNER_CHAIN_INTERVAL_SECONDS: Long = 60L
+/** 回复历史扫描链式轮询间隔：扫描任务每 15 秒执行一次（对齐旧 App 的 DELAY_SECONDS = 15s）。 */
+internal const val REPLY_HISTORY_SCANNER_CHAIN_INTERVAL_SECONDS: Long = 15L
 
 /** 回复历史监控链式轮询间隔：监控任务每 5 分钟执行一次。 */
 internal const val REPLY_HISTORY_MONITOR_CHAIN_INTERVAL_SECONDS: Long = 300L
@@ -133,7 +133,7 @@ internal suspend fun fetchTopicPageWithRetry(
 
 /**
  * 回复历史扫描 Worker（SCANNER 任务链）：每次链式执行只取一个活跃 SCANNER 任务处理当前一页，
- * 推进页码并写结构化日志；完成后由 companion 在 finally 中续排下一条 1 分钟延迟的一次性任务。
+ * 推进页码并写结构化日志；完成后由 companion 在 finally 中续排下一条 15 秒延迟的一次性任务。
  */
 class ReplyHistoryWorker(
     context: Context,
@@ -338,7 +338,7 @@ class ReplyHistoryWorker(
         fun triggerNow(context: Context) {
             // 追加到唯一链尾而不是 REPLACE：REPLACE 的取消是异步的，旧 Worker 可能正卡在
             // 请求里，新 Worker 同时起步就会按同一任务、同一页码并发执行（同参数两次）。
-            // 追加不打断当前轮，链空闲（或只剩一条 1 分钟延迟任务）时最多等一个轮询间隔。
+            // 追加不打断当前轮，链空闲（或只剩一条 15 秒延迟任务）时最多等一个轮询间隔。
             enqueueUniqueChain(context.applicationContext, 0L, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
 

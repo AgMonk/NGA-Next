@@ -81,6 +81,40 @@ class TopicListViewModelTest {
     }
 
     @Test
+    fun `重新进入版面（新 entryId）重置回第一页`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7, entryId = 1)
+        advanceUntilIdle()
+        vm.goto(page = 2)
+        advanceUntilIdle()
+
+        // 退出后重新进入版面：宿主分配新 entryId，必须回到第 1 页而不是记忆上次的页码。
+        vm.open(fid = 7, entryId = 2)
+        advanceUntilIdle()
+
+        assertEquals(1, vm.uiState.value.page)
+        assertEquals(listOf(1, 2, 1), repo.listCalls.map { it.page })
+    }
+
+    @Test
+    fun `手动刷新置 refreshing 并在完成后复位`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7)
+        advanceUntilIdle()
+        vm.goto(page = 2)
+        advanceUntilIdle()
+
+        vm.refresh()
+        assertTrue(vm.uiState.value.refreshing)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.refreshing)
+        assertEquals(2, vm.uiState.value.page)
+        assertEquals(2, repo.listCalls.last().page)
+        assertTrue(repo.listCalls.last().force)
+    }
+
+    @Test
     fun `排序循环 默认-回复-发帖-默认`() = runTest(main.dispatcher) {
         val vm = TopicListViewModel(repo)
         vm.open(fid = 7)

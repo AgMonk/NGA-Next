@@ -82,3 +82,16 @@ fun MessageThread.displayTitle(): String = subject.ifBlank {
 
 /** 会话行是否系统会话（发起人 from=0；阅读页里还有 userInfo 卡片可确认）。 */
 fun MessageThread.isSystemThread(): Boolean = from <= 0
+
+/**
+ * 阅读页消息的展示顺序（对齐 web-vite `MessagesView.vue` 的 `displayMessages`）：
+ * - 普通会话：按服务端返回的时间升序（旧→新，与底部回复框衔接）；
+ * - **系统会话**（`#SYSTEM#` 通知类，由系统发起、不可回复）：按时间**降序**（新→旧），最新通知置顶。
+ *
+ * 只在展示层排序，不动仓库层的原始列表（分页/刷新逻辑仍按服务端顺序处理）。
+ */
+fun messageThreadDisplayMessages(
+    messages: List<com.nga.webapi.model.MessageEntry>,
+    isSystemSession: Boolean,
+): List<com.nga.webapi.model.MessageEntry> =
+    if (!isSystemSession) messages else messages.sortedByDescending { it.time }

@@ -40,6 +40,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import com.nga.next.viewmodel.SearchContent
 import com.nga.next.viewmodel.TopicSearchState
 import com.nga.next.viewmodel.userMessage
@@ -109,6 +110,8 @@ fun TopicListScreen(
     titleHint: String? = null,
     /** 4.3 / 4.7：精华区独立路由（[Screen.TopicList.digest]），进入即 `digestOnly = true`，不复用普通列表状态。 */
     digest: Boolean = false,
+    /** 宿主分配的进入序号：同一序号返回重挂保留页码，新序号重新进入版面回到第 1 页。 */
+    entryId: Long = 0L,
     onBack: () -> Unit,
     onNeedLogin: () -> Unit,
     /**
@@ -262,6 +265,10 @@ fun TopicListScreen(
         scope.launch { listState.scrollToItem(0) }
     }
 
+    // 下拉刷新、右下角刷新按钮、错误条/空态重试统一入口：强制回源当前页 + 回顶，
+    // 刷新指示器由 vm.refresh() 置位的 state.refreshing 驱动。
+    val refreshNow: () -> Unit = { reloadTop { vm.refresh(stid = stid) } }
+
     /**
      * 4.5 列表行点击：合集/版面入口行**不能**再打开主题正文（qa 两次打回的就是这条）。
      * 目标由 [topicEntryTargetOf] 纯函数算出，列表态与搜索结果态共用。
@@ -310,15 +317,16 @@ fun TopicListScreen(
         }
     }
 
-    LaunchedEffect(fid, stid, digest) {
-        // 只判 `page == 0` 不够：本屏是同一个调用点复用，`viewModel(key=…)` 在进程内可能命中
-        // 一个**别的版面留下的** VM（state.fid 与本次目标不一致、page 已经不是 0），
-        // 这时守卫会直接跳过 open()，页面就永远停在「版面 0 / 这个版面没有可显示的主题」。
-        // 2026-12-15 模拟器实测：从列表点「子版面 chip」「行内合集角标」进版面必现。
-        // 正确判据是「当前 VM 的状态是不是就是这次要看的版面」。
-        if (state.fid != fid || state.page == 0 || state.digestOnly != digest) {
-            vm.open(fid = fid, stid = stid, fallbackTitle = titleHint, digestOnly = digest)
-        }
+    LaunchedEffect(fid, stid, digest, entryId) {
+        // 宿主每次重新进入版面都会分配新 entryId；open() 仅在「同一 entryId 的返回重挂」时保留
+        // 页码与列表，新 entryId 强制重置回第 1 页（退出后再进不再打开上次翻到的页数）。
+        vm.open(
+            fid = fid,
+            stid = stid,
+            fallbackTitle = titleHint,
+            digestOnly = digest,
+            entryId = entryId,
+        )
     }
 
     // 翻页/刷新/切排序都是整页替换，一律回到列表顶部
@@ -430,7 +438,7 @@ fun TopicListScreen(
                         totalPages = state.totalPages,
                         refreshing = state.loading,
                         onPagerClick = { showJumpDialog = true },
-                        onRefresh = { reloadTop { vm.refresh(stid = stid) } },
+                        onRefresh = refreshNow,
                         // 12.1 发新帖：只有版面视图（有 fid 且非合集）能发，合集页按契约没有发帖入口。
                         // 注意不能写 `fid > 0`：网事杂谈等主版面号是负数（-7），正数口径会把发帖钮吞掉。
                         onPost = if (stid == null && fid != 0L) {
@@ -536,7 +544,7 @@ fun TopicListScreen(
                             if (state.needLogin) {
                                 TextButton(onClick = onNeedLogin) { Text("去登录") }
                             } else {
-                                TextButton(onClick = { vm.refresh(stid = stid) }) { Text("重试") }
+                                TextButton(onClick = refreshNow) { Text("重试") }
                             }
                         }
                     }
@@ -553,9 +561,16 @@ fun TopicListScreen(
                     )
                 }
 
+                // 下拉刷新：与右下角刷新按钮 / 错误条重试共用 `vm.refresh()`（force=true），
+                // 指示器只认 `state.refreshing`，翻页与首次加载不触发下拉指示器。
+                PullToRefreshBox(
+                    isRefreshing = state.refreshing,
+                    onRefresh = refreshNow,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                 when {
                     state.loading && state.items.isEmpty() -> LoadingBlock()
-                    state.isEmpty -> EmptyBlock(onRetry = { vm.refresh(stid = stid) })
+                    state.isEmpty -> EmptyBlock(onRetry = refreshNow)
                     else -> LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -613,6 +628,7 @@ fun TopicListScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -928,13 +944,18 @@ private fun LoadingBlock() {
 
 @Composable
 private fun EmptyBlock(onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("这个版面没有可显示的主题", style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onClick = onRetry) { Text("重新加载") }
+    // 用可滚动容器包住空态：否则没有可滚动内容时，下拉刷新手势传不到外层 PullToRefreshBox。
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Column(
+                modifier = Modifier.fillParentMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("这个版面没有可显示的主题", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = onRetry) { Text("重新加载") }
+            }
+        }
     }
 }
 

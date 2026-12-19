@@ -1,5 +1,6 @@
 package com.nga.next.routes
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -142,6 +143,9 @@ fun MeScreen(
             repo = container.checkInRepository,
             selfUid = { container.accountRepository.cachedUid },
             autoStore = container.autoCheckInStore,
+            selfUname = {
+                container.accountRepository.cachedUid?.let { container.accountRepository.unameOf(it) }
+            },
             // 开启开关时立刻补一次后台任务，不必等下次冷启动或 24h 周期。
             // 真正的签到在 `AutoCheckInWorker` 里执行，与本页是否可见无关（2026-12-15 口径）。
             onAutoEnabled = { AutoCheckInWorker.enqueueOnStart(context.applicationContext) },
@@ -152,6 +156,7 @@ fun MeScreen(
     // 否则签到页会一直显示上次进入时的开关状态、且看不到后台 Worker 刚写的回执。
     LaunchedEffect(Unit) { checkInVm.refreshLocalFlags() }
     val checkInMessage by checkInVm.message.collectAsStateWithLifecycle()
+    val checkInToast by checkInVm.toast.collectAsStateWithLifecycle()
 
     val followVm: FollowViewModel = viewModel(key = "me-follows") {
         FollowViewModel(DefaultFollowRepository(FollowApi(container.ngaClient)))
@@ -196,6 +201,13 @@ fun MeScreen(
         blockMessage?.let {
             snackbar.showSnackbar(it)
             blockVm.consumeMessage()
+        }
+    }
+    // 手动签到成功：Toast「{账号用户名} 签到成功」（自动签到由 Worker 弹同一口径 Toast）
+    LaunchedEffect(checkInToast) {
+        checkInToast?.let {
+            Toast.makeText(context.applicationContext, it, Toast.LENGTH_SHORT).show()
+            checkInVm.consumeToast()
         }
     }
 

@@ -1,6 +1,6 @@
 package com.nga.next.data
 
-import java.nio.charset.Charset
+import com.nga.webapi.core.GbkSafe
 import java.util.Locale
 
 /**
@@ -35,19 +35,12 @@ object ProfileExport {
     /** 官方站根地址（HTML 导出用；与 `TopicListView` 分享链接同源）。 */
     const val OFFICIAL_BASE = "https://bbs.nga.cn"
 
-    private val GB18030: Charset = Charset.forName("GB18030")
-
     /**
-     * 估算文本提交到服务端后的 GBK 字节数（对齐 `6~65530 byte` 校验口径）。
-     *
-     * 实现：按 GB18030 字符集编码后取字节数——ASCII 1 字节、CJK 2 字节；GBK 字符集外的字符
-     * （emoji 等增补平面符号）在 GB18030 下编为 4 字节，与服务端「转义为 `&#N;` 实体后按 ASCII 计」
-     * 的口径只是**近似**一致（web-vite `gbkSubmitBytes` 对实体字符按 7~10 字节计）。
-     *
-     * 注意：本函数仅用于导出前的超限精简判定；真正发送到 `post.php` 前仍须走 `encodeNotGbk`
-     * 把非 GBK 字符转成实体，不能依赖这里的字节数做提交合法性结论。
+     * 文本提交到服务端后的 GBK 字节数（对齐 `6~65530 byte` 校验口径）：
+     * GBK 内字符按编码字节（ASCII 1 / 其余 2），GBK 外字符按提交时转义实体 `&#N;` 的 ASCII 字节计
+     * （与 `GbkSafe.encodeNotGbk` / web-vite `gbkSubmitBytes` 同口径）。
      */
-    fun gbkByteLength(text: String): Int = text.toByteArray(GB18030).size
+    fun gbkByteLength(text: String): Int = GbkSafe.gbkSubmitBytes(text)
 
     /* ==================== 链接拼装（BBCode 用标签，HTML 用官方绝对地址） ==================== */
 
@@ -70,12 +63,12 @@ object ProfileExport {
     /** 官方主题绝对地址。 */
     internal fun topicUrl(tid: Long): String = "$OFFICIAL_BASE/read.php?tid=$tid"
 
-    /** BBCode 用户链接：`[uid=]<名字>[/uid]`。 */
-    private fun bbUser(uid: Long, name: String): String = "[uid=$uid]$name[/uid]"
+    /** BBCode 用户链接：`[uid=]<名字>[/uid]`（名字里的 `[***]` 话题标签先剥离，见 [stripSubjectTags]）。 */
+    private fun bbUser(uid: Long, name: String): String = "[uid=$uid]${SubjectTags.strip(name)}[/uid]"
 
-    /** BBCode 版面链接：`[url=]<名称>[/url]`，地址取站内相对形态（[forumPath]）。 */
+    /** BBCode 版面链接：`[url=]<名称>[/url]`，地址取站内相对形态（[forumPath]）；名称先剥话题标签。 */
     private fun bbForum(fid: Long, stid: Long?, rawName: String): String {
-        val name = rawName.ifBlank {
+        val name = SubjectTags.strip(rawName).ifBlank {
             when {
                 stid != null -> "合集 $stid"
                 fid != 0L -> "版面 $fid"
@@ -85,25 +78,12 @@ object ProfileExport {
         return if (fid != 0L || stid != null) "[url=${forumPath(fid, stid)}]$name[/url]" else name
     }
 
-    /**
-     * 主题标题里的话题标签（`[有剧透]` / `[攻略]` 这类中括号段，官方话题标签就拼在标题前缀）。
-     *
-     * 只剥**开头连续**的标签段：正文里带内容的中括号（如 `[数据]说明`）虽也可能被剥，
-     * 但标题首段的中括号在实际数据里都是话题标签；若整条标题全是标签则不剥（避免标题变空）。
-     */
-    private val SUBJECT_TAG_PREFIX = Regex("""^(\s*\[[^\[\]]{1,24}\]\s*)+""")
-
-    /** 导出 / 明细展示前统一去掉标题开头的话题标签（画像分析三种导出与结果页同口径）。 */
-    fun stripSubjectTags(subject: String): String {
-        val raw = subject.trim()
-        if (raw.isEmpty()) return raw
-        val stripped = raw.replace(SUBJECT_TAG_PREFIX, "").trim()
-        return stripped.ifEmpty { raw }
-    }
+    /** 导出 / 明细展示前统一去掉标题里的话题标签（任意位置；剥完为空退化为「主题」）。 */
+    fun stripSubjectTags(subject: String): String = SubjectTags.strip(subject).ifBlank { "主题" }
 
     /** BBCode 主题链接：`[tid=]<标题>[/tid]`；标题为空兜底「（无标题）」。 */
     private fun bbTopic(tid: Long, subject: String): String {
-        val text = stripSubjectTags(subject).ifBlank { "（无标题）" }
+        val text = stripSubjectTags(subject)
         return if (tid != 0L) "[tid=$tid]$text[/tid]" else text
     }
 
@@ -327,14 +307,14 @@ object ProfileExport {
     /** 版面名 HTML：可点击时为官方绝对地址，汇总行（fid=0）为纯文本。 */
     private fun htmlForum(fid: Long, stid: Long?, name: String): String {
         if (fid == 0L && stid == null) return escapeHtml(name)
-        return "<a class=\"lnk\" href=\"${forumUrl(fid, stid)}\" target=\"_blank\" rel=\"noopener\">${escapeHtml(name)}</a>"
+        return "<a class=\"lnk\" href=\"${forumUrl(fid, stid)}\" target=\"_blank\" rel=\"noopener\">[${escapeHtml(name)}]</a>"
     }
 
     /** 主题标题 HTML：有 tid 时链到官方主题页。 */
     private fun htmlTopic(tid: Long, subject: String): String {
-        val text = escapeHtml(stripSubjectTags(subject).ifBlank { "（无标题）" })
+        val text = escapeHtml(stripSubjectTags(subject))
         return if (tid != 0L) {
-            "<a class=\"lnk\" href=\"${topicUrl(tid)}\" target=\"_blank\" rel=\"noopener\">$text</a>"
+            "<a class=\"lnk\" href=\"${topicUrl(tid)}\" target=\"_blank\" rel=\"noopener\">[$text]</a>"
         } else {
             text
         }
@@ -422,7 +402,7 @@ object ProfileExport {
 </head>
 <body>
 <div class="wrap">
-  <h1>用户画像分析 · <a class="lnk" href="${userUrl(data.uid)}" target="_blank" rel="noopener">${escapeHtml(displayName(data))}</a></h1>
+  <h1>用户画像分析 · <a class="lnk" href="${userUrl(data.uid)}" target="_blank" rel="noopener">[${escapeHtml(displayName(data))}]</a></h1>
   <ul class="meta">
     $meta
   </ul>

@@ -88,4 +88,25 @@ class AutoCheckInReportTest {
             formatAutoCheckInReport(results, atMillis, zone),
         )
     }
+
+    // ------------------------------------------------------------ 签到成功 Toast 口径
+
+    @Test
+    fun `签到成功 Toast 用账号用户名`() {
+        assertEquals("银之石 签到成功", checkInSuccessToast("银之石", 993945))
+        assertEquals("张三 签到成功", checkInSuccessToast("  张三 ", 1))
+    }
+
+    @Test
+    fun `用户名为空或缺失时退回 UID`() {
+        assertEquals("UID 993945 签到成功", checkInSuccessToast(null, 993945))
+        assertEquals("UID 993945 签到成功", checkInSuccessToast("   ", 993945))
+    }
+
+    @Test
+    fun `旧库里的百分号编码用户名先解码再拼 Toast`() {
+        val decoded = UnameDecoder.decode("%D7%F3%C7%A3%BB%C6%D3%D2%C7%DC%B2%D4")
+        assertEquals("左牵黄右擒苍", decoded)
+        assertEquals("左牵黄右擒苍 签到成功", checkInSuccessToast(decoded, 39841854))
+    }
 }

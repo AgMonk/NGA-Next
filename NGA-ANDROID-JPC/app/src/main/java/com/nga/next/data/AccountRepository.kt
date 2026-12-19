@@ -123,6 +123,15 @@ class AccountRepository(
         return NgaCookie(uid = row.uid, unameEncoded = row.unameEncoded, cid = row.cid).toHeader()
     }
 
+    /**
+     * 指定账号的展示用户名（自动/手动签到成功 Toast 用）；库里没有该账号返回 null。
+     *
+     * 与 `AccountManagerTab` / `SelfAvatar` 同一口径：库里的 `uname` 可能还是百分号编码
+     * （旧版落库的行），展示前统一过一遍 [UnameDecoder.decode]；解完为空按缺失处理。
+     */
+    suspend fun unameOf(uid: Long): String? =
+        dao.find(uid)?.uname?.let { UnameDecoder.decode(it).ifBlank { null } }
+
     suspend fun switchTo(uid: Long) = dao.activate(uid)
 
     suspend fun logout(uid: Long) = dao.delete(uid)

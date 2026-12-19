@@ -260,6 +260,41 @@ class MessageViewModelsTest {
     }
 
     @Test
+    fun `system session messages are sorted by time descending`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(
+            entry(1, 0, 1_000, "最早"),
+            entry(2, 0, 3_000, "最新"),
+            entry(3, 0, 2_000, "中间"),
+            users = mapOf("0" to MessageUserCard(0, "#SYSTEM#", null, -1, 39, "系统账号")),
+        )
+        val vm = vmFor(repo)
+        advanceUntilIdle()
+
+        val s = vm.uiState.value as MessageThreadUiState.Loaded
+        assertTrue(s.isSystemSession)
+        assertEquals(listOf(2L, 3L, 1L), s.messages.map { it.id })
+        assertEquals(listOf(3_000L, 2_000L, 1_000L), s.messages.map { it.time })
+    }
+
+    @Test
+    fun `normal session keeps server time ascending order`() = runTest {
+        val repo = FakeMessageRepository()
+        repo.nextRead = detail(
+            entry(1, 63137267, 1_000, "最早"),
+            entry(2, 63137267, 3_000, "最新"),
+            entry(3, 63137267, 2_000, "中间"),
+            users = mapOf("63137267" to MessageUserCard(63137267, "bot", null, null, null, null)),
+        )
+        val vm = vmFor(repo)
+        advanceUntilIdle()
+
+        val s = vm.uiState.value as MessageThreadUiState.Loaded
+        assertFalse(s.isSystemSession)
+        assertEquals(listOf(1L, 2L, 3L), s.messages.map { it.id })
+    }
+
+    @Test
     fun `reply blocked on system session without api call`() = runTest {
         val repo = FakeMessageRepository()
         repo.nextRead = detail(

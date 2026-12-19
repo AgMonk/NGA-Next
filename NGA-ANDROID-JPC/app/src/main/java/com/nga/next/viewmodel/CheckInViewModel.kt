@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.AutoCheckInStore
 import com.nga.next.data.CheckInRepository
+import com.nga.next.data.checkInSuccessToast
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.CheckInStatus
 import com.nga.webapi.model.CheckInWallet
@@ -59,6 +60,8 @@ class CheckInViewModel(
     private val repo: CheckInRepository,
     private val selfUid: () -> Long?,
     private val autoStore: AutoCheckInStore,
+    /** 当前账号展示用户名（手动签到成功 Toast：`{用户名} 签到成功`）；缺省退回 UID。 */
+    private val selfUname: suspend () -> String? = { null },
     /** 打开自动签到后的回调：界面借此补排一次后台任务（Worker 的注册由 App 层接线）。 */
     private val onAutoEnabled: () -> Unit = {},
 ) : ViewModel() {
@@ -68,6 +71,10 @@ class CheckInViewModel(
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+
+    /** 手动签到成功的一次性 Toast 文案（`{用户名} 签到成功`）；界面弹完调 [consumeToast]。 */
+    private val _toast = MutableStateFlow<String?>(null)
+    val toast: StateFlow<String?> = _toast.asStateFlow()
 
     private var busy = false
 
@@ -85,7 +92,8 @@ class CheckInViewModel(
      */
     fun sign() {
         if (busy) return
-        if ((selfUid() ?: 0L) <= 0L) {
+        val uid = selfUid() ?: 0L
+        if (uid <= 0L) {
             _uiState.value = _uiState.value.copy(needLogin = true, loading = false)
             return
         }
@@ -95,6 +103,9 @@ class CheckInViewModel(
             runCatching { repo.checkIn() }
                 .onSuccess {
                     _message.value = it.message.ifBlank { "签到成功" }
+                    // 签到执行成功：弹出「{账号用户名} 签到成功」Toast（与后台自动签到同一口径）。
+                    val uname = runCatching { selfUname() }.getOrNull()
+                    _toast.value = checkInSuccessToast(uname, uid)
                     load()
                 }
                 .onFailure {
@@ -144,6 +155,10 @@ class CheckInViewModel(
 
     fun consumeMessage() {
         _message.value = null
+    }
+
+    fun consumeToast() {
+        _toast.value = null
     }
 
     /**

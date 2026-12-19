@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import com.nga.next.data.SubjectTags
 
 /**
  * 复制用的站内链接与 BBCode 片段（2026-12-16 用户口径：右上角「更多」只提供
@@ -20,6 +21,10 @@ import android.widget.Toast
      *   避免真机出现 `read.php?pid=0` / `[pid=0]` 的坏链接。
  *
  * 只做纯函数拼接 + 剪贴板复制动作，不持有状态，方便页面直接调用。
+ *
+ * 所有会渲染为链接的 BBCode 标签内文案（标题 / 用户名 / 版面名等）统一先剥开头 `[***]`
+ * 话题标签（[SubjectTags.strip]），避免 `[有剧透]` 这类标签段被 BBCode 解析器当成标签、
+ * 破坏链接渲染；口径与画像分析导出 `ProfileExport.stripSubjectTags` 一致。
  */
 internal object ShareLinks {
 
@@ -29,7 +34,7 @@ internal object ShareLinks {
 
     /** 主题 BBCode：`[tid=<tid>]<标题>[/tid]`，标题空时退化成「主题 <tid>」。 */
     fun topicBbCode(tid: Long, title: String): String =
-        "[tid=$tid]${title.ifBlank { "主题 $tid" }}[/tid]"
+        "[tid=$tid]${SubjectTags.strip(title).ifBlank { "主题" }}[/tid]"
 
     // ---- 用户中心 ----
 
@@ -37,7 +42,7 @@ internal object ShareLinks {
 
     /** 用户 BBCode：`[uid=<uid>]<用户名>[/uid]`，用户名空时退化成「UID:<uid>」。 */
     fun userBbCode(uid: Long, name: String): String =
-        "[uid=$uid]${name.ifBlank { "UID:$uid" }}[/uid]"
+        "[uid=$uid]${SubjectTags.strip(name).ifBlank { "UID:$uid" }}[/uid]"
 
     // ---- 版面列表 ----
 
@@ -48,7 +53,7 @@ internal object ShareLinks {
      * 形式引用版面）；名字空时退化成「版面 <fid>」。
      */
     fun forumBbCode(fid: Long, name: String): String =
-        "[url=${forumLink(fid)}]${name.ifBlank { "版面 $fid" }}[/url]"
+        "[url=${forumLink(fid)}]${SubjectTags.strip(name).ifBlank { "版面 $fid" }}[/url]"
 
     // ---- 合集列表 ----
 
@@ -59,7 +64,7 @@ internal object ShareLinks {
      * 形式引用合集）；名字空时退化成「合集 <stid>」。
      */
     fun collectionBbCode(stid: Long, name: String): String =
-        "[url=${collectionLink(stid)}]${name.ifBlank { "合集 $stid" }}[/url]"
+        "[url=${collectionLink(stid)}]${SubjectTags.strip(name).ifBlank { "合集 $stid" }}[/url]"
 
     // ---- 楼层 ----
 
@@ -80,8 +85,8 @@ internal object ShareLinks {
     fun floorBbCode(tid: Long, pid: Long, uid: Long, name: String, title: String): String {
         // 主楼 pid=0（read.php __R.pid=0）：不输出 [pid=0]，回退成主题的 [tid=] 标签。
         if (pid <= 0) return topicBbCode(tid, title)
-        val user = name.ifBlank { "UID:$uid" }
-        val topic = title.ifBlank { "主题 $tid" }
+        val user = SubjectTags.strip(name).ifBlank { "UID:$uid" }
+        val topic = SubjectTags.strip(title).ifBlank { "主题" }
         return "[pid=$pid]$user 在 $topic 的回复 $pid[/pid]"
     }
 

@@ -308,7 +308,7 @@ class NgaApp : Application(), SingletonImageLoader.Factory {
         // A08 WiFi 下预加载表情图：一次性任务 + UNMETERED 约束；是否执行由 Worker 内部读
         // SettingsStore.emojiPreloadWifi 门控（默认关）。
         EmojiPreloadWorker.enqueueOnStart(this)
-        // A09 / B1.6 回复历史：扫描（1 分钟）与监控（5 分钟）两条独立链式任务 + 15 分钟周期兜底，常态开启。
+        // A09 / B1.6 回复历史：扫描（15 秒）与监控（5 分钟）两条独立链式任务 + 15 分钟周期兜底，常态开启。
         ReplyHistoryWorker.enqueue(this)
         ReplyHistoryMonitorWorker.enqueue(this)
         // 预热 BBCode 引擎设置（首次读取触发 MMKV 文件加载，避免主线程偶发 IO）

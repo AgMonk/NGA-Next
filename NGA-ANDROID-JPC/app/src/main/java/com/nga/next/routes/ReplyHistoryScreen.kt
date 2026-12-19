@@ -209,7 +209,7 @@ fun ReplyHistoryScreen(
             }
 
             Text(
-                text = "说明：扫描任务每 1 分钟执行一次，监控任务每 5 分钟执行一次；单页失败重试 5 次后停止该任务并推送通知；" +
+                text = "说明：扫描任务每 15 秒执行一次，监控任务每 5 分钟执行一次；单页失败重试 5 次后停止该任务并推送通知；" +
                     "观察主题请在主题详情页添加，观察用户请在用户中心添加。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

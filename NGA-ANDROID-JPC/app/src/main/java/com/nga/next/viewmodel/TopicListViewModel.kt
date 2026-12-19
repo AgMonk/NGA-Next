@@ -35,6 +35,8 @@ data class TopicListUiState(
     /** 本页 `__T` 原始行数（含被模型丢弃的行），0 表示这页是空的。 */
     val rawRows: Int = 0,
     val loading: Boolean = false,
+    /** 手动刷新中（下拉刷新 / 刷新按钮），只驱动刷新指示器；翻页/首次加载不置位。 */
+    val refreshing: Boolean = false,
     val error: String? = null,
     /** 403 未登录：UI 要引导去账号页，而不是当成普通错误重试。 */
     val needLogin: Boolean = false,
@@ -157,6 +159,9 @@ class TopicListViewModel(
     /** 版头内容内存缓存：翻页复用，用户点刷新（force）才重取。 */
     private val headerCache = ForumHeaderCache()
 
+    /** 当前列表由哪一次「进入版面」打开（宿主路由 entryId）；换一次进入即重置回第 1 页。 */
+    private var openedEntryId: Long? = null
+
     private val _uiState = MutableStateFlow(TopicListUiState())
     val uiState: StateFlow<TopicListUiState> = _uiState.asStateFlow()
 
@@ -169,13 +174,22 @@ class TopicListViewModel(
      * [fallbackTitle] 是入口格上的显示名：合集（`stid` 有值、`fid` 为 0）拿不到版面名，
      * 不传就会在顶栏显示「版面 0」（2026-12-15 真机踩到）。
      */
-    fun open(fid: Long, stid: Long? = null, fallbackTitle: String? = null, digestOnly: Boolean = false) {
+    fun open(
+        fid: Long,
+        stid: Long? = null,
+        fallbackTitle: String? = null,
+        digestOnly: Boolean = false,
+        /** 宿主分配的进入序号：同一序号=从二级页返回重挂（保留页码）；新序号=重新进入版面（回第 1 页）。 */
+        entryId: Long = 0L,
+    ) {
         val current = _uiState.value
         // 同一路由实例回退：VM 已持有同一版面/合集的数据时，重复 open() 不重置页码、不清列表
         // （页面 LaunchedEffect 重入会再调一次 open；下拉刷新走 refresh()，不走这里）。
+        // 只有同一 entryId 才保留；退出后重新进入版面会分配新 entryId，要求从第 1 页重新开始。
         if (current.fid == fid && current.items.isNotEmpty() && current.page > 0 &&
-            current.digestOnly == digestOnly
+            current.digestOnly == digestOnly && openedEntryId == entryId
         ) return
+        openedEntryId = entryId
         _uiState.value = TopicListUiState(
             fid = fid,
             forumName = fallbackTitle,
@@ -196,7 +210,7 @@ class TopicListViewModel(
         if (s.loading) return
         // 版头跟着一起刷新，避免「列表更新了、版头还是旧内容」
         s.forumHeaderTid?.let { loadHeader(it, force = true) }
-        _uiState.value = s.copy(loading = true, error = null, needLogin = false)
+        _uiState.value = s.copy(loading = true, refreshing = true, error = null, needLogin = false)
         load(page = s.page.coerceAtLeast(1), stid = stid, force = true)
     }
 
@@ -359,6 +373,7 @@ class TopicListViewModel(
                     rowsPage = result.rowsPage,
                     rawRows = result.rawRowCount,
                     loading = false,
+                    refreshing = false,
                     error = null,
                     needLogin = false,
                 )
@@ -375,13 +390,14 @@ class TopicListViewModel(
             } catch (e: NgaApiException.NotLoggedIn) {
                 _uiState.value = current.copy(
                     loading = false,
+                    refreshing = false,
                     needLogin = true,
                     error = e.detail ?: "该版面需要登录后浏览",
                 )
             } catch (e: NgaApiException) {
-                _uiState.value = current.copy(loading = false, error = e.message ?: "加载失败")
+                _uiState.value = current.copy(loading = false, refreshing = false, error = e.message ?: "加载失败")
             } catch (e: Exception) {
-                _uiState.value = current.copy(loading = false, error = e.message ?: "加载失败")
+                _uiState.value = current.copy(loading = false, refreshing = false, error = e.message ?: "加载失败")
             }
         }
     }

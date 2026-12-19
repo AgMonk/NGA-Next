@@ -33,9 +33,9 @@ class ShareLinksTest {
     }
 
     @Test
-    fun `topicBbCode 标题空退化成 主题 tid`() {
+    fun `topicBbCode 标题空退化成 主题`() {
         assertEquals(
-            "[tid=48077781]主题 48077781[/tid]",
+            "[tid=48077781]主题[/tid]",
             ShareLinks.topicBbCode(48077781, ""),
         )
         val bbCode = ShareLinks.topicBbCode(48077781, "  ")
@@ -183,9 +183,9 @@ class ShareLinksTest {
     }
 
     @Test
-    fun `floorBbCode 标题为空退化成 主题_tid`() {
+    fun `floorBbCode 标题为空退化成 主题`() {
         assertEquals(
-            "[pid=12345]某用户 在 主题 48077781 的回复 12345[/pid]",
+            "[pid=12345]某用户 在 主题 的回复 12345[/pid]",
             ShareLinks.floorBbCode(
                 tid = 48077781, pid = 12345, uid = 38941176,
                 name = "某用户", title = "  ",
@@ -196,11 +196,57 @@ class ShareLinksTest {
     @Test
     fun `floorBbCode 用户名与标题都为空时双兜底`() {
         assertEquals(
-            "[pid=12345]UID:38941176 在 主题 48077781 的回复 12345[/pid]",
+            "[pid=12345]UID:38941176 在 主题 的回复 12345[/pid]",
             ShareLinks.floorBbCode(
                 tid = 48077781, pid = 12345, uid = 38941176,
                 name = "", title = "",
             ),
+        )
+    }
+
+    // ---- 链接型 BBCode 内文案统一剥任意位置 [***] 话题标签 ----
+
+    @Test
+    fun `链接 BBCode 文案剥离任意位置话题标签`() {
+        assertEquals(
+            "[tid=48077781]测试主题[/tid]",
+            ShareLinks.topicBbCode(48077781, "[有剧透][攻略] 测试主题"),
+        )
+        assertEquals(
+            "[tid=48077781]测试主题[/tid]",
+            ShareLinks.topicBbCode(48077781, "测试[有剧透]主题"),
+        )
+        assertEquals(
+            "[pid=12345]某用户 在 测试主题 的回复 12345[/pid]",
+            ShareLinks.floorBbCode(
+                tid = 48077781, pid = 12345, uid = 38941176,
+                name = "[标签]某用户", title = "[有剧透]测试主题",
+            ),
+        )
+        // 主楼 pid=0 回退到 [tid=] 时同样剥标签
+        assertEquals(
+            "[tid=48077781]测试主题[/tid]",
+            ShareLinks.floorBbCode(48077781, 0, 38941176, "某用户", "[有剧透]测试主题"),
+        )
+        assertEquals(
+            "[uid=38941176]某用户[/uid]",
+            ShareLinks.userBbCode(38941176, "[标签]某用户"),
+        )
+        assertEquals(
+            "[url=https://bbs.nga.cn/thread.php?fid=7]NGA论坛[/url]",
+            ShareLinks.forumBbCode(7, "[公告]NGA论坛"),
+        )
+        assertEquals(
+            "[url=https://bbs.nga.cn/thread.php?stid=9001]热门合集[/url]",
+            ShareLinks.collectionBbCode(9001, "[公告]热门合集"),
+        )
+    }
+
+    @Test
+    fun `链接 BBCode 文案整条只有标签时退化为 主题`() {
+        assertEquals(
+            "[tid=48077781]主题[/tid]",
+            ShareLinks.topicBbCode(48077781, "[有剧透]"),
         )
     }
 

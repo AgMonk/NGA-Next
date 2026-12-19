@@ -8,6 +8,7 @@ package com.nga.next.data
 
 import com.nga.next.database.ReplyHistoryLogResult
 import com.nga.next.database.ReplyHistoryTaskStatus
+import com.nga.next.database.ReplyHistoryTaskType
 import com.nga.webapi.model.NgaUser
 import com.nga.webapi.model.TopicPost
 import org.junit.Assert.assertEquals
@@ -233,6 +234,70 @@ class ReplyHistoryLogicTest {
         val objects = listOf(1L, 2L, 3L)
         assertEquals(objects, limitScanObjects(objects))
     }
+
+    // ------------------------------------------------------------ 主题页「扫描此主题」任务草稿
+
+    @Test
+    fun `扫描此主题草稿 起始页1 结束页取当前主题最大页数`() {
+        val draft = scannerTaskDraftOf(topicId = 13055900L, title = "某个主题", totalPages = 12)
+        assertEquals(13055900L, draft.topicId)
+        assertEquals("某个主题", draft.title)
+        assertEquals("", draft.remark)
+        assertEquals(ReplyHistoryTaskType.SCANNER, draft.type)
+        assertEquals(1, draft.startPage)
+        assertEquals(12, draft.endPage)
+    }
+
+    @Test
+    fun `扫描此主题草稿 总页数非法时兜底1页 标题空时用主题加tid`() {
+        val zero = scannerTaskDraftOf(48000001L, "  ", 0)
+        assertEquals(1, zero.startPage)
+        assertEquals(1, zero.endPage)
+        assertEquals("主题 48000001", zero.title)
+        val negative = scannerTaskDraftOf(48000001L, null, -5)
+        assertEquals(1, negative.endPage)
+    }
+
+    @Test
+    fun `同主题进行中或排队的扫描任务视为占用 不重复添加`() {
+        val tasks = listOf(
+            task(id = 1L, topicId = 100L, type = ReplyHistoryTaskType.SCANNER, status = ReplyHistoryTaskStatus.IN_PROCESS),
+            task(id = 2L, topicId = 200L, type = ReplyHistoryTaskType.MONITOR, status = ReplyHistoryTaskStatus.WAITING),
+            task(id = 3L, topicId = 300L, type = ReplyHistoryTaskType.SCANNER, status = ReplyHistoryTaskStatus.WAITING),
+        )
+        assertEquals(1L, activeScannerTaskOf(tasks, 100L)?.id)
+        assertEquals(3L, activeScannerTaskOf(tasks, 300L)?.id)
+        assertNull(activeScannerTaskOf(tasks, 200L))
+    }
+
+    @Test
+    fun `已暂停 完成 错误的扫描任务不视为占用`() {
+        val tasks = listOf(
+            task(id = 1L, topicId = 100L, type = ReplyHistoryTaskType.SCANNER, status = ReplyHistoryTaskStatus.PAUSED),
+            task(id = 2L, topicId = 100L, type = ReplyHistoryTaskType.SCANNER, status = ReplyHistoryTaskStatus.COMPLETED),
+            task(id = 3L, topicId = 100L, type = ReplyHistoryTaskType.SCANNER, status = ReplyHistoryTaskStatus.ERROR),
+        )
+        assertNull(activeScannerTaskOf(tasks, 100L))
+    }
+
+    private fun task(
+        id: Long,
+        topicId: Long,
+        type: ReplyHistoryTaskType,
+        status: ReplyHistoryTaskStatus,
+    ) = ReplyHistoryTaskEntry(
+        id = id,
+        topicId = topicId,
+        title = "主题",
+        remark = "",
+        type = type,
+        status = status,
+        totalPage = 10,
+        currentPage = 2,
+        startPage = 1,
+        endPage = 10,
+        updatedAt = 1000L,
+    )
 
     // ------------------------------------------------------------ 末两页
 

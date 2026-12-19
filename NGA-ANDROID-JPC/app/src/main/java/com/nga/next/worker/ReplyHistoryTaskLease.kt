@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 回复历史任务的「单飞」租约：同一个 taskId 在同一时刻只允许一个 Worker 真正执行。
  *
  * WorkManager 的唯一名字只保证**同一条工作**不重复排队，不保证**同一条任务**不被两条工作同时处理：
- * - 15 分钟周期兜底任务与 1 分钟链式任务本是两条独立工作（周期任务不共享链），周期一到会各自
+ * - 15 分钟周期兜底任务与 15 秒链式任务本是两条独立工作（周期任务不共享链），周期一到会各自
  *   `listTasks()` 抓到同一条 IN_PROCESS 任务、读同一个 currentPage，按同一参数各发一次请求、
  *   各写一条同参数日志；
  * - 新增 / 编辑任务触发的 `triggerNow` 用 REPLACE 取消旧链时，取消是异步的，旧 Worker 可能正卡在

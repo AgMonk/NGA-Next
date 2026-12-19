@@ -1007,19 +1007,28 @@ private fun AnnotatedString.Builder.appendLinkedNode(
     val start = length
     val linkStyle = style.copy(underline = true, linkColor = linkColor)
     val prefix = if (node.name == "atUser") "@" else ""
+    // 链接文字两端的中括号（对齐官方 `bbscode.js` `writelink` / `[uid]`；
+    // `@提及` 按既有约定只显示 `@名字`，不加方括号）。
+    val hasBrackets = node.name != "atUser"
+    val linkSpan = linkStyle.toSpanStyle(baseColor, baseSizeSp)
     if (prefix.isNotEmpty()) {
-        val span = linkStyle.toSpanStyle(baseColor, baseSizeSp)
-        withStyleCompat(this, span) { append(prefix) }
+        withStyleCompat(this, linkSpan) { append(prefix) }
     }
+    if (hasBrackets) {
+        withStyleCompat(this, linkSpan) { append('[') }
+    }
+    val contentStart = length
     if (node.children.isNotEmpty()) {
         appendInline(this, node.children, linkStyle, baseColor, baseSizeSp, linkColor, context)
     }
-    if (length == start + prefix.length) {
+    if (length == contentStart) {
         val fallback = BbCodeLinks.textOf(node).let { if (prefix.isNotEmpty()) it.removePrefix(prefix) else it }
         if (fallback.isNotEmpty()) {
-            val span = linkStyle.toSpanStyle(baseColor, baseSizeSp)
-            withStyleCompat(this, span) { append(fallback) }
+            withStyleCompat(this, linkSpan) { append(fallback) }
         }
+    }
+    if (hasBrackets) {
+        withStyleCompat(this, linkSpan) { append(']') }
     }
     val end = length
     if (onClick != null && end > start) {

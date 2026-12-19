@@ -527,6 +527,45 @@ fun tailPages(totalPages: Int, tail: Int = TAIL_PAGES): List<Int> {
 }
 
 /**
+ * 主题详情页「更多 → 扫描此主题」的任务参数草稿：
+ * - 类型固定 [ReplyHistoryTaskType.SCANNER]；
+ * - 起始页固定 1，**结束页 = 当前主题最大页数**（`totalPages`，至少 1 页）；
+ * - 标题缺省时用 `主题 <tid>` 兜底，避免任务列表出现空白标题；
+ * - 备注留空。
+ */
+data class ScannerTaskDraft(
+    val topicId: Long,
+    val title: String,
+    val remark: String,
+    val type: ReplyHistoryTaskType,
+    val startPage: Int,
+    val endPage: Int,
+)
+
+/** 构造「扫描此主题」的任务参数（纯函数，单测覆盖）。 */
+fun scannerTaskDraftOf(topicId: Long, title: String?, totalPages: Int): ScannerTaskDraft =
+    ScannerTaskDraft(
+        topicId = topicId,
+        title = title?.trim().orEmpty().ifEmpty { "主题 $topicId" },
+        remark = "",
+        type = ReplyHistoryTaskType.SCANNER,
+        startPage = 1,
+        endPage = totalPages.coerceAtLeast(1),
+    )
+
+/**
+ * 同一主题是否已有**在跑/排队中**的扫描任务（进行中或排队中）。
+ * 有则「扫描此主题」不重复添加（避免两条任务扫同一主题、同页请求发两次）；
+ * 暂停 / 完成 / 错误状态不算占用，允许再建一条。
+ */
+fun activeScannerTaskOf(tasks: List<ReplyHistoryTaskEntry>, topicId: Long): ReplyHistoryTaskEntry? =
+    tasks.firstOrNull {
+        it.topicId == topicId &&
+            it.type == ReplyHistoryTaskType.SCANNER &&
+            (it.status == ReplyHistoryTaskStatus.IN_PROCESS || it.status == ReplyHistoryTaskStatus.WAITING)
+    }
+
+/**
  * 任务编辑弹窗的页数输入清洗：只接受纯数字输入，包含任意非数字字符时拒绝本次变更（返回 null）；
  * 输入数字大于 [maxPage] 时不拦截输入，而是自动改为 [maxPage]；
  * [maxPage] 为 null 表示任务尚无已记录最大页；空串允许（提交时按 1 兜底）。

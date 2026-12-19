@@ -91,6 +91,46 @@ class CheckInViewModelTest {
     }
 
     @Test
+    fun `手动签到成功 弹出用户名加签到成功 Toast`() = runTest(main.dispatcher) {
+        repo.onStatus = { overview(signed = false) }
+        repo.onCheckIn = { CheckInResult(message = "签到成功", status = status(signed = true)) }
+
+        val vm = CheckInViewModel(
+            repo,
+            selfUid = { 993945 },
+            autoStore = store,
+            selfUname = { "银之石" },
+        )
+        advanceUntilIdle()
+
+        vm.sign()
+        advanceUntilIdle()
+
+        assertEquals("银之石 签到成功", vm.toast.value)
+        vm.consumeToast()
+        assertNull(vm.toast.value)
+    }
+
+    @Test
+    fun `手动签到失败 不弹成功 Toast`() = runTest(main.dispatcher) {
+        repo.onStatus = { overview(signed = false) }
+        repo.onCheckIn = { throw NgaApiException.ApiError(null, 2048, "2048:你今天已经签到了(以当前服务器时间计算)") }
+
+        val vm = CheckInViewModel(
+            repo,
+            selfUid = { 993945 },
+            autoStore = store,
+            selfUname = { "银之石" },
+        )
+        advanceUntilIdle()
+
+        vm.sign()
+        advanceUntilIdle()
+
+        assertNull(vm.toast.value)
+    }
+
+    @Test
     fun `重复签到 按服务端文案提示并重载`() = runTest(main.dispatcher) {
         repo.onStatus = { overview(signed = false) }
         repo.onCheckIn = { throw NgaApiException.ApiError(null, 2048, "2048:你今天已经签到了(以当前服务器时间计算)") }
