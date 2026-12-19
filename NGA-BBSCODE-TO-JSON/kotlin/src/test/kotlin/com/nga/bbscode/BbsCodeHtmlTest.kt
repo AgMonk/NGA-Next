@@ -208,6 +208,23 @@ class BbsCodeHtmlTest {
         assertTrue(render("[img]./mon_x.jpg[/img]").contains("[图片]"))
     }
 
+    @Test
+    fun `image fallback is rendered as data-fallback for webview onerror`() {
+        val rewriter = object : HtmlUrlRewriter {
+            override fun image(raw: String): String? = "https://img.nga.cn/${raw.removePrefix("./")}"
+            override fun imageFallback(raw: String): String? = image(raw)?.removeSuffix(".medium.jpg")
+            override fun smile(node: TagNode): String? = null
+        }
+        val html = render("[img]./mon_a.jpg.medium.jpg[/img]", rewriter)
+        assertTrue(
+            html.contains(
+                """src="https://img.nga.cn/mon_a.jpg.medium.jpg" data-fallback="https://img.nga.cn/mon_a.jpg"""",
+            ),
+        )
+        // 无缩略后缀时回退地址与首选相同，不输出冗余属性
+        assertFalse(render("[img]./mon_b.jpg[/img]", rewriter).contains("data-fallback"))
+    }
+
     // ---------- 引用 / 折叠 / 列表 / 代码 ----------
 
     @Test

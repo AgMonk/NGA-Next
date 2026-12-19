@@ -21,6 +21,12 @@ interface HtmlUrlRewriter {
     /** `[img]` / `[attach]` / `[style src=…]`：相对附件路径或绝对 URL → 可加载地址。 */
     fun image(raw: String): String?
 
+    /**
+     * 图片首选地址的回退地址（如 NGA 图床缩略图 302/404 时切到原图）；
+     * 默认无回退。渲染成 `data-fallback`，由壳页的 onerror 兜底切换。
+     */
+    fun imageFallback(raw: String): String? = null
+
     /** `[s:…]` 表情：解析后 TagNode → 图片地址。 */
     fun smile(node: TagNode): String?
 }
@@ -434,8 +440,19 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             // 纯数字是 aid（需要 __R.attachs 表映射，此处降级占位，不猜 URL）
             raw.toLongOrNull() != null && url == null -> sb.append("""<span class="bb-muted">[附件 #""").append(esc(raw)).append("]</span>")
             url == null -> sb.append("""<span class="bb-muted">[图片]</span>""")
-            else -> sb.append("<img class=\"bb-img\" src=\"").append(esc(url)).append("\">")
+            else -> {
+                sb.append("<img class=\"bb-img\" src=\"").append(esc(url)).append("\"")
+                appendImageFallback(raw, url)
+                sb.append(">")
+            }
         }
+    }
+
+    /** 追加 `data-fallback="…"`（仅当回退地址存在且不同于首选时），供壳页 onerror 切换。 */
+    private fun appendImageFallback(raw: String, url: String) {
+        val fallback = options.urlRewriter?.imageFallback(raw) ?: return
+        if (fallback == url) return
+        sb.append(" data-fallback=\"").append(esc(fallback)).append("\"")
     }
 
     /**
@@ -494,7 +511,9 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
             BbsMediaKind.IMAGE -> {
                 val url = options.urlRewriter?.image(raw)
                 if (url != null) {
-                    sb.append("<img class=\"bb-img\" src=\"").append(esc(url)).append("\">")
+                    sb.append("<img class=\"bb-img\" src=\"").append(esc(url)).append("\"")
+                    appendImageFallback(raw, url)
+                    sb.append(">")
                 } else {
                     sb.append("""<span class="bb-muted">[图片]</span>""")
                 }
@@ -575,7 +594,9 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         for (name in BbsCodeAlbum.randomBlockAttachNamesOf(tags)) {
             options.attachResolver?.attach(name)?.url?.let { rawImages += it }
         }
-        val images = rawImages.mapNotNull { options.urlRewriter?.image(it) ?: it }.filter { it.isNotBlank() }
+        val pairs = rawImages.map { raw -> raw to (options.urlRewriter?.image(raw) ?: raw) }
+            .filter { it.second.isNotBlank() }
+        val images = pairs.map { it.second }
         if (images.isEmpty()) {
             for (tag in tags) {
                 val mark = sb.length
@@ -589,7 +610,9 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         images.forEachIndexed { index, url ->
             sb.append("""<img class="bb-img bb-carousel-slide""")
             if (index == 0) sb.append(" is-active")
-            sb.append("\" src=\"").append(esc(url)).append("\" alt=\"轮播图 ${index + 1}/${images.size}\">")
+            sb.append("\" src=\"").append(esc(url)).append("\"")
+            appendImageFallback(pairs[index].first, url)
+            sb.append(" alt=\"轮播图 ${index + 1}/${images.size}\">")
         }
         sb.append("</div>")
         if (images.size > 1) {
@@ -656,7 +679,9 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         if (src != null) {
             sb.append("""<img class="bb-album-cover"""")
                 .append(attr("data-images", images.joinToString("|")))
-                .append(" src=\"").append(esc(src)).append("\" alt=\"\">")
+                .append(" src=\"").append(esc(src)).append("\"")
+            appendImageFallback(cover, src)
+            sb.append(" alt=\"\">")
         }
         sb.append("""<div class="bb-album-meta"><span class="bb-album-title">""")
             .append(esc(BbsCodeAlbum.titleOf(tag)))
@@ -767,7 +792,9 @@ private class HtmlRenderer(private val options: HtmlRenderOptions) {
         if (src != null && Regex("""^(?:\./|https?://)""").containsMatchIn(src)) {
             val url = options.urlRewriter?.image(src)
             if (url != null) {
-                sb.append("<img src=\"").append(esc(url)).append("\">")
+                sb.append("<img src=\"").append(esc(url)).append("\"")
+                appendImageFallback(src, url)
+                sb.append(">")
                 return
             }
         }
