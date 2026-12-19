@@ -94,6 +94,24 @@ class TopicBadgesAndAnonymousTest {
     }
 
     @Test
+    fun `reply post shares the same type badge rules as topic row`() {
+        val locked = TopicPost(type = 1 shl 10)
+        assertEquals(listOf("锁定"), locked.statusBadges.map { it.label })
+        assertEquals("warn", locked.statusBadges.first().kind)
+
+        val all = TopicPost(
+            type = (1 shl 10) or (1 shl 1) or (1 shl 9) or (1 shl 14) or (1 shl 7) or
+                (1 shl 6) or (1 shl 5) or (1 shl 15) or (1 shl 21),
+        )
+        assertEquals(
+            listOf("锁定", "隐藏", "审核", "编辑", "不提示", "举报", "合集入口", "版面入口"),
+            all.statusBadges.map { it.label },
+        )
+        assertEquals(1, all.statusBadges.count { it.label == "审核" })
+        assertTrue(TopicPost(type = 0).statusBadges.isEmpty())
+    }
+
+    @Test
     fun `plain row has no badges`() {
         assertTrue(TopicSummary(type = 0).statusBadges.isEmpty())
     }

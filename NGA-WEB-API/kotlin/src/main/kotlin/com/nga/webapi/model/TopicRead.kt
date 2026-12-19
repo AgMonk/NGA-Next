@@ -104,6 +104,14 @@ data class TopicPost(
     /** 归一后的礼物列表（解析失败 / 无礼物时为空，容错口径见 [GiftCatalog.parse]）。 */
     val gifts: List<PostGift>
         get() = PostGift.parse(giftRaw ?: (postMiscVar as? JsonObject)?.get("14"))
+
+    /**
+     * `type` 状态位徽章（与主题列表、web-vite `typeBadges` 同一口径）：
+     * 锁定 / 隐藏 / 审核(位 9/14 合并) / 编辑 / 不提示 / 举报 / 合集入口 / 版面入口。
+     * 楼层本身与热评、楼中楼子项都复用该属性。
+     */
+    val statusBadges: List<TypeBadge>
+        get() = typeStatusBadges(type)
 }
 
 /**

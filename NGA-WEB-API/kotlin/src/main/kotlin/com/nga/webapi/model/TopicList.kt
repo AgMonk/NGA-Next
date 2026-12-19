@@ -73,6 +73,30 @@ data class TypeBadge(
 )
 
 /**
+ * 从 `type` 字段解析状态徽章（主题列表行与楼层回复共用，口径对齐 web-vite `typeBadges`）：
+ * 1=隐藏 5=被举报 6=不再提示 7=编辑(时间不受限) 9/14=审核中 10=锁定 15=合集入口 21=版面镜像。
+ * 审核位 9/14 合并为同一个标签；去重保序。
+ */
+fun typeStatusBadges(type: Int): List<TypeBadge> {
+    val out = mutableListOf<TypeBadge>()
+    fun push(pos: Int, key: String, label: String, kind: String) {
+        if (type and (1 shl pos) != 0 && out.none { it.label == label }) {
+            out += TypeBadge(key, label, kind)
+        }
+    }
+    push(10, "locked", "锁定", "warn")
+    push(1, "hidden", "隐藏", "warn")
+    push(9, "verifying", "审核", "warn")
+    push(14, "verifying2", "审核", "warn")
+    push(7, "freeedit", "编辑", "info")
+    push(6, "nohint", "不提示", "mute")
+    push(5, "reported", "举报", "warn")
+    push(15, "isset", "合集入口", "info")
+    push(21, "isforum", "版面入口", "info")
+    return out
+}
+
+/**
  * 主题列表条目（`thread.php?__output=11` 的 `data.__T[]`，字段见 `TopicListApi.md` §1）。
  *
  * `topic_misc` 是 base64 位串，服务端另有 `topic_misc_var` 把同一份内容解成
@@ -165,21 +189,7 @@ data class TopicSummary(
      */
     val statusBadges: List<TypeBadge>
         get() {
-            val out = mutableListOf<TypeBadge>()
-            fun push(pos: Int, key: String, label: String, kind: String) {
-                if (type and (1 shl pos) != 0 && out.none { it.label == label }) {
-                    out += TypeBadge(key, label, kind)
-                }
-            }
-            push(10, "locked", "锁定", "warn")
-            push(1, "hidden", "隐藏", "warn")
-            push(9, "verifying", "审核", "warn")
-            push(14, "verifying2", "审核", "warn")
-            push(7, "freeedit", "编辑", "info")
-            push(6, "nohint", "不提示", "mute")
-            push(5, "reported", "举报", "warn")
-            push(15, "isset", "合集入口", "info")
-            push(21, "isforum", "版面入口", "info")
+            val out = typeStatusBadges(type).toMutableList()
             if (digest > 0) out += TypeBadge("digest", "精华", "info")
             return out
         }
