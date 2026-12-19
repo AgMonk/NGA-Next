@@ -141,6 +141,57 @@ class AppReleaseTest {
         assertFalse(isNewer("0.1.0", "latest"))
     }
 
+    @Test
+    fun `prefixedAndroidStableTagIsComparedByVersionCore`() {
+        // 实际发布的正式版 tag 带产品前缀和连字符：android-jpc-v0.1.0
+        assertTrue(isNewer("android-jpc-v0.1.0", "0.1.0-debug"))
+        assertFalse(isNewer("android-jpc-v0.1.0", "0.1.0"))
+        assertEquals(0, compareVersions("android-jpc-v0.1.0", "0.1.0"))
+        assertTrue(compareVersions("android-jpc-v0.2.0", "android-jpc-v0.1.10") > 0)
+        assertTrue(isNewer("android-jpc-v0.2.0", "0.1.0-debug"))
+        assertFalse(isNewer("android-jpc-v0.1.0", "0.1.1-debug"))
+    }
+
+    @Test
+    fun `parseLatestStableReleaseSkipsDraftPrereleaseAndOtherProducts`() {
+        val json = """
+            [
+              {"tag_name": "web-0.9.0", "name": "Web 0.9.0", "draft": false, "prerelease": false},
+              {"tag_name": "android-jpc-dev", "name": "开发版", "draft": false, "prerelease": true},
+              {"tag_name": "android-jpc-v0.2.0", "name": "草稿", "draft": true, "prerelease": false},
+              {
+                "tag_name": "android-jpc-v0.1.0",
+                "name": "NGA-Next Android 0.1.0",
+                "draft": false,
+                "prerelease": false,
+                "assets": [{"name": "NGA-Next-0.1.0.apk", "browser_download_url": "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-v0.1.0/NGA-Next-0.1.0.apk"}]
+              },
+              {"tag_name": "web-0.1.2", "name": "Web 0.1.2", "draft": false, "prerelease": false}
+            ]
+        """.trimIndent()
+
+        val release = parseLatestStableRelease(json)
+        requireNotNull(release)
+        assertEquals("android-jpc-v0.1.0", release.tagName)
+        assertEquals(
+            "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-v0.1.0/NGA-Next-0.1.0.apk",
+            release.apkAssetUrl,
+        )
+    }
+
+    @Test
+    fun `parseLatestStableReleaseReturnsNullWhenNoAndroidStableRelease`() {
+        val onlyWebAndDev = """
+            [
+              {"tag_name": "web-0.1.2", "draft": false, "prerelease": false},
+              {"tag_name": "android-jpc-dev", "draft": false, "prerelease": true}
+            ]
+        """.trimIndent()
+        assertNull(parseLatestStableRelease(onlyWebAndDev))
+        assertNull(parseLatestStableRelease("not a json"))
+        assertNull(parseLatestStableRelease("[]"))
+    }
+
     // ---------- 开发版与代理（仓库内既有 v4.gh-proxy.org 前缀）----------
 
     @Test
@@ -206,10 +257,10 @@ class AppReleaseTest {
             listOf("https://v4.gh-proxy.org/$api", api),
             gitHubRequestUrls(api),
         )
-        // 稳定版最新 Release 同样代理优先
+        // 稳定版 Release 列表同样代理优先
         assertEquals(
-            listOf("https://v4.gh-proxy.org/$LATEST_RELEASE_URL", LATEST_RELEASE_URL),
-            gitHubRequestUrls(LATEST_RELEASE_URL),
+            listOf("https://v4.gh-proxy.org/$STABLE_RELEASES_URL", STABLE_RELEASES_URL),
+            gitHubRequestUrls(STABLE_RELEASES_URL),
         )
         // 已是代理地址只保留自身；空串无候选
         val proxied = toGitHubProxyUrl(api)

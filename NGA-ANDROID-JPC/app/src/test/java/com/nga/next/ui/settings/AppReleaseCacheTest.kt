@@ -136,7 +136,7 @@ class AppReleaseCacheTest {
         assertEquals(0L, row.uid)
         assertEquals(stableReleaseCacheKey(currentVersion), row.key)
         assertEquals(now + 6 * 60 * 60 * 1000L, row.expiresAt)
-        assertTrue("落库的是服务端原文，命中时再解析", row.payload.contains("\"tag_name\":\"v9.9.9\""))
+        assertTrue("落库的是选中的那条 Release 原文再序列化，命中时再解析", row.payload.contains("\"tag_name\":\"android-jpc-v9.9.9\""))
 
         now += 6 * 60 * 60 * 1000L - 1
         val second = stable()
@@ -166,7 +166,7 @@ class AppReleaseCacheTest {
         val fresh = stable(force = true)
         assertEquals(2, requests)
         assertTrue(fresh is ReleaseCheck.UpToDate)
-        assertTrue(dao.rows.values.single().payload.contains("\"tag_name\":\"v0.1.0-debug\""))
+        assertTrue(dao.rows.values.single().payload.contains("\"tag_name\":\"android-jpc-v0.1.0-debug\""))
 
         // 刷新后的结果继续被非 force 检查命中
         stable()
@@ -227,13 +227,17 @@ class AppReleaseCacheTest {
     }
 
     private companion object {
-        const val RELEASE_JSON = """{"tag_name":"v9.9.9","name":"9.9.9","body":"更新说明",""" +
-            """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/v9.9.9",""" +
-            """"published_at":"2026-12-18T00:00:00Z","assets":[{"name":"NGA-Next-v9.9.9.apk",""" +
-            """"browser_download_url":"https://github.com/a/b.apk"}]}"""
+        // 正式版检查拉的是 /releases 列表，并筛选 android-jpc-v* 正式版；混入 web 正式版验证不会被误选
+        const val RELEASE_JSON = """[{"tag_name":"web-9.9.9","name":"Web","draft":false,"prerelease":false},""" +
+            """{"tag_name":"android-jpc-v9.9.9","name":"9.9.9","body":"更新说明",""" +
+            """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-v9.9.9",""" +
+            """"published_at":"2026-12-18T00:00:00Z","draft":false,"prerelease":false,""" +
+            """"assets":[{"name":"NGA-Next-9.9.9.apk",""" +
+            """"browser_download_url":"https://github.com/a/b.apk"}]}]"""
 
-        const val RELEASE_SAME_VERSION_JSON = """{"tag_name":"v0.1.0-debug","name":"0.1.0-debug","body":"",""" +
-            """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/v0.1.0-debug"}"""
+        const val RELEASE_SAME_VERSION_JSON = """[{"tag_name":"android-jpc-v0.1.0-debug","name":"0.1.0-debug","body":"",""" +
+            """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-v0.1.0-debug",""" +
+            """"draft":false,"prerelease":false}]"""
 
         const val DEV_RELEASE_JSON = """{"tag_name":"android-jpc-dev","name":"开发版","body":"滚动构建",""" +
             """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-dev",""" +

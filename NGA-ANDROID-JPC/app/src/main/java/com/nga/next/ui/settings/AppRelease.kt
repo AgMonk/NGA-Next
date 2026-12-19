@@ -5,6 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -55,6 +57,8 @@ data class GithubRelease(
     val assets: List<GithubAsset> = emptyList(),
     @SerialName("published_at")
     val publishedAt: String? = null,
+    val draft: Boolean = false,
+    val prerelease: Boolean = false,
 ) {
     /** 挑扩展名 `.apk` 的资产（按文件名或下载 URL 后缀判断，大小写不敏感）；挑不到返回 null。 */
     val apkAssetUrl: String?
@@ -82,7 +86,23 @@ fun parseRelease(json: String, jsonDecoder: Json = releaseJson): GithubRelease? 
     if (release.tagName.isNullOrBlank()) null else release
 }.getOrNull()
 
-private val digitRegex = Regex("\\d+")
+/**
+ * 从 GitHub `/releases` 列表 JSON 里挑出最新的 Android 正式版：
+ * 非草稿、非预发布、tag 以 [ANDROID_STABLE_TAG_PREFIX] 开头（列表已按创建时间倒序）。
+ *
+ * 仓库里同时存在 `web-*` 等其他产品的正式 Release，不能直接用 `releases/latest`
+ * （它按创建时间取全仓库最新正式版，Web 发版后会指向 Web 的 zip 包）。
+ * 空列表 / 没有符合条件的条目 / 非法 JSON 一律返回 null。
+ */
+fun parseLatestStableRelease(json: String, jsonDecoder: Json = releaseJson): GithubRelease? = runCatching {
+    val releases = jsonDecoder.decodeFromString(ListSerializer(GithubRelease.serializer()), json)
+    releases.firstOrNull { !it.draft && !it.prerelease && it.tagName.isAndroidStableTag() }
+}.getOrNull()
+
+private fun String?.isAndroidStableTag(): Boolean =
+    !isNullOrBlank() && trim().startsWith(ANDROID_STABLE_TAG_PREFIX, ignoreCase = true)
+
+private val versionCoreRegex = Regex("\\d+(?:\\.\\d+)*")
 
 /** 解析后的版本号：数字段列表 + 预发布后缀；非法串按 0 处理，保证不崩。 */
 private data class ParsedVersion(
@@ -95,12 +115,18 @@ private data class ParsedVersion(
 
 private fun parseVersion(raw: String): ParsedVersion {
     val trimmed = raw.trim().lowercase().removePrefix("v")
-    val corePart = trimmed.substringBefore('-').substringBefore('+')
-    val suffix = trimmed.substringAfter('-', "").substringBefore('+').lowercase()
-    val core = corePart.split('.').map { segment ->
-        digitRegex.find(segment)?.value?.toIntOrNull() ?: 0
-    }
-    return ParsedVersion(core, suffix, suffix.isBlank(), digitRegex.containsMatchIn(corePart))
+    // 先去掉构建元数据（+...），再定位第一段数字版本：
+    // - `v1.2.0` / `1.2.10-beta` / `1.2` 仍按原口径解析；
+    // - 带产品前缀且含连字符的 tag（如 `android-jpc-v0.1.0`）提取出 `0.1.0`，
+    //   不能按第一个 '-' 切（否则核心段变成 `android`，永远判不出新版本）；
+    // - 找不到数字段（`latest`、`android-jpc-dev`、空串）保持 hasDigits=false，不误判更新。
+    val withoutBuild = trimmed.substringBefore('+')
+    val match = versionCoreRegex.find(withoutBuild)
+        ?: return ParsedVersion(emptyList(), "", true, hasDigits = false)
+    val core = match.value.split('.').map { it.toIntOrNull() ?: 0 }
+    val rest = withoutBuild.substring(match.range.last + 1)
+    val suffix = if (rest.startsWith('-')) rest.removePrefix("-") else ""
+    return ParsedVersion(core, suffix, suffix.isBlank(), hasDigits = true)
 }
 
 /**
@@ -170,15 +196,40 @@ private sealed interface ReleaseFetch {
      * 避免给 sealed 结果类型另造一套序列化）。
      */
     data class Success(val release: GithubRelease, val json: String) : ReleaseFetch
+    /** 接口成功但列表里没有符合条件的 Release（如还没有 Android 正式版）。 */
+    object Empty : ReleaseFetch
     object NotFound : ReleaseFetch
     object Failure : ReleaseFetch
 }
 
+/** 响应体提取结果：找到目标 Release / 接口成功但无目标条目 / 解析不出。 */
+private sealed interface ExtractResult {
+    data class Found(val release: GithubRelease, val json: String) : ExtractResult
+    object Empty : ExtractResult
+    object Invalid : ExtractResult
+}
+
+/** 从单个 Release JSON 里提取（开发版 `/releases/tags/{tag}` 用）。 */
+private fun extractSingleRelease(body: String): ExtractResult =
+    parseRelease(body)?.let { ExtractResult.Found(it, body) } ?: ExtractResult.Invalid
+
+/** 从 `/releases` 列表 JSON 里提取最新 Android 正式版；缓存落选中的那一条对象 JSON。 */
+private fun extractLatestStableRelease(body: String): ExtractResult =
+    parseLatestStableRelease(body)
+        ?.let { ExtractResult.Found(it, releaseJson.encodeToString(GithubRelease.serializer(), it)) }
+        ?: ExtractResult.Empty
+
 /**
  * 依次尝试候选地址拉取并解析 Release JSON：成功即返回；
- * 全部失败时，只要有一个候选返回过 404 就归为 [ReleaseFetch.NotFound]，否则 [ReleaseFetch.Failure]。
+ * 全部失败时，优先归为 [ReleaseFetch.Empty]（有候选成功解析但没有目标条目），
+ * 其次 [ReleaseFetch.NotFound]（有候选返回过 404），否则 [ReleaseFetch.Failure]。
  */
-private fun fetchRelease(client: OkHttpClient, urls: List<String>): ReleaseFetch {
+private fun fetchRelease(
+    client: OkHttpClient,
+    urls: List<String>,
+    extract: (String) -> ExtractResult,
+): ReleaseFetch {
+    var sawEmpty = false
     var sawNotFound = false
     for (url in urls) {
         val outcome = runCatching {
@@ -191,22 +242,26 @@ private fun fetchRelease(client: OkHttpClient, urls: List<String>): ReleaseFetch
                 when {
                     response.code == 404 -> ReleaseFetch.NotFound
                     !response.isSuccessful -> ReleaseFetch.Failure
-                    else -> {
-                        val body = response.body.string()
-                        parseRelease(body)
-                            ?.let { ReleaseFetch.Success(it, body) }
-                            ?: ReleaseFetch.Failure
+                    else -> when (val parsed = extract(response.body.string())) {
+                        is ExtractResult.Found -> ReleaseFetch.Success(parsed.release, parsed.json)
+                        ExtractResult.Empty -> ReleaseFetch.Empty
+                        ExtractResult.Invalid -> ReleaseFetch.Failure
                     }
                 }
             }
         }.getOrElse { ReleaseFetch.Failure }
         when (outcome) {
             is ReleaseFetch.Success -> return outcome
+            ReleaseFetch.Empty -> sawEmpty = true
             ReleaseFetch.NotFound -> sawNotFound = true
             ReleaseFetch.Failure -> Unit
         }
     }
-    return if (sawNotFound) ReleaseFetch.NotFound else ReleaseFetch.Failure
+    return when {
+        sawEmpty -> ReleaseFetch.Empty
+        sawNotFound -> ReleaseFetch.NotFound
+        else -> ReleaseFetch.Failure
+    }
 }
 
 /**
@@ -222,24 +277,29 @@ const val RELEASE_CACHE_SCOPE = "release"
 /** 更新检查结果缓存时长：6 小时。 */
 const val RELEASE_CACHE_TTL_MILLIS = 6 * 60 * 60 * 1000L
 
-/** 正式版缓存键带本地版本：升级装包后本地版本变了，旧判定不能复用。 */
-internal fun stableReleaseCacheKey(currentVersion: String): String = "release:stable:$currentVersion"
+/** 正式版缓存键带本地版本：升级装包后本地版本变了，旧判定不能复用；v2 = 改为按 Android 正式版列表筛选。 */
+internal fun stableReleaseCacheKey(currentVersion: String): String = "release:stable:v2:$currentVersion"
 
 /** 开发版缓存键（滚动 tag 固定，不参与版本比较）。 */
 internal const val DEV_RELEASE_CACHE_KEY = "release:dev"
 
 /** 版本比较的判定口径（缓存的远端 JSON 也要走同一套，保证命中与回源结果一致）。 */
 private fun judgeStable(release: GithubRelease, currentVersion: String): ReleaseCheck =
-    if (isNewer(release.tagName.orEmpty(), currentVersion)) {
+    if (release.draft || release.prerelease || !release.tagName.isAndroidStableTag()) {
+        // 非 Android 正式版条目不触发更新提示
+        ReleaseCheck.UpToDate(currentVersion)
+    } else if (isNewer(release.tagName.orEmpty(), currentVersion)) {
         ReleaseCheck.UpdateAvailable(release)
     } else {
         ReleaseCheck.UpToDate(currentVersion)
     }
 
 /**
- * 拉取最新 Release 并与本地版本比对（升级页「检查更新 / 重试」用）。
+ * 拉取最新 Android 正式版 Release 并与本地版本比对（升级页「检查更新 / 重试」用）。
  *
- * 只 GET GitHub `releases/latest`（代理优先、直连兜底）；任何异常都收敛成 [ReleaseCheck.Failed]。
+ * GET GitHub `releases` 列表（代理优先、直连兜底），取第一条非草稿、非预发布且 tag 以
+ * [ANDROID_STABLE_TAG_PREFIX] 开头的条目；不用 `releases/latest`，因为仓库同时有
+ * `web-*` 正式 Release，Web 发版后 `latest` 会指向 Web。任何异常都收敛成 [ReleaseCheck.Failed]。
  * 复用既有 OkHttp 客户端（建议 `AppContainer.clients.thirdParty`，第三方 30s 超时档），不新增依赖。
  *
  * @param cache 传 `AppContainer.cacheRepository` 即启用 6 小时缓存（scope=`release`）；
@@ -262,7 +322,7 @@ suspend fun checkRelease(
         // 坏行（比如老口径写入的残缺 JSON）清掉，别一直占着位置又命中不了。
         if (cached != null) cache.invalidate(key)
     }
-    when (val outcome = fetchRelease(client, gitHubRequestUrls(LATEST_RELEASE_URL))) {
+    when (val outcome = fetchRelease(client, gitHubRequestUrls(STABLE_RELEASES_URL), ::extractLatestStableRelease)) {
         is ReleaseFetch.Success -> {
             cache?.put(
                 key = key,
@@ -273,6 +333,8 @@ suspend fun checkRelease(
             )
             judgeStable(outcome.release, currentVersion)
         }
+        // 仓库里还没有 Android 正式版：视为已是最新，不当成网络失败
+        ReleaseFetch.Empty -> ReleaseCheck.UpToDate(currentVersion)
         ReleaseFetch.NotFound, ReleaseFetch.Failure -> ReleaseCheck.Failed
     }
 }
@@ -299,7 +361,7 @@ suspend fun checkDevRelease(
         if (release != null) return@withContext DevReleaseCheck.Available(release)
         if (cached != null) cache.invalidate(DEV_RELEASE_CACHE_KEY)
     }
-    when (val outcome = fetchRelease(client, gitHubRequestUrls(DEV_RELEASE_URL))) {
+    when (val outcome = fetchRelease(client, gitHubRequestUrls(DEV_RELEASE_URL), ::extractSingleRelease)) {
         is ReleaseFetch.Success -> {
             cache?.put(
                 key = DEV_RELEASE_CACHE_KEY,
@@ -310,7 +372,7 @@ suspend fun checkDevRelease(
             )
             DevReleaseCheck.Available(outcome.release)
         }
-        ReleaseFetch.NotFound -> {
+        ReleaseFetch.NotFound, ReleaseFetch.Empty -> {
             cache?.invalidate(DEV_RELEASE_CACHE_KEY)
             DevReleaseCheck.NotFound
         }
@@ -323,7 +385,7 @@ suspend fun checkDevRelease(
  *
  * 行为约定：**不弹窗、不下载、不安装**；网络失败 / 超时 / 解析失败 / 已是最新一律返回 null，
  * 只有「远端版本确实更新」时才返回解析后的 [GithubRelease]。主控拿到结果后自行决定提示方式。
- * 只检查正式版（`releases/latest`），开发版由用户在「设置 → 更新」里手动切换查看。
+ * 只检查正式版（Android 正式 Release 列表，见 [STABLE_RELEASES_URL]），开发版由用户在「设置 → 更新」里手动切换查看。
  *
  * @param client 复用既有 OkHttp 客户端（建议 `AppContainer.clients.thirdParty`）
  * @param currentVersion 当前应用版本名（`BuildConfig.VERSION_NAME`）
@@ -368,8 +430,11 @@ internal const val GITHUB_REPO_NAME = "NGA-Next"
 internal const val GITHUB_API_REPO_URL =
     "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME"
 
-/** 正式版：最新正式 Release（GitHub 自动排除预发布与草稿）。 */
-internal const val LATEST_RELEASE_URL = "$GITHUB_API_REPO_URL/releases/latest"
+/** Android 正式版 tag 前缀（`android-jpc-v<versionName>`，由 workflow 发布）。 */
+internal const val ANDROID_STABLE_TAG_PREFIX = "android-jpc-v"
+
+/** Android 正式版：拉取 Release 列表后按前缀/正式版条件筛选（避免拿到 Web 的正式 Release）。 */
+internal const val STABLE_RELEASES_URL = "$GITHUB_API_REPO_URL/releases?per_page=30"
 
 /** 开发版：本地发布脚本 `tools/publish-dev.ps1` 维护的滚动预发布 tag。 */
 internal const val DEV_RELEASE_TAG = "android-jpc-dev"
