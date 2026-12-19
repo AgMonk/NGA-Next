@@ -2,6 +2,7 @@ package com.nga.webapi.api
 
 import com.nga.webapi.core.DecodeMode
 import com.nga.webapi.core.Envelope
+import com.nga.webapi.core.GbkSafe
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import com.nga.webapi.core.requireOk
@@ -246,7 +247,7 @@ class PostApi(private val client: NgaClient) {
     ): SendModifyResult = withContext(Dispatchers.IO) {
         val form = buildMap {
             put("post_subject", subject)
-            put("post_content", content)
+            put("post_content", GbkSafe.encodeNotGbk(content))
             put("nojump", "1")
             put("lite", "htmljs")
             // 编辑页 attachments 是**追加语义**：只回传本次新增，不带也不会移除已有附件（§实测补充 2026-12-10 夜 2）
@@ -573,7 +574,7 @@ class PostApi(private val client: NgaClient) {
                 ),
                 form = buildMap {
                     put("post_subject", subject)
-                    put("post_content", content)
+                    put("post_content", GbkSafe.encodeNotGbk(content))
                     put("nojump", "1")
                     put("lite", "htmljs")
                     attachmentsRaw?.let { put("attachments", it) }
@@ -645,7 +646,7 @@ class PostApi(private val client: NgaClient) {
             put("__output", "8")
         }
         val body = buildMap {
-            put("post_content", content)
+            put("post_content", GbkSafe.encodeNotGbk(content))
             put("nojump", "1")
             put("lite", "htmljs")
             attachmentsRaw?.let { put("attachments", it) }

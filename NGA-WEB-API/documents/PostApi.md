@@ -580,9 +580,9 @@ curl -sS -X POST \
 3. 官方 GBK 页面无此问题：HTML 表单提交规范会把页面编码表示不了的字符自动转成 `&#码点;` 数字字符引用，服务端收到纯 GBK 字节。
 
 **客户端修复（已落地）**：提交前逐 code point 判定能否无损编码为 GBK，不能则替换为 `&#<十进制码点>;` 实体（服务端渲染时还原）：
-- Kotlin：`StrUtils.encodeNotGbk`（`PostParamBuilder.kt:51`，仅应用于 `post_content`）。
+- Kotlin：`GbkSafe.encodeNotGbk`（`NGA-WEB-API/kotlin/.../core/GbkSafe.kt`，已接入 `PostApi.sendNew/sendModify/sendReply` 与 `TopicReplyApi.send` 的 `post_content`；2026-12-19 安卓端补齐对齐 web-vite）。
 - web-vite：`utils/gbkSafe.ts` 的 `encodeNotGbk`（应用在 `sendPost` 的 `post_content`）。区间表由 .NET GB2312(936) 编码器**往返验证**生成（24070 可编码码点 → 142 区间，规避 best-fit 误判；U+9FA6 后基本区不含、PUA E000-E864 含、增补平面全不含），生成脚本 `NGA-WEB-API/.tmp/gen-gbk-ranges.ps1`（临时脚本，用完即删，生成方式见 `gbkSafe.ts` 头注释）。
-- 验证：对含 😨 的 2316 字符内容，转义后 `😨 → &#128552;`，其余原样，GBK 编码往返完全无损（2646 字节）。
+- 验证：对含 😨 的 2316 字符内容，转义后 `😨 → &#128552;`，其余原样，GBK 编码往返完全无损（2646 字节）；「蓝❄️球」转义为 `蓝&#10052;&#65039;球`（U+2744 与 U+FE0F 均不在 GBK，2026-12-19 实测复现于回复正文）。
 
 **未覆盖 / 待验证**：
 - `post_subject`（标题）被粘贴 emoji 同样可能触发（服务端处理链路相同），Kotlin 未转义；web-vite 暂不处理（保持与已验证参考一致），实测复现后再加。

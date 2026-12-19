@@ -559,6 +559,24 @@ class PostApiTest {
     }
 
     @Test
+    fun `post content escapes non gbk characters across send paths`() = runBlocking {
+        val raw = "蓝\u2744\uFE0F球"
+        val escaped = "蓝&#10052;&#65039;球"
+
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090110}},"time":1}""")
+        api.sendNew(fid = -993945, subject = "标题", content = raw)
+        assertEquals(escaped, server.last!!.form["post_content"])
+
+        server.respond(replyOkFixture())
+        api.sendReply(fid = -993945, tid = 47523310, pid = 890141583, content = raw)
+        assertEquals(escaped, server.last!!.form["post_content"])
+
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"编辑完毕 ..."}},"time":1}""")
+        api.sendModify(tid = 44276715, pid = 835170143, fid = -993945, subject = "标题", content = raw, appendMode = null)
+        assertEquals(escaped, server.last!!.form["post_content"])
+    }
+
+    @Test
     fun `send reply without attachments omits attach fields`() = runBlocking {
         server.respond(replyOkFixture())
         api.sendReply(fid = -993945, tid = 47523310, pid = 0L, content = "正文")

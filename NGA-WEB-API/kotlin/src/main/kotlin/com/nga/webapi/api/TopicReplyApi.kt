@@ -2,6 +2,7 @@ package com.nga.webapi.api
 
 import com.nga.webapi.core.DecodeMode
 import com.nga.webapi.core.Envelope
+import com.nga.webapi.core.GbkSafe
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaClient
 import com.nga.webapi.core.requireOk
@@ -141,7 +142,7 @@ class TopicReplyApi(private val client: NgaClient) {
         }
         val body = buildMap {
             if (title.isNotBlank()) put("post_subject", title)
-            put("post_content", content)
+            put("post_content", GbkSafe.encodeNotGbk(content))
             put("nojump", "1")
             put("lite", "htmljs")
             attachmentsRaw?.let { put("attachments", it) }

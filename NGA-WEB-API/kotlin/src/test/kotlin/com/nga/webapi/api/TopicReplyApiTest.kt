@@ -243,6 +243,17 @@ class TopicReplyApiTest {
     }
 
     @Test
+    fun `send encodes non gbk characters in content to entities`() = runBlocking {
+        // 「蓝❄️球」：U+2744 / U+FE0F 不在 GBK，服务端 UTF-8→GBK 失败会误报 2048
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.REPLY, fid = -993945, tid = 47523310, pid = 890141583,
+            content = "蓝\u2744\uFE0F球",
+        )
+        assertEquals("蓝&#10052;&#65039;球", server.last!!.form["post_content"])
+    }
+
+    @Test
     fun `send omits blank title and null attachments`() = runBlocking {
         server.respond(sendOkFixture())
         api.send(

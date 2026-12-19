@@ -1617,3 +1617,11 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 3. **对齐来源**：用户中心 `[uid=…]<用户名>[/uid]` 对齐 web-vite `UserCenterView.vue:193`；主题 `[tid=…]<标题>[/tid]` 对齐 `TopicReadView.vue:546`；楼层 `[pid=<pid>]<用户名> 在 <主题标题> 的回复 <pid>[/pid]` 对齐 `TopicReplyItem.vue`（与引用头 `[pid=<pid>,<tid>,<page>]` 同族，只取第一段 pid 即合法）。
 4. **名称兜底**：标题/用户名/版面名为空时分别退化成 `主题 <tid>` / `UID:<uid>` / `版面 <fid>` / `合集 <stid>`，不要输出空标签。
 5. **Android 落点**：全部收敛在 `NGA-ANDROID-JPC/app/src/main/java/com/nga/next/ui/common/ShareLinks.kt`（纯函数 + `ShareLinksTest` 覆盖形态断言），页面只调它，禁止各页自拼字符串。
+
+### 9.62 链接渲染的方括号口径与主题标签剥离（`[权威]` 官方 `bbscode.js`，2026-12-19）
+
+官方 `bbscode.js` 的 `writelink` / `[uid]` 分支渲染链接时，锚内容两端各带一个 `span.apd` 包裹的方括号（页面显示为 `[链接文字]`）；本项目原先的渲染器只输出裸文字，现统一补齐：
+
+1. **覆盖范围**：Android 原生 Compose 渲染器（`BbCodeContent.kt`）、WebView HTML 渲染器（`NGA-BBSCODE-TO-JSON` 的 `BbsCodeHtml.kt`）、web-vite 渲染器（`BbsCodeRender.vue`）中的 `url` / `bbslink` / `tid` / `pid` / `fid` / `stid` / `uid` 链接、裸 URL 自动链接、附件与媒体降级链接；画像报告导出 HTML（`ProfileExport.kt` / `profileExport.ts`）的版面 / 主题 / 用户链接同样显示为 `[文字]`。
+2. **例外**：`@提及` 保持既有约定显示 `@名字`，不加方括号；匿名/无效 `uid`（`#anony_` 或负数）非可点链接，同样不包方括号；`[pid]` 无效时退化为纯文本，不包方括号。
+3. **主题标签剥离（同轮改动）**：复制 / 导出的链接型 BBCode 里，主题标题统一经 `SubjectTags.strip`（Kotlin）/ `stripSubjectTags`（TypeScript）剥掉任意位置 1~24 字的 `[***]` 话题标签并合并连续空白；剥离后为空时标题兜底为「主题」（用户名仍兜底 `UID:<uid>`，版面/合集仍兜底 `版面 <fid>` / `合集 <stid>`）。
