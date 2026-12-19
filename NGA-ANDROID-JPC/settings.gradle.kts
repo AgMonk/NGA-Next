@@ -1,12 +1,15 @@
 pluginManagement {
     repositories {
-        mavenLocal()
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/jcenter") }
-        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
-        maven { url = uri("https://maven.aliyun.com/repository/spring-plugin") }
-        maven { url = uri("https://www.jitpack.io") }
+        // 本机（国内网络）优先 aliyun 镜像；CI（GitHub 海外 runner，自动注入 CI=true）只走官方源。
+        // 实测 aliyun 偶发 HTTP 502 会让 Gradle 插件解析直接失败且不自动回退下一个仓库（2026-12-19 CI）。
+        if (System.getenv("CI").isNullOrBlank()) {
+            mavenLocal()
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/jcenter") }
+            maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+            maven { url = uri("https://maven.aliyun.com/repository/spring-plugin") }
+        }
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -16,6 +19,7 @@ pluginManagement {
         }
         mavenCentral()
         gradlePluginPortal()
+        maven { url = uri("https://www.jitpack.io") }
     }
 }
 
@@ -26,14 +30,16 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        mavenLocal()
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
-        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
-        maven { url = uri("https://maven.aliyun.com/repository/jcenter") }
-        maven { url = uri("https://www.jitpack.io") }
+        if (System.getenv("CI").isNullOrBlank()) {
+            mavenLocal()
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
+            maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+            maven { url = uri("https://maven.aliyun.com/repository/jcenter") }
+        }
         google()
         mavenCentral()
+        maven { url = uri("https://www.jitpack.io") }
     }
 }
 
