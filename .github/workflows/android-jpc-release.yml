@@ -142,11 +142,23 @@ jobs:
         uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
+      # ubuntu-latest 自带 Android SDK（ANDROID_HOME 已设），直接用其中的 sdkmanager 补装组件。
+      # 不用 android-actions/setup-android@v3：它内部执行 `sdkmanager tools`，
+      # 在 runner 预装的 cmdline-tools 16.x 上该旧包不存在，会直接失败（2026-12-19 实测）。
       - name: 安装 SDK 组件（platform 37.1 / build-tools 37.0.0）
-        run: sdkmanager --install "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMGR=$(command -v sdkmanager || true)
+          if [ -z "$SDKMGR" ]; then
+            SDKMGR=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          fi
+          if [ -z "$SDKMGR" ] || [ ! -x "$SDKMGR" ]; then
+            echo "找不到 sdkmanager（ANDROID_HOME=$ANDROID_HOME）" >&2
+            exit 1
+          fi
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" --install "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
       - name: Setup Gradle（缓存 ~/.gradle，复用 wrapper 与依赖）
         uses: gradle/actions/setup-gradle@v4
