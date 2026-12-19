@@ -185,7 +185,7 @@ jobs:
         run: |
           # git 索引里 gradlew 若丢了可执行位（Windows 侧提交常见），Linux runner 上会 exit 126
           chmod +x gradlew
-          ./gradlew :app:assembleRelease -PngaVersionName="$VERSION" --no-daemon --info
+          ./gradlew :app:assembleRelease -PngaVersionName="$VERSION" --no-daemon
 
       - name: 校验签名证书与密钥库一致
         env:
@@ -200,7 +200,7 @@ jobs:
           BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
           "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.out"
           # 证书指纹必须与 Secrets 里的 keystore 一致（防误用 debug 签名或别的 keystore）
-          APK_CERT=$(awk -F': ' '/certificate SHA-256 digest/ {print $2; exit}' "$RUNNER_TEMP/apksigner.out" \
+          APK_CERT=$(awk -F': ' '/SHA-256 digest/ {print $NF; exit}' "$RUNNER_TEMP/apksigner.out" \
             | tr -d '[:space:]' | tr 'A-F' 'a-f')
           KEY_CERT=$(keytool -exportcert -keystore "$KEYSTORE_PATH" \
             -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" \
