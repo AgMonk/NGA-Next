@@ -13,6 +13,9 @@
 import type { DistributionRow } from '@/utils/profileStats'
 import { fmtDuration, fmtMs, fmtTime } from '@/utils/profileStats'
 import { gbkSubmitBytes } from '@/utils/gbkSafe'
+import { stripSubjectTags } from '@/utils/subjectTags'
+
+export { stripSubjectTags }
 
 /** 某版面的主题明细（版面名在视图层解析好） */
 export interface ForumTopicEntry {
@@ -78,9 +81,9 @@ function displayName(d: ProfileReportData): string {
 /** 官方站根地址（HTML 导出用；与 `TopicListView` 分享链接同源） */
 const OFFICIAL_BASE = 'https://bbs.nga.cn'
 
-/** BBCode 用户链接：`[uid=]<名字>[/uid]` */
+/** BBCode 用户链接：`[uid=]<名字>[/uid]`（名字里的 `[***]` 话题标签先剥离） */
 function bbUser(uid: number, name: string): string {
-  return `[uid=${uid}]${name}[/uid]`
+  return `[uid=${uid}]${stripSubjectTags(name)}[/uid]`
 }
 
 /**
@@ -90,28 +93,15 @@ function bbUser(uid: number, name: string): string {
  * `ngaLink.ts` 已支持 `/read.php?…` 这类相对写法）。
  */
 function bbForum(fid: number, stid: number | undefined, name: string): string {
-  if (stid) return `[url=${forumPath(stid, fid)}]${name || `合集 ${stid}`}[/url]`
-  if (fid) return `[url=${forumPath(undefined, fid)}]${name || `版面 ${fid}`}[/url]`
-  return name
-}
-
-/**
- * 主题标题的话题标签（`[有剧透]` / `[攻略]` 这类中括号段，官方话题标签拼在标题前缀）。
- * 只剥**开头连续**的标签段；整条标题全是标签时不剥（避免标题变空）。
- */
-const SUBJECT_TAG_PREFIX = /^(?:\s*\[[^[\]]{1,24}\]\s*)+/
-
-/** 导出 / 明细展示前统一去掉标题开头的话题标签（BBCode / HTML / SVG 同口径）。 */
-export function stripSubjectTags(subject: string): string {
-  const raw = (subject || '').trim()
-  if (!raw) return raw
-  const stripped = raw.replace(SUBJECT_TAG_PREFIX, '').trim()
-  return stripped || raw
+  const text = stripSubjectTags(name)
+  if (stid) return `[url=${forumPath(stid, fid)}]${text || `合集 ${stid}`}[/url]`
+  if (fid) return `[url=${forumPath(undefined, fid)}]${text || `版面 ${fid}`}[/url]`
+  return text
 }
 
 /** BBCode 主题链接：`[tid=]<标题>[/tid]` */
 function bbTopic(tid: number, subject: string): string {
-  const text = stripSubjectTags(subject) || '（无标题）'
+  const text = stripSubjectTags(subject) || '主题'
   return tid ? `[tid=${tid}]${text}[/tid]` : text
 }
 
@@ -292,14 +282,14 @@ function esc(s: string): string {
 /** 版面名 HTML：可点击时为官方绝对地址，汇总行（fid=0）为纯文本 */
 function htmlForum(r: { fid: number; stid?: number; name: string }): string {
   if (!r.fid && !r.stid) return esc(r.name)
-  return `<a class="lnk" href="${forumUrl(r.fid, r.stid)}" target="_blank" rel="noopener">${esc(r.name)}</a>`
+  return `<a class="lnk" href="${forumUrl(r.fid, r.stid)}" target="_blank" rel="noopener">[${esc(r.name)}]</a>`
 }
 
 /** 主题标题 HTML：有 tid 时链到官方主题页 */
 function htmlTopic(tid: number, subject: string): string {
-  const text = esc(stripSubjectTags(subject) || '（无标题）')
+  const text = esc(stripSubjectTags(subject) || '主题')
   return tid
-    ? `<a class="lnk" href="${topicUrl(tid)}" target="_blank" rel="noopener">${text}</a>`
+    ? `<a class="lnk" href="${topicUrl(tid)}" target="_blank" rel="noopener">[${text}]</a>`
     : text
 }
 
@@ -381,7 +371,7 @@ ${g.topics
 </head>
 <body>
 <div class="wrap">
-  <h1>用户画像分析 · <a class="lnk" href="${userUrl(d.uid)}" target="_blank" rel="noopener">${esc(displayName(d))}</a></h1>
+  <h1>用户画像分析 · <a class="lnk" href="${userUrl(d.uid)}" target="_blank" rel="noopener">[${esc(displayName(d))}]</a></h1>
   <ul class="meta">
     ${meta}
   </ul>
@@ -484,7 +474,7 @@ export function buildReportSvg(d: ProfileReportData): string {
     y += ROW_H
   } else {
     for (const g of d.topicGroups.slice(0, 20)) {
-      const samples = g.topics.slice(0, 3).map((t) => stripSubjectTags(t.subject) || '（无标题）')
+      const samples = g.topics.slice(0, 3).map((t) => stripSubjectTags(t.subject) || '主题')
       const line = `${g.name}（${g.count}）：${samples.join('、') || '—'}${
         g.topics.length > 3 ? ' …' : ''
       }`

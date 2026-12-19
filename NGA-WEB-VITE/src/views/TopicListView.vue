@@ -33,6 +33,7 @@ import { useFavorForumsStore } from '@/stores/favorForums'
 import { favorAdd, favorDel, parseSubForums, type SubForumEntry } from '@/api/forum'
 import BlockedPlaceholder from '@/components/BlockedPlaceholder.vue'
 import { useBlockFilterStore } from '@/stores/blockFilter'
+import { stripSubjectTags } from '@/utils/subjectTags'
 
 /** 表格行：作者回复检索会多带 `__P`（命中的那条回复） */
 type Row = TopicRow & { __P?: AuthorReplyExcerpt }
@@ -759,7 +760,7 @@ async function onShare(kind: 'bbscode' | 'url') {
     : `https://bbs.nga.cn/thread.php?fid=${fid.value}`
   const text =
     kind === 'bbscode'
-      ? `[url=${link}][b]${forumName.value}[/b][/url]`
+      ? `[url=${link}][b]${stripSubjectTags(forumName.value)}[/b][/url]`
       : link
   try {
     await navigator.clipboard.writeText(text)

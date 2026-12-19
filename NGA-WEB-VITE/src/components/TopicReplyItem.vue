@@ -35,6 +35,7 @@ import { lookupIpLoc } from '@/utils/ipLoc'
 import { formatFromClient } from '@/utils/fromClient'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
+import { stripSubjectTags } from '@/utils/subjectTags'
 
 const props = defineProps<{
   item: ReplyItem
@@ -285,8 +286,9 @@ async function rate(value: 1 | -1) {
 /** 楼层分享：可见楼层必有 pid，不存在 pid 缺失的回退分支（NGA-WEB-API 00-conventions §9.61 同口径） */
 const shareUrl = computed(() => `https://bbs.nga.cn/read.php?pid=${props.item.pid}`)
 const shareCode = computed(() => {
-  const title = props.item.subject || props.detail.subject
-  return `[pid=${props.item.pid}]${displayName.value} 在 ${title} 的回复 ${props.item.pid}[/pid]`
+  const title = stripSubjectTags(props.item.subject || props.detail.subject) || '主题'
+  const user = stripSubjectTags(displayName.value)
+  return `[pid=${props.item.pid}]${user} 在 ${title} 的回复 ${props.item.pid}[/pid]`
 })
 
 /* ===== 楼中楼评论 / 热评子项 ===== */

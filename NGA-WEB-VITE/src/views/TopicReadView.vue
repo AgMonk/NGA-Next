@@ -30,6 +30,7 @@ import VoteBlock from '@/components/VoteBlock.vue'
 import BlockedPlaceholder from '@/components/BlockedPlaceholder.vue'
 import { useBlockFilterStore } from '@/stores/blockFilter'
 import type { BlockHit } from '@/utils/blockMatch'
+import { stripSubjectTags } from '@/utils/subjectTags'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
@@ -543,7 +544,8 @@ function shareOfficial() {
 
 function shareBbscode() {
   if (!detail.value) return
-  copyText(`[tid=${detail.value.tid}]${detail.value.subject}[/tid]`, '论坛代码')
+  const subject = stripSubjectTags(detail.value.subject) || '主题'
+  copyText(`[tid=${detail.value.tid}]${subject}[/tid]`, '论坛代码')
 }
 
 function jumpPid(pid: number) {

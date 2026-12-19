@@ -436,6 +436,15 @@ export default defineComponent({
      * 带修饰键时由 RouterLink 交还浏览器开新标签，与原来的手写判断等价）。
      * 路由解析失败（参数缺失等）由 RouterLink 自行处理，这里不再预先 resolve。
      */
+    /**
+     * 链接文字两端的中括号（对齐官方 `bbscode.js` `writelink` / `[uid]` 的渲染口径）：
+     * 官方渲染器给每个链接的锚内容外包 `[` 与 `]` 两个 `span.apd`，这里用同样的文本节点包一层。
+     */
+    function withLinkBrackets(children: VNode[] | string): VNode[] {
+      const inner = typeof children === 'string' ? [h('span', children)] : children
+      return [h('span', { class: 'bb-link-bracket' }, '['), ...inner, h('span', { class: 'bb-link-bracket' }, ']')]
+    }
+
     function internalAnchor(loc: RouteLocationRaw, children: VNode[] | string): VNode {
       return h(
         RouterLink,
@@ -456,7 +465,7 @@ export default defineComponent({
       if (segs.length === 1 && !segs[0].link) return h('span', content)
       return h(
         Fragment,
-        segs.map((s) => (s.link ? internalAnchor(s.link, s.text) : h('span', s.text))),
+        segs.map((s) => (s.link ? internalAnchor(s.link, withLinkBrackets(s.text)) : h('span', s.text))),
       )
     }
 
@@ -639,7 +648,7 @@ export default defineComponent({
           h(
             'a',
             { href: mediaSrc(url), class: 'bb-link', target: '_blank', rel: 'noopener noreferrer' },
-            mediaNameOf(url) || `[${node.name}]`,
+            withLinkBrackets([h('span', mediaNameOf(url) || `[${node.name}]`)]),
           ),
         ])
       }
@@ -781,7 +790,7 @@ export default defineComponent({
           return h('span', kids)
         case 'url': {
           const raw = (value || textOf(node.children)).trim()
-          const inner = renderNodes(node.children, { linkify: false })
+          const inner = withLinkBrackets(renderNodes(node.children, { linkify: false }))
           const internal = parseNgaLink(raw)
           if (internal) return internalAnchor(internal, inner)
           const href = toProxyUrl(raw) ?? raw
@@ -801,8 +810,10 @@ export default defineComponent({
           if (!src) return h('span', { class: 'bb-muted' }, '[附件]')
           const proxied = toProxyUrl(src)
           return h('a', { href: proxied, target: '_blank', rel: 'noopener noreferrer', class: 'bb-link bb-attach' }, [
+            h('span', { class: 'bb-link-bracket' }, '['),
             h('span', { class: 'bb-attach-icon' }, '📎'),
             h('span', name),
+            h('span', { class: 'bb-link-bracket' }, ']'),
           ])
         }
         case 'quote':
@@ -873,7 +884,10 @@ export default defineComponent({
           return h('h4', { class: 'bb-heading' }, kids)
         case 'tid': {
           const tid = value || textOf(node.children)
-          return internalAnchor({ name: 'topic-read', params: { tid } }, renderNodes(node.children, { linkify: false }))
+          return internalAnchor(
+            { name: 'topic-read', params: { tid } },
+            withLinkBrackets(renderNodes(node.children, { linkify: false })),
+          )
         }
         case 'pid': {
           // 官方形态三种：`[pid=<pid>]`、`[pid=<pid>,<tid>]`、`[pid=<pid>,<tid>,<page>]`。
@@ -884,7 +898,7 @@ export default defineComponent({
             .split(',')
             .map((s) => Number(s.trim()))
           const [pid, tid] = parts
-          const inner = renderNodes(node.children, { linkify: false })
+          const inner = withLinkBrackets(renderNodes(node.children, { linkify: false }))
           if (Number.isFinite(pid) && pid > 0) {
             // 跳转（原有行为）＋ 尾部「+」按钮（查看该楼正文，不跳页）
             const plus = h(
@@ -921,19 +935,28 @@ export default defineComponent({
             // 带 tid 的站内链接是 router-link，非左键（新标签）保持原样，仅左键左转后关弹窗
             return h('span', { class: 'bb-pid' }, [anchor, plus])
           }
-          return h('span', inner)
+          return h('span', renderNodes(node.children, { linkify: false }))
         }
         case 'fid':
-          return internalAnchor({ name: 'topic-list', params: { fid: value } }, renderNodes(node.children, { linkify: false }))
+          return internalAnchor(
+            { name: 'topic-list', params: { fid: value } },
+            withLinkBrackets(renderNodes(node.children, { linkify: false })),
+          )
         case 'stid':
-          return internalAnchor({ name: 'topic-list-set', params: { stid: value } }, renderNodes(node.children, { linkify: false }))
+          return internalAnchor(
+            { name: 'topic-list-set', params: { stid: value } },
+            withLinkBrackets(renderNodes(node.children, { linkify: false })),
+          )
         case 'uid': {
           // 匿名/无效 uid（#anony_ 串或负数）：无用户中心可跳，显示文本
           if (value.startsWith('#anony_') || /^-\d+$/.test(value)) {
             const name = anonymousNameOf(value) ?? textOf(node.children) ?? value
             return h('span', { class: 'bb-at' }, name)
           }
-          return internalAnchor({ name: 'user-center', params: { uid: value } }, renderNodes(node.children, { linkify: false }))
+          return internalAnchor(
+            { name: 'user-center', params: { uid: value } },
+            withLinkBrackets(renderNodes(node.children, { linkify: false })),
+          )
         }
         case 'smile': {
           // 查 bbscode-smiles 映射（[s::1] / [s:a2:干杯]）；未命中降级为占位文本

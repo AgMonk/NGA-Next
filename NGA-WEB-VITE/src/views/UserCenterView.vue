@@ -32,6 +32,7 @@ import AvatarEditDialog from '@/components/AvatarEditDialog.vue'
 import NewMessageDialog from '@/components/NewMessageDialog.vue'
 import { useAccountsStore } from '@/stores/accounts'
 import { useBlockFilterStore } from '@/stores/blockFilter'
+import { stripSubjectTags } from '@/utils/subjectTags'
 
 const route = useRoute()
 const router = useRouter()
@@ -190,7 +191,7 @@ async function onShare(kind: 'bbscode' | 'url') {
   const d = info.value
   if (!d || !(Number(d.uid) > 0)) return
   const official = `https://bbs.nga.cn/nuke.php?func=ucp&uid=${d.uid}`
-  const text = kind === 'bbscode' ? `[uid=${d.uid}]${d.username}[/uid]` : official
+  const text = kind === 'bbscode' ? `[uid=${d.uid}]${stripSubjectTags(d.username)}[/uid]` : official
   try {
     await navigator.clipboard.writeText(text)
     ElMessage.success(kind === 'bbscode' ? '已复制 BBCode 链接' : '已复制官方链接')
