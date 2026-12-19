@@ -182,7 +182,10 @@ jobs:
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease -PngaVersionName="$VERSION" --no-daemon
+        run: |
+          # git 索引里 gradlew 若丢了可执行位（Windows 侧提交常见），Linux runner 上会 exit 126
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease -PngaVersionName="$VERSION" --no-daemon
 
       - name: 校验签名证书与密钥库一致
         env:
