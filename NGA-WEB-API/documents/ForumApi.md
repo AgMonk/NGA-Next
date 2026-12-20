@@ -337,6 +337,8 @@ ParseError(envelope(len=201, head=<html><head><meta http-equiv='Content-Type' co
 
 `action=get` 在 Cookie 尚未落到 `NgaClient` 时会走未登录分支，`favorList()` 抛异常。若按 `fid` 单键做 `LaunchedEffect`，冷启动第一次进版面拿到的是「全部未收藏」，之后即使登录态就绪也不会重查（真机表现为「明明已收藏却一直显示 ☆」）。客户端做法：`LaunchedEffect(favorKey, activeUid)`，`activeUid` 一就绪就重查一次；`favorKey = stid ?: fid`，合集与版面分开收藏。
 
-### 10.3 `FavorForum` 的合集判据
+### 10.3 `FavorForum` 的合集判据与跳转（`stid` 字段）
 
-合集收藏时 `id` 与 `fid` 不一致（`id != fid` 即合集，见 `FavorForum.isCollection`），但两者都会出现在列表里；客户端判「本版是否已收藏」用 `it.fid == favorKey || it.id == favorKey`，别只比 `fid`。
+`forum_favor2` 合集收藏条目实测形态为 `{id, stid, name}`：**`fid` 缺失**、`id` 与 `stid` 均等于合集 id（见 `00-conventions.md` §9.23.3）。Kotlin `FavorForum` 必须保留可选字段 `stid: Long = 0`（缺省 0），`isCollection = stid > 0 || (id != 0 && id != fid)`。
+- 列表展示 / 收藏态比较：`fid` 或 `stid` / `id` 均可参与判断；
+- **点击跳转**：合集条目必须走 `thread.php?stid=<stid>` 通道（`fid` 不能当合集 id 用）；普通版面（含负 fid 个人版面）仍走 `fid`。Android 端由 `favorForumTarget` 统一解析，避免把缺失的 `fid=0` 当普通版面请求。

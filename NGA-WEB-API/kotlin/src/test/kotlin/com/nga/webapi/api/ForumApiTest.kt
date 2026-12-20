@@ -78,7 +78,8 @@ class ForumApiTest {
         server.respondJson(
             """{"data":[[
                 {"id":-195362,"fid":-195362,"name":"少前2：追放","info":null},
-                {"id":-60157311,"fid":-60157311,"name":"少前:云图计划","info":{"0":1}}
+                {"id":-60157311,"fid":-60157311,"name":"少前:云图计划","info":{"0":1}},
+                {"id":35925536,"stid":35925536,"name":"游戏合集"}
             ]],"time":1}""",
         )
 
@@ -91,9 +92,16 @@ class ForumApiTest {
         assertTrue(q, q.contains("__output=11"))
 
         assertEquals(1, groups.size)
-        assertEquals(2, groups[0].forums.size)
+        assertEquals(3, groups[0].forums.size)
         assertEquals("少前2：追放", groups[0].forums[0].name)
         assertEquals(-60157311L, groups[0].forums[1].fid)
+        // 合集收藏条目：fid 缺失（默认 0），stid / id = 合集 id
+        val collection = groups[0].forums[2]
+        assertEquals(0L, collection.fid)
+        assertEquals(35925536L, collection.stid)
+        assertEquals(35925536L, collection.id)
+        assertTrue(collection.isCollection)
+        assertTrue(!groups[0].forums[0].isCollection)
     }
 
     @Test

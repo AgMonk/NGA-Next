@@ -71,9 +71,14 @@ data class FavorForum(
     val fid: Long = 0,
     val name: String = "",
     val info: JsonElement? = null,
+    /** 合集收藏 ID（`forum_favor2` 合集条目为 `{id, stid, name}`，`fid` 缺失；普通版面为 0）。 */
+    val stid: Long = 0,
 ) {
-    /** 合集收藏时 `id` 与 `fid` 一样会带负号或大数值，展示与跳转一律以 [fid] 为准。 */
-    val isCollection: Boolean get() = id != 0L && id != fid
+    /**
+     * 合集收藏判据：优先看 `stid > 0`；旧形态 `id != fid` 仍兼容。
+     * 注意：合集条目 `fid` 缺失（默认 0），跳转必须走 `stid` 通道，不能把 `id` 当 `fid`。
+     */
+    val isCollection: Boolean get() = stid > 0L || (id != 0L && id != fid)
 }
 
 /** 收藏版面按分组（`data` 是「数组的数组」）。 */
