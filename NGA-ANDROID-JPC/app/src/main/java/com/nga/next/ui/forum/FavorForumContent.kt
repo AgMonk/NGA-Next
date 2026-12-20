@@ -42,6 +42,7 @@ import com.nga.next.data.BlockEntry
 import com.nga.next.data.BlockMode
 import com.nga.next.data.dropAfterHorizontally
 import com.nga.next.data.favorForumKey
+import com.nga.next.data.favorForumTarget
 import com.nga.next.data.matchForum
 import com.nga.next.data.moveItem
 import com.nga.next.viewmodel.ForumFavorUiState
@@ -52,8 +53,8 @@ import com.nga.webapi.model.FavorForum
  * 布局 `fragment_main_community_favor_forum.xml`）。
  *
  * 数据源是 3.4/10.7 的 `forum_favor2`：服务端按「数组的数组」返回分组，VM 侧按 `index`
- * 排序后铺平——旧 App 也只展示一层、不显分组名。合集收藏在名称后直接拼「[合]」，点击跳转以
- * `FavorForum.fid` 为准。三态 Loading / Error / Ready；空列表走引导文案，不当错误。
+ * 排序后铺平——旧 App 也只展示一层、不显分组名。合集收藏在名称后拼「[合]」，点击时普通版面走
+ * `fid`、合集走 `stid`（服务端合集收藏条目 `fid` 缺失，见 [favorForumTarget]）。三态 Loading / Error / Ready；空列表走引导文案，不当错误。
  *
  * 布局：2026-12-15 验收口径起与「版面分组」共用 3 列网格（`ForumEntryCell`，图标在上、
  * 名称在下、两行截断），底部通栏给出收藏总数。
@@ -160,7 +161,10 @@ fun ForumFavorPanel(
                                 fid = forum.fid,
                                 name = forum.name,
                                 isCollection = forum.isCollection,
-                                onClick = { onOpenForum(forum.fid, null, forum.name) },
+                                onClick = {
+                                    val target = favorForumTarget(forum)
+                                    onOpenForum(target.fid, target.stid, forum.name)
+                                },
                             )
                         }
                     }

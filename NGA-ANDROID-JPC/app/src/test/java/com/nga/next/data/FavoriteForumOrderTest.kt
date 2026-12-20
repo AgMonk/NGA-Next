@@ -223,4 +223,34 @@ class FavoriteForumOrderTest {
     fun `dropAfterHorizontally 坐标非正序默认之后`() {
         assertTrue(dropAfterHorizontally(pointerX = 10f, left = 100f, right = 0f))
     }
+
+    // ==================== 收藏条目跳转目标 ====================
+
+    @Test
+    fun `收藏合集新形态 fid 缺失时走 stid 通道`() {
+        val collection = FavorForum(id = 35925536L, fid = 0L, name = "游戏合集", stid = 35925536L)
+
+        val target = favorForumTarget(collection)
+
+        assertEquals(0L, target.fid)
+        assertEquals(35925536L, target.stid)
+    }
+
+    @Test
+    fun `收藏合集旧形态 id 不等于 fid 时也用 id 当 stid`() {
+        val collection = FavorForum(id = 35925536L, fid = 0L, name = "旧合集")
+
+        val target = favorForumTarget(collection)
+
+        assertEquals(35925536L, target.stid)
+    }
+
+    @Test
+    fun `普通版面收藏与个人版面仍走 fid`() {
+        val normal = FavorForum(id = 650L, fid = 650L, name = "原神")
+        val personal = FavorForum(id = -993945L, fid = -993945L, name = "个人版面")
+
+        assertEquals(FavorForumTarget(fid = 650L, stid = null), favorForumTarget(normal))
+        assertEquals(FavorForumTarget(fid = -993945L, stid = null), favorForumTarget(personal))
+    }
 }

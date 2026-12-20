@@ -14,6 +14,24 @@ import com.nga.webapi.model.FavorForum
 /** 收藏版面在本地顺序里的稳定 key：fid 与 id 都带上，合集（id ≠ fid）不会和普通版面撞键。 */
 fun favorForumKey(forum: FavorForum): String = "${forum.fid}:${forum.id}"
 
+/** 收藏条目的跳转目标：普通版面走 `fid`，合集必须走 `stid`（服务端合集条目 `fid` 缺失 / 为 0）。 */
+data class FavorForumTarget(val fid: Long, val stid: Long?)
+
+/**
+ * 解析收藏条目的跳转参数：
+ * - `stid > 0`（当前 `forum_favor2` 合集形态 `{id, stid, name}`）→ 走合集通道；
+ * - 旧形态合集 `id != fid` 且 `id > 0` → 用 `id` 当 `stid`；
+ * - 其余按普通版面 `fid`（含负 fid 个人版面）跳转。
+ */
+fun favorForumTarget(forum: FavorForum): FavorForumTarget {
+    val stid = when {
+        forum.stid > 0L -> forum.stid
+        forum.isCollection && forum.id > 0L -> forum.id
+        else -> null
+    }
+    return FavorForumTarget(fid = forum.fid, stid = stid)
+}
+
 /**
  * 按本地自定义顺序重排服务端返回的收藏版面：
  *
