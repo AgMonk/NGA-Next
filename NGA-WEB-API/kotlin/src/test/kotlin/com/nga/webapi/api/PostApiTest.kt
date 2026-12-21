@@ -584,6 +584,47 @@ class PostApiTest {
         assertNull(server.last!!.form["attachments_check"])
     }
 
+    // ---------- @提及 mention（官方 post.js:3564-3579,3638） ----------
+
+    @Test
+    fun `mention extracts at names trims dedupes and caps at five`() {
+        // 正常提取：去首尾空白、按首次出现顺序去重、tab 拼接（名字 2~30 字符，单字不匹配）
+        assertEquals("甲甲\t乙乙", PostApi.mentionOf("[@甲甲] 你好 [@ 乙乙 ] [@甲甲]"))
+        // 最多 5 个（官方 i>4 break）
+        assertEquals(
+            "一一\t二二\t三三\t四四\t五五",
+            PostApi.mentionOf("[@一一][@二二][@三三][@四四][@五五][@六六]"),
+        )
+        // 不匹配：少于 2 字符、超过 30 字符、无方括号、跨换行
+        assertNull(PostApi.mentionOf("普通正文"))
+        assertNull(PostApi.mentionOf("[@甲]"))
+        assertNull(PostApi.mentionOf("[@a]"))
+        assertNull(PostApi.mentionOf("[@${"长".repeat(31)}]"))
+        assertNull(PostApi.mentionOf("[@甲甲\n乙乙]"))
+    }
+
+    @Test
+    fun `send paths carry mention field from post content`() = runBlocking {
+        val content = "回复 [@甲甲] 和 [@乙乙]"
+
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090111}},"time":1}""")
+        api.sendNew(fid = -993945, subject = "标题", content = content)
+        assertEquals("甲甲\t乙乙", server.last!!.form["mention"])
+
+        server.respond(replyOkFixture())
+        api.sendReply(fid = -993945, tid = 47523310, pid = 890141583, content = content)
+        assertEquals("甲甲\t乙乙", server.last!!.form["mention"])
+
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"编辑完毕 ..."}},"time":1}""")
+        api.sendModify(tid = 44276715, pid = 835170143, fid = -993945, subject = "标题", content = content, appendMode = null)
+        assertEquals("甲甲\t乙乙", server.last!!.form["mention"])
+
+        // 无 [@xxx] 时不下发 mention 字段
+        server.respond(replyOkFixture())
+        api.sendReply(fid = -993945, tid = 47523310, pid = 890141583, content = "普通回复")
+        assertNull(server.last!!.form["mention"])
+    }
+
     // ---------- 发帖提示（12.7 get_post_hint，PostApi.md §8） ----------
 
     @Test

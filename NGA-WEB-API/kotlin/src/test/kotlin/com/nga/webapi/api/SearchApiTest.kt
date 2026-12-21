@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -248,5 +249,30 @@ class SearchApiTest {
         server.respondJson("""{"data":[{"username":"nobody"}],"time":1}""")
         val err = runCatching { searchApi.resolveUidByUsername("nobody") }.exceptionOrNull()
         assertTrue("应为 ParseError：$err", err is NgaApiException.ParseError)
+    }
+
+    // ==================== 正文 `[@xxx]` 提及解析（2026-12-21） ====================
+
+    @Test
+    fun `mention numeric prefers username lookup`() = runBlocking {
+        server.respondJson("""{"data":[{"uid":777,"username":"12345"}],"time":1}""")
+        // 纯数字先按用户名反查：查到就用该用户名的 uid，而不是直接把 12345 当 uid
+        assertEquals(777L, searchApi.resolveUserByNameOrUid("12345"))
+        assertTrue(server.last!!.query.contains("username=12345"))
+    }
+
+    @Test
+    fun `mention numeric falls back to uid when username missing`() = runBlocking {
+        server.respondJson("""{"data":[],"time":1}""")
+        assertEquals(12345L, searchApi.resolveUserByNameOrUid("12345"))
+    }
+
+    @Test
+    fun `mention non numeric missing returns null`() = runBlocking {
+        server.respondJson("""{"data":[],"time":1}""")
+        assertNull(searchApi.resolveUserByNameOrUid("不存在的人"))
+        assertEquals(null, SearchApi.uidFallbackOf("不存在的人"))
+        assertEquals(null, SearchApi.uidFallbackOf("0"))
+        assertEquals(42L, SearchApi.uidFallbackOf(" 42 "))
     }
 }

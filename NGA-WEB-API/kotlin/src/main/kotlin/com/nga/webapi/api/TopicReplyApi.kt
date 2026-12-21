@@ -143,6 +143,8 @@ class TopicReplyApi(private val client: NgaClient) {
         val body = buildMap {
             if (title.isNotBlank()) put("post_subject", title)
             put("post_content", GbkSafe.encodeNotGbk(content))
+            // @提及：从原始正文提取 [@用户名]，tab 分隔（官方 post.js:3564-3579,3638）
+            PostApi.mentionOf(content)?.let { put("mention", it) }
             put("nojump", "1")
             put("lite", "htmljs")
             attachmentsRaw?.let { put("attachments", it) }

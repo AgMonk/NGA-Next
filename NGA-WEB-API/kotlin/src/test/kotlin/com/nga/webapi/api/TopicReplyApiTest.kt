@@ -265,4 +265,22 @@ class TopicReplyApiTest {
         assertNull(form["attachments"])
         assertNull(form["attachments_check"])
     }
+
+    @Test
+    fun `send carries mention extracted from at names`() = runBlocking {
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.REPLY, fid = -993945, tid = 47523310, pid = 890141583,
+            content = "[@甲甲] 你好 [@乙乙]",
+        )
+        assertEquals("甲甲\t乙乙", server.last!!.form["mention"])
+
+        // 无 [@xxx] 时不下发
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.REPLY, fid = -993945, tid = 47523310, pid = 890141583,
+            content = "普通回复",
+        )
+        assertNull(server.last!!.form["mention"])
+    }
 }

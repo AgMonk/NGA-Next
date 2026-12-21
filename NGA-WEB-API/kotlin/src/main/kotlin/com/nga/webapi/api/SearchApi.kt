@@ -62,4 +62,26 @@ class SearchApi(
             ?: throw NgaApiException.ParseError("ucp get 未返回 uid：$raw")
         return uid
     }
+
+    /**
+     * 正文 `[@xxx]` 提及的目标解析（用户中心入口）。
+     *
+     * 规则（用户要求 2026-12-21）：@ 后面是纯数字时**优先按用户名**反查；
+     * 用户名不存在时再按 **uid** 处理。非纯数字且查不到 → null。
+     */
+    suspend fun resolveUserByNameOrUid(rawName: String): Long? {
+        val name = rawName.trim()
+        if (name.isEmpty()) return null
+        runCatching { resolveUidByUsername(name) }.getOrNull()?.let { return it }
+        return uidFallbackOf(name)
+    }
+
+    companion object {
+        /** `[@]` 纯数字回退为 uid 的目标值；非纯数字 / 0 返回 null。 */
+        fun uidFallbackOf(raw: String): Long? {
+            val t = raw.trim()
+            if (t.isEmpty() || !t.all { it in '0'..'9' }) return null
+            return t.toLongOrNull()?.takeIf { it > 0L }
+        }
+    }
 }

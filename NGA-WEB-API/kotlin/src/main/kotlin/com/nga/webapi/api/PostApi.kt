@@ -70,16 +70,43 @@ class PostApi(private val client: NgaClient) {
         val newTid: Long?,
     )
 
-    private companion object {
-        /** `post_opt` 位：同步动态并通知我（`_OPT_REPLY_FOLLOW_PUSH`，官方 `post.js:56`）。 */
-        const val OPT_REPLY_FOLLOW_PUSH = 8192
+    companion object {
+        /**
+         * `post_opt` 位：同步动态并通知我（`_OPT_REPLY_FOLLOW_PUSH`，官方 `post.js:56`）。
+         */
+        private const val OPT_REPLY_FOLLOW_PUSH = 8192
 
         /**
          * `tpic_misc_bit1` 位：回复仅一次 / 单贴回复（`2^30`，官方 `post.js:50,1666`、旧 App
          * `TopicStatus.kt:38`、PostApi.md「回复仅一次」口径；2026-12-16 裁决废弃 `reply_once`）。
          * 仅新主题发送。
          */
-        const val TPIC_MISC_BIT1_REPLY_ONCE = 1073741824
+        private const val TPIC_MISC_BIT1_REPLY_ONCE = 1073741824
+
+        /**
+         * 官方 `post.js:3564-3579`：`[@xxx]` 内用户名长度 2~30（`.` 不匹配换行），最多取 5 个。
+         * 这里用 `[^\]\r\n]` 代替 `.`：官方 `.` 会把中间的 `]` 吞进去，导致正文里多个
+         * `[@甲] … [@乙]` 被并成一个跨段匹配；单条 `[@xxx]` 结果与官方一致。
+         */
+        private val MENTION_REGEX = Regex("""\[@([^\]\r\n]{2,30}?)\]""")
+        private const val MENTION_MAX = 5
+
+        /**
+         * 从正文提取 `mention` 字段（官方 `post.js:3564-3579`）：
+         * 匹配 `[@用户名]`（2~30 字符），去首尾空白、按首次出现顺序去重，最多 5 个，
+         * 以 `\t` 拼接；无有效项返回 null（调用方不下发该字段）。
+         *
+         * 发新主题 / 回复 / 引用 / 编辑 / 贴条都会携带（官方 `argmap.mention` 对所有动作生效）。
+         */
+        fun mentionOf(content: String): String? {
+            val names = LinkedHashSet<String>()
+            for (m in MENTION_REGEX.findAll(content)) {
+                val name = m.groupValues[1].trim { it.isWhitespace() }
+                if (name.isNotEmpty()) names.add(name)
+                if (names.size >= MENTION_MAX) break
+            }
+            return names.takeIf { it.isNotEmpty() }?.joinToString("\t")
+        }
     }
 
     /**
@@ -248,6 +275,8 @@ class PostApi(private val client: NgaClient) {
         val form = buildMap {
             put("post_subject", subject)
             put("post_content", GbkSafe.encodeNotGbk(content))
+            // @提及：从原始正文提取 [@用户名]，tab 分隔（官方 post.js:3564-3579,3638）
+            mentionOf(content)?.let { put("mention", it) }
             put("nojump", "1")
             put("lite", "htmljs")
             // 编辑页 attachments 是**追加语义**：只回传本次新增，不带也不会移除已有附件（§实测补充 2026-12-10 夜 2）
@@ -575,6 +604,8 @@ class PostApi(private val client: NgaClient) {
                 form = buildMap {
                     put("post_subject", subject)
                     put("post_content", GbkSafe.encodeNotGbk(content))
+                    // @提及：从原始正文提取 [@用户名]，tab 分隔（官方 post.js:3564-3579,3638）
+                    mentionOf(content)?.let { put("mention", it) }
                     put("nojump", "1")
                     put("lite", "htmljs")
                     attachmentsRaw?.let { put("attachments", it) }
@@ -647,6 +678,8 @@ class PostApi(private val client: NgaClient) {
         }
         val body = buildMap {
             put("post_content", GbkSafe.encodeNotGbk(content))
+            // @提及：从原始正文提取 [@用户名]，tab 分隔（官方 post.js:3564-3579,3638）
+            mentionOf(content)?.let { put("mention", it) }
             put("nojump", "1")
             put("lite", "htmljs")
             attachmentsRaw?.let { put("attachments", it) }
