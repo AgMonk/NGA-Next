@@ -18,7 +18,9 @@
  *
  * **未覆盖形态**：`func=ucp&username=<NAME>`（官方 JS `bbscode.js:842` 的 `[@名字]`）。
  * 权限页实测不下发该形态（版主/副版主一律给 uid），故不在此处处理；
- * `ucp get` 支持按 username 反查 uid，见 `UserApi.md` §3。
+ * 正文 `[@名字]` 提及由 `BbsCodeRender.vue` 直接在点击时走
+ * `api/user.resolveUserByNameOrUid`（先用户名、纯数字查不到再按 uid）后进站内用户中心，
+ * `ucp get` 按 username 反查 uid 的契约见 `UserApi.md` §3。
  */
 
 /** 从 href 中解析用户中心 uid（`/nuke.php?func=ucp&uid=123`，含绝对/相对形态） */

@@ -31,6 +31,7 @@ import { RouterLink, useRouter, type RouteLocationRaw } from 'vue-router'
 import { ElImage, ElMessage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
+import { resolveUserByNameOrUid } from '@/api/user'
 import { toProxyUrl } from '@/utils/imageUrl'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
@@ -458,15 +459,79 @@ export default defineComponent({
       )
     }
 
-    /** 文本节点渲染：识别 NGA 站内裸链 */
+    /**
+     * `[@xxx]` / `[at=xxx]` 点击：走用户中心。
+     * 规则：@ 后是纯数字时优先按用户名反查，用户名不存在再按 uid（api/user.resolveUserByNameOrUid）。
+     */
+    async function openMention(name: string) {
+      const target = name.trim()
+      if (!target) return
+      try {
+        const uid = await resolveUserByNameOrUid(target)
+        pidPeek.close()
+        await router.push({ name: 'user-center', params: { uid } })
+      } catch {
+        ElMessage.warning(`找不到用户「${target}」`)
+      }
+    }
+
+    /** `[@xxx]` 提及节点：保留原文 `[@xxx]` 作链接文字（官方 bbscode.js:840 同款展示）。 */
+    function mentionAnchor(raw: string, name: string): VNode {
+      return h(
+        'a',
+        {
+          class: 'bb-link bb-at bb-mention',
+          role: 'link',
+          tabIndex: 0,
+          onClick: (e: MouseEvent) => {
+            e.preventDefault()
+            e.stopPropagation()
+            void openMention(name)
+          },
+        },
+        raw,
+      )
+    }
+
+    /**
+     * 文本节点渲染：识别 `[@用户名]` 提及与 NGA 站内裸链。
+     *
+     * `[@用户名]` 在官方 `bbscode.js:840` 是文本阶段正则替换成用户中心链接的；
+     * 官方正则 `.{2,20}?` 会把中间的 `]` 吞进去，这里用 `[^\]\r\n]{2,30}?` 避免跨段，
+     * 上限 30 与发帖 `mention` 字段提取口径一致。
+     */
     function renderText(content: string, linkify: boolean): VNode {
       if (!linkify) return h('span', content)
-      const segs = splitNgaLinks(content)
-      if (segs.length === 1 && !segs[0].link) return h('span', content)
-      return h(
-        Fragment,
-        segs.map((s) => (s.link ? internalAnchor(s.link, withLinkBrackets(s.text)) : h('span', s.text))),
-      )
+      const re = /\[@([^\]\r\n]{2,30}?)\]/g
+      const out: VNode[] = []
+      let last = 0
+      let hasMention = false
+      const pushPlain = (text: string) => {
+        if (!text) return
+        for (const s of splitNgaLinks(text)) {
+          if (s.link) out.push(internalAnchor(s.link, withLinkBrackets(s.text)))
+          else out.push(h('span', s.text))
+        }
+      }
+      let m: RegExpExecArray | null
+      while ((m = re.exec(content)) !== null) {
+        const name = m[1].trim()
+        if (!name) continue
+        hasMention = true
+        pushPlain(content.slice(last, m.index))
+        out.push(mentionAnchor(m[0], name))
+        last = m.index + m[0].length
+      }
+      if (!hasMention) {
+        const segs = splitNgaLinks(content)
+        if (segs.length === 1 && !segs[0].link) return h('span', content)
+        return h(
+          Fragment,
+          segs.map((s) => (s.link ? internalAnchor(s.link, withLinkBrackets(s.text)) : h('span', s.text))),
+        )
+      }
+      pushPlain(content.slice(last))
+      return h(Fragment, out)
     }
 
     /** 列表：children 按 `*` 自闭合标签分组为 li */
@@ -974,8 +1039,24 @@ export default defineComponent({
           }
           return h('span', { class: 'bb-muted' }, `[表情:${value}]`)
         }
-        case 'atUser':
-          return h('span', { class: 'bb-at' }, `@${value || textOf(node.children)}`)
+        case 'atUser': {
+          const name = (value || textOf(node.children)).trim()
+          if (!name) return h('span', { class: 'bb-at' }, '@')
+          return h(
+            'a',
+            {
+              class: 'bb-link bb-at',
+              role: 'link',
+              tabIndex: 0,
+              onClick: (e: MouseEvent) => {
+                e.preventDefault()
+                e.stopPropagation()
+                void openMention(name)
+              },
+            },
+            `@${name}`,
+          )
+        }
         case 'dice': {
           // 官方 `bbscode.js:685-704`：`[dice]` 不显示原始表达式，而是按种子确定性地掷骰，
           // 输出 `<table class='dice'><b>ROLL : 表达式</b>=明细=<b>总和</b></table>`。

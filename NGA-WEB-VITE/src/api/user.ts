@@ -510,3 +510,18 @@ export async function resolveUidByUsername(username: string): Promise<string> {
     pendingUidByUsername.delete(name)
   }
 }
+
+/**
+ * 正文 `[@xxx]` 提及的跳转目标（2026-12-21 用户要求）：先按用户名反查（纯数字也优先当用户名），
+ * 用户名不存在且为纯数字时再按 uid 处理；都失败则抛错（调用方提示「找不到用户」）。
+ */
+export async function resolveUserByNameOrUid(raw: string): Promise<string> {
+  const name = raw.trim()
+  if (!name) throw new Error('用户名为空')
+  try {
+    return await resolveUidByUsername(name)
+  } catch (e) {
+    if (/^\d+$/.test(name) && /[1-9]/.test(name)) return name
+    throw e
+  }
+}

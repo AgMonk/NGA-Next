@@ -378,6 +378,26 @@ action: p.action,
 /* ==================== 提交 ==================== */
 
 /**
+ * 从正文提取 `mention` 字段（官方 `post.js:3564-3579`）：
+ * 匹配 `[@用户名]`（2~30 字符，`.` 不匹配换行），trim、按首次出现顺序去重，
+ * 最多 5 个，以 `\t` 拼接；无有效项返回 undefined（不下发该字段）。
+ * 新主题 / 回复 / 引用 / 编辑 / 贴条统一携带（官方 `argmap.mention` 对所有动作生效）。
+ */
+export function extractMention(content: string): string | undefined {
+  const names: string[] = []
+  // 官方 post.js 用 `.{2,30}?`（`.` 会把中间的 `]` 吞进去，多个 [@甲]…[@乙] 会并成一段）；
+  // 用 `[^\]\r\n]` 避免跨段，单条 [@xxx] 结果与官方一致。
+  const re = /\[@([^\]\r\n]{2,30}?)\]/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(content)) !== null) {
+    const name = m[1].trim()
+    if (name && !names.includes(name)) names.push(name)
+    if (names.length >= 5) break
+  }
+  return names.length ? names.join('\t') : undefined
+}
+
+/**
  * 投票参数 → 官方 `newvote*` 字段 + `post_opt` 位。
  *
  * 官方（`post.js:1665-1700`、`common.js:436-442`）：
@@ -432,6 +452,8 @@ export async function sendPost(p: SendPostParams): Promise<SendPostResult> {
     // 非 GBK 字符转 `&#码点;` 实体：服务端 GBK 转码失败会误报 2048「内容过短或过长」
     //（见 utils/gbkSafe.ts 头注释；对齐 Kotlin PostParamBuilder 的 encodeNotGbk）
     post_content: encodeNotGbk(p.content),
+    // @提及：从原始正文提取 [@用户名]，tab 分隔（官方 post.js:3564-3579,3638）
+    mention: extractMention(p.content),
     // hidden：0 = 不改变、1 = 仅版主可见、2 = 不隐藏（官方 genForm 的 _nochange 语义）。
     // 只有新主题/编辑表单有这个开关，其余动作固定 0，避免误改可见性。
     hidden: p.action === 'new' || p.action === 'modify' ? (p.hidden ? 1 : 2) : 0,
