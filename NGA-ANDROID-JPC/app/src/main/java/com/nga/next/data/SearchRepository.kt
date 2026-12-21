@@ -24,6 +24,17 @@ interface SearchRepository {
 
     /** 用户名 → uid（需登录态）。 */
     suspend fun resolveUidByUsername(username: String): Long
+
+    /**
+     * 正文 `[@xxx]` 提及 → uid：先按用户名查（纯数字也优先当用户名），
+     * 查不到且为纯数字时回退按 uid；都失败返回 null（11.6 / 2026-12-21 用户要求）。
+     */
+    suspend fun resolveUserByNameOrUid(name: String): Long? {
+        val n = name.trim()
+        if (n.isEmpty()) return null
+        runCatching { resolveUidByUsername(n) }.getOrNull()?.let { return it }
+        return SearchApi.uidFallbackOf(n)
+    }
 }
 
 /** 生产实现：直接转发 [SearchApi]。 */
@@ -46,4 +57,6 @@ class DefaultSearchRepository(private val api: SearchApi) : SearchRepository {
     override suspend fun forums(keyword: String, page: Int): List<ForumSearchItem> = api.forums(keyword, page)
 
     override suspend fun resolveUidByUsername(username: String): Long = api.resolveUidByUsername(username)
+
+    override suspend fun resolveUserByNameOrUid(name: String): Long? = api.resolveUserByNameOrUid(name)
 }

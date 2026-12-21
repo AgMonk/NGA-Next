@@ -860,13 +860,16 @@ private fun appendInline(
     baseSizeSp: Float,
     linkColor: Color,
     context: BbCodeContext,
+    allowMentions: Boolean = true,
 ) {
     val span = style.toSpanStyle(baseColor, baseSizeSp)
     for (node in nodes) {
         when (node) {
             is TextNode -> {
                 if (node.content.isEmpty()) continue
-                if (span != SpanStyle()) {
+                if (allowMentions) {
+                    appendTextWithMentions(builder, node.content, style, span, baseColor, baseSizeSp, linkColor, context)
+                } else if (span != SpanStyle()) {
                     withStyleCompat(builder, span) { append(node.content) }
                 } else {
                     builder.append(node.content)
@@ -928,7 +931,62 @@ private fun appendInline(
                         onClick = linkClickOf(link, context),
                     )
                     // span 等透明容器：继续递归
-                    else -> appendInline(builder, node.children, style.apply(node), baseColor, baseSizeSp, linkColor, context)
+                    else -> appendInline(builder, node.children, style.apply(node), baseColor, baseSizeSp, linkColor, context, allowMentions)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 文本节点里的 `[@用户名]` 渲染成用户中心入口（官方 `bbscode.js:840`）：
+ * 保留原文 `[@用户名]` 作链接文字；宿主提供了 [BbCodeContext.onOpenUserByName]
+ * 才挂点击注解（与其它链接同口径，避免死链）。
+ */
+private fun appendTextWithMentions(
+    builder: AnnotatedString.Builder,
+    text: String,
+    style: InlineStyle,
+    span: SpanStyle,
+    baseColor: Color,
+    baseSizeSp: Float,
+    linkColor: Color,
+    context: BbCodeContext,
+) {
+    val segments = BbCodeMentions.split(text)
+    if (segments.size == 1 && segments[0] is BbCodeMentions.Segment.Text) {
+        if (span != SpanStyle()) withStyleCompat(builder, span) { append(text) }
+        else builder.append(text)
+        return
+    }
+    for (seg in segments) {
+        when (seg) {
+            is BbCodeMentions.Segment.Text -> {
+                if (span != SpanStyle()) withStyleCompat(builder, span) { append(seg.text) }
+                else builder.append(seg.text)
+            }
+            is BbCodeMentions.Segment.Mention -> {
+                val open = context.onOpenUserByName
+                if (open == null) {
+                    if (span != SpanStyle()) withStyleCompat(builder, span) { append(seg.raw) }
+                    else builder.append(seg.raw)
+                } else {
+                    val mentionSpan = style.copy(underline = true, linkColor = linkColor).toSpanStyle(baseColor, baseSizeSp)
+                    val start = builder.length
+                    withStyleCompat(builder, mentionSpan) { append(seg.raw) }
+                    val end = builder.length
+                    if (end > start) {
+                        val name = seg.name
+                        builder.addLink(
+                            LinkAnnotation.Clickable(
+                                tag = "bb-mention-$start",
+                                styles = TextLinkStyles(),
+                                linkInteractionListener = { open(name) },
+                            ),
+                            start,
+                            end,
+                        )
+                    }
                 }
             }
         }
@@ -1019,7 +1077,7 @@ private fun AnnotatedString.Builder.appendLinkedNode(
     }
     val contentStart = length
     if (node.children.isNotEmpty()) {
-        appendInline(this, node.children, linkStyle, baseColor, baseSizeSp, linkColor, context)
+        appendInline(this, node.children, linkStyle, baseColor, baseSizeSp, linkColor, context, allowMentions = false)
     }
     if (length == contentStart) {
         val fallback = BbCodeLinks.textOf(node).let { if (prefix.isNotEmpty()) it.removePrefix(prefix) else it }

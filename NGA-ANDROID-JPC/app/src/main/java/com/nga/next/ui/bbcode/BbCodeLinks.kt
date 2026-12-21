@@ -137,3 +137,36 @@ object BbCodeLinks {
         return if (URL_RE.containsMatchIn(t) && t.none { it.isWhitespace() }) t else null
     }
 }
+
+/**
+ * 正文里的 `[@用户名]` 提及（官方 `bbscode.js:840`：`\[@(.{2,20}?)\]`）。
+ *
+ * 它不是一个 BBCode 标签，而是文本节点里的字面量，官方在 `arg.txt` 阶段用正则转成
+ * `<a href='/nuke.php?func=ucp&…'>[@用户名]</a>`；本站改成点击后走「用户中心」路由。
+ * 正则用 `[^\]\r\n]` 代替官方的 `.`，避免 `]` 被吞进去把多段提及并成一段；
+ * 长度上限放宽到 30，与发帖 `mention` 字段提取口径一致。
+ */
+object BbCodeMentions {
+    val REGEX = Regex("""\[@([^\]\r\n]{2,30}?)\]""")
+
+    sealed interface Segment {
+        data class Text(val text: String) : Segment
+        /** [raw] 是原文 `[@xxx]`（显示用），[name] 是去括号后的用户名（反查用）。 */
+        data class Mention(val raw: String, val name: String) : Segment
+    }
+
+    /** 把文本节点切成普通文本与提及片段。 */
+    fun split(text: String): List<Segment> {
+        if (text.isEmpty()) return emptyList()
+        if (!text.contains("[@")) return listOf(Segment.Text(text))
+        val out = ArrayList<Segment>()
+        var last = 0
+        for (m in REGEX.findAll(text)) {
+            if (m.range.first > last) out += Segment.Text(text.substring(last, m.range.first))
+            out += Segment.Mention(raw = m.value, name = m.groupValues[1].trim())
+            last = m.range.last + 1
+        }
+        if (last < text.length) out += Segment.Text(text.substring(last))
+        return out
+    }
+}

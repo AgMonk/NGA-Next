@@ -149,4 +149,41 @@ class BbCodeLinksTest {
         assertEquals("某人", withValue.params["value"])
         assertTrue(withValue.children.isNotEmpty())
     }
+
+    // ---------- 正文 `[@用户名]` 提及（用户中心入口，2026-12-21） ----------
+
+    @Test
+    fun `mention splits at names out of plain text`() {
+        val segs = BbCodeMentions.split("你好 [@某人] 和 [@12345] 结束")
+        assertEquals(
+            listOf(
+                BbCodeMentions.Segment.Text("你好 "),
+                BbCodeMentions.Segment.Mention(raw = "[@某人]", name = "某人"),
+                BbCodeMentions.Segment.Text(" 和 "),
+                BbCodeMentions.Segment.Mention(raw = "[@12345]", name = "12345"),
+                BbCodeMentions.Segment.Text(" 结束"),
+            ),
+            segs,
+        )
+    }
+
+    @Test
+    fun `mention regex requires two chars and does not span closing brackets`() {
+        // 官方 bbscode.js:840 要求 2~20 字符，单字不匹配；多个提及不能像官方 `.` 那样并成一段
+        assertTrue(BbCodeMentions.split("[@甲]").single() is BbCodeMentions.Segment.Text)
+        val segs = BbCodeMentions.split("[@甲甲][@乙乙]")
+        assertEquals(
+            listOf(
+                BbCodeMentions.Segment.Mention("[@甲甲]", "甲甲"),
+                BbCodeMentions.Segment.Mention("[@乙乙]", "乙乙"),
+            ),
+            segs,
+        )
+        // 跨换行不匹配；名字内部首尾空白会 trim 掉
+        assertTrue(BbCodeMentions.split("[@甲甲\n乙乙]").single() is BbCodeMentions.Segment.Text)
+        assertEquals(
+            BbCodeMentions.Segment.Mention("[@ 某人 ]", "某人"),
+            BbCodeMentions.split("[@ 某人 ]").single(),
+        )
+    }
 }

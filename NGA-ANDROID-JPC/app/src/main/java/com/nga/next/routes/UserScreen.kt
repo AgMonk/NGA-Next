@@ -190,9 +190,8 @@ onBack: () -> Unit,
         onOpenUser = onOpenUser,
         onOpenUserByName = { name ->
             scope.launch {
-                runCatching { searchRepository.resolveUidByUsername(name) }
-                    .onSuccess { uid -> onOpenUser(uid) }
-                    .onFailure { snackbar.showSnackbar("找不到用户「$name」") }
+                val uid = searchRepository.resolveUserByNameOrUid(name)
+                if (uid != null) onOpenUser(uid) else snackbar.showSnackbar("找不到用户「$name」")
             }
         },
         onOpenForum = onOpenForum,
