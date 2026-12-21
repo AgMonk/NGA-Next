@@ -302,6 +302,13 @@ curl -sS \
 
 - 主题级：`commonui.postArg.setDefault(<参数串>)` 参数序（0 起）：`0=fid、1=stid、2=tid、3=authorid、4=主题杂项bit（_BIT1 标题样式）、5=处罚uid列表串、10=type`；`__CURRENT_TID=<TID>`；`__PAGE = {0:'列表url', 1:总页数, 2:当前页, 3:每页楼层数}`（裸键 JS 字面量，解析前需补引号）；`__CUSTOM_LEVEL=<json>`。
 - 楼层级：每个楼层为 `.forumbox.postbox` 表格，**相邻 `<script>`** 内 `commonui.postArg.proc(<参数串>)`（参数过滤 `$` 前缀后：`0=lou、3=pid、4=type、6=authorid、7=postdatetimestamp、8="recommend,score,score_2"串、12=from_client、15=gifts串`）；正文/标题/时间在 DOM `#postcontent<lou>` / `#postsubject<lou>` / `#postdate<lou>`（innerText/innerHTML，实体已由 DOM 解码）；`#alertc<lou>` 相邻脚本 `commonui.loadAlertInfo(<参数串>)` 即 `alterinfo`；`#postattach<lou>` 相邻脚本 `attach.load(...)` 数组即附件（单引号+裸键，需规范化后 JSON.parse）。
+- 热评/楼中楼：楼层表格内 `#hightlight_for_<lou>`（官方页面拼写就是 `hightlight`，主楼实测 `hightlight_for_0`）与 `#comment_for_<lou>` 下的每个 `.comment_c` 是一条评论，内含 `commonui.postArg.proc(...)`。**评论 proc 的 `signC` / `postBtnC` 实参是 `null` 而非 `$()`，不能先过滤 `$()` 再套楼层的紧凑下标**；按官方 `postArg.arg` 原始插槽取：`0=i`（热评双下划线 `__<pid>`、楼中楼单下划线 `_<pid>`）、`10=pid`、`11=type`、`13=pAid`、`14=postTime`、`15="recommend,score,score_2"`、`16=cLength`、`22=atItem`；正文/标题在 `#postcomment<arg0>` / `#postcommentsubject<arg0>`（如 `#postcomment__748823801`、`#postcomment_669208374`）。实测 `tid=37938704` p1 3 条热评与 JSON `hotreply` 的 pid/authorid/type/score/content 对齐；`tid=35183539` p1 主楼 3 条楼中楼与 JSON `comment` 的 pid/authorid/type/score/postdate/content 对齐。评论 proc 不提供 `from_client` / `comment_to_id` / `reply_to`。
+- `[实测]` 2026-12-21 降级完整性补充：
+  - `postArg.proc` 过滤 `$()` 后的紧凑下标 9 是 `content_length`；时间实参同时回填 `postdate` 与 `postdateTimestamp`。
+  - 楼层 `alterinfo` 从 `#alertc<lou>` 相邻 `commonui.loadAlertInfo('<alterinfo>','alertc<lou>')` 取（保留首尾制表符，`tid=35183539` 主楼含 `L/A` 两段）；附件从 `#postattach<lou>` 相邻 `ubbcode.attach.load('postattach<lou>','postcontent<lou>',[ {…} ],…)` 第 3 个实参取（单引号 + 裸键 JS 数组，先转 JSON 字符串再补键引号，交给 `AttachListSerializer`；HTML `type` 为 `img`，`url` 不带 `./`）。
+  - 附件基址由页面变量 `__ATTACH_BASE_VIEW = 'img.nga.cn'` 拼 `/attachments` 得到（不是 `__GLOBAL._ATTACH_BASE_VIEW`）；主题头 `setDefault[1]=stid` 回填最小 `topicMisc`（`TopicMisc.encodeStid`），`setDefault[11]=全帖回复数`，`setDefault[12]=lastpost`。
+  - 仍无法从 HTML 还原：第 2 页起主题作者名（用户表不含主题作者）、主题创建时间（该页无主楼，`header.postdate=0`）；主题头 `lastposter` / `lastmodify` / `digest` / `locked` / `recommend` / `quote_from` / `quote_to`；评论子项 `from_client` / `comment_to_id` / `reply_to`。
+- 降级页**没有**的字段（客户端要按 null/默认值兜底）：`__ROWS`、`__GLOBAL._ATTACH_BASE_VIEW`、`__T.topic_misc`、`__T.locked`（回复/编辑入口只能靠上层状态判断）。
 - 用户级：`commonui.userInfo.setAll(<json>)`——形态与 `__output=8` 的 `__U` 一致（含 `__GROUPS`/`__MEDALS`/`__REPUTATIONS`/匿名负 uid 桶），**JSON 内含真实制表符**，解析前需 `\t` → `\\t` 转义。
 - 注意：HTML 模式正文**基本是 BBCode 源码**（`[img]./mon_…[/img]`、`[s:ac:偷笑]` 等原样保留），换行是 `<br/>` 而非 `[br]`，夹杂少量官方已渲染标签（`a`/`table`）；客户端去标签 + `<br>`→`\n` + 实体解码后即可交同一个 BBCode 渲染器（Android 侧 `TopicHtmlParser` 同口径）。~~早期记作「渲染后 HTML、不经 BBCode 解析」~~ —— `[实测]` 2026-12-14 更正。
 
@@ -312,7 +319,6 @@ curl -sS \
 - 楼层 `postArg.proc` 过滤 `$('…')` 后的实测序（与上文一致，补一条真实值链）：`1, null, null, 890823507(pid), 0(type), null, '38855446'(authorid，**带引号**), 1797215936(postTime), '0,0,0'(recommend,score,score_2), '64'(cLength), '', '', '0 /'(from_client), '', null, 0(atItem)`。**作者 uid / pid 等数字位可能是字符串字面量**，取值前先剥引号。
 - `userInfo.setAll({…})` 顶层是 `{"<uid>":{…}, "__GROUPS":…, "__MEDALS":…, "__REPUTATIONS":…}`，与 `__U` 同构；**签名/正文里含 `);` 序列，必须按括号深度 + 字符串状态提取**（朴素正则会被截断，导致用户表全空、全部显示 `UID:<uid>`）。
 - 标题/版面名在 `#currentTopicName` / `#currentForumName`；`__CUSTOM_LEVEL=[{r:100,n:"临时盒饭"},…]` 与 `__F.custom_level` 同格式。
-- 降级页**没有**的字段（客户端要按 null/默认值兜底）：`__ROWS`、`__GLOBAL._ATTACH_BASE_VIEW`（附件基址按 `img.nga.cn/attachments` 兜底）、`__T.topic_misc`（合集 id）、`__T.locked`（回复/编辑入口只能靠上层状态判断）。
 
 ---
 
@@ -956,6 +962,7 @@ web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代�
 6. **正文照旧是 BBCode 原文**（`<br/>` 换行），常以 `[b]Reply to [tid=…]Topic[/tid] Post by [uid=…]…[/b]` 开头——渲染时按行内样式处理即可，不必当引用块。
 7. **客户端实现**（`NGA-ANDROID-JPC`）：`TopicPost.comments` / `hotReplies` 用 `TopicPostListSerializer`（对象按键数值排序、单条解析失败只丢那一条），`commentToId` 单列；楼层底部默认折叠成「热评 N · 展开」「楼中楼 N · 展开」，展开后每行「用户名 + 时间 + 正文（`BbCodeLite`）」。
 8. **缓存**：`TopicPage` 直接序列化，楼中楼跟着 `topic_read_cache` 一起进出（`TopicReadRealResponseTest` 有往返用例），老缓存缺字段走默认空列表，不会解析失败。
+9. **HTML 降级形态**（`[实测]` 2026-12-21，`tid=37938704` p1、`tid=35183539` p1，GBK 无 `__output`）：热评在楼层表格内 `#hightlight_for_<lou>`（主楼 `hightlight_for_0`），楼中楼在 `#comment_for_<lou>`（主楼 `comment_for_0`），每个 `.comment_c` 内 `commonui.postArg.proc(...)` 按官方原始下标解析（字段位置见 §6）；实测 `tid=37938704` 3 条热评 `pid=748823801 / 719892281 / 759997606`、`score=102 / 114 / 76`、`type=262144 / 0 / 8192`，`tid=35183539` 主楼 3 条楼中楼 `pid=669208374 / 669208485 / 669329252`、`type=1`，正文与 JSON `hotreply` / `comment` 一致；HTML 评论 proc 不提供 `from_client` / `comment_to_id` / `reply_to`（`comment_to_id` 在客户端按 0 兜底，不显示“回复某楼”）。Kotlin `TopicHtmlParser` 已解析写入 `TopicPost.hotReplies` / `TopicPost.comments`。
 
 ## 20. 楼层操作记录与最后编辑（`alterinfo`）
 

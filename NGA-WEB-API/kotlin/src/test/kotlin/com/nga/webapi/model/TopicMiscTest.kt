@@ -55,4 +55,10 @@ class TopicMiscTest {
         // URL-safe 变体不应抛异常
         assertTrue(TopicMisc.fields("AgLQUfU-").isNotEmpty())
     }
+
+    @Test
+    fun `按 stid 编码的 topic_misc 可被 stid 解回`() {
+        assertEquals(0L, TopicMisc.stid(TopicMisc.encodeStid(0)))
+        assertEquals(35925536L, TopicMisc.stid(TopicMisc.encodeStid(35925536)))
+    }
 }

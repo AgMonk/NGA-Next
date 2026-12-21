@@ -4,6 +4,7 @@ import com.nga.webapi.core.FakeNgaServer
 import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.core.NgaCharset
 import com.nga.webapi.core.NgaClient
+import com.nga.webapi.model.PostGift
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
@@ -81,6 +82,116 @@ class TopicReadTruncationTest {
     }
 
     @Test
+    fun `HTML 形态 同步解析热点回复 hotReplies`() {
+        val page = TopicHtmlParser.parse(sampleHtml(), tid = 48101003, pageHint = "1")
+        val main = page.posts.first { it.lou == 0 }
+
+        assertEquals(4, main.hotReplies.size)
+        assertEquals(
+            listOf(890823839L, 890825911L, 890824504L, 890823990L),
+            main.hotReplies.map { it.pid },
+        )
+        val first = main.hotReplies.first()
+        assertEquals(1111897L, first.authorid)
+        assertEquals(44, first.score)
+        assertEquals(1797216086L, first.postdate)
+        assertEquals(1797216086L, first.postdateTimestamp)
+        assertTrue(first.content.contains("这破动画是不是黔驴技穷了"))
+        assertTrue("热评正文的 <br/> 也要还原为换行", main.hotReplies[1].content.contains("\n"))
+        assertTrue("非主楼不应挂上主楼的热点回复", page.posts.first { it.lou == 1 }.hotReplies.isEmpty())
+    }
+
+    @Test
+    fun `HTML 形态 tid37938704 热点回复字段与 JSON 对齐`() {
+        val html = checkNotNull(
+            javaClass.getResourceAsStream("/nga/read-37938704-p1.html"),
+        ) { "缺少测试样本 read-37938704-p1.html" }.use { it.readBytes().toString(Charsets.UTF_8) }
+        val page = TopicHtmlParser.parse(html, tid = 37938704, pageHint = "1")
+
+        assertEquals(37938704L, page.header!!.tid)
+        assertEquals(20, page.posts.size)
+        val hot = page.posts.first { it.lou == 0 }.hotReplies
+        assertEquals(3, hot.size)
+        assertEquals(listOf(748823801L, 719892281L, 759997606L), hot.map { it.pid })
+
+        val first = hot[0]
+        assertEquals(-1L, first.authorid)
+        assertEquals(262144, first.type)
+        assertEquals(0, first.recommend)
+        assertEquals(102, first.score)
+        assertEquals(0, first.score2)
+        assertEquals(1710912144L, first.postdate)
+        assertEquals(1710912144L, first.postdateTimestamp)
+        assertEquals(0, first.lou)
+        assertTrue(first.content.contains("这下真的是江山打不通了"))
+        assertEquals(listOf(PostGift(17, 2)), first.gifts)
+
+        val second = hot[1]
+        assertEquals(42543909L, second.authorid)
+        assertEquals(114, second.score)
+        assertTrue(second.content.startsWith("本家17年入坑"))
+        assertEquals(listOf(PostGift(13, 1)), second.gifts)
+
+        val third = hot[2]
+        assertEquals(43068691L, third.authorid)
+        assertEquals(8192, third.type)
+        assertEquals(76, third.score)
+        assertTrue(third.content.contains("[img]./mon_202405/19/-bqqbQk7d-dfykKkT3cSov-6w.jpg[/img]"))
+        assertTrue(page.posts.first { it.lou == 1 }.hotReplies.isEmpty())
+    }
+
+    @Test
+    fun `HTML 形态 解析楼中楼 alterinfo 附件与主题头`() {
+        val html = checkNotNull(
+            javaClass.getResourceAsStream("/nga/read-35183539-p1.html"),
+        ) { "缺少测试样本 read-35183539-p1.html" }.use { it.readBytes().toString(Charsets.UTF_8) }
+        val page = TopicHtmlParser.parse(html, tid = 35183539, pageHint = "1")
+        val main = page.posts.first { it.lou == 0 }
+
+        assertEquals("setDefault[11] 是全帖回复数", 138, page.header!!.replies)
+        assertEquals("setDefault[12] 是 lastpost", 1675834414L, page.header!!.lastpost)
+        assertEquals("__ATTACH_BASE_VIEW 补 /attachments", "img.nga.cn/attachments", page.attachBase)
+        assertEquals(3, main.comments.size)
+        assertEquals(listOf(669208374L, 669208485L, 669329252L), main.comments.map { it.pid })
+        val c0 = main.comments.first()
+        assertEquals(63110684L, c0.authorid)
+        assertEquals(1, c0.type)
+        assertEquals(22, c0.score)
+        assertEquals(1674809387L, c0.postdate)
+        assertEquals(1674809387L, c0.postdateTimestamp)
+        assertTrue(c0.content.isNotBlank())
+        assertEquals(
+            "\t[L6 0 0 300 20 不合适的内容]\t[A-300 0 0 45684785 要点脸吧]",
+            main.alterinfo,
+        )
+        assertEquals("[E1674808860 0 0]\t", page.posts.first { it.lou == 6 }.alterinfo)
+
+        val attach = page.posts.first { it.lou == 5 }.attachs.single()
+        assertEquals("mon_202301/27/-cckxQ2r-7x50ZfT3cSsg-on.jpg", attach.url)
+        assertEquals("-cckxQ2r-7x50ZfT3cSsg-on.jpg", attach.name)
+        assertEquals("img", attach.type)
+        assertEquals(146, attach.size)
+        assertTrue(attach.isImage)
+        assertTrue("没挂附件的楼层 attachs 为空", page.posts.first { it.lou == 0 }.attachs.isEmpty())
+    }
+
+    @Test
+    fun `HTML 形态 tid37938704 主题头与楼层补充字段`() {
+        val html = checkNotNull(
+            javaClass.getResourceAsStream("/nga/read-37938704-p1.html"),
+        ) { "缺少测试样本 read-37938704-p1.html" }.use { it.readBytes().toString(Charsets.UTF_8) }
+        val page = TopicHtmlParser.parse(html, tid = 37938704, pageHint = "1")
+        val main = page.posts.first { it.lou == 0 }
+
+        assertEquals(226615, page.header!!.replies)
+        assertEquals(1797817669L, page.header!!.lastpost)
+        assertEquals("img.nga.cn/attachments", page.attachBase)
+        assertEquals(50, main.contentLength)
+        assertEquals(main.postdate, main.postdateTimestamp)
+        assertEquals("[E1785690788 0 0]\t", main.alterinfo)
+    }
+
+    @Test
     fun `JSON 截断时 重试后能拿到完整包`() = runBlocking {
         val broken = """{"error":0,"data":{"__T":{"tid":48101003,"subj"""
         var calls = 0
@@ -138,6 +249,7 @@ class TopicReadTruncationTest {
         assertEquals(53, page.totalRows)
         assertTrue(page.header!!.subject.contains("凡人修仙传204集"))
         assertTrue("降级后作者表也要有", page.users.isNotEmpty())
+        assertEquals("降级后主楼热点回复不能丢", 4, page.posts.first { it.lou == 0 }.hotReplies.size)
     }
 
     @Test

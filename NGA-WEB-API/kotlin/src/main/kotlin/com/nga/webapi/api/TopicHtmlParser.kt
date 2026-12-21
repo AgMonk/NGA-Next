@@ -1,8 +1,11 @@
 package com.nga.webapi.api
 
 import com.nga.webapi.core.LooseJson
+import com.nga.webapi.model.AttachItem
+import com.nga.webapi.model.AttachListSerializer
 import com.nga.webapi.model.NgaUser
 import com.nga.webapi.model.TopicHeader
+import com.nga.webapi.model.TopicMisc
 import com.nga.webapi.model.TopicPage
 import com.nga.webapi.model.TopicPost
 import com.nga.webapi.model.TopicUserMeta
@@ -53,21 +56,26 @@ internal object TopicHtmlParser {
     private val PAGE_RE = Regex("""__PAGE\s*=\s*\{([^}]*)\}""")
     private val PAGE_NUM_RE = Regex("""(?:^|[,{\s])['"]?(\d)['"]?\s*:\s*(-?\d+)""")
     private val CUSTOM_LEVEL_RE = Regex("""__CUSTOM_LEVEL\s*=\s*(\[.*?])\s*;""", RegexOption.DOT_MATCHES_ALL)
+    private val ATTACH_BASE_RE = Regex("""__ATTACH_BASE_VIEW\s*=\s*['"]([^'"]+)['"]""")
 
     /** `commonui.postArg.proc( … )` / `commonui.postArg.setDefault( … )` 的参数串。 */
     private const val MARK_PROC = "commonui.postArg.proc"
     private const val MARK_SET_DEFAULT = "commonui.postArg.setDefault"
     private const val MARK_SET_ALL = "commonui.userInfo.setAll"
+    private const val MARK_ALERT = "commonui.loadAlertInfo"
+    private const val MARK_ATTACH = "ubbcode.attach.load"
 
     fun parse(html: String, tid: Long, pageHint: String?, filterAuthorId: Long? = null): TopicPage {
         val doc = Jsoup.parse(html)
 
         val setDefault = splitArgs(balancedArgs(html, MARK_SET_DEFAULT).orEmpty())
-        val fid = setDefault.getOrNull(0)?.toLongOrNull() ?: 0L
-        val topicId = setDefault.getOrNull(2)?.toLongOrNull()?.takeIf { it > 0 } ?: tid
-        val authorId = setDefault.getOrNull(3)?.toLongOrNull() ?: 0L
-        val typeBits = setDefault.getOrNull(10)?.toIntOrNull() ?: 0
-        val allReplies = setDefault.getOrNull(11)?.toIntOrNull() ?: 0
+        val fid = num(setDefault.getOrNull(0)) ?: 0L
+        val stid = num(setDefault.getOrNull(1)) ?: 0L
+        val topicId = num(setDefault.getOrNull(2))?.takeIf { it > 0 } ?: tid
+        val authorId = num(setDefault.getOrNull(3)) ?: 0L
+        val typeBits = num(setDefault.getOrNull(10))?.toInt() ?: 0
+        val allReplies = num(setDefault.getOrNull(11))?.toInt() ?: 0
+        val lastPostTime = num(setDefault.getOrNull(12)) ?: 0L
 
         val pageRaw = PAGE_RE.find(doc.html())?.groupValues?.get(1)
         var totalPages = 1
@@ -101,16 +109,23 @@ internal object TopicHtmlParser {
 
         val title = doc.getElementById("currentTopicName")?.text()?.trim().orEmpty()
         val author = users[authorId]
+        val mainPost = posts.firstOrNull { it.lou == 0 }
         val header = TopicHeader(
             tid = topicId,
             fid = fid,
             subject = title,
             author = author?.username.orEmpty(),
             authorid = authorId,
-            replies = (totalRows - 1).coerceAtLeast(0),
+            replies = if (allReplies > 0) allReplies else (totalRows - 1).coerceAtLeast(0),
             type = typeBits,
-            postdate = posts.firstOrNull()?.postdate ?: 0L,
+            postdate = mainPost?.postdate ?: 0L,
+            lastpost = lastPostTime,
+            // HTML 没有 __T.topic_misc，但 setDefault[1] 就是合集 stid；回填最小合法串，
+            // 让 TopicHeader.collectionId 在降级页仍可用。
+            topicMisc = TopicMisc.encodeStid(stid),
         )
+        val attachBase = ATTACH_BASE_RE.find(html)?.groupValues?.get(1)?.trim()?.trimEnd('/')
+            ?.takeIf { it.isNotEmpty() }?.let { "$it/attachments" }
 
         return TopicPage(
             header = header,
@@ -120,8 +135,9 @@ internal object TopicHtmlParser {
             page = curPage,
             rowsPage = rowsPage,
             forumName = doc.getElementById("currentForumName")?.text()?.trim()?.takeIf { it.isNotEmpty() },
-            // HTML 页不给附件基址：留 null，由 UI 按 img.nga.cn/attachments 兜底
-            attachBase = null,
+            // HTML 页有 __ATTACH_BASE_VIEW（不带 /attachments 后缀），按官方 bbscode.js 口径补全；
+            // 缺失时留 null，由 UI 按 img.nga.cn/attachments 兜底。
+            attachBase = attachBase,
             userMeta = TopicUserMeta(
                 groups = groups,
                 medals = medals,
@@ -151,6 +167,8 @@ internal object TopicHtmlParser {
             if (args.size < 5) return@forEach
             val lou = num(args.getOrNull(0))?.toInt() ?: return@forEach
             val rec = args.getOrNull(8)?.split(',')
+            val timestamp = num(args.getOrNull(7)) ?: 0L
+            val content = contentOf(doc.getElementById("postcontent$lou"))
             out += TopicPost(
                 pid = num(args.getOrNull(3)) ?: 0L,
                 fid = fid,
@@ -160,11 +178,19 @@ internal object TopicHtmlParser {
                 recommend = rec?.getOrNull(0)?.trim()?.toIntOrNull() ?: 0,
                 score = rec?.getOrNull(1)?.trim()?.toIntOrNull() ?: 0,
                 score2 = rec?.getOrNull(2)?.trim()?.toIntOrNull() ?: 0,
-                postdate = num(args.getOrNull(7)) ?: 0L,
+                postdate = timestamp,
                 subject = doc.getElementById("postsubject$lou")?.text()?.trim().orEmpty(),
-                content = contentOf(doc.getElementById("postcontent$lou")),
+                alterinfo = alterInfoOf(doc, lou),
+                content = content,
                 lou = lou,
+                contentLength = num(args.getOrNull(9))?.toInt() ?: content.length,
                 fromClient = unquote(args.getOrNull(12)).orEmpty(),
+                postdateTimestamp = timestamp,
+                // 楼中楼：`#comment_for_<lou>` 区块内的 `.comment_c` 项（与 JSON `comment` 字段同构）。
+                comments = parseCommentList(doc, box, topicId, fid, "comment_for_"),
+                // 热评：`#hightlight_for_<lou>` 区块内的 `.comment_c` 项（与 JSON `hotreply` 同构）。
+                hotReplies = parseCommentList(doc, box, topicId, fid, "hightlight_for_"),
+                attachs = attachmentsOf(doc, lou),
                 // 礼物（帖子道具）：atItem 成对串（`id,count,id,count…`），字符串形态交给
                 // PostGift.parse 归一；缺实参留 null，按无礼物处理。
                 giftRaw = args.getOrNull(15)?.let { unquote(it) }?.takeIf { it.isNotEmpty() }
@@ -172,6 +198,147 @@ internal object TopicHtmlParser {
             )
         }
         return out.sortedBy { it.lou }
+    }
+
+    /**
+     * 楼中楼 / 热点回复列表：`#<prefix><lou>` 下的每个 `.comment_c` 是一条评论。
+     * 热评前缀实测是 `hightlight_for_`（官方拼写就是 `hightlight`），普通楼中楼是 `comment_for_`；
+     * 两者 DOM 与 proc 参数完全同构（普通楼中楼 `type=1`，热评 `type` 为热评标识）。
+     *
+     * 评论脚本也是 `commonui.postArg.proc(...)`，但 `signC` / `postBtnC` 在页面里是 `null`
+     * 而不是 `$()`，所以**不能先过滤 `$()` 再按紧凑下标取值**；这里保留原始实参位置，
+     * 按官方 `postArg.arg` 表直取：`0=i`、`10=pid`、`11=type`、`13=pAid`、`14=postTime`、
+     * `15=recommend,score,score_2`、`16=cLength`、`19=fromClient`、`22=atItem`。
+     * HTML 里评论 proc 不提供 `comment_to_id` / `reply_to` / `alterinfo` / `attachs`。
+     */
+    private fun parseCommentList(
+        doc: Document,
+        box: Element,
+        topicId: Long,
+        fid: Long,
+        containerPrefix: String,
+    ): List<TopicPost> {
+        val container = box.selectFirst("[id^=$containerPrefix]") ?: return emptyList()
+        val out = ArrayList<TopicPost>()
+        container.getElementsByClass("comment_c").forEach { item ->
+            val script = item.getElementsByTag("script").firstOrNull()?.data() ?: return@forEach
+            val args = splitArgs(balancedArgs(script, MARK_PROC).orEmpty())
+            val commentId = unquote(args.getOrNull(0)) ?: return@forEach
+            val pid = num(args.getOrNull(10))?.takeIf { it > 0 } ?: return@forEach
+            val content = contentOf(doc.getElementById("postcomment$commentId"))
+            val rec = unquote(args.getOrNull(15))?.split(',')
+            val timestamp = num(args.getOrNull(14)) ?: 0L
+            out += TopicPost(
+                pid = pid,
+                fid = fid,
+                tid = topicId,
+                authorid = num(args.getOrNull(13)) ?: 0L,
+                type = num(args.getOrNull(11))?.toInt() ?: 0,
+                recommend = rec?.getOrNull(0)?.trim()?.toIntOrNull() ?: 0,
+                score = rec?.getOrNull(1)?.trim()?.toIntOrNull() ?: 0,
+                score2 = rec?.getOrNull(2)?.trim()?.toIntOrNull() ?: 0,
+                postdate = timestamp,
+                subject = doc.getElementById("postcommentsubject$commentId")?.text()?.trim().orEmpty(),
+                content = content,
+                lou = 0,
+                contentLength = num(args.getOrNull(16))?.toInt() ?: content.length,
+                fromClient = unquote(args.getOrNull(19)).orEmpty(),
+                postdateTimestamp = timestamp,
+                giftRaw = args.getOrNull(22)?.let { unquote(it) }?.takeIf { it.isNotEmpty() && it != "0" }
+                    ?.let { JsonPrimitive(it) },
+            )
+        }
+        return out
+    }
+
+    /**
+     * 改动 / 处罚记录：`#alertc<lou>` 紧跟的 `<script>commonui.loadAlertInfo('<alterinfo>','alertc<lou>')</script>`。
+     * 首参是原始 `alterinfo` 串（含实际制表符，内容可能为空）；与 JSON `__R[n].alterinfo` 同值。
+     */
+    private fun alterInfoOf(doc: Document, lou: Int): String {
+        val script = doc.getElementById("alertc$lou")
+            ?.nextElementSibling()
+            ?.takeIf { it.tagName() == "script" }
+            ?.data()
+            ?: return ""
+        val args = splitArgs(balancedArgs(script, MARK_ALERT).orEmpty())
+        return unquoteJs(args.getOrNull(0)).orEmpty()
+    }
+
+    /**
+     * 楼层附件：`#postattach<lou>` 紧跟的
+     * `<script>ubbcode.attach.load('postattach<lou>','postcontent<lou>',[ {aid:'',url:'…',…} ],…)</script>`。
+     * 第 3 个实参是单引号 + 裸键 JS 数组，经 [LooseJson.normalize] 后交给 [AttachListSerializer]。
+     */
+    private fun attachmentsOf(doc: Document, lou: Int): List<AttachItem> {
+        val script = doc.getElementById("postattach$lou")
+            ?.nextElementSibling()
+            ?.takeIf { it.tagName() == "script" }
+            ?.data()
+            ?: return emptyList()
+        val args = splitArgs(balancedArgs(script, MARK_ATTACH).orEmpty())
+        val arrayRaw = args.getOrNull(2)?.trim()?.takeIf { it.startsWith("[") } ?: return emptyList()
+        val normalized = runCatching {
+            LooseJson.normalize(jsSingleQuotedToJson(arrayRaw))
+        }.getOrNull() ?: return emptyList()
+        val element = runCatching { json.parseToJsonElement(normalized) }.getOrNull() ?: return emptyList()
+        return runCatching { AttachListSerializer.parse(element) }.getOrDefault(emptyList())
+    }
+
+    /** 把 JS 单引号字符串字面量转成 JSON 双引号字符串字面量（只改字符串，不动裸键）。 */
+    private fun jsSingleQuotedToJson(raw: String): String {
+        val sb = StringBuilder(raw.length + 16)
+        var i = 0
+        while (i < raw.length) {
+            when (val c = raw[i]) {
+                '\'' -> {
+                    sb.append('"')
+                    i++
+                    while (i < raw.length) {
+                        val ch = raw[i]
+                        if (ch == '\\' && i + 1 < raw.length) {
+                            val n = raw[i + 1]
+                            when (n) {
+                                '\'' -> sb.append('\'')
+                                '"' -> sb.append("\\\"")
+                                else -> sb.append('\\').append(n)
+                            }
+                            i += 2
+                        } else if (ch == '\'') {
+                            sb.append('"')
+                            i++
+                            break
+                        } else if (ch == '"') {
+                            sb.append("\\\"")
+                            i++
+                        } else {
+                            sb.append(ch)
+                            i++
+                        }
+                    }
+                }
+                '"' -> {
+                    sb.append(c)
+                    i++
+                    while (i < raw.length) {
+                        val ch = raw[i]
+                        sb.append(ch)
+                        i++
+                        if (ch == '\\' && i < raw.length) {
+                            sb.append(raw[i])
+                            i++
+                        } else if (ch == '"') {
+                            break
+                        }
+                    }
+                }
+                else -> {
+                    sb.append(c)
+                    i++
+                }
+            }
+        }
+        return sb.toString()
     }
 
     /** `#postcontent<lou>` 的 innerHTML → BBCode 源码：`<br>`→`\n`、块级标签补换行、实体两遍解码。 */
@@ -271,6 +438,50 @@ internal object TopicHtmlParser {
         } else {
             s
         }
+    }
+
+    /**
+     * 保留内部空白并解 JS 转义的字符串字面量（`alterinfo` 用，首尾制表符有意义）。
+     * 仅支持常见转义 `\\ \' \" \n \r \t \uXXXX`；其他 `\x` 原样保留字符 x。
+     */
+    private fun unquoteJs(raw: String?): String? {
+        val s = raw?.trim() ?: return null
+        if (s.isEmpty() || s == "null") return null
+        val quote = s.first()
+        if (s.length < 2 || (quote != '\'' && quote != '"') || s.last() != quote) return s
+        val inner = s.substring(1, s.length - 1)
+        val sb = StringBuilder(inner.length)
+        var i = 0
+        while (i < inner.length) {
+            val c = inner[i]
+            if (c == '\\' && i + 1 < inner.length) {
+                when (val n = inner[i + 1]) {
+                    'n' -> sb.append('\n')
+                    'r' -> sb.append('\r')
+                    't' -> sb.append('\t')
+                    '\\' -> sb.append('\\')
+                    '\'' -> sb.append('\'')
+                    '"' -> sb.append('"')
+                    'u' -> {
+                        if (i + 5 < inner.length) {
+                            val code = inner.substring(i + 2, i + 6).toIntOrNull(16)
+                            if (code != null) {
+                                sb.append(code.toChar())
+                                i += 6
+                                continue
+                            }
+                        }
+                        sb.append('u')
+                    }
+                    else -> sb.append(n)
+                }
+                i += 2
+            } else {
+                sb.append(c)
+                i++
+            }
+        }
+        return sb.toString().ifEmpty { null }
     }
 }
 

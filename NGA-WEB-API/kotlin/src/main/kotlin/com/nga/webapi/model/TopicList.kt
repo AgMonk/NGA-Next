@@ -361,6 +361,24 @@ object TopicMisc {
     /** 合集 id；不属合集或串非法时为 0。 */
     fun stid(misc: String): Long = fields(misc)[FIELD_STID] ?: 0
 
+    /**
+     * 把合集 id 编成只含字段 2 的 `topic_misc` 串。
+     *
+     * `read.php` 的 HTML 降级页没有 `__T.topic_misc`，但 `postArg.setDefault[1]` 就是 stid；
+     * 用这个最小合法串回填 [TopicHeader.topicMisc] 后，`TopicHeader.collectionId` 仍可用。
+     */
+    fun encodeStid(stid: Long): String {
+        if (stid <= 0L) return ""
+        val bytes = byteArrayOf(
+            FIELD_STID.toByte(),
+            (stid ushr 24).toByte(),
+            (stid ushr 16).toByte(),
+            (stid ushr 8).toByte(),
+            stid.toByte(),
+        )
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
     /** 标题字体位。 */
     fun fontBits(misc: String): Int = (fields(misc)[FIELD_FONT] ?: 0).toInt()
 

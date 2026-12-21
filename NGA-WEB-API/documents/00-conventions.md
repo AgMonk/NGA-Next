@@ -1584,7 +1584,12 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 4. **客户端口径（两端一致）**：完整性校验失败（JSON 解析不了 / 空 body）→ **退避重试** → 仍失败则**降级为无 `__output` 的 HTML 形态**自解析。web-vite 在 `api/topicRead.ts` 的 `requestTopic` 里做「非 JSON / HTTP 错误 / 空响应 → `fetchTopicFromHtml`」；Android 在 `TopicReadApi.readTopic` 里做「JSON 失败重试 3 次 → `TopicHtmlParser`」（结构与字段见 `TopicReadApi.md` §6 2026-12-14 补测）。业务错误（官方 `error` 文案、503、403）**不降级**，原样上抛。
 5. **诊断**：失败文案带 `len=/head=/tail=`，能一眼区分「截断」与「打到了不返 JSON 的节点」。
 6. **HTML 降级页同样可能被截断**：页面里没有 `postArg` / `__CURRENT_TID` 就当残缺包处理（Android 侧直接抛 ParseError），不要拿半个页面当「这页没楼」。
-7. **Android 端实现坑**：静态 `Regex` 里 `\{([^}]*)}` 在 JVM 能编，**Android ICU 直接抛 `PatternSyntaxException`**（类初始化即崩）。花括号两侧都要转义，新增正则按设备口径验一遍。
+7. **HTML 降级页的评论/楼层补充数据**（`[实测]` 2026-12-21，`tid=37938704`、`tid=35183539`）：
+   - 热评：主楼表格内 `#hightlight_for_0` 的每个 `.comment_c` 自带 `commonui.postArg.proc(...)`；楼中楼：`#comment_for_0` 的每个 `.comment_c` 同构（热评 `arg0=__<pid>`、楼中楼 `arg0=_<pid>`）。其 `signC` / `postBtnC` 实参是 `null` 而非 `$()`，不能按楼层过滤 `$()` 后的紧凑下标取，须按官方原始 arg 下标（`10=pid`、`11=type`、`13=pAid`、`14=postTime`、`15=recommend,score,score_2`、`22=atItem`）；正文/标题在 `#postcomment<arg0>` / `#postcommentsubject<arg0>`。Kotlin `TopicHtmlParser` 已解析进 `TopicPost.hotReplies` / `TopicPost.comments`（3 条热评与 JSON `hotreply`、3 条楼中楼与 JSON `comment` 对齐）；评论 proc 不提供 `from_client` / `comment_to_id` / `reply_to`。
+   - 楼层 `alterinfo` 在 `#alertc<lou>` 相邻 `commonui.loadAlertInfo('<alterinfo>','alertc<lou>')`（保留首尾 `\t`）；附件在 `#postattach<lou>` 相邻 `ubbcode.attach.load('postattach<lou>','postcontent<lou>',[ {aid:'',url:'…',…} ],…)` 第 3 个实参，是**单引号 + 裸键 JS 数组**，需先把单引号字符串转 JSON 双引号字符串再调 `LooseJson.normalize`（直接 `normalize` 会把 `'` 留在值里），再交 `AttachListSerializer`；HTML 附件 `type='img'`、`url` 无 `./`。
+   - 附件基址在页面变量 `__ATTACH_BASE_VIEW='img.nga.cn'`（不带 `/attachments`），补后缀后与 JSON `__GLOBAL._ATTACH_BASE_VIEW` 一致；主题头 `setDefault[1]=stid` 回填最小 `topicMisc`，`setDefault[11]=全帖回复数`、`setDefault[12]=lastpost`；楼层紧凑实参 9 是 `content_length`，时间同时回填 `postdateTimestamp`。
+   - HTML 页仍不可还原：第 2 页起主题作者名 / 主题创建时间（用户表不含主题作者、该页无主楼）；`lastposter` / `lastmodify` / `digest` / `locked` / `recommend` / `quote_from` / `quote_to` / `this_visit_rows`。
+8. **Android 端实现坑**：静态 `Regex` 里 `\{([^}]*)}` 在 JVM 能编，**Android ICU 直接抛 `PatternSyntaxException`**（类初始化即崩）。花括号两侧都要转义，新增正则按设备口径验一遍。
 
 ### 9.59 作者列的「注册时间」与「签名」（`[权威]` 官方 JS + web-vite 口径，2026-12-15)
 
