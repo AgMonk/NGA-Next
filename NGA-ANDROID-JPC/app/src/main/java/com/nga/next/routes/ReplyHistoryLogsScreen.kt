@@ -10,18 +10,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +52,16 @@ fun ReplyHistoryLogsScreen(
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     var showFilter by remember { mutableStateOf(false) }
+    var autoScroll by rememberSaveable(taskId) { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+
+    // 日志列表按 timestamp DESC，新日志出现在第 0 项；开启自动滚动时，列表更新后回到顶部。
+    LaunchedEffect(state.logs, autoScroll) {
+        if (autoScroll && state.logs.isNotEmpty()) {
+            // 立即置顶，避免日志高频更新时动画被连续取消、始终到不了顶部。
+            listState.scrollToItem(0)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -55,6 +69,17 @@ fun ReplyHistoryLogsScreen(
                 title = "任务日志",
                 onBack = onBack,
                 actions = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "自动滚动",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Switch(
+                            checked = autoScroll,
+                            onCheckedChange = { autoScroll = it },
+                        )
+                    }
                     TextButton(onClick = { showFilter = true }) { Text("筛选") }
                 },
             )
@@ -88,7 +113,7 @@ fun ReplyHistoryLogsScreen(
                     )
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     items(state.logs, key = { it.id }) { log ->
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
