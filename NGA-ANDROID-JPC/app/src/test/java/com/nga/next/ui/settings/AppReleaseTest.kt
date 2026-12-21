@@ -1,5 +1,12 @@
 package com.nga.next.ui.settings
 
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,11 +14,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 版本比较 / Release JSON 解析 / 新旧判定（B1.9 / B7.4）。
+ * 版本比较 / Release JSON 解析 / 新旧判定 / 开发版启动提醒拦截（B1.9 / B7.4）。
  *
- * 纯 JVM 单测，不依赖 Robolectric / Android 框架；网络层 [checkOnStartup] / [checkRelease]
- * 不在此处覆盖（失败静默降级由调用方与真机验收）。
- */
+ * 纯 JVM 单测，不依赖 Robolectric / Android 框架；网络层用本地 OkHttp 拦截器桩验证。 */
 class AppReleaseTest {
 
     // ---------- compareVersions：6 例 ----------
@@ -192,6 +197,93 @@ class AppReleaseTest {
         assertNull(parseLatestStableRelease("[]"))
     }
 
+    @Test
+    fun `parseStableReleasesKeepsUpToFiveRecentAndroidStableReleases`() {
+        val items = buildList {
+            add("""{"tag_name":"web-9.9.9","draft":false,"prerelease":false}""")
+            add("""{"tag_name":"android-jpc-dev","draft":false,"prerelease":true}""")
+            add("""{"tag_name":"android-jpc-v9.9.9","draft":true,"prerelease":false}""")
+            for (minor in 7 downTo 2) {
+                add(
+                    """{"tag_name":"android-jpc-v0.$minor.0","name":"0.$minor.0","draft":false,"prerelease":false}""",
+                )
+            }
+        }
+        val json = items.joinToString(",", "[", "]")
+
+        val result = parseStableReleases(json)
+        assertEquals(
+            listOf(
+                "android-jpc-v0.7.0",
+                "android-jpc-v0.6.0",
+                "android-jpc-v0.5.0",
+                "android-jpc-v0.4.0",
+                "android-jpc-v0.3.0",
+            ),
+            result.map { it.tagName },
+        )
+        assertEquals(2, parseStableReleases(json, limit = 2).size)
+        assertEquals(emptyList<GithubRelease>(), parseStableReleases("not a json"))
+    }
+
+    @Test
+    fun `isDevVersionDetectsDebugAndPrereleaseSuffixes`() {
+        assertTrue(isDevVersion("0.1.0-debug"))
+        assertTrue(isDevVersion("0.1.0-dev"))
+        assertFalse(isDevVersion("0.1.0"))
+        assertFalse(isDevVersion("v0.1.0"))
+        assertFalse(isDevVersion("latest"))
+    }
+
+    @Test
+    fun `devVersionNeverReportsStableUpdate`() {
+        val newer = listOf(GithubRelease(tagName = "android-jpc-v9.9.9"))
+        assertFalse(ReleaseCheck.Releases("0.1.0-debug", newer).hasUpdate)
+        assertFalse(ReleaseCheck.Releases("0.1.0-dev", newer).hasUpdate)
+        assertTrue(ReleaseCheck.Releases("0.1.0", newer).hasUpdate)
+        assertFalse(ReleaseCheck.Releases("9.9.9", newer).hasUpdate)
+    }
+
+    @Test
+    fun `checkOnStartupSkipsRequestAndReturnsNullForDevVersion`() = runBlocking {
+        var requests = 0
+        val client = stubClient(STABLE_LIST_JSON) { requests++ }
+        assertNull(checkOnStartup(client, "0.1.0-debug"))
+        assertEquals(0, requests)
+    }
+
+    @Test
+    fun `checkOnStartupReturnsNewerStableReleaseForReleaseVersion`() = runBlocking {
+        var requests = 0
+        val client = stubClient(STABLE_LIST_JSON) { requests++ }
+        val found = checkOnStartup(client, "0.1.0")
+        assertEquals(1, requests)
+        assertEquals("android-jpc-v0.2.0", found?.tagName)
+    }
+
+    @Test
+    fun `checkOnStartupReturnsNullWhenReleaseVersionIsUpToDate`() = runBlocking {
+        val client = stubClient(STABLE_LIST_JSON) {}
+        assertNull(checkOnStartup(client, "0.2.0"))
+        assertNull(checkOnStartup(client, "0.3.0"))
+    }
+
+    private fun stubClient(body: String, onRequest: () -> Unit): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    onRequest()
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("stub")
+                        .body(body.toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            )
+            .build()
+
     // ---------- 开发版与代理（仓库内既有 v4.gh-proxy.org 前缀）----------
 
     @Test
@@ -266,5 +358,12 @@ class AppReleaseTest {
         val proxied = toGitHubProxyUrl(api)
         assertEquals(listOf(proxied), gitHubRequestUrls(proxied))
         assertEquals(emptyList<String>(), gitHubRequestUrls("  "))
+    }
+
+    private companion object {
+        const val STABLE_LIST_JSON = """[{"tag_name":"web-9.9.9","draft":false,"prerelease":false},""" +
+            """{"tag_name":"android-jpc-v0.2.0","name":"Android 0.2.0","body":"更新说明",""" +
+            """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-v0.2.0",""" +
+            """"published_at":"2026-12-20T00:00:00Z","draft":false,"prerelease":false}]"""
     }
 }

@@ -127,7 +127,9 @@ class AppReleaseCacheTest {
     fun `首次检查回源落库 6小时内再检查命中缓存`() = runTest {
         val first = stable()
         assertEquals(1, requests)
-        assertTrue(first is ReleaseCheck.UpdateAvailable)
+        assertTrue(first is ReleaseCheck.Releases)
+        assertEquals("android-jpc-v9.9.9", (first as ReleaseCheck.Releases).releases.single().tagName)
+        assertFalse("当前是开发版，不触发正式版更新提醒", first.hasUpdate)
 
         val row = dao.rows.values.single()
         assertEquals(RELEASE_CACHE_SCOPE, row.scope)
@@ -136,7 +138,7 @@ class AppReleaseCacheTest {
         assertEquals(0L, row.uid)
         assertEquals(stableReleaseCacheKey(currentVersion), row.key)
         assertEquals(now + 6 * 60 * 60 * 1000L, row.expiresAt)
-        assertTrue("落库的是选中的那条 Release 原文再序列化，命中时再解析", row.payload.contains("\"tag_name\":\"android-jpc-v9.9.9\""))
+        assertTrue("落库的是筛选后的 Release 列表 JSON，命中时再解析", row.payload.contains("\"tag_name\":\"android-jpc-v9.9.9\""))
 
         now += 6 * 60 * 60 * 1000L - 1
         val second = stable()
@@ -152,7 +154,10 @@ class AppReleaseCacheTest {
 
         val after = stable()
         assertEquals(2, requests)
-        assertTrue("回源拿到同版本应判为已最新", after is ReleaseCheck.UpToDate)
+        assertTrue(after is ReleaseCheck.Releases)
+        after as ReleaseCheck.Releases
+        assertEquals("android-jpc-v0.1.0-debug", after.releases.single().tagName)
+        assertFalse("当前是开发版，不触发正式版更新提醒", after.hasUpdate)
         // 过期读取会顺手删旧行，回源后再写一行新的
         assertEquals(1, dao.rows.size)
         assertEquals(now + 6 * 60 * 60 * 1000L, dao.rows.values.single().expiresAt)
@@ -165,7 +170,8 @@ class AppReleaseCacheTest {
 
         val fresh = stable(force = true)
         assertEquals(2, requests)
-        assertTrue(fresh is ReleaseCheck.UpToDate)
+        assertTrue(fresh is ReleaseCheck.Releases)
+        assertFalse((fresh as ReleaseCheck.Releases).hasUpdate)
         assertTrue(dao.rows.values.single().payload.contains("\"tag_name\":\"android-jpc-v0.1.0-debug\""))
 
         // 刷新后的结果继续被非 force 检查命中
@@ -194,7 +200,8 @@ class AppReleaseCacheTest {
 
         val again = stable()
         assertEquals(2, requests)
-        assertTrue(again is ReleaseCheck.UpdateAvailable)
+        assertTrue(again is ReleaseCheck.Releases)
+        assertEquals("android-jpc-v9.9.9", (again as ReleaseCheck.Releases).releases.single().tagName)
         assertFalse(dao.rows.getValue(key).payload.contains("not-json"))
     }
 
@@ -205,6 +212,30 @@ class AppReleaseCacheTest {
         checkRelease(client, currentVersion, cache = null)
         assertEquals(2, requests)
         assertTrue(dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `正式版缓存保留列表且最多 5 条`() = runTest {
+        val tags = listOf("1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6").reversed()
+        val json = tags.joinToString(",", "[", "]") { tag ->
+            """{"tag_name":"android-jpc-v$tag","name":"$tag","draft":false,"prerelease":false}"""
+        }
+        responses = mutableListOf(200 to json)
+
+        val result = stable() as ReleaseCheck.Releases
+        assertEquals(
+            listOf(
+                "android-jpc-v1.0.6",
+                "android-jpc-v1.0.5",
+                "android-jpc-v1.0.4",
+                "android-jpc-v1.0.3",
+                "android-jpc-v1.0.2",
+            ),
+            result.releases.map { it.tagName },
+        )
+        assertEquals(5, parseStableReleases(dao.rows.values.single().payload).size)
+        stable()
+        assertEquals(1, requests)
     }
 
     @Test

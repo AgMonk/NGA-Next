@@ -37,9 +37,9 @@ fun ReleaseTab(container: AppContainer, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 不再给正文加 weight：分页内容按自身高度从顶部排（pager 侧也设了 Top 对齐），
-        // 避免「已是最新」这种不满一屏的态在垂直方向上被居中。
-        AppReleaseContent(container = container)
+        // weight(fill = false)：内容不满一屏时按自身高度贴顶（避免被 pager 垂直居中），
+        // 正式版列表/长说明超出时则限制在剩余高度内滚动，保证页尾的启动检查开关仍可见。
+        AppReleaseContent(container = container, modifier = Modifier.weight(1f, fill = false))
         Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -49,7 +49,7 @@ fun ReleaseTab(container: AppContainer, modifier: Modifier = Modifier) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = "启动时检查新版本", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "冷启动后最多每 24 小时查一次 GitHub 正式版 Release；失败静默，不下载、不安装。开发版请在「更新」页切换到开发版通道手动下载。",
+                            text = "冷启动后最多每 24 小时查一次 GitHub 正式版 Release；失败静默，不下载、不安装。当前为开发版时不推送正式版更新提醒；可在「更新」页切换到开发版通道手动下载。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
