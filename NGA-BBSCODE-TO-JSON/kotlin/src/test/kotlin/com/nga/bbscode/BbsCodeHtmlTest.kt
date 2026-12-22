@@ -47,6 +47,7 @@ class BbsCodeHtmlTest {
 
         val fileHtml = renderBbsCodeHtml(parse("[attach]doc.zip[/attach]").children, options)
         assertTrue(fileHtml.contains("""class="bb-link bb-attach""""), fileHtml)
+        assertTrue(fileHtml.contains("""href="https://img.nga.cn/attachments/mon/a.zip""""), fileHtml)
         assertTrue(fileHtml.contains("资料.zip"), fileHtml)
         assertTrue(fileHtml.contains("(2.0 MB)"), fileHtml)
         assertFalse(fileHtml.contains("<img"), fileHtml)
