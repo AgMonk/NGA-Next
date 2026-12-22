@@ -1,6 +1,7 @@
 package com.nga.next.ui.bbcode
 
 import com.nga.bbscode.BbsCodeMedia
+import com.nga.next.ui.image.NgaImageUrl
 import com.nga.webapi.model.AttachItem
 
 /**
@@ -33,6 +34,21 @@ object BbCodeAttaches {
             source.isNotEmpty() && source == needle
         }?.let { return it }
         return attachs.firstOrNull { it.name.isNotEmpty() && needle.endsWith(it.name) }
+    }
+
+    /** 把正文里的附件路径归一成可交给宿主打开 / 下载的直连地址。 */
+    fun downloadUrl(raw: String, attachBase: String? = null): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return NgaImageUrl.direct(trimmed, attachBase) ?: trimmed
+    }
+
+    /** 附件条目 → 可点击下载地址（优先 url/attachurl，缺省退回 path/name 拼接）。 */
+    fun downloadUrl(item: AttachItem, attachBase: String? = null): String? {
+        val raw = item.source.ifBlank {
+            listOf(item.path, item.name).filter { it.isNotBlank() }.joinToString("/")
+        }
+        return downloadUrl(raw, attachBase)
     }
 
     /** 文件大小的可读文案（`AttachItem.size` 单位是 KB）；0 或负数返回空串，不显示括号。 */

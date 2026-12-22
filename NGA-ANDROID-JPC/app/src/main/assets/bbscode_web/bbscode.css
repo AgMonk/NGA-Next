@@ -80,6 +80,11 @@ body {
   text-decoration: none;
 }
 
+.bbs-render .bb-link.bb-attach {
+  text-decoration: underline;
+  word-break: break-word;
+}
+
 /* 引用框 */
 .bbs-render .bb-quote {
   margin: 6px 0;

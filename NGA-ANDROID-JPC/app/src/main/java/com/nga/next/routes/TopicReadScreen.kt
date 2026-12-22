@@ -1,10 +1,6 @@
 package com.nga.next.routes
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -24,13 +20,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.items
-import androidx.compose.ui.input.pointer.pointerInput
 import com.nga.next.ui.bbcode.BbCodeLite
 import com.nga.next.ui.bbcode.ReplyTemplate
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -49,24 +46,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -170,6 +166,8 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.random.Random
+import kotlin.math.abs
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -347,28 +345,65 @@ onOpenTopic: (Long) -> Unit = {},
     val officialBlockRules by container.officialBlockStore.rules.collectAsStateWithLifecycle()
     val officialBlockEnabled by container.officialBlockStore.enabled.collectAsStateWithLifecycle()
     LaunchedEffect(selfUid) { container.officialBlockStore.ensure(selfUid) }
-    val listState = rememberLazyListState()
+    // ---- ViewPager2 式横向翻页：HorizontalPager + 每页独立列表状态 ----
+    val pageCountNow = maxOf(state.totalPages, state.page, 1)
+    val pageCountState = rememberUpdatedState(pageCountNow)
+    val pagerState = rememberPagerState(
+        initialPage = (state.page - 1).coerceAtLeast(0),
+        pageCount = { pageCountState.value },
+    )
+    // 每页各自保留纵向滚动位置；切换主题/筛选视角时重置，进出二级页时通过 Saver 恢复。
+    val pageListStates = rememberSaveable(
+        tid,
+        state.filter,
+        state.filterAuthorId,
+        state.filterAnonPid,
+        saver = Saver(
+            save = { map ->
+                map.entries.sortedBy { it.key }.flatMap { (page, listState) ->
+                    listOf(page, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                }.toIntArray()
+            },
+            restore = { saved ->
+                mutableMapOf<Int, LazyListState>().apply {
+                    var i = 0
+                    while (i + 2 < saved.size) {
+                        put(saved[i], LazyListState(saved[i + 1], saved[i + 2]))
+                        i += 3
+                    }
+                }
+            },
+        ),
+    ) { mutableMapOf<Int, LazyListState>() }
+
+    // 页数据被缓存窗口淘汰后，同步释放它的滚动位置，避免长时间翻页无限累积
+    LaunchedEffect(state.pages.keys, state.page) {
+        val keep = state.pages.keys + state.page
+        pageListStates.keys.retainAll(keep)
+    }
+    fun pageListState(page: Int): LazyListState = pageListStates.getOrPut(page) { LazyListState() }
+    val currentListState = pageListState(state.page)
     // E：正文页浮动按钮组按滚动方向显隐（与列表页共用同一个判定）
-    val floatActionsVisible = rememberFloatActionsVisible(listState)
-    // ---- 左右滑翻页动画（对齐旧 App ViewPager 手感）----
-    // - 拖动时内容跟手位移（越界带阻力），抬手未过阈值 / 该方向没有页 → 回弹；
-    // - 真正翻页后新页从对应侧滑入：下一页自右（+width → 0），上一页自左（-width → 0）。
-    val pageShift = remember { Animatable(0f) }
-    var pageDragOffset by remember { mutableFloatStateOf(0f) }
-    var readPaneWidthPx by remember { mutableIntStateOf(0) }
-    var lastSlidePage by rememberSaveable { mutableIntStateOf(state.page) }
-    var lastSlideTid by rememberSaveable { mutableLongStateOf(tid) }
-    // 换主题（首次进入 / 站内跳另一帖）不播；页号没变（刷新 / 筛选重置）不播；返回重挂由 rememberSaveable 记住上次页号 → dir = 0。
-    LaunchedEffect(state.page, tid) {
-        val sameTopic = lastSlideTid == tid
-        val dir = if (sameTopic) pageSlideDir(lastSlidePage, state.page) else 0f
-        lastSlidePage = state.page
-        lastSlideTid = tid
-        if (dir != 0f && readPaneWidthPx > 0) {
-            pageShift.snapTo(dir * readPaneWidthPx)
-            pageShift.animateTo(0f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
-        } else {
-            pageShift.snapTo(0f)
+    val floatActionsVisible = rememberFloatActionsVisible(currentListState)
+    // 滑动落页 -> 同步 VM 当前页 / 历史 / 相邻页预加载
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { index ->
+                val target = index + 1
+                if (vm.uiState.value.page != target) vm.onPageSettled(target)
+            }
+    }
+    // VM 页码变化（跳页 / 跳楼 / pid 定位 / 筛选回到首页）-> 驱动 Pager；跨多页直接定位不打穿中间页
+    LaunchedEffect(state.page) {
+        val count = maxOf(state.totalPages, state.page, 1)
+        val target = (state.page - 1).coerceIn(0, count - 1)
+        if (pagerState.currentPage != target || pagerState.settledPage != target) {
+            if (abs(pagerState.currentPage - target) > 1) {
+                pagerState.scrollToPage(target)
+            } else {
+                pagerState.animateScrollToPage(target)
+            }
         }
     }
     // 5.20 不可见楼层占位：全部/筛选视角都按绝对 lou 槽位补齐
@@ -447,7 +482,7 @@ var showFloorJump by remember { mutableStateOf(false) }
     val openFloor: (Long) -> Unit = { pid ->
         val index = state.posts.indexOfFirst { it.pid == pid }
         if (index >= 0) {
-            scope.launch { listState.animateScrollToItem(index) }
+            scope.launch { pageListState(state.page).animateScrollToItem(index) }
         } else {
             onOpenPidDiscussion(pid, currentTopicTitle)
         }
@@ -520,7 +555,7 @@ var showFloorJump by remember { mutableStateOf(false) }
             val slotIndex = slots.indexOfFirst { slot -> slot.post?.pid == pid && pid != null }
             if (slotIndex >= 0) {
                 val offset = if (state.vote != null) 1 else 0
-                scope.launch { listState.animateScrollToItem(slotIndex + offset) }
+                scope.launch { pageListState(state.page).animateScrollToItem(slotIndex + offset) }
             }
         }
     }
@@ -601,39 +636,18 @@ var showFloorJump by remember { mutableStateOf(false) }
         if (showIpLoc) vm.requestIpLocations(state.posts.map { it.authorid })
     }
 
-    // 换页后回到顶部（旧 App 每个 ViewPager 页是独立列表，天然从第一层开始）；
-    // 楼层跳转自身会把列表滚到目标层，这里让位给上面那个副作用。
-    // 注意：本屏重新挂树（从二级页返回）时 LaunchedEffect 会重跑，若不比对「上次已处理的页码」，
-    // 就会把宿主 SaveableStateProvider 刚恢复的楼层偏移又扫回顶部 —— 只有页码真正变化才回顶。
-    var lastReadPage by rememberSaveable { mutableIntStateOf(state.page) }
-    LaunchedEffect(state.page) {
-        if (state.pendingFloor == null && state.pendingPid == null && lastReadPage != state.page) {
-            listState.scrollToItem(0)
-        }
-        lastReadPage = state.page
-    }
-
-    // 切换视角后页码可能还是 1（1 → 1 不触发上面的副作用），单独兜一次回顶；
-    // 同样要避开「回挂重跑」，只在视角真的变了才回顶
-    var lastReadFilter by rememberSaveable { mutableStateOf(state.filter to state.filterAuthorId) }
-    LaunchedEffect(state.filter, state.filterAuthorId) {
-        val current = state.filter to state.filterAuthorId
-        if (state.pendingFloor == null && state.pendingPid == null && lastReadFilter != current) {
-            listState.scrollToItem(0)
-        }
-        lastReadFilter = current
-    }
+    // 每页使用独立的 LazyListState，翻页回来时自然保留原滚动位置，不再在页码切换时强制回顶。
 
     // 楼层跳转落地：翻到目标页后按 `lou` 定位；被审核的楼层整行不返回，但槽位占位在（5.20），
     // 所以能滚到占位块；目标不在本页时只提示。
-    LaunchedEffect(state.pendingFloor, state.posts, slots) {
+    LaunchedEffect(state.page, state.pendingFloor, state.posts, slots) {
         val target = state.pendingFloor ?: return@LaunchedEffect
         if (state.loading) return@LaunchedEffect
         val index = slots.indexOfFirst { it.lou == target }
         if (index >= 0) {
             // 投票块（5.10）是列表里的第一个 item，楼层下标要加上这段偏移
             val offset = if (state.vote != null) 1 else 0
-            listState.animateScrollToItem(index + offset)
+            pageListState(state.page).animateScrollToItem(index + offset)
         } else {
             snackbar.showSnackbar("$target 楼不存在或审核中")
         }
@@ -642,13 +656,13 @@ var showFloorJump by remember { mutableStateOf(false) }
 
     // 5.7 楼层定位落地：链接给的 pid 找到就滚过去（找不到说明该楼被审核/删除，只提示不重试）。
     // 与 pendingFloor 分开：pid 定位可能跨页，页号是服务端 302 给的，不靠本地推算。
-    LaunchedEffect(state.pendingPid, state.posts, slots) {
+    LaunchedEffect(state.page, state.pendingPid, state.posts, slots) {
         val target = state.pendingPid ?: return@LaunchedEffect
         if (state.loading) return@LaunchedEffect
         val index = slots.indexOfFirst { it.post?.pid == target }
         if (index >= 0) {
             val offset = if (state.vote != null) 1 else 0
-            listState.animateScrollToItem(index + offset)
+            pageListState(state.page).animateScrollToItem(index + offset)
         } else {
             snackbar.showSnackbar("链接指向的楼层不在本页或已被删除")
         }
@@ -916,7 +930,7 @@ var showFloorJump by remember { mutableStateOf(false) }
                     onClose = { inPageSearchOpen = false },
                 )
             }
-            state.error?.let { msg ->
+            state.error?.takeIf { state.posts.isNotEmpty() }?.let { msg ->
                 Surface(color = MaterialTheme.colorScheme.errorContainer) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -964,248 +978,272 @@ var showFloorJump by remember { mutableStateOf(false) }
                 onRefresh = { vm.refresh() },
                 modifier = Modifier.fillMaxSize(),
             ) {
-            when {
-                state.loading && state.posts.isEmpty() -> Column(
+HorizontalPager(
+                    state = pagerState,
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) { CircularProgressIndicator() }
-
-                // 空态 / 错误态也包一层可滚动列表：否则没有可滚动内容时下拉手势传不到外层刷新容器
-                slots.isEmpty() -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    item {
-                        Column(
-                            modifier = Modifier.fillParentMaxSize().padding(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                    // 5.6 只看匿名：视图为空是合法终态（主题里本来就没有匿名楼），
-                    // 不能套「审核中或已删除」那句，否则用户会以为数据丢了。
-                    if (state.filter == TopicReadFilter.ANON) {
-                        Text("没有匿名楼层", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "该主题没有可显示的匿名回复",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(onClick = { onOpenTopicFilter(TopicReadFilter.ALL, 0L, 0L) }) { Text("看全部楼层") }
-                    } else {
-                        Text("没有可显示的楼层", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "审核中或已删除的楼层不会返回，槽位仍然保留",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    beyondViewportPageCount = 1,
+                ) { pageIndex ->
+                    val pageNumber = pageIndex + 1
+                    // 页面级视图：posts/users/highlight 等从该页快照读取，主题级字段沿用同一份 state
+                    val pageMeta = remember(state, pageNumber) { state.copy(page = pageNumber) }
+                    val pageState = pageMeta.currentPage
+                    val pageList = pageListState(pageNumber)
+                    val pageSlots = remember(pageState.posts, pageNumber, pageState.rowsPage, pageState.totalRows) {
+                        uiFloorSlots(
+                            posts = pageState.posts,
+                            page = pageNumber,
+                            rowsPage = pageState.rowsPage,
+                            totalRows = pageState.totalRows,
                         )
                     }
-                        }
-                    }
-                }
-
-                else -> CompositionLocalProvider(LocalAttachBase provides state.attachBase) {
-LazyColumn(
-                        // r1（2026-12-15 用户口径）：主题内左右滑翻页，等价旧 App 的 ViewPager——
-                        // 右滑上一页、左滑下一页；只在有对应页时翻，越界不提示（避免误触噪声）。
-                        // 2026-12-17：拖动跟手（越界带阻力）、抬手未翻页回弹；翻页后新页自对应侧滑入
-                        // （方向与滑入由 pageSlideDir 决定，见上方 pageShift）。
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .onSizeChanged { readPaneWidthPx = it.width }
-                            .graphicsLayer {
-                                translationX = pageShift.value + pageDragOffset
-                                // 跟手拖动时轻微淡出，贴近 ViewPager 翻页的观感
-                                val width = readPaneWidthPx.coerceAtLeast(1).toFloat()
-                                alpha = 1f - (kotlin.math.abs(pageDragOffset) / (width * 2f)).coerceIn(0f, 0.2f)
-                            }
-                            .pointerInput(tid, state.page, state.hasPrev, state.hasNext, state.loading) {
-                                if (state.loading) return@pointerInput
-                                val threshold = 72.dp.toPx()
-                                var dragX = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = { dragX = 0f },
-                                    onHorizontalDrag = { _, delta ->
-                                        dragX += delta
-                                        pageDragOffset = swipeFollowOffset(dragX, state.hasPrev, state.hasNext)
-                                    },
-                                    onDragCancel = {
-                                        dragX = 0f
-                                        scope.launch {
-                                            animate(pageDragOffset, 0f, animationSpec = tween(180)) { v, _ ->
-                                                pageDragOffset = v
-                                            }
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        val flip = resolveSwipeFlip(dragX, threshold, state.hasPrev, state.hasNext)
-                                        dragX = 0f
-                                        when (flip) {
-                                            -1 -> vm.prev()
-                                            1 -> vm.next()
-                                        }
-                                        // 没翻页 → 回弹；翻页了 → 也先回正，等新页到包后由 LaunchedEffect 播滑入
-                                        scope.launch {
-                                            animate(pageDragOffset, 0f, animationSpec = tween(180)) { v, _ ->
-                                                pageDragOffset = v
-                                            }
-                                        }
-                                    },
-                                )
-                            },
-                        state = listState,
-                        // 底部留 ~96dp 安全区：最后一楼不被右下角浮动按钮组遮挡（对齐旧 App
-                        // 浮动控件浮在 ViewPager 之上、列表自身滚到底的口径）
-                        contentPadding = PaddingValues(bottom = 96.dp),
+                    // Pager 会预组合相邻页：这里触发按页加载 / 命中内存缓存时直接跳过
+                    LaunchedEffect(
+                        state.tid,
+                        state.filter,
+                        state.filterAuthorId,
+                        state.filterAnonPid,
+                        pageNumber,
+                        state.totalPages,
+                        state.page,
                     ) {
-                        // 5.10 投票 / 投注 / 评分：主题级信息，放在楼层列表上方（与 web-vite 同位置）
-                        state.vote?.let { vote ->
-                            item(key = "vote-block") {
-                                VoteBlock(
-                                    vote = vote,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
+                        if (state.tid > 0L && pageNumber <= maxOf(state.totalPages, state.page)) {
+                            vm.ensurePage(pageNumber)
+                        }
+                    }
+                    CompositionLocalProvider(LocalAttachBase provides state.attachBase) {
+                        when {
+                            pageState.loading && pageState.posts.isEmpty() -> Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) { CircularProgressIndicator() }
+
+                            // 单页失败：只在该页给出重试入口，仍可左右滑去其它页；包一层列表让下拉刷新也能触发
+                            pageState.error != null && pageState.posts.isEmpty() -> LazyColumn(
+                                state = pageList,
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                item {
+                                    Column(
+                                        modifier = Modifier.fillParentMaxSize().padding(24.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = pageState.error,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        if (pageState.needLogin) {
+                                            TextButton(onClick = onNeedLogin) { Text("去登录") }
+                                        } else {
+                                            TextButton(onClick = { vm.retryPage(pageNumber) }) { Text("重试") }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 空态也包一层可滚动列表：否则没有可滚动内容时下拉手势传不到外层刷新容器
+                            pageSlots.isEmpty() -> LazyColumn(
+                                state = pageList,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 96.dp),
+                            ) {
+                                item {
+                                    Column(
+                                        modifier = Modifier.fillParentMaxSize().padding(24.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        // 5.6 只看匿名：视图为空是合法终态（主题里本来就没有匿名楼），
+                                        // 不能套「审核中或已删除」那句，否则用户会以为数据丢了。
+                                        if (state.filter == TopicReadFilter.ANON) {
+                                            Text("没有匿名楼层", style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                "该主题没有可显示的匿名回复",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            TextButton(onClick = { onOpenTopicFilter(TopicReadFilter.ALL, 0L, 0L) }) {
+                                                Text("看全部楼层")
+                                            }
+                                        } else {
+                                            Text("没有可显示的楼层", style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                "审核中或已删除的楼层不会返回，槽位仍然保留",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            else -> LazyColumn(
+                                state = pageList,
+                                modifier = Modifier.fillMaxSize(),
+                                // 底部留 ~96dp 安全区：最后一楼不被右下角浮动按钮组遮挡
+                                contentPadding = PaddingValues(bottom = 96.dp),
+                            ) {
+                                // 5.10 投票 / 投注 / 评分：主题级信息，放在楼层列表上方（与 web-vite 同位置）
+                                pageMeta.vote?.let { vote ->
+                                    item(key = "vote-block") {
+                                        VoteBlock(
+                                            vote = vote,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        )
+                                    }
+                                }
+                                items(
+                                    pageSlots,
+                                    key = { slot ->
+                                        slot.post?.pid?.takeIf { p -> p != 0L }?.let { "P$it" } ?: "L${slot.lou}"
+                                    },
+                                ) { slot ->
+                                    val post = slot.post
+                                    if (post == null) {
+                                        // 5.20 不可见楼层占位：整行不返回但 lou 槽位保留
+                                        HiddenFloor(lou = slot.lou)
+                                    } else {
+                                        FloorCard(
+                                            post = post,
+                                            user = pageState.users[post.authorid],
+                                            meta = pageMeta,
+                                            // 需求 5：to=1 / 同帖 locatePid 定位到的目标楼层，楼层号高亮
+                                            highlightedPid = pageState.highlightPid,
+                                            showIpLoc = showIpLoc,
+                                            showSignature = showSignature,
+                                            extraBlockConfig = extraBlockConfig,
+                                            officialBlockRules = officialBlockRules,
+                                            officialBlockEnabled = officialBlockEnabled,
+                                            onFilterAuthor = { uid -> onOpenTopicFilter(TopicReadFilter.AUTHOR, uid, 0L) },
+                                            // 5.6 只看匿名楼层：入口锚点就是这层楼的 pid（服务端回全帖匿名楼）
+                                            onFilterAnonymous = { pid -> onOpenTopicFilter(TopicReadFilter.ANON, 0L, pid) },
+                                            // A20 匿名识破：仅匿名楼显示，带主题作者默认 uid 与当前页实名候选
+                                            onRevealAnonymous = { p ->
+                                                val candidates = pageState.users
+                                                    .filterKeys { it > 0L }
+                                                    .map { (u, info) -> u to info.username }
+                                                onOpenAnonymousReveal(
+                                                    p.tid.takeIf { it > 0L } ?: state.tid,
+                                                    p.pid,
+                                                    floorAuthorName(p.authorid, pageState.users[p.authorid]?.username),
+                                                    p.lou,
+                                                    state.topicAuthorId,
+                                                    candidates,
+                                                )
+                                            },
+                                            onOpenUser = onOpenUser,
+                                            // 12.3 编辑：只给自己的楼层挂入口（别人的楼服务端必回权限不足）
+                                            selfUid = selfUid,
+                                            onEditPost = { post ->
+                                                requireLoginFor("编辑") {
+                                                    onEditPost(
+                                                        post.tid.takeIf { it > 0 } ?: state.tid,
+                                                        post.pid,
+                                                        isTopicOwner,
+                                                    )
+                                                }
+                                            },
+                                            bbContext = bbContext,
+                                            onFavoriteFloor = { post ->
+                                                requireLogin {
+                                                    favoritePicker.open(
+                                                        post.tid.takeIf { it > 0L } ?: state.tid,
+                                                        post.pid,
+                                                        "收藏本楼到",
+                                                    )
+                                                }
+                                            },
+                                            onBookmarkFloor = { post ->
+                                                requireLogin {
+                                                    bookmarkVm.add(
+                                                        tid = post.tid.takeIf { it > 0 } ?: state.tid,
+                                                        pid = post.pid,
+                                                        lou = post.lou,
+                                                        page = pageNumber,
+                                                        title = currentTopicTitle,
+                                                        summary = post.content,
+                                                    )
+                                                    scope.launch { snackbar.showSnackbar("已加入书签") }
+                                                }
+                                            },
+                                            // 7.17 赞 / 踩：写接口已接入（`TopicReadApi.rateReply`，toggle 语义）。
+                                            // 未登录先拦截；自己的楼层按官方口径预判（服务端也会拒绝）。
+                                            // 成功后由 VM 根据响应 `data[1]` 增量改 score / score2，这里用 Snackbar 展示服务端提示。
+                                            onRate = { value, post ->
+                                                val uid = container.accountRepository.cachedUid
+                                                val action = if (value == 1) "点赞" else "点踩"
+                                                when {
+                                                    uid == null -> scope.launch { snackbar.showSnackbar("未登录，无法$action") }
+                                                    post.authorid > 0L && post.authorid == uid -> scope.launch {
+                                                        snackbar.showSnackbar("不能支持或反对自己发布的帖子")
+                                                    }
+                                                    else -> scope.launch {
+                                                        runCatching {
+                                                            vm.rateReply(
+                                                                tid = post.tid.takeIf { it > 0L } ?: state.tid,
+                                                                pid = post.pid,
+                                                                value = value,
+                                                            )
+                                                        }.onSuccess { result ->
+                                                            if (result != null) snackbar.showSnackbar(result.message)
+                                                        }.onFailure { e ->
+                                                            snackbar.showSnackbar(e.userMessage("操作失败"))
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onReply = { kind, post ->
+                                                requireLoginFor("回复") {
+                                                    onOpenReply(
+                                                        kind,
+                                                        post.tid.takeIf { it > 0 } ?: state.tid,
+                                                        state.fid,
+                                                        post.pid,
+                                                        isTopicOwner,
+                                                    )
+                                                }
+                                            },
+                                            // 8.9 / 8.17：看该作者的全部主题 / 回复 → 专门列表页
+                                            onOpenUserTopics = onOpenUserTopics,
+                                            onOpenUserReplies = onOpenUserReplies,
+                                            // 7.17 本版主题 / 精华 / 回复：当前版面内的作者发言（专门列表页）
+                                            onOpenForumTopics = onOpenForumTopics,
+                                            onOpenForumDigest = onOpenForumDigest,
+                                            onOpenForumReplies = onOpenForumReplies,
+                                            // 5.12 编辑历史：只查不写，权限不足由服务端文案透出
+                                            onEditHistory = { post ->
+                                                vm.openEditHistory(
+                                                    tid = post.tid.takeIf { it > 0 } ?: state.tid,
+                                                    pid = post.pid,
+                                                )
+                                            },
+                                            // 5.13 举报（主楼 pid=0；stid 合集 id 本页不持有，按 0 传）
+                                            onReport = { post ->
+                                                requireLoginFor("举报") {
+                                                    vm.openReport(
+                                                        tid = post.tid.takeIf { it > 0 } ?: state.tid,
+                                                        pid = post.pid,
+                                                        fid = state.fid,
+                                                        // A10 / B1.7：举报落库快照（打开弹窗时带入，避免提交前翻页丢上下文）
+                                                        targetTitle = state.title,
+                                                        targetContent = post.content,
+                                                        targetUsername = pageState.users[post.authorid]?.username,
+                                                        targetUserId = post.authorid.takeIf { it > 0 },
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                    )
+                                }
                             }
                         }
-                        items(slots, key = { slot -> slot.post?.pid?.takeIf { p -> p != 0L }?.let { "P$it" } ?: "L${slot.lou}" }) { slot ->
-                            val post = slot.post
-                            if (post == null) {
-                                // 5.20 不可见楼层占位：整行不返回但 lou 槽位保留
-                                HiddenFloor(lou = slot.lou)
-                            } else {
-                                FloorCard(
-                                    post = post,
-                                    user = state.users[post.authorid],
-                                    meta = state,
-                                    // 需求 5：to=1 / 同帖 locatePid 定位到的目标楼层，楼层号高亮
-                                    highlightedPid = state.highlightPid,
-                                    showIpLoc = showIpLoc,
-                                    showSignature = showSignature,
-                                    extraBlockConfig = extraBlockConfig,
-                                    officialBlockRules = officialBlockRules,
-                                    officialBlockEnabled = officialBlockEnabled,
-                                    onFilterAuthor = { uid -> onOpenTopicFilter(TopicReadFilter.AUTHOR, uid, 0L) },
-                                    // 5.6 只看匿名楼层：入口锚点就是这层楼的 pid（服务端回全帖匿名楼）
-                                    onFilterAnonymous = { pid -> onOpenTopicFilter(TopicReadFilter.ANON, 0L, pid) },
-                                    // A20 匿名识破：仅匿名楼显示，带主题作者默认 uid 与当前页实名候选
-                                    onRevealAnonymous = { p ->
-                                        val candidates = state.users
-                                            .filterKeys { it > 0L }
-                                            .map { (u, info) -> u to info.username }
-                                        onOpenAnonymousReveal(
-                                            p.tid.takeIf { it > 0L } ?: state.tid,
-                                            p.pid,
-                                            floorAuthorName(p.authorid, state.users[p.authorid]?.username),
-                                            p.lou,
-                                            state.topicAuthorId,
-                                            candidates,
-                                        )
-                                    },
-                                    onOpenUser = onOpenUser,
-                                    // 12.3 编辑：只给自己的楼层挂入口（别人的楼服务端必回权限不足）
-                                    selfUid = selfUid,
-                                    onEditPost = { post ->
-                                        requireLoginFor("编辑") {
-                                            onEditPost(
-                                                post.tid.takeIf { it > 0 } ?: state.tid,
-                                                post.pid,
-                                                isTopicOwner,
-                                            )
-                                        }
-                                    },
-                                    bbContext = bbContext,
-                                    onFavoriteFloor = { post ->
-                                        requireLogin {
-                                            favoritePicker.open(
-                                                post.tid.takeIf { it > 0L } ?: state.tid,
-                                                post.pid,
-                                                "收藏本楼到",
-                                            )
-                                        }
-                                    },
-                                    onBookmarkFloor = { post ->
-                                        requireLogin {
-                                            bookmarkVm.add(
-                                                tid = post.tid.takeIf { it > 0 } ?: state.tid,
-                                                pid = post.pid,
-                                                lou = post.lou,
-                                                page = state.page,
-                                                title = currentTopicTitle,
-                                                summary = post.content,
-                                            )
-                                            scope.launch { snackbar.showSnackbar("已加入书签") }
-                                        }
-                                    },
-                                    // 7.17 赞 / 踩：写接口已接入（`TopicReadApi.rateReply`，toggle 语义）。
-        // 未登录先拦截；自己的楼层按官方口径预判（服务端也会拒绝）。
-        // 成功后由 VM 根据响应 `data[1]` 增量改 score / score2，这里用 Snackbar 展示服务端提示。
-        onRate = { value, post ->
-            val uid = container.accountRepository.cachedUid
-            val action = if (value == 1) "点赞" else "点踩"
-            when {
-                uid == null -> scope.launch { snackbar.showSnackbar("未登录，无法$action") }
-                post.authorid > 0L && post.authorid == uid -> scope.launch {
-                    snackbar.showSnackbar("不能支持或反对自己发布的帖子")
-                }
-                else -> scope.launch {
-                    runCatching {
-                        vm.rateReply(
-                            tid = post.tid.takeIf { it > 0L } ?: state.tid,
-                            pid = post.pid,
-                            value = value,
-                        )
-                    }.onSuccess { result ->
-                        if (result != null) snackbar.showSnackbar(result.message)
-                    }.onFailure { e ->
-                        snackbar.showSnackbar(e.userMessage("操作失败"))
                     }
                 }
-            }
-        },
-        onReply = { kind, post ->
-                                        requireLoginFor("回复") {
-                                            onOpenReply(
-                                                kind,
-                                                post.tid.takeIf { it > 0 } ?: state.tid,
-                                                state.fid,
-                                                post.pid,
-                                                isTopicOwner,
-                                            )
-                                        }
-                                    },
-                                    // 8.9 / 8.17：看该作者的全部主题 / 回复 → 专门列表页
-                                    onOpenUserTopics = onOpenUserTopics,
-                                    onOpenUserReplies = onOpenUserReplies,
-                                    // 7.17 本版主题 / 精华 / 回复：当前版面内的作者发言（专门列表页）
-                                    onOpenForumTopics = onOpenForumTopics,
-                                    onOpenForumDigest = onOpenForumDigest,
-                                    onOpenForumReplies = onOpenForumReplies,
-                                    // 5.12 编辑历史：只查不写，权限不足由服务端文案透出
-                                    onEditHistory = { post ->
-                                        vm.openEditHistory(
-                                            tid = post.tid.takeIf { it > 0 } ?: state.tid,
-                                            pid = post.pid,
-                                        )
-                                    },
-                                    // 5.13 举报（主楼 pid=0；stid 合集 id 本页不持有，按 0 传）
-                                    onReport = { post ->
-                                        requireLoginFor("举报") {
-                                            vm.openReport(
-                                                tid = post.tid.takeIf { it > 0 } ?: state.tid,
-                                                pid = post.pid,
-                                                fid = state.fid,
-                                                // A10 / B1.7：举报落库快照（打开弹窗时带入，避免提交前翻页丢上下文）
-                                                targetTitle = state.title,
-                                                targetContent = post.content,
-                                                targetUsername = state.users[post.authorid]?.username,
-                                                targetUserId = post.authorid.takeIf { it > 0 },
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        }
-                        }
-                }
-            }
             }
         }
             },
@@ -1262,7 +1300,7 @@ LazyColumn(
                 if (entry.pid > 0L) {
                     openFloor(entry.pid)
                 } else {
-                    scope.launch { listState.animateScrollToItem(0) }
+                    scope.launch { pageListState(state.page).animateScrollToItem(0) }
                 }
             },
             onDismiss = { bookmarkDrawerOpen = false },

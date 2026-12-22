@@ -1230,7 +1230,7 @@ private fun ImageOrMediaBlock(tag: TagNode, context: BbCodeContext) {
     }
     if (tag.name == "attach") {
         when (val display = BbCodeAttaches.displayOf(raw, context.attaches)) {
-            is BbCodeAttaches.AttachDisplay.Resolved -> AttachFileRow(display.item)
+            is BbCodeAttaches.AttachDisplay.Resolved -> AttachFileRow(display.item, context)
             is BbCodeAttaches.AttachDisplay.Placeholder -> Text(
                 text = display.text,
                 style = MaterialTheme.typography.bodyMedium,
@@ -1415,27 +1415,44 @@ private fun AlbumBlock(tag: TagNode, context: BbCodeContext) {
 }
 
 /**
- * 非图片附件（压缩包 / 文档…）：一行 `📎 文件名 (大小)`。
+ * 非图片附件（压缩包 / 文档…）：`📎 文件名 (大小)`，整行可点击下载。
  *
- * 只做展示，不做下载：附件直链要按 `attachBase` 拼、还要过图床/白名单（7.14 附件任务里统一做）。
+ * 附件地址按 `attachBase` 归一后交给宿主，否则浏览器打不开 `./mon_…`；
+ * 宿主没给 `onOpenUrl` 时不可点（不留死链）。
  */
 @Composable
-private fun AttachFileRow(attach: AttachItem) {
+private fun AttachFileRow(attach: AttachItem, context: BbCodeContext) {
+    val attachBase = LocalAttachBase.current
+    val url = remember(attach, attachBase) { BbCodeAttaches.downloadUrl(attach, attachBase) }
+    val open = context.onOpenUrl
+    val canOpen = open != null && !url.isNullOrBlank()
     val size = BbCodeAttaches.sizeText(attach.size)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+            .clickable(enabled = canOpen) { if (open != null && url != null) open(url) }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Text(text = "📎 ", style = MaterialTheme.typography.bodyMedium)
-        Text(
-            text = attach.displayName,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = attach.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = if (canOpen) TextDecoration.Underline else null,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (canOpen) {
+                Text(
+                    text = "点击下载",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (size.isNotEmpty()) {
             Text(
                 text = size,
@@ -1453,25 +1470,35 @@ private fun AttachFileRow(attach: AttachItem) {
 @Composable
 private fun AttachPathRow(raw: String, name: String, context: BbCodeContext) {
     val attachBase = LocalAttachBase.current
-    val url = remember(raw, attachBase) { NgaImageUrl.direct(raw, attachBase) ?: raw }
+    val url = remember(raw, attachBase) { BbCodeAttaches.downloadUrl(raw, attachBase) }
     val open = context.onOpenUrl
+    val canOpen = open != null && !url.isNullOrBlank()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-            .clickable(enabled = open != null) { open?.invoke(url) }
+            .clickable(enabled = canOpen) { if (open != null && url != null) open(url) }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Text(text = "📎 ", style = MaterialTheme.typography.bodyMedium)
-        Text(
-            text = name,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = if (canOpen) TextDecoration.Underline else null,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (canOpen) {
+                Text(
+                    text = "点击下载",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

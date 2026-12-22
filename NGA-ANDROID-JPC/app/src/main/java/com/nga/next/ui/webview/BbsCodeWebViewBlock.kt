@@ -68,15 +68,21 @@ fun BbsCodeWebViewBlock(
             override fun smile(node: TagNode): String? = Smiles.urlOf(node)
         }
         val attachResolver = object : HtmlAttachResolver {
-            override fun attach(raw: String): HtmlAttach? {
-                val attach = BbCodeAttaches.resolve(raw, attaches) ?: return null
-                return HtmlAttach(
-                    url = NgaImageUrl.direct(attach.source, attachBase),
-                    isImage = attach.isImage,
-                    label = attach.displayName,
-                    sizeText = BbCodeAttaches.sizeText(attach.size).takeIf { it.isNotEmpty() },
-                )
-            }
+            override fun attach(raw: String): HtmlAttach? =
+                when (val display = BbCodeAttaches.displayOf(raw, attaches)) {
+                    is BbCodeAttaches.AttachDisplay.Resolved -> HtmlAttach(
+                        url = BbCodeAttaches.downloadUrl(display.item, attachBase),
+                        isImage = display.item.isImage,
+                        label = display.item.displayName,
+                        sizeText = BbCodeAttaches.sizeText(display.item.size).takeIf { it.isNotEmpty() },
+                    )
+                    is BbCodeAttaches.AttachDisplay.Path -> HtmlAttach(
+                        url = BbCodeAttaches.downloadUrl(display.raw, attachBase),
+                        isImage = false,
+                        label = display.name,
+                    )
+                    is BbCodeAttaches.AttachDisplay.Placeholder -> null
+                }
         }
         renderBbsCodeHtml(
             nodes,

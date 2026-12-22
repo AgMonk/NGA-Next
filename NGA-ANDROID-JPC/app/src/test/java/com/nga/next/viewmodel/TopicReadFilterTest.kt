@@ -21,7 +21,7 @@ class TopicReadFilterTest {
             tid = 37938704,
             filter = TopicReadFilter.ANON,
             filterAnonPid = 890503131,
-            totalRows = 163,
+            pages = mapOf(1 to TopicReadPageState(page = 1, totalRows = 163)),
         )
         assertEquals("只看匿名", state.filterLabel)
         assertEquals("只看匿名楼层 · 共 163 层", state.filterHint)
@@ -32,13 +32,16 @@ class TopicReadFilterTest {
 
     @Test
     fun `只看匿名为空是合法终态 总数可以为 0`() {
-        val state = TopicReadUiState(filter = TopicReadFilter.ANON, totalRows = 0)
+        val state = TopicReadUiState(
+            filter = TopicReadFilter.ANON,
+            pages = mapOf(1 to TopicReadPageState(page = 1, totalRows = 0)),
+        )
         assertEquals("只看匿名楼层 · 共 0 层", state.filterHint)
     }
 
     @Test
     fun `全部楼层没有筛选提示`() {
-        val state = TopicReadUiState(totalRows = 4)
+        val state = TopicReadUiState(pages = mapOf(1 to TopicReadPageState(page = 1, totalRows = 4)))
         assertNull(state.filterHint)
         assertEquals("全部", state.filterLabel)
         assertFalse(state.isFiltered)
@@ -50,7 +53,7 @@ class TopicReadFilterTest {
             tid = 47523310,
             filter = TopicReadFilter.TOPIC_AUTHOR,
             filterAuthorId = 61051965,
-            totalRows = 3,
+            pages = mapOf(1 to TopicReadPageState(page = 1, totalRows = 3)),
         )
         assertEquals("只看楼主", state.filterLabel)
         assertEquals("只看楼主 · 共 3 层", state.filterHint)

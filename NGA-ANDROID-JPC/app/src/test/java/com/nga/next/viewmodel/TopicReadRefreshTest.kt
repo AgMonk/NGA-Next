@@ -25,10 +25,15 @@ class TopicReadRefreshTest {
         val state = TopicReadUiState(
             tid = 42,
             page = 3,
-            loading = false,
-            refreshing = false,
-            error = "网络错误",
-            highlightPid = 123456L,
+            pages = mapOf(
+                3 to TopicReadPageState(
+                    page = 3,
+                    loading = false,
+                    refreshing = false,
+                    error = "网络错误",
+                    highlightPid = 123456L,
+                ),
+            ),
         )
 
         val next = state.beginManualRefresh()
@@ -44,7 +49,11 @@ class TopicReadRefreshTest {
 
     @Test
     fun `翻页加载中 不改变刷新态也不触发指示器`() {
-        val paging = TopicReadUiState(tid = 42, loading = true, refreshing = false)
+        val paging = TopicReadUiState(
+            tid = 42,
+            page = 1,
+            pages = mapOf(1 to TopicReadPageState(page = 1, loading = true, refreshing = false)),
+        )
 
         val next = paging.beginManualRefresh()
 

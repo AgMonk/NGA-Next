@@ -100,6 +100,32 @@ class BbCodeAttachesTest {
     }
 
     @Test
+    fun `附件下载地址按 attachBase 归一`() {
+        assertEquals(
+            "https://img.nga.cn/attachments/mon_202301/27/-cckxQ2r-pack.zip",
+            BbCodeAttaches.downloadUrl(zip, "img.nga.cn/attachments"),
+        )
+        assertEquals(
+            "https://img.nga.cn/attachments/mon_202612/22/-46qqQ79-lcvxK6.7z",
+            BbCodeAttaches.downloadUrl("./mon_202612/22/-46qqQ79-lcvxK6.7z"),
+        )
+        assertEquals(
+            "https://img.nga.cn/attachments/mon_202301/27/-cckxQ2r-pack.zip",
+            BbCodeAttaches.downloadUrl("./mon_202301/27/-cckxQ2r-pack.zip"),
+        )
+        assertNull(BbCodeAttaches.downloadUrl(""))
+    }
+
+    @Test
+    fun `附件缺地址时退回 path 与 name 拼接`() {
+        val bare = AttachItem(path = "mon_202612/22", name = "-file.7z")
+        assertEquals(
+            "https://img.nga.cn/attachments/mon_202612/22/-file.7z",
+            BbCodeAttaches.downloadUrl(bare, "img.nga.cn/attachments"),
+        )
+    }
+
+    @Test
     fun `displayOf 空串与纯数字 aid 走占位`() {
         assertTrue(BbCodeAttaches.displayOf("", attachs) is BbCodeAttaches.AttachDisplay.Placeholder)
         val aid = BbCodeAttaches.displayOf("123456", attachs)
