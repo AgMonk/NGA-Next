@@ -14,10 +14,10 @@ interface BlockStore {
     /** 整份替换规则列表（调用方负责去重；空表即清空）。 */
     fun replaceAll(entries: List<BlockEntry>)
 
-    /** 新增规则的默认展示方式（添加弹窗 / 设置页预选）。 */
+    /** 默认展示方式：官方 / 额外屏蔽以及新增本地规则使用（已有本地规则保留各自 mode）。 */
     fun defaultMode(): BlockMode
 
-    /** 写入新增规则的默认展示方式。 */
+    /** 写入默认展示方式。 */
     fun setDefaultMode(mode: BlockMode)
 }
 

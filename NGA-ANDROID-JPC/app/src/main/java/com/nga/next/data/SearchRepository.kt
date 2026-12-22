@@ -9,12 +9,12 @@ interface SearchRepository {
 
     /**
      * 搜贴；无结果时抛 `NgaApiException.NoResult`（VM 按合法终态处理）。
-     * [fid] 与 [stid] 互斥（11.2）：合集范围走 `stid`，单版面走 `fid`，都为空即全站。
+     * [fids] 与 [stid] 互斥（11.2）：合集范围走 `stid` 且独占，多版面走 `fids`（最多 5 个）。
      */
     suspend fun topics(
         keyword: String,
         content: Int,
-        fid: Long?,
+        fids: List<Long>,
         stid: Long?,
         page: Int,
     ): TopicListPage
@@ -43,13 +43,13 @@ class DefaultSearchRepository(private val api: SearchApi) : SearchRepository {
     override suspend fun topics(
         keyword: String,
         content: Int,
-        fid: Long?,
+        fids: List<Long>,
         stid: Long?,
         page: Int,
     ): TopicListPage = api.topics(
         key = keyword,
         content = content,
-        fids = fid?.let { listOf(it) },
+        fids = fids.takeIf { it.isNotEmpty() },
         stid = stid,
         page = page,
     )

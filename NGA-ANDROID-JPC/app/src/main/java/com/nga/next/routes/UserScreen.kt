@@ -141,9 +141,16 @@ onBack: () -> Unit,
             ipLocation = AppIpLocations,
             // IP 面板读 `ip_trace` 的多条历史（同一 uid 多次查询各占一行）
             ipHistory = { uid -> AppIpLocations.records(uid) },
+            // 8.16 拉黑写的是官方屏蔽名单第三行：写成功后让展示层立即按新名单过滤
+            onBlockChanged = { container.officialBlockStore.invalidate() },
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
+    // 官方屏蔽名单（展示层数据源）：读出来判断「拉黑 / 取消拉黑」状态；进页按当前账号 ensure 一次
+    val officialRules by container.officialBlockStore.rules.collectAsStateWithLifecycle()
+    val accountUid by container.accountRepository.activeUid
+        .collectAsStateWithLifecycle(initialValue = container.accountRepository.cachedUid)
+    LaunchedEffect(accountUid, uid) { container.officialBlockStore.ensure(accountUid) }
     val message by vm.message.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val snackbar = remember { SnackbarHostState() }
@@ -227,6 +234,11 @@ onBack: () -> Unit,
     val username = (state as? UserUiState.Ready)?.user?.username.orEmpty()
     val profileUrl = ShareLinks.userLink(uid)
     val profileBbCode = ShareLinks.userBbCode(uid, username)
+    // 8.16 用户中心拉黑入口：登录且不是自己时可点；状态取官方屏蔽名单（uid / 用户名任一命中）
+    val selfUid = container.accountRepository.cachedUid
+    val canBlockUser = uid > 0L && (selfUid == null || selfUid != uid)
+    val isUserBlocked = canBlockUser &&
+        officialRules.matchAuthor(uid, username.ifBlank { null }) != null
 
     // 三页选中态：rememberSaveable 保留（页面重建 / 旋转后不丢当前页）
     val tabTitles = listOf("基础信息", "签名", "IP轨迹")
@@ -267,6 +279,16 @@ onBack: () -> Unit,
                         // 页面级分享项（2026-12-16 用户口径：只保留「复制 BBCode」「复制官方链接」，
                         // 不再吊起系统分享面板）
                         trailing = { dismiss ->
+                            // 8.16 拉黑 / 取消拉黑：写官方屏蔽名单第三行（只写 uid，关键词行不受影响）
+                            if (canBlockUser) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isUserBlocked) "取消拉黑" else "拉黑") },
+                                    onClick = {
+                                        dismiss()
+                                        vm.toggleBlock(uid, block = !isUserBlocked)
+                                    },
+                                )
+                            }
                             // A09：观察用户入口放在用户中心菜单；浏览到 observed 用户回复时登记到回复历史
                             DropdownMenuItem(
                                 text = { Text("观察此用户") },

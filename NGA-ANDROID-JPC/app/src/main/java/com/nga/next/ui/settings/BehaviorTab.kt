@@ -35,7 +35,8 @@ fun BehaviorTab() {
     var longPressMode by remember { mutableStateOf(SettingsStore.topicLongPressMode) }
     var noticeNotify by remember { mutableStateOf(SettingsStore.noticeNotifyEnabled) }
     var noticeClearMode by remember { mutableStateOf(SettingsStore.noticeClearMode) }
-    var smartPost by remember { mutableStateOf(SettingsStore.smartPostOptimize) }
+    var smartPostPrefill by remember { mutableStateOf(SettingsStore.smartPostPrefillOptimize) }
+    var smartPostSubmit by remember { mutableStateOf(SettingsStore.smartPostSubmitOptimize) }
     val context = LocalContext.current
 
     Column(
@@ -78,12 +79,21 @@ fun BehaviorTab() {
 
         SettingsSectionHeader(SettingsGrouping.GROUP_BEHAVIOR_POST)
         SettingsSwitchRow(
-            title = "智能发帖优化",
-            description = "开启后：引用内容超 250 字自动折叠、回复模板改写、发帖正文超 250 字自动加引用框；默认关闭。",
-            checked = smartPost,
+            title = "发帖预填优化",
+            description = "打开回复 / 引用 / 编辑时自动处理预填正文：引用内容超 250 字折叠、被截断的折叠内容替换为删除线提示、改写回复模板；默认关闭。",
+            checked = smartPostPrefill,
             onCheckedChange = {
-                smartPost = it
-                SettingsStore.smartPostOptimize = it
+                smartPostPrefill = it
+                SettingsStore.smartPostPrefillOptimize = it
+            },
+        )
+        SettingsSwitchRow(
+            title = "超长正文自动加引用框",
+            description = "发帖或回复的正文超过 250 字（去掉回复模板与引用框后仍超）时，发送前自动用引用框包住正文；默认关闭。",
+            checked = smartPostSubmit,
+            onCheckedChange = {
+                smartPostSubmit = it
+                SettingsStore.smartPostSubmitOptimize = it
             },
         )
 

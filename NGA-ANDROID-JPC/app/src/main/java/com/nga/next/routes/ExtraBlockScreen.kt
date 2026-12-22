@@ -60,6 +60,8 @@ private enum class ExportFormat { JSON, BASE64 }
 fun ExtraBlockScreen(
     container: AppContainer,
     onBack: () -> Unit,
+    /** 进「更多屏蔽」（B2.7 / B3.5：主题 / 版面 / 关键词 × 三态）管理页；null 时不显示入口。 */
+    onOpenBlockList: (() -> Unit)? = null,
 ) {
     val vm: ExtraBlockViewModel = viewModel(key = "extra-block") {
         ExtraBlockViewModel(container.extraBlockStore)
@@ -93,6 +95,9 @@ fun ExtraBlockScreen(
                 title = "额外屏蔽",
                 onBack = onBack,
                 actions = {
+                    if (onOpenBlockList != null) {
+                        TextButton(onClick = onOpenBlockList) { Text("更多屏蔽") }
+                    }
                     TextButton(onClick = { showImportDialog = true }) { Text("导入") }
                     TextButton(onClick = { showExportDialog = true }) { Text("导出") }
                     TextButton(onClick = { pendingClear = true }) { Text("清空") }

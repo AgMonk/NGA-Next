@@ -53,10 +53,6 @@ interface PostDraftDao {
     @Query("SELECT COALESCE(SUM(LENGTH(title) + LENGTH(content)), 0) FROM post_draft")
     suspend fun bytes(): Long
 
-    /** 容量裁剪：按 `updated_at` 保留最近 [keep] 条，其余删除。 */
-    @Query("DELETE FROM post_draft WHERE rowid NOT IN (SELECT rowid FROM post_draft ORDER BY updated_at DESC LIMIT :keep)")
-    suspend fun trim(keep: Int)
-
     @Query("DELETE FROM post_draft")
     suspend fun clear()
 }

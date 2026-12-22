@@ -30,6 +30,8 @@ import com.nga.next.data.draftUuid
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.post.AttachmentPanel
+import com.nga.next.ui.post.DraftSaveOnLeave
+import com.nga.next.ui.post.normalizeReplyDraftContent
 import com.nga.next.ui.post.PostEditor
 import com.nga.next.ui.post.PostHintDialog
 import com.nga.next.ui.post.ReplyTargetDialog
@@ -46,7 +48,6 @@ import com.nga.webapi.api.PostApi
 import com.nga.webapi.model.NgaUser
 import com.nga.webapi.model.TopicPost
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -88,6 +89,10 @@ fun ReplyScreen(
     val uid = container.accountRepository.cachedUid ?: 0L
     val draftArgument = "reply:${kind.name}:$tid:$pid"
     val draftKey = remember(uid, draftArgument) { draftUuid(uid, draftArgument) }
+    // 草稿命中后立即应用，并展示「撤销应用」；撤销 / 发布成功后不再把当前内容写回草稿
+    var draftApplied by remember(draftKey) { mutableStateOf(false) }
+    var draftCleared by remember(draftKey) { mutableStateOf(false) }
+    var draftRemovedBaseline by remember(draftKey) { mutableStateOf<Pair<String, String>?>(null) }
     val scope = rememberCoroutineScope()
 
     val vm: QuickReplyViewModel = viewModel(key = "reply-$tid-$pid-$kind") {
@@ -96,11 +101,23 @@ fun ReplyScreen(
             container = container,
             tid = tid,
             fid = fid,
-            smartPostEnabled = { SettingsStore.smartPostOptimize },
+            smartPostPrefillEnabled = { SettingsStore.smartPostPrefillOptimize },
+            smartPostSubmitEnabled = { SettingsStore.smartPostSubmitOptimize },
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    // 受控标题 / 正文（prepare 预填晚到由下方 LaunchedEffect 回填）
+    var title by remember { mutableStateOf(state.title) }
+    var content by remember { mutableStateOf(state.prefilled) }
+    val draftExit = DraftSaveOnLeave(
+        scope = container.appScope,
+        repository = draftRepository,
+        draftKey = draftKey,
+        title = title,
+        content = content,
+        skip = draftCleared || draftRemovedBaseline != null,
+    )
 
     LaunchedEffect(pid, kind) { vm.open(pid, kind) }
     // 成功事件由当前页面生命周期消费；VM 不捕获旧页面的 scope/回调，
@@ -115,14 +132,14 @@ fun ReplyScreen(
         vm.posted.collect { done ->
             if (done == null) return@collect
             vm.consumePosted()
-            runCatching { draftRepository.delete(draftKey) }
+            draftCleared = true
+            draftApplied = false
+            draftExit.skip = true
+            container.appScope.launch { draftRepository.delete(draftKey) }
             onPosted(done.newPid)
         }
     }
 
-    // 受控标题 / 正文（prepare 预填晚到由下方 LaunchedEffect 回填）
-    var title by remember { mutableStateOf(state.title) }
-    var content by remember { mutableStateOf(state.prefilled) }
     var preview by remember { mutableStateOf(false) }
     var panelVisible by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
@@ -175,27 +192,41 @@ fun ReplyScreen(
     LaunchedEffect(removedAttachPath) {
         removedAttachPath?.let {
             content = removeAttachReferences(content, it)
+            draftRemovedBaseline?.let { base ->
+                if (content != base.second) draftRemovedBaseline = null
+            }
             vm.consumeRemovedAttachPath()
         }
     }
     
-    // 草稿回填：仅当标题与正文都为空且草稿存在时覆盖；否则保留服务端预填脚手架 / 引用块
+    // 草稿回填：只要草稿命中就应用（覆盖服务端预填脚手架 / 引用块）
     LaunchedEffect(draftKey) {
         val draft = draftRepository.load(draftKey)
-        if (draft != null && draftApplies(title, content, draft)) {
+        if (draft != null && draftApplies(draft)) {
             title = draft.title
-            content = draft.content
+            content = normalizeReplyDraftContent(
+                kind = kind,
+                content = draft.content,
+                smartPostPrefillEnabled = SettingsStore.smartPostPrefillOptimize,
+            )
+            draftApplied = true
         }
     }
     LaunchedEffect(state.title) {
-        if (title.isBlank() && state.title.isNotBlank()) title = state.title
+        if (title.isBlank() && state.title.isNotBlank()) {
+            title = state.title
+            draftRemovedBaseline?.let { base ->
+                if (base.first.isBlank() && base.second == content) draftRemovedBaseline = title to content
+            }
+        }
     }
     LaunchedEffect(state.prefilled) {
-        if (content.isBlank() && state.prefilled.isNotBlank()) content = state.prefilled
-    }
-    LaunchedEffect(title, content, draftKey) {
-        delay(800)
-        draftRepository.save(draftKey, title, content)
+        if (content.isBlank() && state.prefilled.isNotBlank()) {
+            content = state.prefilled
+            draftRemovedBaseline?.let { base ->
+                if (base.first == title && base.second.isBlank()) draftRemovedBaseline = title to content
+            }
+        }
     }
 
     LaunchedEffect(showTarget, targetReload, tid, pid) {
@@ -279,9 +310,19 @@ fun ReplyScreen(
 
             PostEditor(
                 title = title,
-                onTitleChange = { title = it },
+                onTitleChange = {
+                    title = it
+                    draftRemovedBaseline?.let { base ->
+                        if (it != base.first || content != base.second) draftRemovedBaseline = null
+                    }
+                },
                 content = content,
-                onContentChange = { content = it },
+                onContentChange = {
+                    content = it
+                    draftRemovedBaseline?.let { base ->
+                        if (title != base.first || it != base.second) draftRemovedBaseline = null
+                    }
+                },
                 // 旧 App 回复 / 引用 / 贴条同用 activity_post.xml，et_title 始终可见；
                 // 标题仅发新主题必填，回复页可留空（标注可选，空标题不下发 post_subject）
                 showTitle = true,
@@ -323,6 +364,16 @@ fun ReplyScreen(
                             pendingInsert = recentAttachBbCode(item, size)
                         },
                     )
+                },
+                draftApplied = draftApplied,
+                onUndoDraft = {
+                    // 恢复为 prepare 返回的请求结果，并直接删除数据库草稿
+                    title = state.title
+                    content = state.prefilled
+                    draftApplied = false
+                    draftRemovedBaseline = title to content
+                    draftExit.skip = true
+                    container.appScope.launch { draftRepository.delete(draftKey) }
                 },
             )
 

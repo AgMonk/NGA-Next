@@ -41,8 +41,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import com.nga.next.viewmodel.SearchContent
-import com.nga.next.viewmodel.TopicSearchState
 import com.nga.next.viewmodel.userMessage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -82,7 +80,8 @@ import com.nga.next.viewmodel.TopicListUiState
 import com.nga.next.viewmodel.TopicListViewModel
 // B2.7 / B3.5 屏蔽体系（本机规则，只影响显示）
 import com.nga.next.data.BlockMode
-import com.nga.next.data.matchTopic
+import com.nga.next.data.DisplayBlockResolver
+import com.nga.next.data.TopicBlockDecision
 import com.nga.next.ui.block.BlockedTopicPlaceholderRow
 import com.nga.next.ui.block.BlockedTopicsBanner
 import com.nga.next.viewmodel.BlockListViewModel
@@ -130,6 +129,12 @@ fun TopicListScreen(
     onOpenForum: (Long, Long?, String?) -> Unit = { _, _, _ -> },
     /** 4.3 / 4.7 精华区：压入独立路由（不是切换当前列表状态），返回时原列表页码/排序/滚动位置不变。 */
     onOpenDigest: (Long, Long?, String?) -> Unit = { _, _, _ -> },
+    /**
+     * 顶栏搜索入口（对齐 web-vite 主题列表页搜索弹窗口径）：携带当前版面/合集 + 子版面/子合集
+     * 跳转到搜索页，由搜索页预选范围并执行搜索；不再在列表页内弹窗搜索。
+     */
+    onOpenSearch: (fid: Long, stid: Long?, name: String?, subForums: List<SubForum>) -> Unit =
+        { _, _, _, _ -> },
     onNotices: () -> Unit = {},
     /** 12.1 发新帖：宿主挂 `Screen.Post(fid)`（合集页不发新帖，按钮隐藏）。 */
     onComposeTopic: (Long) -> Unit = {},
@@ -178,6 +183,12 @@ fun TopicListScreen(
     // 不重读就会一直按进屏那一刻的旧规则渲染。模拟器实测（2026-12-16）：把关键词规则从「完全隐藏」改成
     // 「折叠灰显」后返回列表仍整条不显示，只有冷启动才对——就是这条漏了 reload。
     LaunchedEffect(Unit) { blockVm.reload() }
+    // 三套屏蔽数据统一接入：官方屏蔽名单（服务端只存配置、不做过滤，本地按名单判定）+ 额外屏蔽（MMKV）
+    val officialRules by container.officialBlockStore.rules.collectAsStateWithLifecycle()
+    val officialEnabled by container.officialBlockStore.enabled.collectAsStateWithLifecycle()
+    val extraBlockConfig = remember { container.extraBlockStore.config() }
+    // 本屏一次性展开的占位行（不落盘、不改规则）
+    var expandedBlockedTids by remember { mutableStateOf(setOf<Long>()) }
     // 3.6 版面权限弹窗（`view_privilege`，只读）
     val privileges by vm.privileges.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -187,8 +198,6 @@ fun TopicListScreen(
     val floatActionsVisible = rememberFloatActionsVisible(listState)
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    // 4.4 / 4.6 列表内搜索弹窗
-    var showSearchDialog by remember { mutableStateOf(false) }
     // 右下角页码 chip：跳页弹窗（复用现有 PageJumpDialog）
     var showJumpDialog by remember { mutableStateOf(false) }
     // 2.x 顶栏「子版面」弹窗（对齐 web-vite SubForumsDialog）
@@ -208,6 +217,8 @@ fun TopicListScreen(
     val activeUid by container.accountRepository.activeUid.collectAsState(
         initial = container.accountRepository.cachedUid,
     )
+    // 官方屏蔽名单：按当前账号拉一次（切号自动重载），失败静默回退缓存/空规则
+    LaunchedEffect(activeUid) { container.officialBlockStore.ensure(activeUid) }
     LaunchedEffect(favorKey, activeUid) {
         // 未登录时 favorList 会抛 NotLoggedIn，静默保持 ☆（避免首页游客态弹错）
         forumFavored = runCatching { container.forumApi.favorList() }.getOrNull()
@@ -345,8 +356,17 @@ fun TopicListScreen(
                 title = if (state.digestOnly) "[精]${state.title}" else state.title,
                 onBack = onBack,
                 actions = {
-                    // 旧 App `search.xml`：搜索入口，打开现有列表内搜索弹窗（语义保持不变）
-                    IconButton(onClick = { showSearchDialog = true }) {
+                    // 旧 App `search.xml`：搜索入口现在携带当前范围跳转搜索页（对齐 web-vite）
+                    IconButton(
+                        onClick = {
+                            val scopeName = if (stid != null) {
+                                state.collectionName ?: titleHint ?: state.title
+                            } else {
+                                state.title
+                            }
+                            onOpenSearch(fid, stid, scopeName, state.subForums)
+                        },
+                    ) {
                         Icon(NgaIcons.Search, contentDescription = "搜索")
                     }
                     // 旧 App `common_menu.xml`：提醒入口提到顶栏直接可见（右侧第二个，最右为更多）；
@@ -426,8 +446,7 @@ fun TopicListScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            // 搜索结果态下不挂浮动按钮组：搜索翻页走结果块自带的 Pager，避免两套页码并存。
-            if (state.search == null && state.items.isNotEmpty()) {
+            if (state.items.isNotEmpty()) {
                 AnimatedVisibility(
                     visible = floatActionsVisible,
                     enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
@@ -457,16 +476,6 @@ fun TopicListScreen(
             }
         },
     ) { padding ->
-        if (showSearchDialog) {
-            TopicSearchDialog(
-                isCollection = stid != null,
-                onDismiss = { showSearchDialog = false },
-                onSubmit = { keyword, content ->
-                    showSearchDialog = false
-                    reloadTop { vm.search(keyword = keyword, content = content, stid = stid) }
-                },
-            )
-        }
         if (showJumpDialog) {
             PageJumpDialog(
                 current = state.page.coerceAtLeast(1),
@@ -509,27 +518,32 @@ fun TopicListScreen(
             PrivilegeDialog(state = p, onDismiss = vm::dismissPrivileges, onOpenUser = onOpenUser)
         }
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-            // B3.5 被屏蔽主题提示条：只统计当前页命中数（不查全站），点击进管理页
-            val blockedHere = state.items.count { blockState.entries.matchTopic(it) != null }
+            // B3.5 被屏蔽主题提示条：只统计当前页命中数（不查全站），点击进管理页；
+            // 计数为三套数据（官方名单 / 额外屏蔽 / B2.7 本地规则）合并判定后的合计命中数。
+            val decisions: Map<Long, TopicBlockDecision> = remember(
+                state.items,
+                blockState.entries,
+                blockState.defaultMode,
+                officialRules,
+                officialEnabled,
+                extraBlockConfig,
+            ) {
+                state.items.mapNotNull { topic ->
+                    DisplayBlockResolver.resolveTopic(
+                        topic = topic,
+                        rules = blockState.entries,
+                        official = officialRules,
+                        officialEnabled = officialEnabled,
+                        extra = extraBlockConfig,
+                        defaultMode = blockState.defaultMode,
+                    )?.let { topic.tid to it }
+                }.toMap()
+            }
+            val blockedHere = decisions.size
             if (blockedHere > 0) {
                 BlockedTopicsBanner(count = blockedHere, onOpenManage = onOpenBlockList)
             }
-            val search = state.search
-
-            if (search != null) {
-                SearchResultBlock(
-                    search = search,
-                    listState = listState,
-                    onExit = { vm.exitSearch() },
-                    onNeedLogin = onNeedLogin,
-                    onRetry = { vm.search(search.keyword, search.content, stid = stid) },
-                    onPrev = { goPage { vm.searchPrev(stid = stid) } },
-                    onNext = { goPage { vm.searchNext(stid = stid) } },
-                    onOpenRow = openRow,
-                    onOpenParent = openCollectionOfRow,
-                )
-            } else {
-                state.error?.let { msg ->
+            state.error?.let { msg ->
                     Surface(color = MaterialTheme.colorScheme.errorContainer) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -580,8 +594,11 @@ fun TopicListScreen(
                     ) {
                         // 斑马色：奇数行铺一层 surfaceVariant（2026-12-15 验收口径）
                         itemsIndexed(state.items, key = { _, it -> "${it.tid}-${it.louKey()}" }) { index, topic ->
-                            // B2.7 三种屏蔽方式：HIDE 不渲染 / COLLAPSE 置灰不可点 / BANNER 只留占位行
-                            val blockMode = blockState.entries.matchTopic(topic)?.mode
+                            // 三套屏蔽统一判定：B2.7 按用户设置的三态；官方 / 额外屏蔽默认 BANNER 占位行。
+                            // 占位行可「展开」本屏一次性查看（不落盘、不改规则），「规则」进管理页。
+                            val decision = decisions[topic.tid]
+                            val showPlaceholder = decision != null && !expandedBlockedTids.contains(topic.tid)
+                            val blockMode = if (showPlaceholder) decision?.mode else null
                             if (blockMode != BlockMode.HIDE) {
                                 when (blockMode) {
                                     BlockMode.HIDE -> Unit
@@ -595,6 +612,11 @@ fun TopicListScreen(
                                     )
                                     BlockMode.BANNER -> BlockedTopicPlaceholderRow(
                                         title = BbCodeLite.unescapeHtml(topic.displaySubject),
+                                        reasons = decision?.reasons.orEmpty(),
+                                        onExpand = {
+                                            expandedBlockedTids = expandedBlockedTids + topic.tid
+                                        },
+                                        onOpenRules = onOpenBlockList,
                                     )
                                     null -> {
                                         // 9.x 长按：仅普通主题行且多页才挂；合集 / 版面入口行、单页主题不响应长按。
@@ -630,133 +652,6 @@ fun TopicListScreen(
                     }
                 }
                 }
-            }
-        }
-    }
-}
-
-/** 4.4 / 4.6 列表内搜索：关键词 + 命中范围三档，范围由当前视图决定（版面/合集）。 */
-@Composable
-private fun TopicSearchDialog(
-    isCollection: Boolean,
-    onDismiss: () -> Unit,
-    onSubmit: (String, SearchContent) -> Unit,
-) {
-    var keyword by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf(SearchContent.TITLE) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (isCollection) "合集内搜索" else "版面内搜索") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = keyword,
-                    onValueChange = { keyword = it },
-                    label = { Text("关键词") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SearchContent.entries.forEach { c ->
-                        FilterChip(
-                            selected = content == c,
-                            onClick = { content = c },
-                            label = { Text(c.label) },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = keyword.isNotBlank(), onClick = { onSubmit(keyword, content) }) {
-                Text("搜索")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
-}
-
-/** 搜索结果态：横幅（关键词/范围/退出）+ 错误条 + 结果行 + 翻页。 */
-@Composable
-private fun SearchResultBlock(
-    search: TopicSearchState,
-    listState: LazyListState,
-    onExit: () -> Unit,
-    onNeedLogin: () -> Unit,
-    onRetry: () -> Unit,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onOpenRow: (TopicSummary) -> Unit,
-    onOpenParent: ((TopicSummary) -> Unit)? = null,
-) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "搜索「${search.keyword}」· ${search.content.label}",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            TextButton(onClick = onExit) { Text("退出搜索") }
-        }
-    }
-    search.error?.let { msg ->
-        Surface(color = MaterialTheme.colorScheme.errorContainer) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = msg,
-                    modifier = Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (search.needLogin) {
-                    TextButton(onClick = onNeedLogin) { Text("去登录") }
-                } else {
-                    TextButton(onClick = onRetry) { Text("重试") }
-                }
-            }
-        }
-    }
-    when {
-        search.loading && search.items.isEmpty() -> LoadingBlock()
-        search.noResult -> Text(
-            text = "没有符合条件的结果",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
-        )
-        search.items.isEmpty() && !search.loading -> Text(
-            text = "没有匹配的主题",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
-        )
-        else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-            itemsIndexed(search.items, key = { _, it -> "${it.tid}-${it.hitPid ?: 0}" }) { index, topic ->
-                TopicRow(
-                    topic = topic,
-                    zebra = index % 2 == 1,
-                    onClick = { onOpenRow(topic) },
-                    onOpenParent = onOpenParent,
-                )
-                HorizontalDivider()
-            }
-            item {
-                Pager(
-                    page = search.page,
-                    hasPrev = search.hasPrev,
-                    hasNext = search.hasNext,
-                    onPrev = onPrev,
-                    onNext = onNext,
-                )
-            }
         }
     }
 }

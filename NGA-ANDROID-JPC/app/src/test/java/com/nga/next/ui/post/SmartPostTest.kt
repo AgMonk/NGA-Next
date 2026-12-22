@@ -1,12 +1,13 @@
 /*
  * A06 智能发帖优化纯函数单测（[SmartPost] / 顶层 replace* 与 prefill / submit 入口）。
  *
- * 口径对齐旧 App `PostActivity.kt:540-615`：250 字阈值、长引用折叠、未闭合折叠补闭合、
- * 回复模板去括号、用户名 1024 清理、超长正文外层包 `[quote]`；开关关闭时全部原样。
+ * 口径对齐旧 App `PostActivity.kt:540-615`：250 字阈值、长引用折叠、
+ * 回复模板去括号、超长正文外层包 `[quote]`；开关关闭时全部原样。
  */
 
 package com.nga.next.ui.post
 
+import com.nga.next.viewmodel.QuickReplyKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,20 +16,6 @@ import org.junit.Test
 class SmartPostTest {
 
     private fun quoteScaffold(group: String) = "[b]Post by [uid=123]名字[/uid][/b]\n\n$group[/quote]"
-
-    // ---------- replace1024 ----------
-
-    @Test
-    fun `replace1024 命中 uid 片段时去掉 1024`() {
-        val input = "前缀 [uid=10086]昵称1024后缀[/uid] 后缀"
-        assertEquals("前缀 [uid=10086]昵称后缀[/uid] 后缀", replace1024(input))
-    }
-
-    @Test
-    fun `replace1024 无 1024 时原样返回`() {
-        val input = "[uid=10086]昵称[/uid] 正文"
-        assertEquals(input, replace1024(input))
-    }
 
     // ---------- replaceReply ----------
 
@@ -61,12 +48,69 @@ class SmartPostTest {
     }
 
     @Test
-    fun `replaceQuote 长分组含未闭合 collapse 时补闭合标签`() {
-        // 含 `[collapse` 但不含 `[/collapse]`，长度 > 250 → 分组后补 `[/collapse]`
-        val group = "[collapse]折叠开头" + "测".repeat(240)
+    fun `replaceQuote 长分组含未闭合 collapse 时从开标签截断替换`() {
+        val group = "[collapse]折叠开头" + "测".repeat(236)
+        assertEquals(SMART_POST_CONTENT_LIMIT, group.length)
+        val input = quoteScaffold(group)
+        val expected = quoteScaffold("[del]~折叠内容已被截断~[/del]")
+        assertEquals(expected, replaceQuote(input))
+    }
+
+    @Test
+    fun `replaceQuote 闭标签多于开标签时同样从第一个开标签截断`() {
+        val base = "开头[collapse]内容[/collapse]尾[/collapse]"
+        val group = base + "测".repeat(SMART_POST_CONTENT_LIMIT - base.length)
+        assertEquals(SMART_POST_CONTENT_LIMIT, group.length)
+        val input = quoteScaffold(group)
+        val expected = quoteScaffold("开头[del]~折叠内容已被截断~[/del]")
+        assertEquals(expected, replaceQuote(input))
+    }
+
+    @Test
+    fun `replaceQuote 最后闭标签超过 250 时截断到该闭标签末尾`() {
+        val group = "前缀[collapse]内容[/collapse]" + "测".repeat(230) + "[/collapse]尾巴"
         assertTrue(group.length > SMART_POST_CONTENT_LIMIT)
         val input = quoteScaffold(group)
-        val expected = quoteScaffold("$group[/collapse]")
+        val expected = quoteScaffold("前缀[del]~折叠内容已被截断~[/del]尾巴")
+        assertEquals(expected, replaceQuote(input))
+    }
+
+    @Test
+    fun `replaceQuote 长分组已闭合的 collapse 保持原样`() {
+        val group = "[collapse]折叠块[/collapse]" + "测".repeat(250)
+        assertTrue(group.length > SMART_POST_CONTENT_LIMIT)
+        val input = quoteScaffold(group)
+        assertEquals(input, replaceQuote(input))
+    }
+
+    @Test
+    fun `replaceQuote 服务端截断切在 collapse 闭合标签中间时替换为截断提示`() {
+        // 实测 pid=891230607：服务端 quote 预填按 250 字截断，原文自带 [collapse] 且
+        // 恰好把 `[/collapse]` 截成半截；数量不一致，保留折叠前正文并替换为截断提示。
+        val prefix = "前缀\n"
+        val group = prefix + "[collapse]" + "测".repeat(227) + "[/collapse"
+        assertEquals(SMART_POST_CONTENT_LIMIT, group.length)
+        val input = quoteScaffold(group)
+        val expected = quoteScaffold(prefix + "[del]~折叠内容已被截断~[/del]")
+        assertEquals(expected, replaceQuote(input))
+    }
+
+    @Test
+    fun `replaceQuote 服务端截断切在 collapse 闭合标签更早位置时也替换为截断提示`() {
+        // 截断点可能落在 `[/collapse]` 的任意位置，例如只剩 `[/colla`
+        val group = "[collapse]" + "测".repeat(233) + "[/colla"
+        assertEquals(SMART_POST_CONTENT_LIMIT, group.length)
+        val input = quoteScaffold(group)
+        val expected = quoteScaffold("[del]~折叠内容已被截断~[/del]")
+        assertEquals(expected, replaceQuote(input))
+    }
+
+    @Test
+    fun `replaceQuote 服务端截断开标签中间时丢弃残片并套折叠`() {
+        val group = "测".repeat(244) + "[colla"
+        assertEquals(SMART_POST_CONTENT_LIMIT, group.length)
+        val input = quoteScaffold(group)
+        val expected = quoteScaffold("[collapse=引用内容已折叠]" + "测".repeat(244) + "[/collapse]")
         assertEquals(expected, replaceQuote(input))
     }
 
@@ -123,18 +167,14 @@ class SmartPostTest {
     }
 
     @Test
-    fun `smartPostPrefill 开启时按 1024 清理 引用折叠 模板去括号串联`() {
+    fun `smartPostPrefill 开启时串联引用折叠与模板去括号`() {
         val longGroup = "测".repeat(251)
         val input = buildString {
-            append("[uid=10086]昵称1024[/uid]")
-            append("\n\n")
             append(quoteScaffold(longGroup))
             append("\n\n")
             append("[b]Reply to [tid=1]T[/tid] Post by [uid=2]b[/uid] (2026-12-17 12:00)[/b]")
         }
         val out = smartPostPrefill(input, enabled = true)
-        // 1024 已清理
-        assertFalse(out.contains("1024"))
         // 长引用已折叠
         assertTrue(out.contains("[collapse=引用内容已折叠]"))
         assertTrue(out.contains("[/collapse]"))
@@ -146,5 +186,21 @@ class SmartPostTest {
     @Test
     fun `smartPostPrefill 开启时 null 输入返回空串`() {
         assertEquals("", smartPostPrefill(null, enabled = true))
+    }
+
+    @Test
+    fun `旧引用草稿加载时补跑预填优化会截断未闭合 collapse`() {
+        val prefix = "前缀\n"
+        val oldDraft = quoteScaffold(prefix + "[collapse]" + "测".repeat(227) + "[/collapse")
+        assertEquals(
+            quoteScaffold(prefix + "[del]~折叠内容已被截断~[/del]"),
+            normalizeReplyDraftContent(QuickReplyKind.QUOTE, oldDraft, smartPostPrefillEnabled = true),
+        )
+    }
+
+    @Test
+    fun `贴条草稿不参与预填优化`() {
+        val input = "评论草稿 " + "字".repeat(300)
+        assertEquals(input, normalizeReplyDraftContent(QuickReplyKind.COMMENT, input, smartPostPrefillEnabled = true))
     }
 }

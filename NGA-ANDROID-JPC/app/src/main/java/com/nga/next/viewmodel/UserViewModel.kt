@@ -64,6 +64,8 @@ class UserViewModel(
      * 默认空实现保证既有单测不用改。
      */
     private val ipHistory: suspend (Long) -> List<IpLocationRecord> = { emptyList() },
+    /** 屏蔽 / 取消屏蔽写成功后回调（宿主 invalidate 官方屏蔽展示层状态，列表/楼层立即按新名单过滤）。 */
+    private val onBlockChanged: () -> Unit = {},
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<UserUiState>(UserUiState.Loading)
@@ -180,6 +182,7 @@ class UserViewModel(
             runCatching { repo.toggleBlock(selfUid = self, targetUid = targetUid, block = block) }
                 .onSuccess {
                     _message.value = if (block) "已屏蔽该用户（关键词行未受影响）" else "已取消屏蔽"
+                    onBlockChanged()
                     load(loadedUid, force = true)
                 }
                 .onFailure { _message.value = it.userMessage() }

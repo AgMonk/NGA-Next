@@ -86,6 +86,11 @@ fun BlockListScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            // 新增规则默认屏蔽方式：只在添加弹窗里能选的话，每次新加都得重选；这里给常驻设置
+            DefaultModeSection(
+                defaultMode = state.defaultMode,
+                onSelect = vm::setDefaultMode,
+            )
             if (state.empty) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -130,7 +135,7 @@ fun BlockListScreen(
 
     if (showAddDialog) {
         AddBlockRuleDialog(
-            defaultMode = vm.defaultMode(),
+            defaultMode = state.defaultMode,
             onDismiss = { showAddDialog = false },
             onSubmit = { type, first, second, mode ->
                 when (type) {
@@ -171,6 +176,41 @@ private fun groupTitle(type: BlockTargetType): String = when (type) {
     BlockTargetType.TOPIC -> "主题"
     BlockTargetType.FORUM -> "版面 / 子版块"
     BlockTargetType.KEYWORD -> "关键词"
+}
+
+/** 默认屏蔽方式选择（常驻在管理页顶部，空态也可设置）。 */
+@Composable
+private fun DefaultModeSection(
+    defaultMode: BlockMode,
+    onSelect: (BlockMode) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "默认屏蔽方式",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BlockMode.entries.forEach { candidate ->
+                FilterChip(
+                    selected = defaultMode == candidate,
+                    onClick = { onSelect(candidate) },
+                    label = { Text(candidate.label) },
+                )
+            }
+        }
+        Text(
+            text = "作用于官方屏蔽、额外屏蔽以及新增本地规则；已有本地规则保持各自选定的方式。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    HorizontalDivider()
 }
 
 /** 单条屏蔽规则行：主标题 + 次行（id / 方式）+ 解除按钮。 */
@@ -228,7 +268,7 @@ private fun entrySubtitle(entry: BlockEntry): String = when (entry.type) {
  *
  * [first] / [second] 语义随类型变：
  * - TOPIC：first = tid（数字），second = 可选标题快照；
- * - FORUM：first = fid（数字，可空），second = 版面名（可空，至少给一个）；
+ * - FORUM：first = fid 或合集 stid（数字，可空；匹配时同时比对 fid 与 stid），second = 版面名（可空，至少给一个）；
  * - KEYWORD：first = 关键词，second 忽略。
  */
 @Composable
@@ -268,7 +308,7 @@ private fun AddBlockRuleDialog(
                         OutlinedTextField(
                             value = first,
                             onValueChange = { first = it },
-                            label = { Text("版面 fid / stid（可空）") },
+                            label = { Text("版面 fid 或合集 stid（可空）") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -303,7 +343,12 @@ private fun AddBlockRuleDialog(
             TextButton(
                 enabled = when (type) {
                     BlockTargetType.TOPIC -> first.trim().toLongOrNull() != null
-                    BlockTargetType.FORUM -> first.trim().isNotBlank() || second.trim().isNotBlank()
+                    BlockTargetType.FORUM -> {
+                        val f = first.trim()
+                        val s = second.trim()
+                        // 数字 id 可为空（按版面名匹配）；填了就必须是合法数字（fid / stid）
+                        (f.isEmpty() || f.toLongOrNull() != null) && (f.isNotEmpty() || s.isNotEmpty())
+                    }
                     BlockTargetType.KEYWORD -> first.trim().isNotBlank()
                 },
                 onClick = { onSubmit(type, first.trim(), second.trim(), mode) },

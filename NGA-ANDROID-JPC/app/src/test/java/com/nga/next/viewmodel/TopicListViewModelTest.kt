@@ -195,123 +195,6 @@ class TopicListViewModelTest {
     }
 
     @Test
-    fun `列表内搜索 范围锁定当前版面`() = runTest(main.dispatcher) {
-        val vm = TopicListViewModel(repo)
-        vm.open(fid = 7)
-        advanceUntilIdle()
-
-        vm.search("显卡", SearchContent.TITLE)
-        advanceUntilIdle()
-
-        val call = repo.searchCalls.single()
-        assertEquals("显卡", call.keyword)
-        assertEquals(4, call.content)
-        assertEquals(7L, call.fid)
-        assertNull(call.stid)
-        assertEquals(1, call.page)
-
-        val search = vm.uiState.value.search!!
-        assertEquals(1, search.page)
-        assertTrue(search.items.isNotEmpty())
-    }
-
-    @Test
-    fun `合集内搜索 带 stid 且不混 fid`() = runTest(main.dispatcher) {
-        val vm = TopicListViewModel(repo)
-        vm.open(fid = 510567, stid = 47206901)
-        advanceUntilIdle()
-
-        vm.search("合集词", SearchContent.TITLE_AND_BODY, stid = 47206901)
-        advanceUntilIdle()
-
-        val call = repo.searchCalls.single()
-        assertEquals(47206901L, call.stid)
-        assertEquals(5, call.content)
-    }
-
-    @Test
-    fun `搜索 410 无结果是合法终态`() = runTest(main.dispatcher) {
-        repo.onSearch = { _, _, _, _, _ -> throw NgaApiException.NoResult("没有符合条件的结果") }
-        val vm = TopicListViewModel(repo)
-        vm.open(fid = 7)
-        advanceUntilIdle()
-
-        vm.search("不存在的词", SearchContent.TITLE)
-        advanceUntilIdle()
-
-        val search = vm.uiState.value.search!!
-        assertTrue(search.noResult)
-        assertNull(search.error)
-        assertFalse(search.hasNext)
-    }
-
-    @Test
-    fun `搜索未登录引导登录而不是普通报错`() = runTest(main.dispatcher) {
-        repo.onSearch = { _, _, _, _, _ -> throw NgaApiException.NotLoggedIn(null) }
-        val vm = TopicListViewModel(repo)
-        vm.open(fid = 7)
-        advanceUntilIdle()
-
-        vm.search("kw", SearchContent.TITLE)
-        advanceUntilIdle()
-
-        val search = vm.uiState.value.search!!
-        assertTrue(search.needLogin)
-        assertEquals("搜索需要登录", search.error)
-    }
-
-    @Test
-    fun `搜索翻页整页替换 末页信号看原始行数`() = runTest(main.dispatcher) {
-        repo.onSearch = { _, _, _, _, page -> topicPage(page = page, raw = if (page == 1) 35 else 0) }
-        val vm = TopicListViewModel(repo)
-        vm.open(fid = 7)
-        advanceUntilIdle()
-
-        vm.search("kw", SearchContent.TITLE)
-        advanceUntilIdle()
-        assertTrue(vm.uiState.value.search!!.hasNext)
-
-        vm.searchNext()
-        advanceUntilIdle()
-
-        val second = vm.uiState.value.search!!
-        assertEquals(2, second.page)
-        assertTrue(second.hasPrev)
-        assertFalse("返回 0 行才是到底", second.hasNext)
-        assertEquals(listOf(1, 2), repo.searchCalls.map { it.page })
-    }
-
-    @Test
-    fun `退出搜索 原样回到列表`() = runTest(main.dispatcher) {
-        val vm = TopicListViewModel(repo)
-        vm.open(fid = 7)
-        advanceUntilIdle()
-        vm.goto(2)
-        advanceUntilIdle()
-
-        vm.search("kw", SearchContent.TITLE)
-        advanceUntilIdle()
-        vm.exitSearch()
-
-        val state = vm.uiState.value
-        assertNull(state.search)
-        assertEquals(2, state.page)
-    }
-
-    @Test
-    fun `空关键词不发请求`() = runTest(main.dispatcher) {
-        val vm = TopicListViewModel(repo)
-        vm.open(fid = 7)
-        advanceUntilIdle()
-
-        vm.search("   ", SearchContent.TITLE)
-        advanceUntilIdle()
-
-        assertTrue(repo.searchCalls.isEmpty())
-        assertNull(vm.uiState.value.search)
-    }
-
-    @Test
     fun `列表成功 子版面与合集名透传到状态`() = runTest(main.dispatcher) {
         val subForums = listOf(
             SubForum(id = 510567, name = "综合讨论"),
@@ -459,25 +342,14 @@ data class ListCall(
     val force: Boolean = false,
 )
 
-data class SearchRequestCall(
-    val keyword: String,
-    val content: Int,
-    val fid: Long,
-    val stid: Long?,
-    val page: Int,
-)
-
 /** 列表仓库假实现：记录每次调用的范围/页码/参数档位。 */
 class FakeTopicListRepository(
     var onList: suspend (Long, Long?, Int, TopicOrder?, Boolean) -> TopicListPage =
         { _, _, page, _, _ -> topicPage(page = page, raw = 35, tids = longArrayOf(4001)) },
-    var onSearch: suspend (String, Int, Long, Long?, Int) -> TopicListPage =
-        { _, _, _, _, page -> topicPage(page = page, raw = 35, tids = longArrayOf(5001)) },
     var onPrivileges: suspend (Long) -> PrivilegePage = { PrivilegePage(emptyList()) },
 ) : TopicListRepository {
 
     val listCalls = mutableListOf<ListCall>()
-    val searchCalls = mutableListOf<SearchRequestCall>()
     val privilegeCalls = mutableListOf<Long>()
 
     override suspend fun list(
@@ -490,17 +362,6 @@ class FakeTopicListRepository(
     ): TopicListPage {
         listCalls += ListCall(fid, stid, page, orderBy, digestOnly, force)
         return onList(fid, stid, page, orderBy, digestOnly)
-    }
-
-    override suspend fun search(
-        keyword: String,
-        content: Int,
-        fid: Long,
-        stid: Long?,
-        page: Int,
-    ): TopicListPage {
-        searchCalls += SearchRequestCall(keyword, content, fid, stid, page)
-        return onSearch(keyword, content, fid, stid, page)
     }
 
     override suspend fun privileges(fid: Long): PrivilegePage {

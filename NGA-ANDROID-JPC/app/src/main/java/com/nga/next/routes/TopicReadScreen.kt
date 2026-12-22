@@ -79,9 +79,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.nga.next.app.AppContainer
+import com.nga.next.data.DisplayBlockResolver
 import com.nga.next.data.ExtraBlockConfig
+import com.nga.next.data.OfficialBlockRules
 import com.nga.next.ui.block.BlockedReplyNotice
-import com.nga.next.ui.block.blockedReplyUser
 import com.nga.next.ui.bbcode.markdownCompatEnabled
 import com.nga.next.ui.bbcode.parseBbCode
 // 12.12：源码弹窗统一实体还原（库内纯函数，命名/十进制/十六进制实体一起解）
@@ -341,6 +342,11 @@ onOpenTopic: (Long) -> Unit = {},
     // A04 / A05 额外屏蔽名单（用户 + 关键字，MMKV）：进页读取一次，命中用户屏蔽的回复以
     // BlockedReplyNotice 替换正文并展示备注；配置页改完返回重进即生效。
     val extraBlockConfig = remember { container.extraBlockStore.config() }
+    // 官方屏蔽名单（服务端只存 ucp 配置、不做过滤）：按当前登录账号拉取，展示层本地判定；
+    // 与额外屏蔽一起交给 DisplayBlockResolver 合并出命中原因。
+    val officialBlockRules by container.officialBlockStore.rules.collectAsStateWithLifecycle()
+    val officialBlockEnabled by container.officialBlockStore.enabled.collectAsStateWithLifecycle()
+    LaunchedEffect(selfUid) { container.officialBlockStore.ensure(selfUid) }
     val listState = rememberLazyListState()
     // E：正文页浮动按钮组按滚动方向显隐（与列表页共用同一个判定）
     val floatActionsVisible = rememberFloatActionsVisible(listState)
@@ -1073,6 +1079,8 @@ LazyColumn(
                                     showIpLoc = showIpLoc,
                                     showSignature = showSignature,
                                     extraBlockConfig = extraBlockConfig,
+                                    officialBlockRules = officialBlockRules,
+                                    officialBlockEnabled = officialBlockEnabled,
                                     onFilterAuthor = { uid -> onOpenTopicFilter(TopicReadFilter.AUTHOR, uid, 0L) },
                                     // 5.6 只看匿名楼层：入口锚点就是这层楼的 pid（服务端回全帖匿名楼）
                                     onFilterAnonymous = { pid -> onOpenTopicFilter(TopicReadFilter.ANON, 0L, pid) },
@@ -1317,6 +1325,10 @@ private fun FloorCard(
     showSignature: Boolean = false,
     /** A04 / A05 额外屏蔽名单：命中用户屏蔽的楼层正文替换为备注提示。 */
     extraBlockConfig: ExtraBlockConfig = ExtraBlockConfig(),
+    /** 官方屏蔽名单（`get_block_word` 编译后的匹配模型）；命中时正文替换为占位提示。 */
+    officialBlockRules: OfficialBlockRules = OfficialBlockRules.EMPTY,
+    /** 官方屏蔽本地过滤开关。 */
+    officialBlockEnabled: Boolean = true,
     onFilterAuthor: (Long) -> Unit,
     /** 5.6 只看匿名楼层：传这层楼的 `pid`（服务端当入口锚点，返回主题内全部匿名楼）。 */
     onFilterAnonymous: (Long) -> Unit = {},
@@ -1376,9 +1388,33 @@ private fun FloorCard(
     val ast = remember(post.content, markdownCompat) {
         parseBbCode(ReplyTemplate.normalize(post.content), markdownCompat).children
     }
-    // A05：命中「带备注的用户屏蔽」/ 任一用户屏蔽 → 正文区替换为提示行（保留楼层头与操作区）
-    val blockedUser = remember(post.authorid, extraBlockConfig) {
-        blockedReplyUser(extraBlockConfig, post.authorid)
+    // A05 / 官方屏蔽：三套数据合并判定（用户 uid / 用户名 + 正文 / 标题关键词），命中后正文区
+    // 替换为占位提示行（保留楼层头与操作区）；匿名楼层 uid 非正不参与用户规则。
+    val blockedDecision = remember(
+        post.authorid, post.content, post.subject, username, extraBlockConfig, officialBlockRules, officialBlockEnabled,
+    ) {
+        DisplayBlockResolver.resolveReply(
+            content = post.content,
+            subject = post.subject,
+            authorUid = post.authorid.takeIf { it > 0L },
+            authorName = username.takeIf { post.authorid > 0L },
+            official = officialBlockRules,
+            officialEnabled = officialBlockEnabled,
+            extra = extraBlockConfig,
+        )
+    }
+    // 本屏一次性展开（不落盘、不改规则）
+    var blockedExpanded by remember(post.pid) { mutableStateOf(false) }
+    // A05：命中屏蔽的楼层折叠整层（楼层头、正文、操作行、楼中楼都不渲染），
+    // 只保留一行提示；点「展开」后恢复完整楼层。楼层号仍显示在提示行内，避免跳号。
+    if (blockedDecision != null && !blockedExpanded) {
+        BlockedReplyNotice(
+            decision = blockedDecision,
+            onExpand = { blockedExpanded = true },
+            modifier = Modifier.fillMaxWidth(),
+            label = formatFloor(post.lou),
+        )
+        return
     }
     // 7.14：附件里的图片并入同一条预览序列——正文图和附件图可以一起翻
     val attachImages = remember(post.attachs, attachBase) {
@@ -1639,10 +1675,6 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             }
         }
 
-        if (blockedUser != null) {
-            // A05：被屏蔽用户的回复不再渲染正文；带备注时提示行展示备注原文
-            BlockedReplyNotice(user = blockedUser)
-        } else {
         if (post.subject.isNotBlank()) {
             Text(
                 text = BbCodeLite.unescapeHtml(post.subject),
@@ -1693,7 +1725,6 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 postId = post.pid,
             )
         }
-        } // end blockedUser == null
 
         // 换脸道具小尾巴：官方在正文末尾追加银色「……咩~」（与头像是否隐藏无关）
         portrait.append?.let { tail ->
@@ -1752,6 +1783,8 @@ FloorActionRow(
                 meta = meta,
                 bbContext = bbContext,
                 extraBlockConfig = extraBlockConfig,
+                officialBlockRules = officialBlockRules,
+                officialBlockEnabled = officialBlockEnabled,
                 actions = actions,
                 defaultExpanded = defaultCommentExpanded,
                 isHot = true,
@@ -1765,6 +1798,8 @@ FloorActionRow(
                 meta = meta,
                 bbContext = bbContext,
                 extraBlockConfig = extraBlockConfig,
+                officialBlockRules = officialBlockRules,
+                officialBlockEnabled = officialBlockEnabled,
                 actions = actions,
                 defaultExpanded = defaultCommentExpanded,
                 isHot = false,
@@ -2148,6 +2183,8 @@ private fun CommentBlock(
     meta: TopicReadUiState,
     bbContext: BbCodeContext,
     extraBlockConfig: ExtraBlockConfig = ExtraBlockConfig(),
+    officialBlockRules: OfficialBlockRules = OfficialBlockRules.EMPTY,
+    officialBlockEnabled: Boolean = true,
     actions: FloorActionCallbacks,
     defaultExpanded: Boolean,
     isHot: Boolean,
@@ -2182,6 +2219,8 @@ private fun CommentBlock(
                             meta = meta,
                             bbContext = bbContext,
                             extraBlockConfig = extraBlockConfig,
+                            officialBlockRules = officialBlockRules,
+                            officialBlockEnabled = officialBlockEnabled,
                             actions = actions,
                             isHot = isHot,
                             zebra = index % 2 == 1,
@@ -2199,6 +2238,8 @@ private fun CommentRow(
     meta: TopicReadUiState,
     bbContext: BbCodeContext,
     extraBlockConfig: ExtraBlockConfig = ExtraBlockConfig(),
+    officialBlockRules: OfficialBlockRules = OfficialBlockRules.EMPTY,
+    officialBlockEnabled: Boolean = true,
     actions: FloorActionCallbacks,
     isHot: Boolean = false,
     zebra: Boolean = false,
@@ -2207,8 +2248,28 @@ private fun CommentRow(
     val name = floorAuthorName(comment.authorid, user?.username)
     val status = user?.let { accountStatusOf(it.accountBits) }
     val isAnonymous = comment.authorid < 0L
-    val blockedUser = remember(comment.authorid, extraBlockConfig) {
-        blockedReplyUser(extraBlockConfig, comment.authorid)
+    // 三套数据合并判定：额外屏蔽 / 官方屏蔽（作者 + 评论正文关键词）；不带整帖标题，避免标题关键词
+    // 误伤所有楼中楼（只取评论自带 subject，通常为空）。
+    val blockedDecision = remember(comment.authorid, comment.content, comment.subject, name, extraBlockConfig, officialBlockRules, officialBlockEnabled) {
+        DisplayBlockResolver.resolveReply(
+            content = comment.content,
+            subject = comment.subject.takeIf { it.isNotBlank() },
+            authorUid = comment.authorid.takeIf { it > 0L },
+            authorName = name.takeIf { comment.authorid > 0L },
+            official = officialBlockRules,
+            officialEnabled = officialBlockEnabled,
+            extra = extraBlockConfig,
+        )
+    }
+    var blockedExpanded by remember(comment.pid) { mutableStateOf(false) }
+    // 楼中楼命中屏蔽时同样折叠整条评论，而不是只替换正文、保留作者行与操作行。
+    if (blockedDecision != null && !blockedExpanded) {
+        BlockedReplyNotice(
+            decision = blockedDecision,
+            onExpand = { blockedExpanded = true },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
     }
     val attachBase = LocalAttachBase.current
     val context = LocalContext.current
@@ -2304,18 +2365,14 @@ private fun CommentRow(
         }
         // 楼中楼开头是官方客户端塞的「Reply to … Post by …（时间）」模板，作者/时间已在头部，
         // 直接剥掉（对齐 web-vite `stripReplyTo`）；正文与主楼同一套 AST 渲染
-        if (blockedUser != null) {
-            BlockedReplyNotice(user = blockedUser)
-        } else {
-            val markdownCompat = markdownCompatEnabled()
-            val ast = remember(comment.content, markdownCompat) {
-                parseBbCode(
-                    ReplyTemplate.normalize(comment.content, stripReplyTo = true),
-                    markdownCompat,
-                ).children
-            }
-            BbCodeContent(nodes = ast, context = commentContext)
+        val markdownCompat = markdownCompatEnabled()
+        val ast = remember(comment.content, markdownCompat) {
+            parseBbCode(
+                ReplyTemplate.normalize(comment.content, stripReplyTo = true),
+                markdownCompat,
+            ).children
         }
+        BbCodeContent(nodes = ast, context = commentContext)
         FloorActionRow(
             post = comment,
             username = name,

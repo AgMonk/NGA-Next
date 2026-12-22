@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 data class BlockListUiState(
     val entries: List<BlockEntry> = emptyList(),
     val message: String? = null,
+    /** 默认屏蔽方式（官方/额外屏蔽以及新增本地规则使用；本地持久化）。 */
+    val defaultMode: BlockMode = BlockMode.HIDE,
 ) {
     /** 列表是否为空（空态文案以此为准）。 */
     val empty: Boolean get() = entries.isEmpty()
@@ -33,7 +35,9 @@ class BlockListViewModel(
     private val store: BlockStore,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(BlockListUiState(entries = store.rules()))
+    private val _uiState = MutableStateFlow(
+        BlockListUiState(entries = store.rules(), defaultMode = store.defaultMode()),
+    )
     val uiState: StateFlow<BlockListUiState> = _uiState.asStateFlow()
 
     private val _message = MutableStateFlow<String?>(null)
@@ -41,11 +45,21 @@ class BlockListViewModel(
 
     /** 重新从本地存储加载规则（切页返回后兜底刷新）。 */
     fun reload() {
-        _uiState.value = _uiState.value.copy(entries = store.rules())
+        _uiState.value = _uiState.value.copy(
+            entries = store.rules(),
+            defaultMode = store.defaultMode(),
+        )
     }
 
     /** 新增规则的预选展示方式（读取本地默认，弹窗默认选中）。 */
     fun defaultMode(): BlockMode = store.defaultMode()
+
+    /** 修改默认屏蔽方式（写本地并立即反映到页面）。 */
+    fun setDefaultMode(mode: BlockMode) {
+        store.setDefaultMode(mode)
+        _uiState.value = _uiState.value.copy(defaultMode = store.defaultMode())
+        notify("默认屏蔽方式：${mode.label}")
+    }
 
     /** 屏蔽主题（tid 必须为正）；标题快照可空。重复 tid 忽略。 */
     fun addTopic(tid: Long, title: String? = null, mode: BlockMode = store.defaultMode()) {

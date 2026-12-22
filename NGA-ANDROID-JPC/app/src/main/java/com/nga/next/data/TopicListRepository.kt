@@ -7,7 +7,7 @@ import com.nga.webapi.model.TopicListPage
 import kotlinx.serialization.json.Json
 
 /**
- * 版面 / 合集主题列表 + 列表内搜索（4.2–4.7）的薄封装。
+ * 版面 / 合集主题列表（4.2–4.7）的薄封装。
  *
  * 抽接口是为了让 [com.nga.next.viewmodel.TopicListViewModel] 的状态机能在 JVM 单测里跑，
  * 不依赖真实网络；实现只做参数分流，不加工数据。
@@ -32,18 +32,6 @@ interface TopicListRepository {
     ): TopicListPage
 
     /**
-     * 列表内搜索（4.4 版面 / 4.6 合集）：[fid] 与 [stid] 互斥，
-     * 服务端同传时 `stid` 会被静默忽略（`TopicListApi.md` §3.1），所以这里按调用方给的范围二选一。
-     */
-    suspend fun search(
-        keyword: String,
-        content: Int,
-        fid: Long,
-        stid: Long?,
-        page: Int,
-    ): TopicListPage
-
-    /**
      * 版面权限页（`TopicListApi.md` §7）。
      *
      * **带默认实现返回空页**：既有 fake / 未接的实现不用改也能编译，弹窗按「无权限内容」展示；
@@ -60,7 +48,7 @@ interface TopicListRepository {
  * - key 含 当前账号 / `fid` 或 `stid` / 排序 / 精华开关 / 页码——任一项不同都不能共用；
  * - 命中且未过期直接返回，不重复打接口；手动刷新（`force = true`）跳过缓存并回写新结果；
  * - 缓存失败不挡列表展示：payload 超 [MAX_PAYLOAD_BYTES] 或编解码异常时当作未命中；
- * - 搜索（[search]）与权限页不缓存。
+ * - 权限页不缓存。
  */
 open class DefaultTopicListRepository(
     private val api: TopicListApi,
@@ -117,18 +105,6 @@ open class DefaultTopicListRepository(
         api.collectionList(stid = stid, page = page, orderBy = orderBy, digestOnly = digestOnly)
     } else {
         api.forumList(fid = fid, page = page, orderBy = orderBy, digestOnly = digestOnly)
-    }
-
-    override suspend fun search(
-        keyword: String,
-        content: Int,
-        fid: Long,
-        stid: Long?,
-        page: Int,
-    ): TopicListPage = if (stid != null) {
-        api.search(key = keyword, content = content, stid = stid, page = page)
-    } else {
-        api.search(key = keyword, content = content, fids = listOf(fid), page = page)
     }
 
     override suspend fun privileges(fid: Long): PrivilegePage = api.viewPrivilege(fid)

@@ -12,6 +12,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZoneId
 
 /**
  * 版本比较 / Release JSON 解析 / 新旧判定 / 开发版启动提醒拦截（B1.9 / B7.4）。
@@ -118,6 +119,71 @@ class AppReleaseTest {
         assertNull(parseRelease("not a json"))
         assertNull(parseRelease("[1, 2, 3]"))
         assertNull(parseRelease("null"))
+    }
+
+    // ---------- 资产下载次数与发布时间时区换算 ----------
+
+    @Test
+    fun `parsesApkAssetDownloadCount`() {
+        val json = """
+            {
+              "tag_name": "v0.2.0",
+              "name": "NGA-Next 0.2.0",
+              "assets": [
+                {"name": "source.zip", "browser_download_url": "https://github.com/a/source.zip", "download_count": 999},
+                {"name": "NGA-Next.apk", "browser_download_url": "https://github.com/a/NGA-Next.apk", "download_count": 42}
+              ]
+            }
+        """.trimIndent()
+
+        val release = parseRelease(json)
+        requireNotNull(release)
+        // 下载次数取 APK 资产自己的计数，不取其它资产
+        assertEquals(42, release.apkDownloadCount)
+        assertEquals("https://github.com/a/NGA-Next.apk", release.apkAssetUrl)
+    }
+
+    @Test
+    fun `missingDownloadCountOrApkAssetReturnsNullCount`() {
+        val noCount = parseRelease(
+            """{"tag_name":"v0.2.0","assets":[{"name":"NGA-Next.apk","browser_download_url":"https://github.com/a/NGA-Next.apk"}]}""",
+        )
+        requireNotNull(noCount)
+        assertNull(noCount.apkDownloadCount)
+
+        val noApk = parseRelease(
+            """{"tag_name":"v0.2.0","assets":[{"name":"source.zip","browser_download_url":"https://github.com/a/source.zip","download_count":7}]}""",
+        )
+        requireNotNull(noApk)
+        assertNull(noApk.apkDownloadCount)
+    }
+
+    @Test
+    fun `formatReleaseTimeConvertsUtcToSystemZone`() {
+        // GitHub 返回 UTC（Z 结尾）：东八区应显示 +8 小时
+        assertEquals(
+            "2026-12-15 18:00",
+            formatReleaseTime("2026-12-15T10:00:00Z", ZoneId.of("Asia/Shanghai")),
+        )
+        // 同一时刻在 UTC 下保持原值
+        assertEquals(
+            "2026-12-15 10:00",
+            formatReleaseTime("2026-12-15T10:00:00Z", ZoneId.of("UTC")),
+        )
+        // 已带其他偏移的串同样换算到目标时区（不是简单截断）
+        assertEquals(
+            "2026-12-15 18:00",
+            formatReleaseTime("2026-12-15T04:00:00-06:00", ZoneId.of("Asia/Shanghai")),
+        )
+    }
+
+    @Test
+    fun `formatReleaseTimeHandlesBlankAndInvalidSafely`() {
+        assertNull(formatReleaseTime(null))
+        assertNull(formatReleaseTime(""))
+        assertNull(formatReleaseTime("   "))
+        // 非 ISO 串不崩、原样返回，不丢信息
+        assertEquals("刚刚发布", formatReleaseTime("刚刚发布", ZoneId.of("Asia/Shanghai")))
     }
 
     // ---------- isNewer：4 例 ----------

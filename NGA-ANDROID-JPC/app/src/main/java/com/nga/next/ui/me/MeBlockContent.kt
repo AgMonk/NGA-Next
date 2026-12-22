@@ -13,6 +13,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +50,9 @@ fun MeBlockContent(
     onOpenUser: (Long) -> Unit = {},
     onMessage: (String) -> Unit = {},
     resolveUid: suspend (String) -> Long? = { null },
+    /** 官方屏蔽是否在主题列表 / 楼层启用（本地开关，不写服务端；名单本身始终保留）。 */
+    filterEnabled: Boolean = true,
+    onFilterEnabledChange: (Boolean) -> Unit = {},
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -94,6 +98,8 @@ fun MeBlockContent(
                     BlockUserClickTarget.Unavailable -> onMessage("没有 UID，无法跳转")
                 }
             },
+            filterEnabled = filterEnabled,
+            onFilterEnabledChange = onFilterEnabledChange,
         )
     }
 }
@@ -107,11 +113,38 @@ private fun BlockList(
     onAddUser: (String) -> Unit,
     onRemoveUser: (String) -> Unit,
     onUserClick: (BlockUserToken) -> Unit,
+    filterEnabled: Boolean,
+    onFilterEnabledChange: (Boolean) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(text = "在主题列表与楼层中过滤", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "服务端只保存名单、不做过滤；关闭后名单仍保留，只是本机不再按它隐藏或占位。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = filterEnabled,
+                        onCheckedChange = onFilterEnabledChange,
+                    )
+                }
+            }
+        }
         item {
             Section(
                 title = "屏蔽关键词",

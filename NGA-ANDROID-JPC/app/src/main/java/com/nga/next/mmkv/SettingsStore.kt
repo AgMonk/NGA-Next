@@ -224,16 +224,32 @@ object SettingsStore {
         }
 
     /**
-     * A06 智能发帖优化（250 字折叠 / 引用折叠 / 模板改写）：默认**关**。
+     * A06 智能发帖优化 · 预填处理：默认**关**。
      *
-     * 对齐旧 App `GlobalProperty.autoQuoteContent`（默认开，但本端按功能追踪表 A06 口径默认关）：
-     * 开启后正文超 250 字自动加引用框、长引用加折叠、破坏回复模板与用户名 1024 标记。
+     * 对齐旧 App `GlobalProperty.autoQuoteContent` 的 prepare 预填部分：
+     * 开启后长引用加折叠 / 截断折叠替换为删除线提示、破坏回复模板。
      */
-    var smartPostOptimize: Boolean
-        get() = kv.decodeBool(KEY_SMART_POST_OPTIMIZE, false)
+    var smartPostPrefillOptimize: Boolean
+        get() = kv.decodeBool(KEY_SMART_POST_PREFILL_OPTIMIZE, legacySmartPostOptimize)
         set(value) {
-            kv.encode(KEY_SMART_POST_OPTIMIZE, value)
+            kv.encode(KEY_SMART_POST_PREFILL_OPTIMIZE, value)
         }
+
+    /**
+     * A06 智能发帖优化 · 发送前包装：默认**关**。
+     *
+     * 对齐旧 App `GlobalProperty.autoQuoteContent` 的提交部分：
+     * 开启后正文超 250 字（去掉回复模板与引用框后仍超）发送前自动加一层引用框。
+     */
+    var smartPostSubmitOptimize: Boolean
+        get() = kv.decodeBool(KEY_SMART_POST_SUBMIT_OPTIMIZE, legacySmartPostOptimize)
+        set(value) {
+            kv.encode(KEY_SMART_POST_SUBMIT_OPTIMIZE, value)
+        }
+
+    /** 旧版单一开关值：两个新选项尚未写入过时沿用旧值，避免升级后丢配置。 */
+    private val legacySmartPostOptimize: Boolean
+        get() = kv.decodeBool(KEY_SMART_POST_OPTIMIZE, false)
 
     /**
      * A08 WiFi（不计费网络）下预加载表情图：默认**关**。
@@ -312,6 +328,8 @@ object SettingsStore {
     private const val KEY_FOLLOW_SYSTEM_DARK = "follow_system_dark_theme"
     private const val KEY_HIDDEN_EMOJI_GROUP_KEYS = "hidden_emoji_group_keys"
     private const val KEY_SMART_POST_OPTIMIZE = "smart_post_optimize"
+    private const val KEY_SMART_POST_PREFILL_OPTIMIZE = "smart_post_prefill_optimize"
+    private const val KEY_SMART_POST_SUBMIT_OPTIMIZE = "smart_post_submit_optimize"
     private const val KEY_EMOJI_PRELOAD_WIFI = "emoji_preload_wifi"
     private const val KEY_REPLY_HISTORY_AUTO_SCAN = "reply_history_auto_scan"
     private const val KEY_MARKDOWN_COMPAT = "markdown_compat"

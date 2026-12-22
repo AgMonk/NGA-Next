@@ -24,7 +24,9 @@ import androidx.compose.ui.unit.dp
  *  - 回复历史（A09 / B1.6）：入口可用，跳 [onOpenReplyHistory]；页内含记录查询、任务 / 主题 / 用户
  *    三维观察与日志；
  *  - 额外屏蔽（A04，对齐旧 App `MoreBanConfigActivity`）：用户 + 关键字屏蔽（兼容「NGA优化摸鱼体验」
- *    脚本 JSON 导入导出）走 [onOpenExtraBlock]；旧 App 仅此一套「额外屏蔽」，不单独暴露主题/版面规则管理入口；
+ *    脚本 JSON 导入导出）走 [onOpenExtraBlock]；
+ *  - 更多屏蔽（B2.7 / B3.5）：按主题 / 版面（含合集）/ 关键词设置隐藏 / 折叠 / 提示条三态规则，
+ *    走 [onOpenBlockList]；规则只保存在本机；
  *  - 举报记录（A10 / B1.7）：本地留存与查询入口走 [onOpenReportHistory]；
  *  - 表情包（B7.5）：入口走 [onOpenEmojiConfig]；
  *  - 原「发帖与后台」开关已移除：智能发帖优化移至「行为」tab，其余开关下线。
@@ -35,6 +37,8 @@ fun EnhancementsTab(
     onOpenEmojiConfig: () -> Unit = {},
     /** 打开额外屏蔽名单页（A04：用户 + 关键字）；未接路由时给空 lambda。 */
     onOpenExtraBlock: () -> Unit = {},
+    /** 打开更多屏蔽管理页（B2.7 / B3.5：主题 / 版面 / 关键词 × 隐藏 / 折叠 / 提示条）；未接路由时给空 lambda。 */
+    onOpenBlockList: () -> Unit = {},
     /** 打开回复历史页（A09 / B1.6）；未接路由时给空 lambda。 */
     onOpenReplyHistory: () -> Unit = {},
     /** 打开举报记录页（A10 / B1.7）；未接路由时给空 lambda。 */
@@ -62,6 +66,12 @@ fun EnhancementsTab(
             description = "按用户（可带备注）与关键字屏蔽，兼容「NGA优化摸鱼体验」脚本 JSON（Base64）导入导出；规则只保存在本机。",
             actionLabel = "管理",
             onAction = onOpenExtraBlock,
+        )
+        EntryCard(
+            title = "更多屏蔽（主题 / 版面 / 关键词）",
+            description = "按主题、版面（含合集）、标题关键词设置三种方式：完全隐藏、折叠灰显、只显示提示条；规则只保存在本机。",
+            actionLabel = "管理",
+            onAction = onOpenBlockList,
         )
         EntryCard(
             title = "举报记录",

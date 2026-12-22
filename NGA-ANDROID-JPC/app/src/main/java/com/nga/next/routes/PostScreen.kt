@@ -40,6 +40,7 @@ import com.nga.next.data.PostHintMatch
 import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
 import com.nga.next.ui.post.AttachmentPanel
+import com.nga.next.ui.post.DraftSaveOnLeave
 import com.nga.next.ui.post.PostEditor
 import com.nga.next.ui.post.PostHintDialog
 import com.nga.next.ui.post.PostOptionsDialog
@@ -50,7 +51,6 @@ import com.nga.next.ui.post.recentAttachBbCode
 import com.nga.next.viewmodel.PostUiState
 import com.nga.next.viewmodel.PostViewModel
 import com.nga.webapi.api.PostApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -76,7 +76,7 @@ fun PostScreen(
         PostViewModel(
             DefaultPostRepository(PostApi(container.ngaClient)),
             fid,
-            smartPostEnabled = { SettingsStore.smartPostOptimize },
+            smartPostSubmitEnabled = { SettingsStore.smartPostSubmitOptimize },
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -121,6 +121,18 @@ fun PostScreen(
     val uid = container.accountRepository.cachedUid ?: 0L
     val draftArgument = "new:$fid"
     val draftKey = remember(uid, draftArgument) { draftUuid(uid, draftArgument) }
+    // 草稿命中后立即应用，并展示「撤销应用」；撤销 / 发布成功后不再把当前内容写回草稿
+    var draftApplied by remember(draftKey) { mutableStateOf(false) }
+    var draftCleared by remember(draftKey) { mutableStateOf(false) }
+    var draftRemovedBaseline by remember(draftKey) { mutableStateOf<Pair<String, String>?>(null) }
+    val draftExit = DraftSaveOnLeave(
+        scope = container.appScope,
+        repository = draftRepository,
+        draftKey = draftKey,
+        title = title,
+        content = content,
+        skip = draftCleared || draftRemovedBaseline != null,
+    )
 
     LaunchedEffect(message) {
         message?.let {
@@ -130,7 +142,10 @@ fun PostScreen(
     }
     LaunchedEffect(state) {
         val s = state as? PostUiState.Success ?: return@LaunchedEffect
-        draftRepository.delete(draftKey)
+        draftCleared = true
+        draftApplied = false
+        draftExit.skip = true
+        container.appScope.launch { draftRepository.delete(draftKey) }
         snackbar.showSnackbar(s.message)
         onPosted(s.newTid)
     }
@@ -138,26 +153,23 @@ fun PostScreen(
     // prepare 晚到时把 VM 预填同步进受控 state（本地仍为空才覆盖，不抢已打的字）
     LaunchedEffect(state) {
         val ready = state as? PostUiState.Ready ?: return@LaunchedEffect
-        if (title.isBlank()) title = vm.subject
-        if (content.isBlank()) content = vm.content
+        if (!draftApplied) {
+            if (title.isBlank()) title = vm.subject
+            if (content.isBlank()) content = vm.content
+        }
     }
 
-    // 进页回填：仅当标题 / 正文都为空、且草稿存在时才覆盖，不抢用户已打的字
+    // 进页回填：只要草稿命中就应用（覆盖当前标题 / 正文）
     LaunchedEffect(draftKey) {
         val draft = draftRepository.load(draftKey)
-        if (draft != null && draftApplies(title, content, draft)) {
+        if (draft != null && draftApplies(draft)) {
             title = draft.title
             content = draft.content
             vm.updateSubject(title)
             vm.updateContent(content)
+            draftApplied = true
         }
     }
-    // 编辑防抖保存（~800ms）；空稿由仓库自身落库时删除
-    LaunchedEffect(title, content, draftKey) {
-        delay(800)
-        draftRepository.save(draftKey, title, content)
-    }
-
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -206,9 +218,21 @@ fun PostScreen(
                 is PostUiState.Ready -> {
                     PostEditor(
                         title = title,
-                        onTitleChange = { title = it; vm.updateSubject(it) },
+                        onTitleChange = {
+                            title = it
+                            vm.updateSubject(it)
+                            draftRemovedBaseline?.let { base ->
+                                if (it != base.first || content != base.second) draftRemovedBaseline = null
+                            }
+                        },
                         content = content,
-                        onContentChange = { content = it; vm.updateContent(it) },
+                        onContentChange = {
+                            content = it
+                            vm.updateContent(it)
+                            draftRemovedBaseline?.let { base ->
+                                if (title != base.first || it != base.second) draftRemovedBaseline = null
+                            }
+                        },
                         pendingInsert = pendingInsert,
                         onPendingInsertConsumed = { pendingInsert = null },
                         showTitle = true,
@@ -252,6 +276,18 @@ fun PostScreen(
                         panelVisible = panelVisible,
                         onPanelVisibleChange = { panelVisible = it },
                         enabled = true,
+                        draftApplied = draftApplied,
+                        onUndoDraft = {
+                            // 新主题 prepareNew 不返回标题 / 正文，请求结果即空串
+                            title = ""
+                            content = ""
+                            vm.updateSubject("")
+                            vm.updateContent("")
+                            draftApplied = false
+                            draftRemovedBaseline = "" to ""
+                            draftExit.skip = true
+                            container.appScope.launch { draftRepository.delete(draftKey) }
+                        },
                     )
                 }
             }

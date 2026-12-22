@@ -91,6 +91,8 @@ fun SettingsScreen(
     onOpenEmojiConfig: () -> Unit = {},
     /** 增强页「额外屏蔽名单（用户 / 关键字）」入口（A04）：宿主路由到 `Screen.ExtraBlock`。 */
     onOpenExtraBlock: () -> Unit = {},
+    /** 增强页「更多屏蔽（主题 / 版面 / 关键词）」入口（B2.7 / B3.5）：宿主路由到 `Screen.BlockList`。 */
+    onOpenBlockList: () -> Unit = {},
     /** 增强页「回复历史」入口（A09 / B1.6）：宿主路由到 `Screen.ReplyHistory`。 */
     onOpenReplyHistory: () -> Unit = {},
     /** 增强页「举报记录」入口（A10 / B1.7）：宿主路由到 `Screen.ReportHistory`。 */
@@ -209,6 +211,7 @@ fun SettingsScreen(
                                 onOpenWebLogin = onOpenWebLogin,
                                 onOpenEmojiConfig = onOpenEmojiConfig,
                                 onOpenExtraBlock = onOpenExtraBlock,
+                                onOpenBlockList = onOpenBlockList,
                                 onOpenReplyHistory = onOpenReplyHistory,
                                 onOpenReportHistory = onOpenReportHistory,
                                 onOpenAnonymousReveal = onOpenAnonymousReveal,
@@ -264,6 +267,7 @@ fun SettingsScreen(
                         onOpenWebLogin = onOpenWebLogin,
                         onOpenEmojiConfig = onOpenEmojiConfig,
                         onOpenExtraBlock = onOpenExtraBlock,
+                        onOpenBlockList = onOpenBlockList,
                         onOpenReplyHistory = onOpenReplyHistory,
                         onOpenReportHistory = onOpenReportHistory,
                         onOpenAnonymousReveal = onOpenAnonymousReveal,
@@ -288,6 +292,7 @@ private fun SettingsPageContent(
     onOpenWebLogin: () -> Unit,
     onOpenEmojiConfig: () -> Unit,
     onOpenExtraBlock: () -> Unit,
+    onOpenBlockList: () -> Unit = {},
     onOpenReplyHistory: () -> Unit,
     onOpenReportHistory: () -> Unit,
     onOpenAnonymousReveal: () -> Unit = {},
@@ -302,6 +307,7 @@ private fun SettingsPageContent(
         else -> EnhancementsTab(
             onOpenEmojiConfig = onOpenEmojiConfig,
             onOpenExtraBlock = onOpenExtraBlock,
+            onOpenBlockList = onOpenBlockList,
             onOpenReplyHistory = onOpenReplyHistory,
             onOpenReportHistory = onOpenReportHistory,
             onOpenAnonymousReveal = onOpenAnonymousReveal,

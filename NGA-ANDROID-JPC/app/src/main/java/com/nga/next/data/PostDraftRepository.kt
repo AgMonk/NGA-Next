@@ -40,11 +40,10 @@ interface PostDraftRepository {
 fun draftUuid(uid: Long, argument: String): String = "${uid}_$argument"
 
 /**
- * 草稿回填判定（纯函数）：仅当 [draft] 存在、且当前标题与正文都为空白时才回填，
- * 不覆盖用户已经在编辑的内容（prepare 晚到 / 页面重建期间已打字的场景）。
+ * 草稿回填判定（纯函数）：只要草稿命中（非 null）就应用，不再要求当前标题 / 正文为空。
+ * 应用后页面提供「撤销应用」入口，恢复为服务端请求结果并从数据库删除草稿。
  */
-fun draftApplies(currentTitle: String, currentContent: String, draft: PostDraft?): Boolean =
-    draft != null && currentTitle.isBlank() && currentContent.isBlank()
+fun draftApplies(draft: PostDraft?): Boolean = draft != null
 
 class DefaultPostDraftRepository(
     private val dao: PostDraftDao,
@@ -54,7 +53,7 @@ class DefaultPostDraftRepository(
     override suspend fun load(uuid: String): PostDraft? {
         val entity = dao.find(uuid) ?: return null
         if (now() - entity.updatedAt > DRAFT_TTL_MILLIS) {
-            // 超过 30 天：视为未命中，顺手删掉过期行
+            // 超过一周：视为未命中，顺手删掉过期行
             dao.delete(uuid)
             return null
         }
@@ -79,8 +78,6 @@ class DefaultPostDraftRepository(
                 updatedAt = now(),
             ),
         )
-        // 写完裁剪到容量上限，淘汰最旧的草稿
-        dao.trim(MAX_DRAFTS)
     }
 
     override suspend fun delete(uuid: String) = dao.delete(uuid)
@@ -88,10 +85,7 @@ class DefaultPostDraftRepository(
     override suspend fun count(): Int = dao.count()
 
     companion object {
-        /** 草稿容量上限：最多保留最近 50 条。 */
-        const val MAX_DRAFTS: Int = 50
-
-        /** 草稿保鲜期：30 天，超期读取视为未命中。 */
-        const val DRAFT_TTL_MILLIS: Long = 30L * 24 * 3_600_000L
+        /** 草稿保鲜期：一周（7 天），超期读取视为未命中并删除。 */
+        const val DRAFT_TTL_MILLIS: Long = 7L * 24 * 3_600_000L
     }
 }

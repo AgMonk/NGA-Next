@@ -152,6 +152,10 @@ fun PostEditor(
     showToolTabLabels: Boolean = true,
     /** 底部工具面板是否允许左右滑动切换页（回复页禁止滑动，只能点 tab 切换）。 */
     toolPagerSwipeEnabled: Boolean = true,
+    /** 当前是否已应用草稿；true 时顶部展示「已应用草稿」与「撤销应用」入口。 */
+    draftApplied: Boolean = false,
+    /** 点击「撤销应用」：宿主恢复为请求结果并从数据库删除草稿。 */
+    onUndoDraft: (() -> Unit)? = null,
 ) {
     // ---- 标题（受控：外部值变化回填）----
     var titleField by remember { mutableStateOf(title) }
@@ -278,6 +282,20 @@ fun PostEditor(
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (draftApplied && onUndoDraft != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "已应用草稿",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onUndoDraft) { Text("撤销应用") }
+            }
+        }
         if (showTitle) {
             OutlinedTextField(
                 value = titleField,

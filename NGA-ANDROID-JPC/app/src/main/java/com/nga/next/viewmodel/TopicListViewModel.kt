@@ -44,8 +44,6 @@ data class TopicListUiState(
     val order: TopicOrder? = null,
     /** 4.3 / 4.7 精华模式：版面走 `recommend=1`，合集走 `content=36`。 */
     val digestOnly: Boolean = false,
-    /** 4.4 / 4.6 列表内搜索；非空时列表区改渲染搜索结果。 */
-    val search: TopicSearchState? = null,
     /** 父版面 id（`__F.fid`）；合集视图里它是父版面，不是合集 id。 */
     val parentForumFid: Long? = null,
     /** 合集名（`__F.set_topic_subject`）；普通版面视图为 null。 */
@@ -89,29 +87,6 @@ data class TopicListUiState(
             val estimate = (totalRows + rowsPage - 1) / rowsPage
             return estimate.coerceAtLeast(page.coerceAtLeast(1))
         }
-}
-
-/**
- * 列表内搜索结果（4.4 版面 / 4.6 合集）。
- *
- * 与列表态分开存：退出搜索要能原样回到列表（页码、排序、精华开关都不能丢）。
- * 无结果（HTTP 410 + `2048:没有符合条件的结果`）是合法终态，走 [noResult] 而不是 [error]。
- */
-data class TopicSearchState(
-    val keyword: String,
-    val content: SearchContent,
-    val page: Int = 0,
-    val items: List<TopicSummary> = emptyList(),
-    /** `__T` 原始行数；0 才是真正翻到底（与列表同口径）。 */
-    val rawRows: Int = 0,
-    val loading: Boolean = false,
-    val error: String? = null,
-    val needLogin: Boolean = false,
-    val noResult: Boolean = false,
-) {
-    val hasPrev: Boolean get() = page > 1 && !loading
-
-    val hasNext: Boolean get() = page > 0 && rawRows > 0 && !loading
 }
 
 /**
@@ -240,39 +215,12 @@ class TopicListViewModel(
         setOrder(next)
     }
 
-    /** 4.3 / 4.7 精华区开关：换入口即回第一页，并退出搜索态。 */
+    /** 4.3 / 4.7 精华区开关：换入口即回第一页。 */
     fun toggleDigest(stid: Long? = null) {
         val s = _uiState.value
         if (s.loading) return
-        _uiState.value = s.copy(digestOnly = !s.digestOnly, page = 1, search = null, error = null, needLogin = false)
+        _uiState.value = s.copy(digestOnly = !s.digestOnly, page = 1, error = null, needLogin = false)
         load(page = 1, stid = stid)
-    }
-
-    /** 4.4 / 4.6 搜索：范围由当前视图决定（版面 fid / 合集 stid），不发全站搜索。 */
-    fun search(keyword: String, content: SearchContent, stid: Long? = null) {
-        val kw = keyword.trim()
-        if (kw.isEmpty()) return
-        _uiState.value = _uiState.value.copy(
-            search = TopicSearchState(keyword = kw, content = content, loading = true),
-        )
-        loadSearch(page = 1, stid = stid)
-    }
-
-    fun searchNext(stid: Long? = null) {
-        val s = _uiState.value.search ?: return
-        if (s.loading) return
-        loadSearch(page = s.page + 1, stid = stid)
-    }
-
-    fun searchPrev(stid: Long? = null) {
-        val s = _uiState.value.search ?: return
-        if (s.loading || s.page <= 1) return
-        loadSearch(page = s.page - 1, stid = stid)
-    }
-
-    /** 退出搜索，原样回到列表（列表态在搜索期间一直保留）。 */
-    fun exitSearch() {
-        _uiState.value = _uiState.value.copy(search = null)
     }
 
     /**
@@ -457,61 +405,4 @@ class TopicListViewModel(
         }
     }
 
-    private fun loadSearch(page: Int, stid: Long?) {
-        val current = _uiState.value
-        val started = current.search ?: return
-        _uiState.value = current.copy(
-            search = started.copy(page = page, loading = true, error = null, needLogin = false, noResult = false),
-        )
-        viewModelScope.launch {
-            try {
-                val result = repo.search(
-                    keyword = started.keyword,
-                    content = started.content.bits,
-                    fid = current.fid,
-                    stid = stid,
-                    page = page,
-                )
-                val now = _uiState.value.search ?: return@launch
-                // 期间用户退出搜索或换了关键词：旧响应直接丢弃
-                if (now.keyword != started.keyword || now.content != started.content) return@launch
-                _uiState.value = _uiState.value.copy(
-                    search = now.copy(
-                        page = page,
-                        items = result.items,
-                        rawRows = result.rawRowCount,
-                        loading = false,
-                    ),
-                )
-            } catch (e: NgaApiException.NoResult) {
-                updateSearch(started) {
-                    it.copy(
-                        page = page,
-                        items = emptyList(),
-                        rawRows = 0,
-                        loading = false,
-                        noResult = true,
-                    )
-                }
-            } catch (e: NgaApiException.NotLoggedIn) {
-                updateSearch(started) {
-                    it.copy(loading = false, needLogin = true, error = e.detail ?: "搜索需要登录")
-                }
-            } catch (e: NgaApiException) {
-                updateSearch(started) { it.copy(loading = false, error = e.message ?: "搜索失败") }
-            } catch (e: Exception) {
-                updateSearch(started) { it.copy(loading = false, error = e.message ?: "搜索失败") }
-            }
-        }
-    }
-
-    /** 只更新同一个关键词/范围的搜索态，避免旧请求把新搜索覆盖。 */
-    private inline fun updateSearch(
-        started: TopicSearchState,
-        transform: (TopicSearchState) -> TopicSearchState,
-    ) {
-        val now = _uiState.value.search ?: return
-        if (now.keyword != started.keyword || now.content != started.content) return
-        _uiState.value = _uiState.value.copy(search = transform(now))
-    }
 }

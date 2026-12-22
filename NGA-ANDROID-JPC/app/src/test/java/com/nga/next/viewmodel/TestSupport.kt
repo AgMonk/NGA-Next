@@ -1,6 +1,8 @@
 package com.nga.next.viewmodel
 
 import com.nga.next.data.FavoriteRepository
+import com.nga.next.data.SearchHistoryKind
+import com.nga.next.data.SearchHistoryRepository
 import com.nga.next.data.SearchRepository
 import com.nga.next.data.UserRepository
 import com.nga.webapi.model.FavoriteFolder
@@ -71,10 +73,10 @@ internal fun user(uid: Long = 25020670, changed: Int = 0) = UserDetail(
     usernameChanged = changed,
 )
 
-data class SearchCall(val keyword: String, val content: Int, val fid: Long?, val stid: Long?, val page: Int)
+data class SearchCall(val keyword: String, val content: Int, val fids: List<Long>, val stid: Long?, val page: Int)
 
 class FakeSearchRepository(
-    var onTopics: suspend (keyword: String, content: Int, fid: Long?, stid: Long?, page: Int) -> TopicListPage =
+    var onTopics: suspend (keyword: String, content: Int, fids: List<Long>, stid: Long?, page: Int) -> TopicListPage =
         { _, _, _, _, page -> topicPage(page = page, raw = 35, tids = longArrayOf(1001)) },
     var onForums: suspend (keyword: String, page: Int) -> List<ForumSearchItem> = { _, _ -> emptyList() },
     var onUid: suspend (username: String) -> Long = { 0L },
@@ -84,9 +86,15 @@ class FakeSearchRepository(
     val forumCalls = mutableListOf<Pair<String, Int>>()
     val uidCalls = mutableListOf<String>()
 
-    override suspend fun topics(keyword: String, content: Int, fid: Long?, stid: Long?, page: Int): TopicListPage {
-        topicsCalls += SearchCall(keyword, content, fid, stid, page)
-        return onTopics(keyword, content, fid, stid, page)
+    override suspend fun topics(
+        keyword: String,
+        content: Int,
+        fids: List<Long>,
+        stid: Long?,
+        page: Int,
+    ): TopicListPage {
+        topicsCalls += SearchCall(keyword, content, fids, stid, page)
+        return onTopics(keyword, content, fids, stid, page)
     }
 
     override suspend fun forums(keyword: String, page: Int): List<ForumSearchItem> {
@@ -97,6 +105,39 @@ class FakeSearchRepository(
     override suspend fun resolveUidByUsername(username: String): Long {
         uidCalls += username
         return onUid(username)
+    }
+}
+
+/** 搜索历史假实现：记录三类调用，可预置历史。 */
+class FakeSearchHistoryRepository(
+    initial: Map<SearchHistoryKind, List<String>> = emptyMap(),
+) : SearchHistoryRepository {
+    val recorded = mutableListOf<Pair<SearchHistoryKind, String>>()
+    val cleared = mutableListOf<SearchHistoryKind>()
+    private val store = initial.mapValues { it.value.toMutableList() }.toMutableMap()
+
+    override fun observe(kind: SearchHistoryKind, limit: Int) =
+        kotlinx.coroutines.flow.MutableStateFlow(store[kind].orEmpty().take(limit))
+
+    override suspend fun record(kind: SearchHistoryKind, keyword: String) {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) return
+        recorded += kind to kw
+        val list = store.getOrPut(kind) { mutableListOf() }
+        list.remove(kw)
+        list.add(0, kw)
+        if (list.size > SearchHistoryRepository.MAX_PER_KIND) {
+            while (list.size > SearchHistoryRepository.MAX_PER_KIND) list.removeAt(list.lastIndex)
+        }
+    }
+
+    override suspend fun delete(kind: SearchHistoryKind, keyword: String) {
+        store[kind]?.remove(keyword.trim())
+    }
+
+    override suspend fun clear(kind: SearchHistoryKind) {
+        cleared += kind
+        store[kind]?.clear()
     }
 }
 

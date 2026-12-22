@@ -40,6 +40,7 @@ import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.post.AttachmentPanel
+import com.nga.next.ui.post.DraftSaveOnLeave
 import com.nga.next.ui.post.PostEditor
 import com.nga.next.ui.post.PostOptionsDialog
 import com.nga.next.ui.post.PostOptions as AppPostOptions
@@ -48,7 +49,7 @@ import com.nga.next.ui.post.recentAttachBbCode
 import com.nga.next.viewmodel.EditUiState
 import com.nga.next.viewmodel.EditViewModel
 import com.nga.webapi.api.PostApi
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 编辑主题/回复（12.3）：`tid`+`pid` 定位楼层，prepare 预填原文后提交 `action=modify`。
@@ -77,7 +78,8 @@ fun EditScreen(
             DefaultPostRepository(PostApi(container.ngaClient)),
             tid,
             pid,
-            smartPostEnabled = { SettingsStore.smartPostOptimize },
+            smartPostPrefillEnabled = { SettingsStore.smartPostPrefillOptimize },
+            smartPostSubmitEnabled = { SettingsStore.smartPostSubmitOptimize },
         )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -107,6 +109,18 @@ fun EditScreen(
     val uid = container.accountRepository.cachedUid ?: 0L
     val draftArgument = "edit:$tid:$pid"
     val draftKey = remember(uid, draftArgument) { draftUuid(uid, draftArgument) }
+    // 草稿命中后立即应用，并展示「撤销应用」；撤销 / 保存成功后不再把当前内容写回草稿
+    var draftApplied by remember(draftKey) { mutableStateOf(false) }
+    var draftCleared by remember(draftKey) { mutableStateOf(false) }
+    var draftRemovedBaseline by remember(draftKey) { mutableStateOf<Pair<String, String>?>(null) }
+    val draftExit = DraftSaveOnLeave(
+        scope = container.appScope,
+        repository = draftRepository,
+        draftKey = draftKey,
+        title = title,
+        content = content,
+        skip = draftCleared || draftRemovedBaseline != null,
+    )
 
     LaunchedEffect(message) {
         message?.let {
@@ -116,38 +130,51 @@ fun EditScreen(
     }
     LaunchedEffect(state) {
         val s = state as? EditUiState.Success ?: return@LaunchedEffect
-        draftRepository.delete(draftKey)
+        draftCleared = true
+        draftApplied = false
+        draftExit.skip = true
+        container.appScope.launch { draftRepository.delete(draftKey) }
         snackbar.showSnackbar(s.message)
         onSaved(s.newPid)
     }
 
-    // prepare 晚到时把原文预填同步进受控 state（本地仍为空才覆盖，不抢已打的字）
+    // prepare 晚到时把原文预填同步进受控 state；草稿已应用时把草稿同步回 VM（prepare 成功会覆盖 VM 字段）
     LaunchedEffect(state) {
         val ready = state as? EditUiState.Ready ?: return@LaunchedEffect
-        if (title.isBlank()) title = vm.subject
-        if (content.isBlank()) content = vm.content
+        if (draftApplied) {
+            vm.updateSubject(title)
+            vm.updateContent(content)
+            return@LaunchedEffect
+        }
+        if (title.isBlank() && vm.subject.isNotBlank()) title = vm.subject
+        if (content.isBlank() && vm.content.isNotBlank()) content = vm.content
+        vm.updateSubject(title)
+        vm.updateContent(content)
+        if (draftRemovedBaseline != null) draftRemovedBaseline = title to content
     }
 
     // 删已有附件成功后 VM 会清掉正文里该附件的引用，按修订号回填受控输入框
     val contentRevision by vm.contentRevision.collectAsStateWithLifecycle()
     LaunchedEffect(contentRevision) {
-        if (contentRevision > 0) content = vm.content
+        if (contentRevision > 0) {
+            content = vm.content
+            draftRemovedBaseline?.let { base ->
+                if (content != base.second) draftRemovedBaseline = null
+            }
+        }
     }
 
+    // 草稿回填：只要草稿命中就应用（覆盖服务端 prepare 结果 / VM 残留内容）
     LaunchedEffect(draftKey) {
         val draft = draftRepository.load(draftKey)
-        if (draft != null && draftApplies(title, content, draft)) {
+        if (draft != null && draftApplies(draft)) {
             title = draft.title
             content = draft.content
             vm.updateSubject(title)
             vm.updateContent(content)
+            draftApplied = true
         }
     }
-    LaunchedEffect(title, content, draftKey) {
-        delay(800)
-        draftRepository.save(draftKey, title, content)
-    }
-
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -232,9 +259,21 @@ fun EditScreen(
                     }
                     PostEditor(
                         title = title,
-                        onTitleChange = { title = it; vm.updateSubject(it) },
+                        onTitleChange = {
+                            title = it
+                            vm.updateSubject(it)
+                            draftRemovedBaseline?.let { base ->
+                                if (it != base.first || content != base.second) draftRemovedBaseline = null
+                            }
+                        },
                         content = content,
-                        onContentChange = { content = it; vm.updateContent(it) },
+                        onContentChange = {
+                            content = it
+                            vm.updateContent(it)
+                            draftRemovedBaseline?.let { base ->
+                                if (title != base.first || it != base.second) draftRemovedBaseline = null
+                            }
+                        },
                         pendingInsert = pendingInsert,
                         onPendingInsertConsumed = { pendingInsert = null },
                         // 超时续写态不渲染标题框（标题保持预填原样回传）
@@ -275,6 +314,21 @@ fun EditScreen(
                         panelVisible = panelVisible,
                         onPanelVisibleChange = { panelVisible = it },
                         enabled = true,
+                        draftApplied = draftApplied,
+                        onUndoDraft = {
+                            // 恢复为 prepareModify 返回的请求结果，并直接删除数据库草稿
+                            val ready = state as? EditUiState.Ready
+                            val baseTitle = ready?.subject ?: ""
+                            val baseContent = ready?.content ?: ""
+                            title = baseTitle
+                            content = baseContent
+                            vm.updateSubject(baseTitle)
+                            vm.updateContent(baseContent)
+                            draftApplied = false
+                            draftRemovedBaseline = baseTitle to baseContent
+                            draftExit.skip = true
+                            container.appScope.launch { draftRepository.delete(draftKey) }
+                        },
                     )
                 }
             }

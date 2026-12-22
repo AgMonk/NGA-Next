@@ -167,9 +167,12 @@ fun MeScreen(
         MeBlockViewModel(
             accountApi = container.accountApi,
             selfUid = { container.accountRepository.cachedUid },
+            onSaved = { container.officialBlockStore.invalidate() },
         )
     }
     val blockMessage by blockVm.message.collectAsStateWithLifecycle()
+    // 官方屏蔽本地过滤总开关：关闭后名单仍保留，只是本机不再按它在列表 / 楼层占位
+    val officialFilterEnabled by container.officialBlockStore.enabled.collectAsStateWithLifecycle()
 
     // 道具商店 / 背包（B2.8 / B2.9 + 13.2 购买 / 使用 / 购买并使用）：写操作结果由各页 Snackbar 回执。
     val itemStoreVm: ItemStoreViewModel = viewModel(key = "me-item-store") {
@@ -280,6 +283,8 @@ fun MeScreen(
                                     checkInState = checkInState,
                                     followVm = followVm,
                                     blockVm = blockVm,
+                                    officialFilterEnabled = officialFilterEnabled,
+                                    onOfficialFilterEnabledChange = container.officialBlockStore::setEnabled,
                                     itemStoreVm = itemStoreVm,
                                     itemInventoryVm = itemInventoryVm,
                                     selfUid = container.accountRepository.cachedUid,
@@ -325,6 +330,8 @@ fun MeScreen(
                             checkInState = checkInState,
                             followVm = followVm,
                             blockVm = blockVm,
+                            officialFilterEnabled = officialFilterEnabled,
+                            onOfficialFilterEnabledChange = container.officialBlockStore::setEnabled,
                             itemStoreVm = itemStoreVm,
                             itemInventoryVm = itemInventoryVm,
                             selfUid = container.accountRepository.cachedUid,
@@ -423,6 +430,8 @@ private fun MePageContent(
     checkInState: CheckInUiState,
     followVm: FollowViewModel,
     blockVm: MeBlockViewModel,
+    officialFilterEnabled: Boolean = true,
+    onOfficialFilterEnabledChange: (Boolean) -> Unit = {},
     itemStoreVm: ItemStoreViewModel,
     itemInventoryVm: ItemInventoryViewModel,
     selfUid: Long?,
@@ -471,6 +480,8 @@ private fun MePageContent(
                 onOpenUser = onOpenUser,
                 onMessage = onMessage,
                 resolveUid = resolveUid,
+                filterEnabled = officialFilterEnabled,
+                onFilterEnabledChange = onOfficialFilterEnabledChange,
             )
         } else {
             MeLoginHint(onNeedLogin = onNeedLogin, detail = "登录账号后，即可查看与管理屏蔽的用户和关键词。")

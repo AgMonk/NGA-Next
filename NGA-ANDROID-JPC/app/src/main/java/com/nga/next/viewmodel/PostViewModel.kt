@@ -43,8 +43,8 @@ sealed interface PostUiState {
 class PostViewModel(
     private val repo: PostRepository,
     private val fid: Long,
-    /** A06 智能发帖优化开关（默认关）；JVM 单测注入，生产由 Screen 传 `{ SettingsStore.smartPostOptimize }`。 */
-    private val smartPostEnabled: () -> Boolean = { false },
+    /** A06 超长正文自动加引用框开关（默认关）；JVM 单测注入，生产由 Screen 传 `{ SettingsStore.smartPostSubmitOptimize }`。 */
+    private val smartPostSubmitEnabled: () -> Boolean = { false },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<PostUiState>(PostUiState.Loading)
@@ -209,7 +209,7 @@ class PostViewModel(
                         repo.sendNew(
                             fid,
                             full,
-                            smartPostSubmit(c, smartPostEnabled()),
+                            smartPostSubmit(c, smartPostSubmitEnabled()),
                             attachmentsRaw = att.takeIf { it.isNotEmpty() }?.joinToString("\t") { it.attachmentsRaw },
                             checkRaw = att.takeIf { it.isNotEmpty() }?.joinToString("\t") { it.attachmentsCheck },
                             options = apiOptions,

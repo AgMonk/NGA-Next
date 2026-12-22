@@ -39,6 +39,8 @@ sealed interface MeBlockUiState {
 class MeBlockViewModel(
     private val accountApi: AccountApi,
     private val selfUid: () -> Long?,
+    /** 写回成功后回调（宿主用来 invalidate 官方屏蔽展示层状态，让列表/楼层立即按新名单过滤）。 */
+    private val onSaved: () -> Unit = {},
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<MeBlockUiState>(MeBlockUiState.Loading)
@@ -145,6 +147,8 @@ class MeBlockViewModel(
                         keywords = splitTokens(config.keywords),
                         users = parseBlockUserTokens(config.users),
                     )
+                    // 名单变了：丢弃展示层已加载的官方规则并重拉（主题列表 / 正文页按新名单过滤）
+                    onSaved()
                 }
                 .onFailure { _message.value = it.userMessage("保存失败") }
             busy = false

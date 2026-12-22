@@ -144,8 +144,10 @@ interface TopicReadCacheDao {
         // 第 37 批：A20 匿名识破结论（reveal_result） + A21 画像报告（profile_report）
         RevealResultEntity::class,
         ProfileReportEntity::class,
+        // 第 38 批：搜索历史（搜贴 / 搜版面 / 搜人 共用一张表）
+        SearchHistoryEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class NgaDatabase : RoomDatabase() {
@@ -161,6 +163,7 @@ abstract class NgaDatabase : RoomDatabase() {
     abstract fun reportHistoryDao(): ReportHistoryDao
     abstract fun revealResultDao(): RevealResultDao
     abstract fun profileReportDao(): ProfileReportDao
+    abstract fun searchHistoryDao(): SearchHistoryDao
 
     companion object {
         private const val NAME = "nga-next.db"
@@ -239,8 +242,8 @@ abstract class NgaDatabase : RoomDatabase() {
         /**
          * v4 → v5：新增 `post_draft` 表（发帖 / 回复 / 编辑草稿，对齐旧 App `PostDraft`）。
          *
-         * uuid = `${uid}_${argument}`（`new:<fid>` / `reply:<tid>:<pid>` / `edit:<tid>:<pid>`），
-         * 按 `updated_at` 淘汰最旧、最多 50 条（`DefaultPostDraftRepository.MAX_DRAFTS`）。
+         * uuid = `${uid}_${argument}`（`new:<fid>` / `reply:<kind>:<tid>:<pid>` / `edit:<tid>:<pid>`），
+         * 不限制保存条数；超过一周的草稿读取时视为未命中并删除。
          * 只建新表，不动既有五张表。
          */
         private val MIGRATION_4_5 = object : Migration(4, 5) {
@@ -453,6 +456,25 @@ abstract class NgaDatabase : RoomDatabase() {
             }
         }
 
+        /** v11 → v12：新增搜索历史表 `search_history`（三类搜索共用，主键 type+keyword）。 */
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `search_history` (
+                        `type` TEXT NOT NULL,
+                        `keyword` TEXT NOT NULL,
+                        `used_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`type`, `keyword`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_search_history_type_used_at` ON `search_history` (`type`, `used_at`)",
+                )
+            }
+        }
+
         fun create(context: Context): NgaDatabase =
             Room.databaseBuilder(context.applicationContext, NgaDatabase::class.java, NAME)
                 .addMigrations(
@@ -466,6 +488,7 @@ abstract class NgaDatabase : RoomDatabase() {
                     MIGRATION_8_9,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
+                    MIGRATION_11_12,
                 )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

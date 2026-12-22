@@ -10,6 +10,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * 版本升级（B7.4）与启动静默检查（B1.9）的纯逻辑层。
@@ -26,12 +29,15 @@ import okhttp3.Request
  * 本文件不做任何自动下载 / 安装 / 写文件；网络只发 GET，下载动作交给系统浏览器 / 下载器。
  */
 
-/** GitHub Release 资产条目（只解析挑 APK 需要的字段）。 */
+/** GitHub Release 资产条目（挑 APK 与展示下载次数需要的字段）。 */
 @Serializable
 data class GithubAsset(
     val name: String? = null,
     @SerialName("browser_download_url")
     val browserDownloadUrl: String? = null,
+    /** 该资产被下载的次数（GitHub 累计值，随接口返回；旧数据/缺字段时为 null）。 */
+    @SerialName("download_count")
+    val downloadCount: Int? = null,
 )
 
 /**
@@ -41,8 +47,10 @@ data class GithubAsset(
  * @property name Release 标题（可能为空，展示时回退 tagName）
  * @property body 更新说明正文（Markdown 原文，本页按纯文本展示）
  * @property htmlUrl Release 页面地址（「在浏览器打开」用）
+ * @property apkAsset 从 [assets] 里挑出的 `.apk` 资产；没有 APK 资产时为 null
  * @property apkAssetUrl 从 [assets] 里挑出的 `.apk` 下载地址；没有 APK 资产时为 null
- * @property publishedAt 发布时间（ISO 8601 字符串，原样透传）
+ * @property apkDownloadCount [apkAsset] 的下载次数；没有资产或缺字段时为 null
+ * @property publishedAt 发布时间（ISO 8601 字符串，原始值；展示请用 [formatReleaseTime] 转系统时区）
  */
 @Serializable
 data class GithubRelease(
@@ -61,11 +69,42 @@ data class GithubRelease(
     val prerelease: Boolean = false,
 ) {
     /** 挑扩展名 `.apk` 的资产（按文件名或下载 URL 后缀判断，大小写不敏感）；挑不到返回 null。 */
-    val apkAssetUrl: String?
+    val apkAsset: GithubAsset?
         get() = assets.firstOrNull { asset ->
             asset.name?.endsWith(".apk", ignoreCase = true) == true ||
                 asset.browserDownloadUrl?.endsWith(".apk", ignoreCase = true) == true
-        }?.browserDownloadUrl
+        }
+
+    /** APK 资产的下载地址；挑不到返回 null。 */
+    val apkAssetUrl: String?
+        get() = apkAsset?.browserDownloadUrl
+
+    /** APK 资产的下载次数；没有 APK 资产或接口未返回该字段时为 null。 */
+    val apkDownloadCount: Int?
+        get() = apkAsset?.downloadCount
+}
+
+/** 更新页发布时间展示格式：系统时区下的 `yyyy-MM-dd HH:mm`。 */
+private val RELEASE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+/**
+ * GitHub `published_at`（ISO 8601，如 `2026-12-15T10:00:00Z`）→ 当前系统时区 `yyyy-MM-dd HH:mm`。
+ *
+ * GitHub 返回的是 UTC 时刻（`Z` 后缀），直接展示会比本地时间早 8 小时；这里统一换算到
+ * [zone]（默认 [ZoneId.systemDefault]，即设备当前系统时区）后再格式化。
+ * 空串 / null 返回 null（调用方不渲染该行）；无法解析的非标准串原样返回，既不崩也不丢信息。
+ *
+ * @param publishedAt 接口返回的 ISO 8601 时间串
+ * @param zone 目标时区（单测注入用，默认系统时区）
+ */
+fun formatReleaseTime(
+    publishedAt: String?,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String? {
+    val raw = publishedAt?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return runCatching {
+        OffsetDateTime.parse(raw).atZoneSameInstant(zone).format(RELEASE_TIME_FORMATTER)
+    }.getOrDefault(raw)
 }
 
 /** 容错 JSON 配置：忽略未知字段、宽松解析、缺失值给默认，和仓库内其它解析器口径一致。 */
@@ -316,11 +355,11 @@ const val RELEASE_CACHE_SCOPE = "release"
 /** 更新检查结果缓存时长：6 小时。 */
 const val RELEASE_CACHE_TTL_MILLIS = 6 * 60 * 60 * 1000L
 
-/** 正式版缓存键带本地版本：升级装包后本地版本变了，旧判定不能复用；v3 = 改为缓存最多 5 条正式版列表。 */
-internal fun stableReleaseCacheKey(currentVersion: String): String = "release:stable:v3:$currentVersion"
+/** 正式版缓存键带本地版本：升级装包后本地版本变了，旧判定不能复用；v4 = 新增资产下载次数（download_count），旧缓存无该字段需回源。 */
+internal fun stableReleaseCacheKey(currentVersion: String): String = "release:stable:v4:$currentVersion"
 
-/** 开发版缓存键（滚动 tag 固定，不参与版本比较）。 */
-internal const val DEV_RELEASE_CACHE_KEY = "release:dev"
+/** 开发版缓存键（滚动 tag 固定，不参与版本比较）；v2 = 新增资产下载次数（download_count），旧缓存无该字段需回源。 */
+internal const val DEV_RELEASE_CACHE_KEY = "release:dev:v2"
 
 /** 版本比较的判定口径（缓存的 Release 列表也要走同一套，保证命中与回源结果一致）。 */
 private fun judgeStable(releases: List<GithubRelease>, currentVersion: String): ReleaseCheck =

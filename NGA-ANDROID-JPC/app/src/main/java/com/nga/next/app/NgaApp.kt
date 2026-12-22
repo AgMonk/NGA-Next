@@ -12,6 +12,8 @@ import com.nga.next.data.AccountRepository
 import com.nga.next.data.AnalyticsDataManager
 import com.nga.next.data.AutoCheckInStore
 import com.nga.next.data.BlockStore
+import com.nga.next.data.OfficialBlockRepository
+import com.nga.next.data.OfficialBlockStore
 import com.nga.next.data.ExtraBlockStore
 import com.nga.next.data.CacheRepository
 import com.nga.next.data.CheckInRepository
@@ -42,12 +44,15 @@ import com.nga.next.data.ProfileAnalysisRepository
 import com.nga.next.data.NgaProfileForumNameProvider
 import com.nga.next.data.ProfileForumNameProvider
 import com.nga.next.data.DefaultProfileAnalysisRepository
+import com.nga.next.data.DefaultSearchHistoryRepository
+import com.nga.next.data.SearchHistoryRepository
 import com.nga.next.data.StorageRepository
 import com.nga.next.data.TopicHistoryRepository
 import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.database.NgaDatabase
 import com.nga.next.mmkv.BlockPrefs
 import com.nga.next.mmkv.ExtraBlockPrefs
+import com.nga.next.mmkv.OfficialBlockPrefs
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.network.NgaClients
 import com.nga.next.ui.webview.BbsCodeWebViewPool
@@ -105,6 +110,11 @@ class AppContainer(context: Context) {
     /** 正文按页缓存（独立表，键含 view_mode / anon_key / uid，见 D22）。 */
     val topicReadCache: TopicReadCacheRepository by lazy {
         TopicReadCacheRepository(database.topicReadCacheDao())
+    }
+
+    /** 搜索历史（搜贴 / 搜版面 / 搜人 共用 `search_history` 一张表，每类保留最近 20 条）。 */
+    val searchHistoryRepository: SearchHistoryRepository by lazy {
+        DefaultSearchHistoryRepository(database.searchHistoryDao())
     }
 
     /** B1.5 / A11 主题浏览历史（本地 Room 表 `topic_history`，只记最近 100 条）。 */
@@ -200,6 +210,18 @@ class AppContainer(context: Context) {
 
     /** A04 / A05 额外屏蔽名单（用户 + 关键字，兼容「NGA优化摸鱼体验」脚本 JSON；MMKV，纯本地）。 */
     val extraBlockStore: ExtraBlockStore by lazy { ExtraBlockPrefs }
+
+    /**
+     * 官方屏蔽名单（`ucp get_block_word`）：服务端不提供过滤，页面层用这里的状态在本地判定。
+     * 全容器单例：按当前账号 ensure 一次、结果缓存 MMKV，管理页保存 / 用户中心拉黑后 invalidate 重拉。
+     */
+    val officialBlockStore: OfficialBlockStore by lazy {
+        OfficialBlockRepository(
+            fetch = { uid -> accountApi.getBlockConfig(uid) },
+            cache = OfficialBlockPrefs,
+            scope = appScope,
+        )
+    }
 
     /** A09 / B1.6 回复历史（本地 Room 5 表：记录 / 任务 / 任务日志 / 主题观察 / 用户观察）。 */
     val replyHistoryRepository: ReplyHistoryRepository by lazy {

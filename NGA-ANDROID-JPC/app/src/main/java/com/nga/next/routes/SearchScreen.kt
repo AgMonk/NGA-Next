@@ -1,19 +1,20 @@
 package com.nga.next.routes
 
-import com.nga.next.ui.common.NgaBackButton
-
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -22,14 +23,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,30 +42,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultSearchRepository
+import com.nga.next.data.SearchHistoryKind
+import com.nga.next.ui.common.NgaBackButton
 import com.nga.next.viewmodel.PeopleMode
 import com.nga.next.viewmodel.SearchContent
-import com.nga.next.viewmodel.SearchScope
+import com.nga.next.viewmodel.SearchScopeKind
+import com.nga.next.viewmodel.SearchScopeOption
 import com.nga.next.viewmodel.SearchUiState
 import com.nga.next.viewmodel.SearchViewModel
+import com.nga.next.viewmodel.TopicSearchForm
+import com.nga.next.viewmodel.TopicSearchScope
 import com.nga.webapi.api.SearchApi
+import com.nga.webapi.model.ForumSearchItem
+import com.nga.webapi.model.SubForum
 import com.nga.webapi.model.TopicSummary
+import kotlinx.coroutines.launch
 
 /**
  * 搜索页（11.1–11.6）：搜贴 / 搜版面 / 搜人 三标签。
  *
- * - 搜贴：关键词 + 命中内容三档（标题/标题+正文/回复）+ 范围三档（全站/版面 fid/合集 stid，互斥）；
- *   回复档每行带命中回复 pid 与 BBCode 摘要；
- * - 搜版面：`ForumApi.search` 结果点击跳转；合集条目走 stid，普通版面走 fid，name 用于顶栏 titleHint；
- * - 搜人：UID / 用户名**显式选择**（不做形态判断，web-vite 同口径；用户名允许纯数字）。
- *   UID 纯数字直接用不反查；用户名走 ucp get 反查（需登录态）。
+ * - 搜贴：关键词 + 命中内容三档（标题/标题+正文/回复）+ 范围选择对齐 web-vite：
+ *   **范围必选**，多选版面 fid（最多 5 个）与单选合集 stid 互斥；候选来自当前版面/合集 +
+ *   子版面/子合集（主题列表页带入）或收藏版面/合集（全局入口），并支持「添加版面」搜索添加；
+ * - 搜版面：`ForumApi.search` 结果点击跳转；合集条目走 stid，普通版面走 fid；
+ * - 搜人：UID / 用户名显式选择（不做形态判断，web-vite 同口径；用户名允许纯数字）。
+ * - 三条标签各自展示历史搜索关键词（同一张 `search_history` 表按 type 隔离），点击回填并复用。
  *
  * 无结果（HTTP 410 + 2048）是合法终态：显示官方文案，不是错误。
- * 依赖在 VM 工厂自建（AppContainer 未加字段，导航挂载由 HomeScreen 统一合并）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,19 +85,65 @@ fun SearchScreen(
     onOpenUser: (Long) -> Unit = {},
     /** 初始标签：0=搜贴 1=搜版面 2=搜人（「找人」入口直达搜人）。 */
     initialTab: Int = 0,
-    /** 入口请求序号：每次重新进入递增，用来重置 [tab]（同路由 key 下 rememberSaveable 会恢复旧值）。 */
+    /** 入口请求序号：每次重新进入递增，用来重置标签与范围（同路由 key 下 rememberSaveable 会恢复旧值）。 */
     requestId: Long = 0L,
+    /** 主题列表页带入的当前版面 / 合集范围（普通版面 fid 非 0；合集 stid 非空）。 */
+    initialScopeFid: Long = 0L,
+    initialScopeStid: Long? = null,
+    initialScopeName: String? = null,
+    /** 主题列表页已经拿到的子版面 / 子合集，直接作为范围候选。 */
+    initialSubForums: List<SubForum> = emptyList(),
 ) {
-    // key 带当前账号：登录态/切号后重新进入就是新 VM（旧 VM 的搜索结果属于上一个身份）
+    // key 带当前账号与请求序号：登录态/切号后、或每次新入口进入都是新 VM（旧结果不属于本次入口）
     val activeUid by container.accountRepository.activeUid.collectAsState(
         initial = container.accountRepository.cachedUid,
     )
-    val vm: SearchViewModel = viewModel(key = "search-${activeUid ?: 0}") {
-        SearchViewModel(DefaultSearchRepository(SearchApi(container.ngaClient)))
+    val vm: SearchViewModel = viewModel(key = "search-${activeUid ?: 0}-$requestId") {
+        SearchViewModel(
+            repo = DefaultSearchRepository(SearchApi(container.ngaClient)),
+            history = container.searchHistoryRepository,
+        )
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val topicForm by vm.topicForm.collectAsStateWithLifecycle()
+
+    val pickerRepo = remember(container) { DefaultSearchRepository(SearchApi(container.ngaClient)) }
+    val historyRepo = container.searchHistoryRepository
+    val uiScope = rememberCoroutineScope()
+    val topicHistory by historyRepo.observe(SearchHistoryKind.TOPIC).collectAsStateWithLifecycle(initialValue = emptyList())
+    val forumHistory by historyRepo.observe(SearchHistoryKind.FORUM).collectAsStateWithLifecycle(initialValue = emptyList())
+    val userHistory by historyRepo.observe(SearchHistoryKind.USER).collectAsStateWithLifecycle(initialValue = emptyList())
 
     var tab by rememberSaveable(requestId) { mutableStateOf(initialTab.coerceIn(0, 2)) }
+
+    val seedOptions = remember(requestId, initialScopeFid, initialScopeStid, initialScopeName, initialSubForums) {
+        buildScopeOptions(
+            fid = initialScopeFid,
+            stid = initialScopeStid,
+            name = initialScopeName,
+            subForums = initialSubForums,
+        )
+    }
+    val initialScope = remember(requestId, initialScopeFid, initialScopeStid) {
+        when {
+            initialScopeStid != null -> TopicSearchScope.collection(initialScopeStid)
+            initialScopeFid != 0L -> TopicSearchScope.forum(initialScopeFid)
+            else -> TopicSearchScope()
+        }
+    }
+
+    // 搜贴表单（关键词 / 命中档 / 范围 / 候选）由 VM 持有（[com.nga.next.viewmodel.TopicSearchForm]）：
+    // 点进搜索结果再返回时 requestId 不变、还是同一个 VM，用户选的搜索参数不丢；
+    // 新入口 requestId 递增 → 新 VM → seedTopicForm 按入口默认值重新播种。
+    LaunchedEffect(requestId, activeUid) {
+        vm.seedTopicForm(initialScope, seedOptions)
+    }
+    // 全局入口（首页/通用菜单进入，没有带入当前版面）时，把当前账号收藏的版面/合集列为备选范围
+    LaunchedEffect(requestId, activeUid) {
+        if (seedOptions.isNotEmpty()) return@LaunchedEffect
+        val favOptions = loadFavorScopeOptions(container)
+        if (favOptions.isNotEmpty()) vm.addTopicScopeOptions(favOptions)
+    }
 
     Scaffold(
         topBar = {
@@ -108,99 +165,318 @@ fun SearchScreen(
             }
 
             when (tab) {
-                0 -> TopicSearchTab(state, vm, onOpenTopic)
-                1 -> ForumSearchTab(state, vm, onOpenForum)
-                else -> PeopleTab(state, vm, onOpenUser)
+                0 -> TopicSearchTab(
+                    state = state,
+                    vm = vm,
+                    form = topicForm,
+                    onPickerSearch = { kw -> pickerRepo.forums(kw) },
+                    history = topicHistory,
+                    onDeleteHistory = { uiScope.launch { historyRepo.delete(SearchHistoryKind.TOPIC, it) } },
+                    onClearHistory = { uiScope.launch { historyRepo.clear(SearchHistoryKind.TOPIC) } },
+                    onOpenTopic = onOpenTopic,
+                )
+
+                1 -> ForumSearchTab(
+                    state = state,
+                    vm = vm,
+                    history = forumHistory,
+                    onDeleteHistory = { uiScope.launch { historyRepo.delete(SearchHistoryKind.FORUM, it) } },
+                    onClearHistory = { uiScope.launch { historyRepo.clear(SearchHistoryKind.FORUM) } },
+                    onOpenForum = onOpenForum,
+                )
+
+                else -> PeopleTab(
+                    state = state,
+                    vm = vm,
+                    history = userHistory,
+                    onDeleteHistory = { uiScope.launch { historyRepo.delete(SearchHistoryKind.USER, it) } },
+                    onClearHistory = { uiScope.launch { historyRepo.clear(SearchHistoryKind.USER) } },
+                    onOpenUser = onOpenUser,
+                )
             }
         }
     }
 }
 
-private fun vm(searchReset: Boolean) = Unit // 占位：切标签时清结果态由 VM 内 Idle 处理
+/** 主题列表页带入的当前版面/合集 + 子版面/子合集 → 范围候选（去重）。 */
+private fun buildScopeOptions(
+    fid: Long,
+    stid: Long?,
+    name: String?,
+    subForums: List<SubForum>,
+): List<SearchScopeOption> {
+    val out = mutableListOf<SearchScopeOption>()
+    if (stid != null) {
+        out += SearchScopeOption(stid, name?.takeIf { it.isNotBlank() } ?: "合集 $stid", SearchScopeKind.SET)
+    } else if (fid != 0L) {
+        out += SearchScopeOption(fid, name?.takeIf { it.isNotBlank() } ?: "版面 $fid", SearchScopeKind.FORUM)
+    }
+    for (sub in subForums) {
+        val kind = if (sub.isCollection) SearchScopeKind.SET else SearchScopeKind.FORUM
+        if (out.none { it.id == sub.id && it.kind == kind }) {
+            out += SearchScopeOption(sub.id, sub.name, kind)
+        }
+    }
+    return out
+}
+
+/** 当前账号收藏的版面/合集 → 候选范围（未登录或失败返回空，不打断搜索页）。 */
+private suspend fun loadFavorScopeOptions(container: AppContainer): List<SearchScopeOption> {
+    if (container.accountRepository.cachedUid == null) return emptyList()
+    val groups = runCatching { container.forumApi.favorList() }.getOrNull() ?: return emptyList()
+    val out = mutableListOf<SearchScopeOption>()
+    for (group in groups) {
+        for (f in group.forums) {
+            val isSet = f.stid > 0L || f.isCollection
+            val id = if (isSet) f.stid else f.fid
+            if (id == 0L) continue
+            val kind = if (isSet) SearchScopeKind.SET else SearchScopeKind.FORUM
+            if (out.any { it.id == id && it.kind == kind }) continue
+            val label = f.name.takeIf { it.isNotBlank() } ?: "${if (isSet) "合集" else "版面"} $id"
+            out += SearchScopeOption(id, label, kind)
+        }
+    }
+    return out
+}
 
 // ==================== 搜贴 ====================
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TopicSearchTab(state: SearchUiState, vm: SearchViewModel, onOpenTopic: (Long) -> Unit) {
-    var keyword by rememberSaveable { mutableStateOf("") }
-    var fidText by rememberSaveable { mutableStateOf("") }
-    var stidText by rememberSaveable { mutableStateOf("") }
-    var scope by rememberSaveable { mutableStateOf(SearchScope.ALL) }
-    var content by rememberSaveable { mutableStateOf(SearchContent.TITLE) }
+private fun TopicSearchTab(
+    state: SearchUiState,
+    vm: SearchViewModel,
+    form: TopicSearchForm,
+    onPickerSearch: suspend (String) -> List<ForumSearchItem>,
+    history: List<String>,
+    onDeleteHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onOpenTopic: (Long) -> Unit,
+) {
+    // 表单状态全部在 VM 的 topicForm 里（不是 remember）：点进搜索结果再返回时参数不丢。
+    val keyword = form.keyword
+    val content = form.content
+    val scope = form.scope
+    val options = form.options
+    var scopeHint by remember { mutableStateOf<String?>(null) }
+    var pickerVisible by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = keyword,
-            onValueChange = { keyword = it },
-            label = { Text("关键词") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-            SearchContent.entries.forEach { c ->
-                FilterChip(selected = content == c, onClick = { content = c }, label = { Text(c.label) })
+    fun pickOption(opt: SearchScopeOption) {
+        vm.addTopicScopeOptions(listOf(opt))
+        scopeHint = null
+        when (opt.kind) {
+            SearchScopeKind.SET -> {
+                vm.setTopicScope(if (scope.stid == opt.id) TopicSearchScope() else TopicSearchScope(stid = opt.id))
             }
-        }
-        // 11.2：范围三档互斥（全站 / 单版面 fid / 合集 stid），不再靠"留空"猜语义
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SearchScope.entries.forEach { s ->
-                FilterChip(selected = scope == s, onClick = { scope = s }, label = { Text(s.label) })
-            }
-        }
-        when (scope) {
-            SearchScope.FORUM -> OutlinedTextField(
-                value = fidText,
-                onValueChange = { fidText = it },
-                label = { Text("版面 fid") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
 
-            SearchScope.COLLECTION -> OutlinedTextField(
-                value = stidText,
-                onValueChange = { stidText = it },
-                label = { Text("合集 stid") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            SearchScope.ALL -> Unit
-        }
-        Button(
-            onClick = {
-                vm.searchTopics(
-                    keyword = keyword,
-                    content = content,
-                    fid = if (scope == SearchScope.FORUM) fidText.toLongOrNull() else null,
-                    stid = if (scope == SearchScope.COLLECTION) stidText.toLongOrNull() else null,
-                )
-            },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        ) { Text("搜索") }
-
-        SearchStateBlock(state, onOpenTopic = onOpenTopic) { s ->
-            if (s is SearchUiState.Topics) {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(s.items, key = { "${it.tid}-${it.hitPid ?: 0}" }) { topic ->
-                        TopicHitRow(topic, content = s.content, onClick = { onOpenTopic(topic.tid) })
-                        HorizontalDivider()
-                    }
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedButton(onClick = { vm.prevPage() }, enabled = s.hasPrev) { Text("上一页") }
-                            Text("第 ${s.page} 页", modifier = Modifier.padding(horizontal = 12.dp))
-                            OutlinedButton(onClick = { vm.nextPage() }, enabled = s.hasNext) { Text("下一页") }
-                        }
-                    }
+            SearchScopeKind.FORUM -> {
+                if (scope.stid != null) return
+                if (scope.fids.contains(opt.id)) {
+                    vm.setTopicScope(scope.copy(fids = scope.fids - opt.id))
+                } else if (scope.fids.size >= TopicSearchScope.MAX_FIDS) {
+                    scopeHint = "最多选择 ${TopicSearchScope.MAX_FIDS} 个版面"
+                } else {
+                    vm.setTopicScope(scope.copy(fids = scope.fids + opt.id))
                 }
             }
         }
+    }
+
+    // 整页共用一个 LazyColumn：搜索控件和结果列表都在同一滚动容器里，
+    // 避免旧实现的 verticalScroll + 内层 LazyColumn 嵌套导致
+    // "Vertically scrollable component was measured with an infinity maximum height constraints" 崩。
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = keyword,
+                    onValueChange = { vm.setTopicKeyword(it) },
+                    label = { Text("关键词") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SearchHistorySection(
+                    history = history,
+                    onPick = { word ->
+                        vm.setTopicKeyword(word)
+                        vm.searchTopics(keyword = word, content = content, fids = scope.fids, stid = scope.stid)
+                    },
+                    onDelete = onDeleteHistory,
+                    onClear = onClearHistory,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                    SearchContent.entries.forEach { c ->
+                        FilterChip(
+                            selected = content == c,
+                            onClick = { vm.setTopicContent(c) },
+                            label = { Text(c.label) },
+                        )
+                    }
+                }
+
+                Text(
+                    text = "搜索范围",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                )
+                if (options.isEmpty()) {
+                    Text(
+                        text = "尚未选择范围，可用下方「添加版面」搜索并添加",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                } else {
+                    Column {
+                        options.forEach { opt ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val checked = when (opt.kind) {
+                                    SearchScopeKind.SET -> scope.stid == opt.id
+                                    SearchScopeKind.FORUM -> scope.fids.contains(opt.id)
+                                }
+                                val enabled = !(opt.kind == SearchScopeKind.FORUM && scope.stid != null)
+                                Checkbox(
+                                    checked = checked,
+                                    enabled = enabled,
+                                    onCheckedChange = { c ->
+                                        when (opt.kind) {
+                                            SearchScopeKind.SET -> {
+                                                vm.setTopicScope(
+                                                    if (c) TopicSearchScope(stid = opt.id) else TopicSearchScope(),
+                                                )
+                                            }
+
+                                            SearchScopeKind.FORUM -> {
+                                                if (scope.stid != null) return@Checkbox
+                                                if (c) {
+                                                    if (scope.fids.size >= TopicSearchScope.MAX_FIDS) {
+                                                        scopeHint = "最多选择 ${TopicSearchScope.MAX_FIDS} 个版面"
+                                                    } else if (!scope.fids.contains(opt.id)) {
+                                                        vm.setTopicScope(scope.copy(fids = scope.fids + opt.id))
+                                                        scopeHint = null
+                                                    }
+                                                } else {
+                                                    vm.setTopicScope(scope.copy(fids = scope.fids - opt.id))
+                                                    scopeHint = null
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = opt.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = if (opt.kind == SearchScopeKind.SET) {
+                                            "合集 · stid ${opt.id}"
+                                        } else {
+                                            "版面 · fid ${opt.id}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { pickerVisible = true },
+                        enabled = scope.stid == null && scope.fids.size < TopicSearchScope.MAX_FIDS,
+                    ) { Text("添加版面") }
+                    Text(
+                        text = if (scope.stid != null) {
+                            "已选合集 1 个（独占）"
+                        } else {
+                            "已选 ${scope.fids.size} 个版面（最多 ${TopicSearchScope.MAX_FIDS}）"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val hint = scopeHint
+                if (hint != null) {
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                if (!scope.isValid) {
+                    Text(
+                        text = "请至少选择一个搜索版面或合集",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        vm.searchTopics(
+                            keyword = keyword,
+                            content = content,
+                            fids = scope.fids,
+                            stid = scope.stid,
+                        )
+                    },
+                    enabled = keyword.isNotBlank() && scope.isValid,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                ) { Text("搜索") }
+            }
+        }
+
+        val currentState = state
+        if (currentState is SearchUiState.Topics) {
+            items(currentState.items, key = { "${it.tid}-${it.hitPid ?: 0}" }) { topic ->
+                TopicHitRow(topic, content = currentState.content, onClick = { onOpenTopic(topic.tid) })
+                HorizontalDivider()
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(onClick = { vm.prevPage() }, enabled = currentState.hasPrev) { Text("上一页") }
+                    Text("第 ${currentState.page} 页", modifier = Modifier.padding(horizontal = 12.dp))
+                    OutlinedButton(onClick = { vm.nextPage() }, enabled = currentState.hasNext) { Text("下一页") }
+                }
+            }
+        } else {
+            item {
+                SearchStateBlock(currentState, onOpenTopic = onOpenTopic) {}
+            }
+        }
+    }
+
+    if (pickerVisible) {
+        AddScopeDialog(
+            onDismiss = { pickerVisible = false },
+            onSearch = onPickerSearch,
+            isPicked = { item ->
+                val kind = if (item.isCollection) SearchScopeKind.SET else SearchScopeKind.FORUM
+                val id = if (item.isCollection) item.stid else item.fid
+                options.any { it.id == id && it.kind == kind } &&
+                    (if (kind == SearchScopeKind.SET) scope.stid == id else scope.fids.contains(id))
+            },
+            onPick = { item ->
+                val opt = if (item.isCollection) {
+                    SearchScopeOption(item.stid, item.name.ifBlank { "合集 ${item.stid}" }, SearchScopeKind.SET)
+                } else {
+                    SearchScopeOption(item.fid, item.name.ifBlank { "版面 ${item.fid}" }, SearchScopeKind.FORUM)
+                }
+                if (opt.id != 0L) pickOption(opt)
+            },
+        )
     }
 }
 
@@ -250,11 +526,107 @@ private fun TopicHitRow(topic: TopicSummary, content: SearchContent, onClick: ()
     }
 }
 
+/** 「添加版面」弹窗：复用搜版面接口，点击结果加入/取消范围（不执行主搜索）。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddScopeDialog(
+    onDismiss: () -> Unit,
+    onSearch: suspend (String) -> List<ForumSearchItem>,
+    isPicked: (ForumSearchItem) -> Boolean,
+    onPick: (ForumSearchItem) -> Unit,
+) {
+    var keyword by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<ForumSearchItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var searched by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun runSearch() {
+        val kw = keyword.trim()
+        if (kw.isEmpty() || loading) return
+        loading = true
+        searched = true
+        error = null
+        scope.launch {
+            runCatching { onSearch(kw) }
+                .onSuccess { results = it }
+                .onFailure { error = it.message ?: "版面搜索失败" }
+            loading = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加搜索版面/合集") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        placeholder = { Text("输入版面名关键词") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { runSearch() }, enabled = keyword.isNotBlank() && !loading) {
+                        Text("搜索")
+                    }
+                }
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                when {
+                    loading -> CircularProgressIndicator(modifier = Modifier.padding(16.dp))
+                    searched && results.isEmpty() -> Text(
+                        text = "无匹配版面",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    else -> LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                        items(results, key = { "${it.stid}-${it.fid}-${it.name}" }) { f ->
+                            val picked = isPicked(f)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPick(f) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = f.name.ifBlank { "(未命名)" },
+                                    modifier = Modifier.weight(1f),
+                                    color = if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (f.isCollection) "合集 · stid ${f.stid}" else "fid ${f.fid}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+    )
+}
+
 // ==================== 搜版面 ====================
 
-// 三元组：fid（普通版面标识）、stid（合集才非空，普通版面传 null）、name（顶栏 titleHint 显示名）
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ForumSearchTab(state: SearchUiState, vm: SearchViewModel, onOpenForum: (Long, Long?, String) -> Unit) {
+private fun ForumSearchTab(
+    state: SearchUiState,
+    vm: SearchViewModel,
+    history: List<String>,
+    onDeleteHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onOpenForum: (Long, Long?, String) -> Unit,
+) {
     var keyword by rememberSaveable { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -264,6 +636,15 @@ private fun ForumSearchTab(state: SearchUiState, vm: SearchViewModel, onOpenForu
             label = { Text("版面名关键词") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
+        )
+        SearchHistorySection(
+            history = history,
+            onPick = { word ->
+                keyword = word
+                vm.searchForums(word)
+            },
+            onDelete = onDeleteHistory,
+            onClear = onClearHistory,
         )
         Button(
             onClick = { vm.searchForums(keyword) },
@@ -320,8 +701,16 @@ private fun ForumSearchTab(state: SearchUiState, vm: SearchViewModel, onOpenForu
 
 // ==================== 搜人 ====================
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PeopleTab(state: SearchUiState, vm: SearchViewModel, onOpenUser: (Long) -> Unit) {
+private fun PeopleTab(
+    state: SearchUiState,
+    vm: SearchViewModel,
+    history: List<String>,
+    onDeleteHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onOpenUser: (Long) -> Unit,
+) {
     var input by rememberSaveable { mutableStateOf("") }
     var mode by rememberSaveable { mutableStateOf(PeopleMode.UID) }
 
@@ -341,6 +730,19 @@ private fun PeopleTab(state: SearchUiState, vm: SearchViewModel, onOpenUser: (Lo
                 KeyboardOptions.Default
             },
             modifier = Modifier.fillMaxWidth(),
+        )
+        SearchHistorySection(
+            history = history,
+            onPick = { word ->
+                // 复用历史时：UID 档点到非纯数字关键词则切到用户名档，避免明显不匹配的报错
+                if (mode == PeopleMode.UID && word.toLongOrNull() == null) {
+                    mode = PeopleMode.USERNAME
+                }
+                input = word
+                vm.findPeople(mode, word)
+            },
+            onDelete = onDeleteHistory,
+            onClear = onClearHistory,
         )
         Button(
             onClick = { vm.findPeople(mode, input) },
@@ -365,6 +767,48 @@ private fun PeopleTab(state: SearchUiState, vm: SearchViewModel, onOpenUser: (Lo
                         text = "点击进入用户中心",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ==================== 搜索历史 ====================
+
+@Composable
+private fun SearchHistorySection(
+    history: List<String>,
+    onPick: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    if (history.isEmpty()) return
+    Column(modifier = Modifier.padding(top = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "历史搜索",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onClear) { Text("清空") }
+        }
+        // 历史关键词：点击回填并复用；右侧 × 删除单条
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(history, key = { it }) { word ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SuggestionChip(
+                        onClick = { onPick(word) },
+                        label = { Text(word) },
+                    )
+                    Text(
+                        text = "×",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(start = 2.dp)
+                            .clickable { onDelete(word) },
                     )
                 }
             }

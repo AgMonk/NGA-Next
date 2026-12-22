@@ -52,6 +52,7 @@ import com.nga.next.data.ProfileExportWriter
 import com.nga.next.data.DefaultSearchRepository
 import com.nga.next.data.defaultProfileFetcher
 import com.nga.webapi.api.SearchApi
+import com.nga.webapi.model.SubForum
 import androidx.compose.runtime.rememberCoroutineScope
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -117,9 +118,24 @@ fun NgaAppRoot(
     // 搜索入口请求序号：同一路由 key 下 SearchScreen 的 tab 会被 rememberSaveable 恢复，
     // 每次重新点搜索/找人时递增，让 SearchScreen 按本次入口标签（搜贴 / 搜人）重置。
     var searchRequestId by rememberSaveable { mutableStateOf(0L) }
-    fun newSearch(from: Screen, tab: Int = 0): Screen.Search {
+    fun newSearch(
+        from: Screen,
+        tab: Int = 0,
+        scopeFid: Long = 0L,
+        scopeStid: Long? = null,
+        scopeName: String? = null,
+        subForums: List<SubForum> = emptyList(),
+    ): Screen.Search {
         searchRequestId += 1
-        return Screen.Search(from = from, initialTab = tab, requestId = searchRequestId)
+        return Screen.Search(
+            from = from,
+            initialTab = tab,
+            requestId = searchRequestId,
+            scopeFid = scopeFid,
+            scopeStid = scopeStid,
+            scopeName = scopeName,
+            subForums = subForums,
+        )
     }
     fun enterTopicRead(
         tid: Long,
@@ -338,6 +354,7 @@ Screen.Me -> MeScreen(
                     onOpenWebLogin = { screen = Screen.WebLogin(s) },
                     onOpenEmojiConfig = { screen = Screen.EmojiConfig(s) },
                     onOpenExtraBlock = { screen = Screen.ExtraBlock(s) },
+                    onOpenBlockList = { screen = Screen.BlockList(s) },
                     onOpenReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onOpenReportHistory = { screen = Screen.ReportHistory(s) },
                     onNotices = { screen = Screen.Notices(s) },
@@ -353,6 +370,7 @@ Screen.Me -> MeScreen(
                 is Screen.ExtraBlock -> ExtraBlockScreen(
                     container = container,
                     onBack = { screen = s.from },
+                    onOpenBlockList = { screen = Screen.BlockList(s) },
                 )
                 is Screen.ReplyHistory -> ReplyHistoryScreen(
                     container = container,
@@ -403,6 +421,10 @@ Screen.Me -> MeScreen(
                     },
                     initialTab = s.initialTab,
                     requestId = s.requestId,
+                    initialScopeFid = s.scopeFid,
+                    initialScopeStid = s.scopeStid,
+                    initialScopeName = s.scopeName,
+                    initialSubForums = s.subForums,
                 )
                 is Screen.Favorites -> FavoriteScreen(
                     container = container,
@@ -471,6 +493,10 @@ is Screen.User -> UserScreen(
                     // 4.3 / 4.7 精华区：独立路由压栈，返回回原列表（原页码/排序/滚动位置保留）
                     onOpenDigest = { nfid, nstid, name ->
                         screen = enterTopicList(nfid, nstid, from = s, titleHint = name, digest = true)
+                    },
+                    // 顶栏搜索：携带当前版面/合集与子版面跳转搜索页（对齐 web-vite）
+                    onOpenSearch = { sfid, sstid, name, subForums ->
+                        screen = newSearch(s, scopeFid = sfid, scopeStid = sstid, scopeName = name, subForums = subForums)
                     },
                     // 12.1 发新帖：版面列表浮动按钮组进 PostScreen，发出后直接进新帖
                     onComposeTopic = { fid -> screen = Screen.Post(fid, s) },
@@ -1042,8 +1068,13 @@ internal sealed interface Screen {
         val from: Screen = Home,
         /** 初始标签：0=搜贴 1=搜版面 2=搜人。 */
         val initialTab: Int = 0,
-        /** 入口请求序号：每次重新进入递增，驱动 SearchScreen 重置标签。 */
+        /** 入口请求序号：每次重新进入递增，驱动 SearchScreen 重置标签与范围。 */
         val requestId: Long = 0L,
+        /** 主题列表页顶栏搜索带入的当前版面 / 合集范围（全局入口为 0 / null）。 */
+        val scopeFid: Long = 0L,
+        val scopeStid: Long? = null,
+        val scopeName: String? = null,
+        val subForums: List<SubForum> = emptyList(),
     ) : Screen
 
     /** 收藏夹（10.1/10.2）。 */

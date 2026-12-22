@@ -45,12 +45,6 @@ class PostDraftRepositoryTest {
         override suspend fun bytes(): Long =
             rows.values.sumOf { (it.title.length + it.content.length).toLong() }
 
-        override suspend fun trim(keep: Int) {
-            val keepRows = rows.values.sortedByDescending { it.updatedAt }.take(keep)
-            rows.clear()
-            keepRows.forEach { rows[it.uuid] = it }
-        }
-
         override suspend fun clear() {
             rows.clear()
         }
@@ -151,7 +145,7 @@ class PostDraftRepositoryTest {
     // ---------------------------------------------------------------- 容量与保鲜期
 
     @Test
-    fun `超过 50 条时淘汰最旧只留最近 50 条`() = runTest {
+    fun `保存条数不设上限`() = runTest {
         val dao = FakeDraftDao()
         var now = 10_000L
         val repo = DefaultPostDraftRepository(dao) { now }
@@ -161,15 +155,13 @@ class PostDraftRepositoryTest {
             repo.save("d$i", "标题$i", "正文$i")
         }
 
-        assertEquals(DefaultPostDraftRepository.MAX_DRAFTS, dao.count())
-        assertNull("最旧的 d0 被淘汰", dao.find("d0"))
-        assertNull("d4 被淘汰", dao.find("d4"))
-        assertNotNull("d5 保留", dao.find("d5"))
-        assertNotNull("最新的 d54 保留", dao.find("d54"))
+        assertEquals(55, dao.count())
+        assertNotNull("最旧的 d0 仍然保留", dao.find("d0"))
+        assertNotNull("最新的 d54 仍然保留", dao.find("d54"))
     }
 
     @Test
-    fun `超过 30 天的草稿视为未命中并被顺手删除`() = runTest {
+    fun `超过一周的草稿视为未命中并被顺手删除`() = runTest {
         val (dao, repo, _) = newRepo(now = 1_000L)
         val uuid = draftUuid(7L, "reply:1:0")
         val staleAt = 1_000L - DefaultPostDraftRepository.DRAFT_TTL_MILLIS - 1L
@@ -182,10 +174,10 @@ class PostDraftRepositoryTest {
     }
 
     @Test
-    fun `30 天以内的草稿正常命中`() = runTest {
+    fun `一周以内的草稿正常命中`() = runTest {
         val (dao, repo, _) = newRepo(now = 1_000L)
         val uuid = draftUuid(7L, "edit:1:2")
-        // 恰好 30 天整，归为新鲜
+        // 恰好 7 天整，归为新鲜
         dao.upsert(
             PostDraftEntity(uuid, "标题", "正文", 1_000L - DefaultPostDraftRepository.DRAFT_TTL_MILLIS),
         )
@@ -242,15 +234,10 @@ class PostDraftRepositoryTest {
     // ---------------------------------------------------------------- 回填判定
 
     @Test
-    fun `draftApplies 草稿存在且标题正文都为空才回填`() {
+    fun `draftApplies 只要草稿命中就应用`() {
         val draft = PostDraft(title = "旧标题", content = "旧正文", updatedAt = 1_000L)
-        assertTrue(draftApplies("", "", draft))
-        assertTrue(draftApplies("  ", "\n ", draft))
-        // 用户已经在编辑：标题或正文任一非空都不覆盖
-        assertFalse(draftApplies("已有标题", "", draft))
-        assertFalse(draftApplies("", "已有正文", draft))
-        assertFalse(draftApplies("已有标题", "已有正文", draft))
-        // 没有草稿不回填
-        assertFalse(draftApplies("", "", null))
+        assertTrue(draftApplies(draft))
+        // 没有草稿不应用
+        assertFalse(draftApplies(null))
     }
 }

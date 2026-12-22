@@ -50,8 +50,8 @@ import kotlinx.coroutines.launch
  * 更新页（B7.4）。
  *
  * 顶部「正式版 / 开发版」通道切换：
- * - 正式版：GitHub `releases` 列表筛选最近最多 5 个 Android 正式版，逐个展示发布时间、
- *   更新说明与同一行「代理加速 / 原地址」两个下载按钮；当前为开发版时不推送更新提醒；
+ * - 正式版：GitHub `releases` 列表筛选最近最多 5 个 Android 正式版，逐个展示发布时间（换算为当前系统时区）、
+ *   下载次数、更新说明与同一行「代理加速 / 原地址」两个下载按钮；当前为开发版时不推送更新提醒；
  * - 开发版：本地发布脚本维护的滚动预发布 `android-jpc-dev`（`NGA-Next-dev.apk`），
  *   不做版本号比较，存在即可下载。
  *
@@ -333,9 +333,16 @@ private fun StableReleaseCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            release.publishedAt?.takeIf { it.isNotBlank() }?.let {
+            formatReleaseTime(release.publishedAt)?.let { time ->
                 Text(
-                    text = "发布时间：$it",
+                    text = "发布时间：$time",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            release.apkDownloadCount?.let { count ->
+                Text(
+                    text = "下载次数：$count",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -424,9 +431,16 @@ private fun DevAvailableBlock(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                release.publishedAt?.takeIf { it.isNotBlank() }?.let {
+                formatReleaseTime(release.publishedAt)?.let { time ->
                     Text(
-                        text = "构建时间：$it",
+                        text = "构建时间：$time",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                release.apkDownloadCount?.let { count ->
+                    Text(
+                        text = "下载次数：$count",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
