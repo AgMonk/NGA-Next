@@ -1630,3 +1630,10 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 1. **覆盖范围**：Android 原生 Compose 渲染器（`BbCodeContent.kt`）、WebView HTML 渲染器（`NGA-BBSCODE-TO-JSON` 的 `BbsCodeHtml.kt`）、web-vite 渲染器（`BbsCodeRender.vue`）中的 `url` / `bbslink` / `tid` / `pid` / `fid` / `stid` / `uid` 链接、裸 URL 自动链接、附件与媒体降级链接；画像报告导出 HTML（`ProfileExport.kt` / `profileExport.ts`）的版面 / 主题 / 用户链接同样显示为 `[文字]`。
 2. **例外**：`@提及` 保持既有约定显示 `@名字`，不加方括号；匿名/无效 `uid`（`#anony_` 或负数）非可点链接，同样不包方括号；`[pid]` 无效时退化为纯文本，不包方括号。
 3. **主题标签剥离（同轮改动）**：复制 / 导出的链接型 BBCode 里，主题标题统一经 `SubjectTags.strip`（Kotlin）/ `stripSubjectTags`（TypeScript）剥掉任意位置 1~24 字的 `[***]` 话题标签并合并连续空白；剥离后为空时标题兜底为「主题」（用户名仍兜底 `UID:<uid>`，版面/合集仍兜底 `版面 <fid>` / `合集 <stid>`）。
+
+### 9.63 镜像主题行靠 `quote_from` 识别，不是 `type` 位（`[实测]` 2026-12-24，`fid=-61285727`）
+
+1. **镜像行**：`thread.php?fid=-61285727` 第 1 页有 `tid=48127248`、`quote_from=48081424`、`subject="[银色黎明裁判所 - Judicatory of Argent Dawn][公告] ..."`、`type=134221824`、`tpcurl="/read.php?tid=48081424"`。行自身 `tid` 是镜像 id，`quote_from` 才是原帖 tid（点击/跳转用 `quote_from`）。
+2. **`type` 里没有镜像位**：`134221824 = 134217728（位 27「内容」，admin 项）+ 4096（位 12）`，同页非镜像行也带位 27（`134217824`）；官方 `forum.js:446` 以 `if(quote_from)` 渲染「镜像」标签，**不要给 type 表加镜像位**。
+3. **反向字段**：原帖 `read.php?tid=48081424` 的 `__T` 给出 `fid=10, quote_to=48127248`；镜像行 `read.php?tid=48127248` 为 `fid=-61285727, quote_from=48081424, quote_to=""`。列表行只有 `quote_from`，没有 `quote_to`。
+4. **客户端口径**：web-vite `utils/topicMisc.ts` 的 `isMirrorRow` / `topicRowBadges` 在列表徽章里前置「镜像」标签（`kind=info`，悬停提示「镜像主题：原帖在其他版面，点击进入原帖」）；标题前缀 `[源版面名]` 由服务端下发，原样展示。详见 `TopicListApi.md` §15。

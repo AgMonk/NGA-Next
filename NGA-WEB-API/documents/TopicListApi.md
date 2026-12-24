@@ -567,3 +567,15 @@ Android 客户端实现 4.3（版面精华）/ 4.7（合集精华）时补测（
 2. **合集精华走搜索语义**：`thread.php?stid=35925536&key=&content=36&__output=11&__inchst=UTF8` → HTTP 200 + `{"error":["2048:注册用户/威望大于0方可使用搜索",null,null],"data":{"__MESSAGE":{…}}}`。即 `key`/`content` 一旦出现就进入搜索分支，**游客不可用**；`2048` 文案由服务端原样下发（与 §3 的搜索鉴权同源）。
 3. **`__T` 有两种形态**：`__output=11` 为数组；`__output=8` 为数字键对象（与 web-vite `normalizeTopicRows` 一致）。`__output=11` 路径本轮**未**验证 `content=36` 的返回（需登录态），实现上沿用 `11` 以对齐其余 thread.php 请求；若真机上合集精华空列表，优先按 §9.18.1 改用 `__output=8 + GB18030` 复核。
 
+---
+
+## 15. 2026-12-24 实测补充：镜像主题行的识别（`quote_from`，非 `type` 位）
+
+实测：`thread.php?fid=-61285727&page=1&order_by=lastpostdesc&__output=8`（经本机 nginx 代理，登录态不改变行形态）。
+
+1. **镜像行样本**：`__T` 第 1 页存在 `{"tid":48127248,"fid":-61285727,"quote_from":48081424,"subject":"[银色黎明裁判所 - Judicatory of Argent Dawn][公告]  手游瓜事件版面改版公告暨声望放回","type":134221824,...,"tpcurl":"/read.php?tid=48081424"}`。
+2. **镜像没有专属 `type` 状态位**：`type=134221824` = 位 27（`134217728`，官方 `TMB` 第 8 项「内容 / 主题列表中显示最近回复」）+ 位 12（`4096`），与镜像无关；同页其他非镜像行也带位 27（如 `type=134217824`），**不能拿 `type` 判断镜像**。
+3. **识别依据是 `quote_from > 0`**：行自身 `tid`（48127248）是镜像主题 id，`quote_from`（48081424）是原帖 tid；点击/跳转应使用 `quote_from`。官方 `forum.js:402/446-449` 同样以 `quote_from` 决定链接与「镜像」标签（灰色 `#909090`）。
+4. **原帖侧的反向字段是 `quote_to`**：`read.php?tid=48081424&__output=8` 的 `__T` 为 `fid=10, quote_from=0, quote_to=48127248`；镜像行 `read.php?tid=48127248` 的 `__T` 为 `fid=-61285727, quote_from=48081424, quote_to=""`。主题列表行（`thread.php` `__T`）只带 `quote_from`，不带 `quote_to`。
+5. **标题前缀**：服务端会给镜像行的 `subject` 前缀源版面名 `[<源版面名>]`（上例 `[银色黎明裁判所 - Judicatory of Argent Dawn]`），客户端原样展示即可。
+
