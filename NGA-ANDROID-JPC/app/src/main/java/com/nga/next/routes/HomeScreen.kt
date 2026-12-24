@@ -426,6 +426,8 @@ Screen.Me -> MeScreen(
                     container = container,
                     onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
+                    // 搜贴「回复」档命中回复块「跳转到该回复」：带 pid 进正文定位
+                    onOpenTopicAtPid = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
                     onOpenUser = { uid -> screen = Screen.User(uid, s) },
                     // 11.4「搜版面」：合集条目（stid 非空）走合集通道、普通版面走 fid 通道。
                     // 之前这里没接线，点结果整行无反应（4.6/4.7 两次打回的直接原因之一）。

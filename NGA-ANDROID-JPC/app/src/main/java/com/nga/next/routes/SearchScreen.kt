@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,7 +48,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultSearchRepository
 import com.nga.next.data.SearchHistoryKind
+import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.common.NgaBackButton
+import com.nga.next.ui.forum.TopicHitReplyBlock
+import com.nga.next.ui.forum.TopicRow
 import com.nga.next.viewmodel.PeopleMode
 import com.nga.next.viewmodel.SearchContent
 import com.nga.next.viewmodel.SearchScopeKind
@@ -80,6 +84,8 @@ fun SearchScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenTopic: (Long) -> Unit = {},
+    /** 搜贴「回复」档命中回复块「跳转到该回复」：带命中回复 pid 打开主题（不传退回打开主题首页）。 */
+    onOpenTopicAtPid: (Long, Long) -> Unit = { tid, _ -> onOpenTopic(tid) },
     // 三元组：fid（普通版面标识）、stid（合集才非空，普通版面传 null）、name（顶栏 titleHint 显示名）
     onOpenForum: (Long, Long?, String) -> Unit = { _, _, _ -> },
     onOpenUser: (Long) -> Unit = {},
@@ -106,6 +112,10 @@ fun SearchScreen(
     }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val topicForm by vm.topicForm.collectAsStateWithLifecycle()
+    // 搜贴回复档的命中回复块复用 `ui/forum/TopicHitReplyBlock`（与「TA 的回复」/楼层收藏同一实现）
+    val bbCodeContext = remember(onOpenTopic, onOpenUser) {
+        BbCodeContext(onOpenTopic = onOpenTopic, onOpenUser = onOpenUser)
+    }
 
     val pickerRepo = remember(container) { DefaultSearchRepository(SearchApi(container.ngaClient)) }
     val historyRepo = container.searchHistoryRepository
@@ -174,6 +184,9 @@ fun SearchScreen(
                     onDeleteHistory = { uiScope.launch { historyRepo.delete(SearchHistoryKind.TOPIC, it) } },
                     onClearHistory = { uiScope.launch { historyRepo.clear(SearchHistoryKind.TOPIC) } },
                     onOpenTopic = onOpenTopic,
+                    onOpenTopicAtPid = onOpenTopicAtPid,
+                    onOpenForum = onOpenForum,
+                    bbCodeContext = bbCodeContext,
                 )
 
                 1 -> ForumSearchTab(
@@ -252,6 +265,9 @@ private fun TopicSearchTab(
     onDeleteHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpenTopic: (Long) -> Unit,
+    onOpenTopicAtPid: (Long, Long) -> Unit,
+    onOpenForum: (Long, Long?, String) -> Unit,
+    bbCodeContext: BbCodeContext,
 ) {
     // 表单状态全部在 VM 的 topicForm 里（不是 remember）：点进搜索结果再返回时参数不丢。
     val keyword = form.keyword
@@ -260,6 +276,15 @@ private fun TopicSearchTab(
     val options = form.options
     var scopeHint by remember { mutableStateOf<String?>(null) }
     var pickerVisible by remember { mutableStateOf(false) }
+
+    // 搜贴结果行复用主题列表的 TopicRow（点击目标同主题列表：入口行/镜像行走 topicEntryTargetOf）
+    val openRow: (TopicSummary) -> Unit = { topic ->
+        when (val target = topicEntryTargetOf(topic)) {
+            is TopicEntryTarget.Collection -> onOpenForum(target.fid, target.stid, target.name.orEmpty())
+            is TopicEntryTarget.Forum -> onOpenForum(target.fid, null, target.name.orEmpty())
+            is TopicEntryTarget.Topic -> onOpenTopic(target.tid)
+        }
+    }
 
     fun pickOption(opt: SearchScopeOption) {
         vm.addTopicScopeOptions(listOf(opt))
@@ -436,8 +461,26 @@ private fun TopicSearchTab(
 
         val currentState = state
         if (currentState is SearchUiState.Topics) {
-            items(currentState.items, key = { "${it.tid}-${it.hitPid ?: 0}" }) { topic ->
-                TopicHitRow(topic, content = currentState.content, onClick = { onOpenTopic(topic.tid) })
+            itemsIndexed(currentState.items, key = { _, it -> "${it.tid}-${it.hitPid ?: 0}" }) { index, topic ->
+                // 命中回复块（__P）仅回复档展示；与「TA 的回复」/楼层收藏共用 TopicHitReplyBlock
+                val footer: (@Composable () -> Unit)? =
+                    if (currentState.content == SearchContent.REPLY && topic.hitPid != null) {
+                        {
+                            TopicHitReplyBlock(
+                                topic = topic,
+                                onOpenReply = { pid -> onOpenTopicAtPid(topic.tid, pid) },
+                                bbCodeContext = bbCodeContext,
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                TopicRow(
+                    topic = topic,
+                    zebra = index % 2 == 1,
+                    onClick = { openRow(topic) },
+                    footer = footer,
+                )
                 HorizontalDivider()
             }
             item {
@@ -477,52 +520,6 @@ private fun TopicSearchTab(
                 if (opt.id != 0L) pickOption(opt)
             },
         )
-    }
-}
-
-@Composable
-private fun TopicHitRow(topic: TopicSummary, content: SearchContent, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = topic.displaySubject.ifBlank { "(无标题)" },
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = topic.displayAuthor.ifBlank { "未知" },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "回复 ${topic.replies}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        // 回复搜索：命中回复摘要（BBCode 原文，去标签展示前 2 行）
-        if (content == SearchContent.REPLY && topic.hitPid != null) {
-            Text(
-                text = "命中回复 #${topic.hitPid}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = topic.hitContent
-                    ?.replace(Regex("\\[[^\\]]+]"), "")
-                    ?.replace(Regex("<br\\s*/?>"), " ")
-                    ?.take(120) ?: "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
