@@ -4,6 +4,8 @@ name: android-jpc-release
 #   每天北京时间 22:00 检查 tag `android-jpc-v<versionName>` 是否存在，不存在则构建并发布；
 #   tag 即幂等标记：tag 已存在 = 该版本已发布过，直接跳过（手动 force 可覆盖同名 Release）。
 #   另保留两种立即触发：push tag `android-jpc-v*`、workflow_dispatch。
+#   发布成功后清理历史版本：正式版系列 `android-jpc-vX.Y.Z` 只保留最新 5 个，
+#   其余旧版本的 Release 与 tag 一并删除（开发版固定标签 `android-jpc-dev` 不在清理范围内）。
 # 版本号唯一来源：NGA-ANDROID-JPC/version.properties 的 versionName（X.Y.Z），
 #   versionCode 由 app/build.gradle.kts 按 major*10000 + minor*100 + patch 推导。
 # API 模块（NGA-WEB-API/kotlin）与 BBCode 库（NGA-BBSCODE-TO-JSON/kotlin）走 includeBuild
@@ -292,3 +294,47 @@ jobs:
           NAME: ${{ steps.package.outputs.name }}
         run: |
           gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx "$NAME"
+
+      - name: 清理历史版本（正式版系列只保留最新 5 个 Release 与 tag）
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          KEEP: '5'
+        run: |
+          # 只匹配稳定版系列 android-jpc-vX.Y.Z（严格版本号正则）：
+          #   - 不会匹配开发版固定标签 android-jpc-dev 及其 Release
+          #   - 不会匹配 web-* 或其他系列标签
+          # 按版本号从新到旧排序，保留前 $KEEP 个，其余删除对应 Release 与远端 tag
+          list_release_tags() {
+            git ls-remote --tags --refs origin \
+              | awk '{sub("refs/tags/", "", $2); print $2}' \
+              | grep -E '^android-jpc-v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -Vr
+          }
+          mapfile -t TAGS < <(list_release_tags)
+          echo "android-jpc 正式版 tag 共 ${#TAGS[@]} 个（从新到旧）：${TAGS[*]:-（无）}"
+          if [ "${#TAGS[@]}" -le "$KEEP" ]; then
+            echo "数量不超过 $KEEP 个，无需清理"
+            exit 0
+          fi
+          for OLD in "${TAGS[@]:$KEEP}"; do
+            # 双保险：本次刚发布的 tag 永不清理
+            if [ "$OLD" = "$TAG" ]; then
+              echo "跳过本次发布的 tag：$OLD"
+              continue
+            fi
+            echo "清理旧版本：$OLD"
+            # 先删 Release（--cleanup-tag 会一并删除对应 tag）
+            if gh release view "$OLD" >/dev/null 2>&1; then
+              gh release delete "$OLD" --yes --cleanup-tag
+            fi
+            # 兜底：Release 不存在或 tag 未被一并删除时，单独删除远端 tag
+            if [ -n "$(git ls-remote --tags origin "refs/tags/$OLD")" ]; then
+              git push origin ":refs/tags/$OLD"
+            fi
+          done
+          mapfile -t REMAIN < <(list_release_tags)
+          echo "清理完成，android-jpc 正式版 tag 剩余 ${#REMAIN[@]} 个：${REMAIN[*]:-（无）}"
+          if [ "${#REMAIN[@]}" -gt "$KEEP" ]; then
+            echo "清理后正式版 tag 仍多于 $KEEP 个" >&2
+            exit 1
+          fi
