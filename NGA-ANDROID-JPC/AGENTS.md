@@ -98,6 +98,7 @@ Token 顺序：`-Token` → `GH_TOKEN` → `GITHUB_TOKEN` → `gh auth token` �
 
 注意：
 
+- **GitHub Actions 定时开发版**：`.github/workflows/android-jpc-dev.yml` 每小时第 05 分巡检固定 tag `android-jpc-dev`；标签未指向 `main` 最新提交时才打包（`workflow_dispatch` 手动触发可带 `force=true` 强制）。流程与本地脚本一致：`:app:assembleDebug` → `NGA-Next-dev.apk` → 删除旧 tag 及 Release → 用同一 tag 指向本次提交重建预发布 Release（notes 同样带 `<!-- dev-sha:... -->`）。Debug 签名从仓库 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（`DESKTOP-2I9ES8H` 的 `~/.android/debug.keystore`）还原到 runner 的 `~/.android/debug.keystore`，与本地开发版同签名、可覆盖安装。
 - 开发版用本地 debug 签名，可覆盖安装并保留登录态；正式版仍走 GitHub Actions（tag `android-jpc-v*`，见 `.github/workflows/android-jpc-release.yml`），两者通道互不冲突。
 - 打包只构建/上传，**不会自动提交**：工作区若有影响 APK 的未提交源码改动，Release notes 会标明「未提交改动：是」，发版前先确认。
 - 用户要下载地址时给**完整 URL**，不要给短链（用户明确反感短链预览）。
