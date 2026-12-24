@@ -93,7 +93,8 @@ import java.time.format.DateTimeFormatter
  *
  * - 会话阅读仍是本屏内部视图（点会话进入，BackHandler 逐级退回两页容器）；
  *   黑名单从「列表里的二级入口」提升为同级 tab，不再是列表内跳转；
- * - [initialMid] > 0 时绕过 tab 直达阅读页（9.4 从私信类提醒跳转）；
+ * - [initialMid] > 0 时绕过 tab 直达阅读页（9.4 从私信类提醒跳转），此时阅读页的
+ *   返回（系统返回键 / 顶栏箭头 / 退出或删除会话成功）直接回来源提醒页，不经过会话列表；
  * - 列表（9.5）：last_modify 倒序；「下一页空 = 到底」；新建入口（9.6，每日 1 对话配额）；
  * - 阅读：普通会话消息时间正序；系统会话（#SYSTEM# 通知类）时间降序（最新置顶）；回复框（9.6，系统会话禁用）；「⋯」菜单退出会话/删除会话（9.7，
  *   del_topic 普通账号报「权限不够」透传）；
@@ -108,17 +109,24 @@ fun MessagesScreen(
     /** 9.4：从「私信类提醒」直达某条会话；0 表示只进两页容器。 */
     initialMid: Long = 0L,
 ) {
+    // 从提醒直达会话：本屏只承载会话详情，返回直接交给宿主回到提醒页。
+    val directThread = initialMid > 0L
     // 阅读页是覆盖在 tab 容器之上的内部视图；其余情况停留在两页容器
-    var viewCode by rememberSaveable { mutableStateOf(if (initialMid > 0L) VIEW_THREAD else VIEW_PAGER) }
+    var viewCode by rememberSaveable { mutableStateOf(if (directThread) VIEW_THREAD else VIEW_PAGER) }
     var currentMid by rememberSaveable { mutableStateOf(initialMid) }
-    BackHandler(enabled = viewCode == VIEW_THREAD) { viewCode = VIEW_PAGER }
+    val leaveThread: () -> Unit = if (directThread) {
+        onBack
+    } else {
+        { viewCode = VIEW_PAGER }
+    }
+    BackHandler(enabled = viewCode == VIEW_THREAD) { leaveThread() }
 
     when (viewCode) {
         VIEW_THREAD -> MessageThreadContent(
             container = container,
             mid = currentMid,
             selfUid = container.accountRepository.cachedUid,
-            onBackToList = { viewCode = VIEW_PAGER },
+            onBackToList = leaveThread,
         )
 
         else -> MessagesTabsContent(

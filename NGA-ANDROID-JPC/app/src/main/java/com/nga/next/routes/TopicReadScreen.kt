@@ -1721,7 +1721,7 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
-        // 楼层 type 状态位徽章（锁定/隐藏/审核/编辑/不提示/举报/合集入口/版面入口）移到标题下方
+        // 楼层 type 状态位徽章（锁定/隐藏/审核/审核未通过/编辑/不提示/举报/合集入口/版面入口）移到标题下方
         if (post.statusBadges.isNotEmpty()) {
             FloorStatusBadges(post.statusBadges, modifier = Modifier.padding(top = 2.dp))
         }
@@ -2448,7 +2448,7 @@ private fun CommentRow(
 }
 
 /**
- * 楼层 type 状态位徽章（`锁定/隐藏/审核/编辑/不提示/举报/合集入口/版面入口`）。
+ * 楼层 type 状态位徽章（`锁定/隐藏/审核/审核未通过/编辑/不提示/举报/合集入口/版面入口`）。
  * 展示形式与主题列表一致：方括号 + 按 kind 着色。
  */
 @Composable

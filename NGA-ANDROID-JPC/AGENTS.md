@@ -1,16 +1,15 @@
 # AGENTS.md · Android 客户端开发约定
 
-本目录（`NGA-ANDROID-JPC`）是单工作区开发：源码就在这个目录里，分支 `android/base`，**不 push 到远程**。任务由主会话下派、子智能体改代码、主会话真机验收，流程见仓库根 `SKILLS/主会话派活与验收.md`。
+本目录（`NGA-ANDROID-JPC`）是单工作区开发：源码就在这个目录里。任务由主会话下派、子智能体改代码、主会话真机验收，流程见仓库根 `SKILLS/主会话派活与验收.md`。
 
-> 全局规则仍以仓库根 `AGENTS.md` 为准（取材优先级、写操作只能落在 `fid=-993945`、临时文件放 `.tmp/`、commit 前缀 `android-jpc:` 等）。本文只补 Android 专属做法。
+> 全局规则仍以仓库根 `AGENTS.md` 为准（取材优先级、写操作只能落在 `fid=-993945`、临时文件放 `.tmp/`、commit 前缀 `android-jpc:`、整合提交等）。本文只补 Android 专属做法。
 >
 > 旧的 git worktree 隔离（`tools/worktree.ps1 join/sync/merge/device-acquire`）与 `tools/board.ps1` 看板**已停用**：脚本文件可能还在，但不再作为流程要求。
 
 ## 1. 干活位置
 
-- 直接在 `NGA-ANDROID-JPC/` 里改，**不要**再建 `worktrees/` 或 `agent/<名字>` 分支。
-- 分支固定 `android/base`，不 push（`main` 只承载文档与上游代码）。
-- 一个文件同一时刻只有一个执行方在改；共用文件的改动由主会话统一安排，避免并发覆盖。
+- 直接在 `NGA-ANDROID-JPC/` 里改，**不要**再建 `worktrees/`、`android/base` 或 `agent/<名字>` 分支。
+- 共用文件的改动由主会话统一安排，避免并发覆盖。
 
 ## 2. 设备：真机优先
 
@@ -51,12 +50,10 @@ cd <repo>\NGA-ANDROID-JPC
 
 ## 5. 交付前自检
 
-- [ ] `git status` 里只有自己负责的文件；`git add` 逐文件加，禁 `git add .`
 - [ ] `compileDebugKotlin` 通过，`testDebugUnitTest` 全绿，新增逻辑带用例
 - [ ] 真机（无真机才模拟器）上点过主路径与空态，截图留证
 - [ ] 试过一条失败路径（断网 / 空数据 / 未登录 / 无权限），文案能读、不崩
 - [ ] 没目视到的路径写进交接说明，别当成已验
-- [ ] commit 前缀 `android-jpc:`，按功能分组，不 push
 
 ## 6. 目录速览
 
@@ -72,44 +69,13 @@ NGA-ANDROID-JPC/
 
 ## 7. 会踩的坑
 
-- **`Unresolved reference` 但别的目录能编**：先确认自己在 `android/base` 最新提交上（`git log --oneline -1`），别在旧基线上改。
+- **`Unresolved reference` 但别的目录能编**：先确认自己在 `main` 最新提交上（`git log --oneline -1`），别在旧基线上改。
 - **APK 装不上 / 应用被踢回登录页**：确认 `-r` 安装、别 `pm clear`；换了签名要卸载重装，会丢登录态。
 - **不要 `git clean -fdx`**：会删掉 `local.properties` 与 `jks/`，两者不入库，删了要手工恢复。
 - **同一时刻最多 2 个 Gradle 编译**：每个 daemon 约 2 GB 堆，再多会拖慢全场。
 - **模拟器起不来**：先看 `adb devices` 是否只剩 `offline` 的旧实例，`adb kill-server` 再试，必要时 `-wipe-data`。
 
-## 8. 整合未推送改动到 main 并同步 android/base（仅用户明确要求时）
-
-默认日常开发只提交到 `android/base`、不推送；**只有用户明确要求，触发词为「整合并推送」「整合并push」时**才执行本节流程。
-
-1. **核对现状**
-   - `git status --short`、`git branch -vv`、`git log --oneline -5`
-   - `git log main..HEAD --pretty=format:'===%h %s' --name-only`：列出未进入 `main` 的提交及涉及文件，按目录确认所属模块（`NGA-ANDROID-JPC` / `NGA-WEB-API` / `NGA-WEB-VITE` / `NGA-BBSCODE-TO-JSON`）。
-   - `git diff --name-status main HEAD`：确认是否有删除/重命名文件。
-   - 工作区有未提交改动时，先在 `android/base` 上做一次临时提交（如 `git commit -m "tmp"`）保存完整快照，记下短哈希，避免切分支丢内容；确认工作区里没有与本轮无关、不应整合的改动。
-
-2. **切到 `main`，按模块从快照取文件并提交**
-   - 每个模块目录执行 `git checkout <快照> -- <模块目录>`，再以模块前缀提交（如 `android-jpc: ...`、`web-api: ...`），**每个模块 1 个 commit**。
-   - 每步用 `git status --short` 确认暂存内容只属于该模块。
-   - 全部提交后 `git diff --stat main <快照>` 应为空，证明 main 内容与快照完全一致、无遗漏。
-
-3. **推送 `main`**
-   - 先直接 `git push origin main`；若直连 GitHub 超时，可临时指定本机代理重试（`git -c http.proxy=http://127.0.0.1:<端口> push origin main`），不要把代理写进仓库配置。
-   - 推送后 `git fetch origin` 核对 `origin/main` 指向。
-
-4. **同步 `android/base` 到 `main`**
-   - 切回 `android/base` 尝试 `git rebase main`；旧提交内容已进入 main，可能被自动跳过、发生冲突，或重放出净变更为零的冗余提交。
-   - 出现冲突或冗余提交时：`git rebase --abort`，再 `git reset --hard main`，让 `android/base` 直接指向 `main`。
-   - **`android/base` 不 push，也不要 force-push 远端分支**；只调整本地指针。
-
-5. **最终核验**
-   - `git status --porcelain` 为空；
-   - `git rev-parse --short android/base`、`main`、`origin/main` 三者一致；
-   - `git diff --stat main android/base` 为空。
-
-安全口径：全程保留临时提交快照再拆分；推送前以 `main` 与快照的 diff 为空作为内容完整性校验；不修改用户或其他会话的无关改动；不动远端 `android/base`。
-
-## 9. 开发版打包与发布（本地 → GitHub Release）
+## 8. 开发版打包与发布（本地 → GitHub Release）
 
 触发词：「发开发版」「开发版发布」「打包开发版」（命中时直接执行本脚本，不要只给方案）：
 
@@ -133,11 +99,11 @@ Token 顺序：`-Token` → `GH_TOKEN` → `GITHUB_TOKEN` → `gh auth token` �
 注意：
 
 - 开发版用本地 debug 签名，可覆盖安装并保留登录态；正式版仍走 GitHub Actions（tag `android-jpc-v*`，见 `.github/workflows/android-jpc-release.yml`），两者通道互不冲突。
-- 打包只构建/上传，**不会自动提交**：工作区若有影响 APK 的未提交源码改动，Release notes 会标明「未提交改动：是」，发版前先确认提交归属（只提交本会话改动）。
+- 打包只构建/上传，**不会自动提交**：工作区若有影响 APK 的未提交源码改动，Release notes 会标明「未提交改动：是」，发版前先确认。
 - 用户要下载地址时给**完整 URL**，不要给短链（用户明确反感短链预览）。
 - 脚本依赖 `pwsh`、Gradle 依赖缓存（`GRADLE_USER_HOME`）与可用的 Android SDK；若当前在云主机环境，需切回本机（`DESKTOP-2I9ES8H`）再执行。
 
-## 10. 正式版发布流程（GitHub Actions）
+## 9. 正式版发布流程（GitHub Actions）
 
 用户说「发正式版」「正式版发布」「打包正式版」时，按以下流程直接执行，不要只给方案。
 
@@ -155,7 +121,7 @@ Token 顺序：`-Token` → `GH_TOKEN` → `GITHUB_TOKEN` → `gh auth token` �
 **执行步骤**：
 
 1. 改版本号：编辑 `NGA-ANDROID-JPC/version.properties` 的 `versionName`（只升不降，三段数字）。
-2. 提交并推送 `main`：只 `git add` 本次改动（如 `NGA-ANDROID-JPC/version.properties`），commit 前缀 `android-jpc:`（如 `android-jpc: 版本号升至 0.1.3`）；按 §8 推送到 `main`（注意 workflow 从 `main` 读取代码与版本号，不 push 不会生效）。
+2. 提交并推送 `main`（commit 前缀 `android-jpc:`，如 `android-jpc: 版本号升至 0.1.3`；注意 workflow 从 `main` 读取代码与版本号，不 push 不会生效）。
 3. 手动触发（或等每日 cron）：在 GitHub Actions 页面运行 `Android JPC Release` 工作流，或调用 API：
 
    ```powershell

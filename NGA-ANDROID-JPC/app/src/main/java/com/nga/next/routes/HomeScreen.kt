@@ -86,10 +86,23 @@ fun NgaAppRoot(
     // 正文 VM 在外层 ViewModelStore 里按 tid 常驻，光看 tid 区分不了「从二级页返回重挂」和「重新点进来」；
     // 序号随 Screen.TopicRead 存进来源链（二级页返回时原样带回），VM 才能只在重新点进来时
     // 按入口参数（行为-点按主题时 / 主题历史 / 指定页）重新定位。见 TopicReadViewModel.open。
-    var topicReadEntrySeq by remember { mutableStateOf(0L) }
+    // 必须 rememberSaveable：routeKey 与 SaveableStateHolder 里保存的滚动状态都跨 Activity 重建
+    // 存活，如果序号归零，重建后第一次进入同一版面就会复用上次的旧 key（滚到哪恢复哪）。
+    var topicReadEntrySeq by rememberSaveable { mutableStateOf(0L) }
     // 版面列表入口序号：每次「重新进入版面」自增一次；同一版面返回重挂时原样带回，
     // 列表 VM 才能区分「二级页返回保留页码」与「退出后再进回到第 1 页」。
-    var topicListEntrySeq by remember { mutableStateOf(0L) }
+    // 同样必须 rememberSaveable：remember 会在 Activity 重建（系统回收恢复 / 未声明在
+    // configChanges 里的配置变化）后归零，新分配的 entryId 与 SaveableStateHolder 恢复出来的
+    // 旧 routeKey 撞车，从收藏版面页进入版面时直接停在旧滚动位置（实测停在第一页底部）。
+    var topicListEntrySeq by rememberSaveable { mutableStateOf(0L) }
+    // 私信详情入口序号：从提醒「查看私信」每次进入都自增，保证 routeKey 唯一。
+    // 否则同一会话（尤其所有系统私信共用的系统会话 mid）返回提醒页后再点，
+    // SaveableStateHolder 会恢复上次退回后保存的「私信列表」内部视图状态，而不是直达详情。
+    var messageThreadEntrySeq by rememberSaveable { mutableStateOf(0L) }
+    fun enterMessageThread(mid: Long, from: Screen): Screen.Messages {
+        messageThreadEntrySeq += 1
+        return Screen.Messages(from = from, mid = mid, entryId = messageThreadEntrySeq)
+    }
     fun enterTopicList(
         fid: Long,
         stid: Long? = null,
@@ -818,7 +831,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     onBack = { screen = s.from },
                     onOpenTopic = { tid -> screen = enterTopicRead(tid, s) },
                     onOpenTopicAtPid = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
-                    onOpenMessage = { mid -> screen = Screen.Messages(s, mid) },
+                    onOpenMessage = { mid -> screen = enterMessageThread(mid, from = s) },
                 )
                 // 9.5–9.7 私信
                 is Screen.Messages -> MessagesScreen(
@@ -990,7 +1003,7 @@ private fun Screen.depth(): Int {
  * 目的地身份。key 稳定才能在摘树后按原样恢复；版面列表额外带 [Screen.TopicList.entryId]，
  * 使「同一次进入返回重挂」恢复页码/滚动，而「退出后重新进入」不继承上次页码与滚动位置。
  */
-private fun Screen.routeKey(): String = when (this) {
+internal fun Screen.routeKey(): String = when (this) {
     Screen.Home -> "home"
     Screen.Me -> "me"
     is Screen.Settings -> "settings"
@@ -1016,7 +1029,7 @@ private fun Screen.routeKey(): String = when (this) {
         }
     is Screen.TopicHistory -> "topic-history"
     is Screen.Notices -> "notices"
-    is Screen.Messages -> "messages-$mid"
+    is Screen.Messages -> if (mid > 0L) "messages-$mid-$entryId" else "messages-$mid"
     is Screen.Post -> "post-$fid"
     is Screen.Edit -> "edit-$tid-$pid"
     is Screen.SignatureEdit -> "signature-$uid"
@@ -1150,8 +1163,18 @@ internal sealed interface Screen {
     /** 提醒消息（9.1–9.4），入口在三个 tab 的通用菜单里。 */
     data class Notices(val from: Screen = Home) : Screen
 
-    /** 私信（9.5–9.7），入口在通用菜单与提醒里的私信提醒。 */
-    data class Messages(val from: Screen = Home, val mid: Long = 0L) : Screen
+    /**
+     * 私信（9.5–9.7），入口在通用菜单与提醒里的私信提醒。
+     *
+     * [entryId] 由宿主 [enterMessageThread] 在从提醒直达会话时分配（普通私信列表入口保持 0）：
+     * 每次点击提醒都生成新的 routeKey，避免恢复上次返回到提醒页时保存的列表视图状态。
+     * 不参与深度计算。
+     */
+    data class Messages(
+        val from: Screen = Home,
+        val mid: Long = 0L,
+        val entryId: Long = 0L,
+    ) : Screen
 
     /**
      * 12.1 发新主题（[fid] 版面）。二级页：返回回到列表，发出成功后直接进新帖。
