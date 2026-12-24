@@ -26,7 +26,7 @@ import PrivilegeDialog from '@/components/PrivilegeDialog.vue'
 import TopicSearchDialog from '@/components/TopicSearchDialog.vue'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import { toSearchQuery, type SearchScopeOption, type TopicSearchParams } from '@/api/search'
-import { typeBadges, isEntryRow, isSetEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
+import { topicRowBadges, isEntryRow, isSetEntryRow, titleStyleFromBit1, unpackTopicMisc } from '@/utils/topicMisc'
 import { authorDisplayName, isAnonymousAuthor } from '@/utils/anonymous'
 import { useForumNamesStore } from '@/stores/forumNames'
 import { useFavorForumsStore } from '@/stores/favorForums'
@@ -623,9 +623,9 @@ function fetchMissingStidNames() {
   }
 }
 
-/** 主题状态徽章（type 位：锁定/隐藏/审核/编辑/不提示/举报） */
-function badges(row: { type?: number | string }) {
-  return typeBadges(row.type)
+/** 主题状态徽章（镜像 quote_from + type 位：锁定/隐藏/审核/编辑/不提示/举报） */
+function badges(row: { type?: number | string; quote_from?: number | string }) {
+  return topicRowBadges(row)
 }
 
 /** 行是否为版面/合集入口（type 位 15/21） */
@@ -1148,6 +1148,7 @@ onMounted(() => {
                 :key="b.key"
                 class="st-badge"
                 :class="b.kind"
+                :title="b.title"
               >{{ b.label }}</span>
             </span>
             <router-link

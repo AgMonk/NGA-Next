@@ -100,6 +100,8 @@ export interface TypeBadge {
   key: string
   label: string
   kind: 'warn' | 'info' | 'mute'
+  /** 悬停提示（可选） */
+  title?: string
 }
 
 type BadgeDef = { pos: number; key: string; label: string; kind: TypeBadge['kind'] }
@@ -148,6 +150,40 @@ export function typeBadges(type?: number | string | null): TypeBadge[] {
 /** 回复（楼层）的状态徽章：共用位 + 回复专属位（位 26 = 审核未通过） */
 export function replyTypeBadges(type?: number | string | null): TypeBadge[] {
   return badgesOf(type, [...TYPE_BADGES, ...REPLY_ONLY_BADGES])
+}
+
+/* ==================== 镜像主题（quote_from） ====================
+ * 镜像主题行是原帖在其他版面创建的一份镜像：行自身的 `tid` 是镜像主题 tid，
+ * `quote_from` 指向原帖 tid。**镜像没有专属的 type 状态位**——实测（2026-12-24）
+ * `thread.php?fid=-61285727` 的镜像行：`tid=48127248`、`quote_from=48081424`、
+ * `type=134221824`（位 27「内容」+ 位 12，与镜像无关）；官方 `forum.js:446`
+ * 同样以 `if(quote_from)` 判定并渲染「镜像」标签（灰色 `#909090`）。
+ * 注意：原帖 `read.php` 的 `__T.quote_to` 指向镜像 tid，但列表行只带 `quote_from`。
+ */
+export function isMirrorRow(row?: { quote_from?: number | string | null } | null): boolean {
+  const q = Number(row?.quote_from)
+  return Number.isFinite(q) && q > 0
+}
+
+/**
+ * 主题列表行状态徽章：镜像标签 + type 位徽章（镜像在前，对齐官方 forum.js:446-449
+ * 先渲染镜像标签、再追加状态标签的顺序）。
+ */
+export function topicRowBadges(row: {
+  type?: number | string | null
+  quote_from?: number | string | null
+}): TypeBadge[] {
+  const list = typeBadges(row.type)
+  if (!isMirrorRow(row)) return list
+  return [
+    {
+      key: 'mirror',
+      label: '镜像',
+      kind: 'info',
+      title: '镜像主题：原帖在其他版面，点击进入原帖',
+    },
+    ...list,
+  ]
 }
 
 /** 主题行是否为版面/合集入口行（非普通主题，type 位 15/21） */
