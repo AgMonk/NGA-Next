@@ -60,6 +60,7 @@ import { SMILE_GROUPS } from '@/utils/smiles-data'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
 import BrokenImage from '@/components/BrokenImage.vue'
 import { TOOLBAR_COLORS, inverseText } from '@/utils/colorContrast'
+import { smartPostPrefill, smartPostSubmit } from '@/utils/smartPost'
 
 const props = withDefaults(
   defineProps<{
@@ -387,7 +388,11 @@ async function loadPrepare() {
     })
     prepare.value = info
     subject.value = info.subject
-    content.value = info.content
+    // 发帖预填优化只处理回复 / 引用 / 编辑的预填正文，新主题正文保持原样
+    content.value =
+      props.action === 'new'
+        ? info.content
+        : smartPostPrefill(info.content, settings.settings.smartPostPrefillOptimize)
     // 编辑模式带出已有附件（服务端会保留，这里只用于展示与单条删除）。
     // 超时续写态**同样列出**：删除与否由服务端裁决，被拒时把原话透给用户，不做前端预判
     existingAttachList.value = isModify.value ? info.existingAttachments : []
@@ -790,6 +795,7 @@ async function submit() {
     isQuoteLike.value && content.value.trim().length < 6
       ? `${content.value}[b][/b]`
       : content.value
+  const sendContent = smartPostSubmit(body, settings.settings.smartPostSubmitOptimize)
 if (grayKeys.value.length && isNew.value) {
     const titled = grayKeys.value.some((k) => subject.value.includes(`[${k.name}]`))
     if (!titled) {
@@ -819,7 +825,7 @@ if (grayKeys.value.length && isNew.value) {
       pid: props.pid || info?.pid || undefined,
       stid: info?.stid || undefined,
       subject: showSubject.value ? subject.value.trim() : undefined,
-      content: body,
+      content: sendContent,
       anony: isModify.value ? undefined : anonyForSubmit.value,
       hidden: showSubject.value ? hiddenOnly.value : undefined,
       modifyAppend: appendMode.value ? appendPos.value : undefined,

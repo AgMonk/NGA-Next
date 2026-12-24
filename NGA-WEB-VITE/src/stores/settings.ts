@@ -24,6 +24,10 @@
  *   两种都只是首选方式，加载失败会自动换另一种重试，见 `utils/imageSource.ts`。
  * - `forumHeaderCollapsed`（界面）：主题列表页「版头主题」折叠框的初始状态
  *   （默认 `true` 折叠；展开后内容为主楼 BBCode）。
+ * - `smartPostPrefillOptimize`（行为-发帖与回复）：发帖预填优化，打开回复 / 引用 / 编辑时
+ *   自动处理预填正文（长引用折叠、截断折叠替换、回复模板改写），默认关闭。
+ * - `smartPostSubmitOptimize`（行为-发帖与回复）：超长正文自动加引用框，去掉回复模板与
+ *   引用框后正文仍 ≥250 字时，发送前整体包一层 `[quote]`，默认关闭。
  * - `disabledEmoteGroups`（表情包管理）：按分组禁用表情，key 形如
  *   `official:<组id>`（官方表情）或 `third:<分类>/<分组>`（第三方表情包）。
  *   被禁用的分组不出现在发帖表单的表情弹窗与 `@` / `#` 自动补全里。
@@ -64,6 +68,10 @@ export interface Settings {
   imageMode: ImageMode
   /** 主题列表页版头主题折叠框默认折叠（true）/ 默认展开（false） */
   forumHeaderCollapsed: boolean
+  /** 发帖预填优化：打开回复 / 引用 / 编辑时自动处理预填正文 */
+  smartPostPrefillOptimize: boolean
+  /** 超长正文自动加引用框：发送前把仍超 250 字的正文包一层 `[quote]` */
+  smartPostSubmitOptimize: boolean
   /** 禁用的表情分组：`official:<组id>` / `third:<分类>/<分组>` */
   disabledEmoteGroups: string[]
 }
@@ -78,6 +86,8 @@ export const DEFAULT_SETTINGS: Settings = {
   showSignature: false,
   imageMode: 'direct',
   forumHeaderCollapsed: true,
+  smartPostPrefillOptimize: false,
+  smartPostSubmitOptimize: false,
   disabledEmoteGroups: [],
 }
 
@@ -99,6 +109,8 @@ function load(): Settings {
       showSignature: parsed?.showSignature === true,
       imageMode: parsed?.imageMode === 'proxy' ? 'proxy' : 'direct',
       forumHeaderCollapsed: parsed?.forumHeaderCollapsed !== false,
+      smartPostPrefillOptimize: parsed?.smartPostPrefillOptimize === true,
+      smartPostSubmitOptimize: parsed?.smartPostSubmitOptimize === true,
       disabledEmoteGroups: Array.isArray(parsed?.disabledEmoteGroups)
         ? parsed.disabledEmoteGroups.filter((k): k is string => typeof k === 'string' && !!k)
         : [],
@@ -128,6 +140,12 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 主题列表页版头主题折叠框是否默认折叠 */
   const forumHeaderCollapsed = computed(() => settings.value.forumHeaderCollapsed !== false)
+
+  /** 发帖预填优化：打开回复 / 引用 / 编辑时是否自动处理预填正文 */
+  const smartPostPrefillOptimize = computed(() => settings.value.smartPostPrefillOptimize === true)
+
+  /** 超长正文自动加引用框：发送前是否自动用 `[quote]` 包住超长正文 */
+  const smartPostSubmitOptimize = computed(() => settings.value.smartPostSubmitOptimize === true)
 
   /** 已禁用的表情分组 key 集合 */
   const disabledEmoteGroups = computed(() => new Set(settings.value.disabledEmoteGroups))
@@ -168,6 +186,8 @@ export const useSettingsStore = defineStore('settings', () => {
     showSignature,
     imageMode,
     forumHeaderCollapsed,
+    smartPostPrefillOptimize,
+    smartPostSubmitOptimize,
     disabledEmoteGroups,
     set,
     reset,

@@ -44,6 +44,8 @@ import AlbumBlock from '@/components/AlbumBlock.vue'
 import RandomBlockCarousel from '@/components/RandomBlockCarousel.vue'
 import { randomBlockAttachNamesOf, randomBlockHasLayout, randomBlockImagesOf } from '@/utils/bbscode/randomBlock'
 import { evaluateDice } from '@/utils/bbscode/dice'
+import { normalizeReplyTemplate } from '@/utils/bbscode/replyTemplate'
+import { extractQuoteTemplateHeader, type QuoteTemplateHeader } from '@/utils/bbscode/quoteTemplate'
 import { usePidPeekStore } from '@/stores/pidPeek'
 import { useVideoPlayerStore } from '@/stores/videoPlayer'
 
@@ -51,15 +53,6 @@ interface RenderOptions {
   /** 文本节点是否把 NGA 站内裸链识别成链接（链接标签内部关闭，避免嵌套 <a>） */
   linkify?: boolean
 }
-
-/**
- * 官方客户端在**评论（楼中楼）**开头塞的「引用主题帖」模板：
- *   `[b]Reply to [tid=48072949]Topic[/tid] Post by [uid=666120]Vincero[/uid] (2026-12-09 21:32)[/b]<br/><br/>正文`
- * （`Reply` 形态同理，`[b]` 可缺省）。官方 bbscode.js:657/677 把它当引用链脚手架处理；
- * 评论视图里作者/时间行已经在头部展示，这段模板对用户没有信息量，直接剥掉。
- */
-const REPLY_TO_TEMPLATE =
-  /^\s*(?:\[b\]\s*)?Reply to \[(?:pid|tid)=[\d,]+\](?:Reply|Topic)\[\/(?:pid|tid)\]\s*(?:\[b\]\s*)?Post by [\s\S]{0,200}?\(\d{4}-\d{1,2}-\d{1,2} \d{1,2}:\d{2}\)\s*(?:\[\/b\])?\s*(?:<br\s*\/?>\s*)*/i
 
 export default defineComponent({
   name: 'BbsCodeRender',
@@ -91,20 +84,15 @@ export default defineComponent({
     const pidPeek = usePidPeekStore()
     const videoPlayer = useVideoPlayerStore()
 
-    /** BBCode 预处理（预设回复模板/匿名名/换行占位），只做一次 */
+    /** BBCode 预处理（回复模板归一/匿名名/换行占位），只做一次 */
     const preparedBbcode = computed(() => {
       let bbcode = props.bbcode
       if (!bbcode) return ''
-      // 楼中楼评论的引用模板先剥离，否则下面会被当成 `[b]Reply to …` 转成 quote 块
-      if (props.stripReplyTo) bbcode = bbcode.replace(REPLY_TO_TEMPLATE, '')
-      // 预设回复模板套 quote（ts-nga-local BbsCodeNode.ts:247-248 同款）：
-      // 官方客户端回复的 `[b]Reply to xxx[/b]` 头部以 quote 块呈现
-      bbcode = bbcode.replace(/(\[b]Reply to.+?\[\/b])/g, '[quote]$1[/quote]')
-      // 匿名 uid 模板转中文匿名名（ts-nga-local BbsCodeNode.ts:244 同款）
-      bbcode = bbcode.replace(/\[uid]\s*(#anony_[^\]]*?)\s*\[\/uid]/gi, (_m, g1: string) => anonymousNameOf(g1.trim()) ?? '')
-      // 防御性兜底：任何位置的裸 `#anony_<hex>`（无论是否在 [uid] 内）都转为中文匿名名，
-      // 覆盖官方客户端各版模板形态（用户报告模板内 #anony_ 残留，2026-12-09）
-      bbcode = bbcode.replace(/#anony_[0-9a-f]{16,}/gi, (m) => anonymousNameOf(m) ?? m)
+      // 回复模板归一（对齐 Android JPC ReplyTemplate.normalize）：
+      // - stripReplyTo（楼中楼评论/引用预览）：剥掉开头「Reply to … Post by … (时间)」模板；
+      // - 其它位置：`[b]Reply to …[/b]` 整段套进 `[quote]`，交给渲染层按模板头特殊渲染；
+      // - 匿名 uid 模板转中文匿名名，裸 `#anony_<hex>` 兜底替换。
+      bbcode = normalizeReplyTemplate(bbcode, props.stripReplyTo)
       // 真实换行 → NL 占位（\x07）：parser 仅把 \x07 识别为 newline 节点，裸 \n 会
       // 落入 TextNode 且被 HTML 空白折叠（<br> 由 parse 内部 preprocess 归一）
       return bbcode.replace(/\r\n?/g, '\n').replace(/\n/g, '\x07')
@@ -805,11 +793,133 @@ export default defineComponent({
       )
     }
 
+    /**
+     * 回复/引用模板头的一行特殊渲染（对齐 JPC `QuoteTemplateHeaderRow`）：
+     * `回复` 按钮（`[pid]`/`[tid]`，点击走原有楼层/主题跳转）→ `+` 按钮（仅 `pid` 楼层，
+     * 打开回复速览）→ 可点用户名（有效 uid 走用户中心）→ `yyyy-MM-dd HH:mm` 时间（不带括号）。
+     */
+    function renderQuoteTemplateHeader(header: QuoteTemplateHeader): VNode {
+      const children: VNode[] = []
+      const action = header.action
+      if (action) {
+        const act = action
+        const label = [h('span', '回复')]
+        const cls = 'bb-quote-reply-btn'
+        if (act.kind === 'topic') {
+          children.push(
+            h(
+              RouterLink,
+              {
+                to: { name: 'topic-read', params: { tid: String(act.tid) } },
+                class: cls,
+                onClick: () => pidPeek.close(),
+              },
+              () => label,
+            ),
+          )
+        } else if (act.tid != null) {
+          children.push(
+            h(
+              RouterLink,
+              {
+                to: {
+                  name: 'topic-read',
+                  params: { tid: String(act.tid) },
+                  query: { pid: String(act.pid) },
+                },
+                class: cls,
+                onClick: () => pidPeek.close(),
+              },
+              () => label,
+            ),
+          )
+        } else {
+          children.push(
+            h(
+              'a',
+              {
+                class: cls,
+                href: `#P${act.pid}`,
+                onClick: (e: MouseEvent) => {
+                  e.preventDefault()
+                  void jumpToPid(act.pid).then(() => pidPeek.close())
+                },
+              },
+              label,
+            ),
+          )
+        }
+      }
+      const floor = header.floor
+      if (floor) {
+        const pid = floor.pid
+        children.push(
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'bb-quote-plus',
+              title: `查看该回复内容（pid ${pid}）`,
+              onClick: (e: MouseEvent) => {
+                e.preventDefault()
+                e.stopPropagation()
+                onPidPlus(pid)
+              },
+            },
+            '+',
+          ),
+        )
+      }
+      if (header.uid != null) {
+        children.push(
+          h(
+            RouterLink,
+            {
+              to: { name: 'user-center', params: { uid: String(header.uid) } },
+              class: 'bb-link bb-quote-user',
+              onClick: () => pidPeek.close(),
+            },
+            () => [h('span', header.userName)],
+          ),
+        )
+      } else {
+        children.push(h('span', { class: 'bb-quote-user' }, header.userName))
+      }
+      children.push(h('span', { class: 'bb-quote-time' }, header.time))
+      return h('div', { class: 'bb-quote-template-head' }, children)
+    }
+
+    /**
+     * `[quote]` 渲染（对齐 JPC `QuoteBlock`）：
+     * 开头是回复/引用模板头时改画特殊头部行（引用模板加分隔线 + 正文，回复模板无分隔线）；
+     * 否则保持原有 `[quote=xxx]`「引用 xxx」头 + 全部子节点。
+     */
+    function renderQuote(node: TagNode): VNode {
+      const template = extractQuoteTemplateHeader(node.children)
+      if (template) {
+        return h('div', { class: 'bb-quote bb-quote-template' }, [
+          renderQuoteTemplateHeader(template),
+          template.kind === 'quote' ? h('div', { class: 'bb-quote-divider' }) : null,
+          template.body.length
+            ? h('div', { class: 'bb-quote-body' }, renderNodes(template.body))
+            : null,
+        ])
+      }
+      const value = (node.params.value ?? '').trim()
+      return h('div', { class: 'bb-quote' }, [
+        value ? h('div', { class: 'bb-quote-head' }, `引用 ${value}`) : null,
+        h('div', { class: 'bb-quote-body' }, renderNodes(node.children)),
+      ])
+    }
+
     function renderTag(node: TagNode): VNode | string {
       // table/tr/td 自行处理子节点（要剔除换行），randomblock 由轮播 / 回退分支接管，
-      // 这里不预渲染子节点，避免同一份内容渲染两次
+      // quote 由 renderQuote 识别模板头后只渲染正文，这里不预渲染，避免同一份内容渲染两次
       const isTableTag = node.name === 'table' || node.name === 'tr' || node.name === 'td'
-      const kids = isTableTag || node.name === 'randomblock' ? [] : renderNodes(node.children)
+      const kids =
+        isTableTag || node.name === 'randomblock' || node.name === 'quote'
+          ? []
+          : renderNodes(node.children)
       const p = node.params
       const value = p.value ?? ''
       switch (node.name) {
@@ -882,10 +992,7 @@ export default defineComponent({
           ])
         }
         case 'quote':
-          return h('div', { class: 'bb-quote' }, [
-            value ? h('div', { class: 'bb-quote-head' }, `引用 ${value}`) : null,
-            h('div', { class: 'bb-quote-body' }, kids),
-          ])
+          return renderQuote(node)
         case 'list':
           return renderList(node)
         case 'table':
@@ -1571,6 +1678,81 @@ export default defineComponent({
 }
 .bbs-render .bb-quote-body {
   padding: 6px 10px;
+}
+/* 回复/引用模板头（对齐 JPC QuoteTemplateHeaderRow）：回复按钮 + 加号 + 用户名 + 时间 */
+.bbs-render .bb-quote-template-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.bbs-render .bb-quote-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  font-size: 12px;
+  line-height: 12px;
+  color: var(--nga-color-primary, #3cb5e2);
+  border: 1px solid var(--nga-color-primary, #3cb5e2);
+  border-radius: 3px;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bbs-render .bb-quote-reply-btn:hover {
+  opacity: 0.85;
+  text-decoration: none;
+}
+.bbs-render .bb-quote-plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 12px;
+  color: var(--nga-color-primary, #3cb5e2);
+  background: transparent;
+  border: 1px solid var(--nga-color-primary, #3cb5e2);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.bbs-render .bb-quote-plus:hover {
+  opacity: 0.85;
+}
+.bbs-render .bb-quote-user {
+  min-width: 0;
+  color: var(--el-text-color-primary, inherit);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bbs-render a.bb-quote-user {
+  color: var(--nga-color-primary, #3cb5e2);
+  text-decoration: none;
+}
+.bbs-render a.bb-quote-user:hover {
+  text-decoration: underline;
+}
+.bbs-render .bb-quote-time {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--nga-txt2, #8a93a6);
+  white-space: nowrap;
+}
+.bbs-render .bb-quote-divider {
+  height: 1px;
+  background: var(--el-border-color);
 }
 .bbs-render .bb-code-block {
   margin: 6px 0;

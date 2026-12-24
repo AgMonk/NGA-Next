@@ -283,10 +283,21 @@ async function rate(value: 1 | -1) {
   }
 }
 
-/** 楼层分享：可见楼层必有 pid，不存在 pid 缺失的回退分支（NGA-WEB-API 00-conventions §9.61 同口径） */
-const shareUrl = computed(() => `https://bbs.nga.cn/read.php?pid=${props.item.pid}`)
+/**
+ * 楼层分享：
+ * - 主楼没有独立 pid（服务端下发 0；「只看」视图下非主楼楼层也可能 lou=0，不能用 lou 判断），
+ *   按主题分享 `read.php?tid=` 与 `[tid=]`；
+ * - 普通楼层必有 pid，分享 `read.php?pid=` 与 `[pid=]`。
+ */
+const isMainFloor = computed(() => !props.item.pid)
+const shareUrl = computed(() =>
+  isMainFloor.value
+    ? `https://bbs.nga.cn/read.php?tid=${props.item.tid}`
+    : `https://bbs.nga.cn/read.php?pid=${props.item.pid}`,
+)
 const shareCode = computed(() => {
   const title = stripSubjectTags(props.item.subject || props.detail.subject) || '主题'
+  if (isMainFloor.value) return `[tid=${props.item.tid}]${title}[/tid]`
   const user = stripSubjectTags(displayName.value)
   return `[pid=${props.item.pid}]${user} 在 ${title} 的回复 ${props.item.pid}[/pid]`
 })

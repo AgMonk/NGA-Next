@@ -102,7 +102,9 @@ export interface TypeBadge {
   kind: 'warn' | 'info' | 'mute'
 }
 
-const TYPE_BADGES: { pos: number; key: string; label: string; kind: TypeBadge['kind'] }[] = [
+type BadgeDef = { pos: number; key: string; label: string; kind: TypeBadge['kind'] }
+
+const TYPE_BADGES: BadgeDef[] = [
   { pos: 10, key: 'locked', label: '锁定', kind: 'warn' },
   { pos: 1, key: 'hidden', label: '隐藏', kind: 'warn' },
   { pos: 9, key: 'verifying', label: '审核', kind: 'warn' },
@@ -114,17 +116,38 @@ const TYPE_BADGES: { pos: number; key: string; label: string; kind: TypeBadge['k
   { pos: 21, key: 'isforum', label: '版面入口', kind: 'info' },
 ]
 
-/** 从 type 字段解析状态徽章（去重，保序） */
-export function typeBadges(type?: number | string | null): TypeBadge[] {
+/**
+ * 回复专属状态位：位 26 = 审核未通过（`ReplyStatus.NOT_VERIFIED`，type=67108864）。
+ * 官方 `common.js` 回复状态表 67108864 → 标签「审核」/ 说明「审核未通过」；
+ * **主题同位 26 是「带图」**（`TopicStatus.SHOW_IMAGE`），所以只能用于回复，
+ * 不能混进上面的主题/回复共用表。
+ * 实测（2026-12-23）：`tid=25209967` 的 `pid=487060184` 返回 `type=67108864`，
+ * 楼层正常下发但此前没有任何徽章。
+ */
+const REPLY_ONLY_BADGES: BadgeDef[] = [
+  { pos: 26, key: 'notverified', label: '审核未通过', kind: 'warn' },
+]
+
+function badgesOf(type: number | string | null | undefined, defs: BadgeDef[]): TypeBadge[] {
   const t = Number(type)
   if (!Number.isFinite(t) || t <= 0) return []
   const out: TypeBadge[] = []
-  for (const b of TYPE_BADGES) {
+  for (const b of defs) {
     if (t & (1 << b.pos) && !out.some((x) => x.label === b.label)) {
       out.push({ key: b.key, label: b.label, kind: b.kind })
     }
   }
   return out
+}
+
+/** 从 type 字段解析状态徽章（主题/回复共用位；去重，保序） */
+export function typeBadges(type?: number | string | null): TypeBadge[] {
+  return badgesOf(type, TYPE_BADGES)
+}
+
+/** 回复（楼层）的状态徽章：共用位 + 回复专属位（位 26 = 审核未通过） */
+export function replyTypeBadges(type?: number | string | null): TypeBadge[] {
+  return badgesOf(type, [...TYPE_BADGES, ...REPLY_ONLY_BADGES])
 }
 
 /** 主题行是否为版面/合集入口行（非普通主题，type 位 15/21） */

@@ -3,7 +3,8 @@
  * 设置页
  *
  * 按**标签（分区）**组织设置项：
- * - 「行为」：**清空提醒消息的方式**
+ * - 「行为」：**清空提醒消息的方式**、主题内 IP 属地、图片加载，以及「发帖与回复」分组下的
+ *   发帖预填优化 / 超长正文自动加引用框。
  *   - 只清本地（默认）：记录当前已有消息的最大时间戳，之后拉取到的消息按该
  *     时间戳过滤（`<= 水位` 视为已清空）；服务端数据保留不动。
  *   - 清空远程：在「清本地」基础上，额外请求服务端清空提醒（`noti del`，
@@ -121,6 +122,24 @@ const forumHeaderCollapsed = computed<boolean>({
   set: (v) => {
     settings.set('forumHeaderCollapsed', v === true)
     ElMessage.success(v ? '版头主题默认折叠' : '版头主题默认展开')
+  },
+})
+
+/** 发帖预填优化：打开回复 / 引用 / 编辑时自动处理预填正文 */
+const smartPostPrefillOptimize = computed<boolean>({
+  get: () => settings.settings.smartPostPrefillOptimize === true,
+  set: (v) => {
+    settings.set('smartPostPrefillOptimize', v === true)
+    ElMessage.success(v ? '打开回复 / 引用 / 编辑时将自动处理预填正文' : '已关闭发帖预填优化')
+  },
+})
+
+/** 超长正文自动加引用框：发送前自动用 `[quote]` 包住超长正文 */
+const smartPostSubmitOptimize = computed<boolean>({
+  get: () => settings.settings.smartPostSubmitOptimize === true,
+  set: (v) => {
+    settings.set('smartPostSubmitOptimize', v === true)
+    ElMessage.success(v ? '超长正文发送前将自动加引用框' : '已关闭超长正文自动加引用框')
   },
 })
 
@@ -577,6 +596,28 @@ watch(() => accounts.activeUid, () => {
             因此无论选哪种都不会因为某条链路不通而整页图片空白。
           </p>
         </div>
+
+        <div class="setting-group-title">发帖与回复</div>
+
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">发帖预填优化</span>
+            <el-switch v-model="smartPostPrefillOptimize" />
+          </div>
+          <p class="setting-desc">
+            打开回复 / 引用 / 编辑时自动处理预填正文：引用内容超 250 字折叠、被截断的折叠内容替换为删除线提示、改写回复模板；默认关闭。
+          </p>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-head">
+            <span class="setting-label">超长正文自动加引用框</span>
+            <el-switch v-model="smartPostSubmitOptimize" />
+          </div>
+          <p class="setting-desc">
+            发帖或回复的正文超过 250 字（去掉回复模板与引用框后仍超）时，发送前自动用引用框包住正文；默认关闭。
+          </p>
+        </div>
       </el-tab-pane>
 
       <!-- 第二个标签：界面 -->
@@ -925,6 +966,12 @@ watch(() => accounts.activeUid, () => {
 .setting-item {
   padding: 16px 4px 8px;
   border-bottom: 1px solid var(--nga-border2);
+}
+.setting-group-title {
+  margin: 22px 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--nga-txt1);
 }
 .setting-head {
   display: flex;

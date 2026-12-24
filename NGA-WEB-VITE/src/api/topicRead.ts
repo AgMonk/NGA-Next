@@ -32,7 +32,14 @@ import { decodeNgaText, decodeUnicodeEscapes, stripUnsafeHtml } from '@/utils/ht
 import { toProxyUrl } from '@/utils/imageUrl'
 import { normalizeBuffs, resolvePortrait, type BuffMap } from '@/utils/buffAvatar'
 import { accountStatusOf, type AccountStatus } from '@/utils/accountStatus'
-import { titleStyleFromBit1, typeBadges, unpackTopicMisc, type TitleStyle, type TypeBadge } from '@/utils/topicMisc'
+import {
+  titleStyleFromBit1,
+  typeBadges,
+  replyTypeBadges,
+  unpackTopicMisc,
+  type TitleStyle,
+  type TypeBadge,
+} from '@/utils/topicMisc'
 import { anonymousNameOf } from '@/utils/anonymous'
 import { ItemType, itemIconUrl } from './item'
 /* ==================== 类型 ==================== */
@@ -642,7 +649,7 @@ function buildReplyItem(r: Record<string, unknown>, tid: number, punishedIds: nu
     fromClient: typeof r.from_client === 'string' && r.from_client ? r.from_client : undefined,
     replyTo: r.reply_to !== undefined && r.reply_to !== null && Number(r.reply_to) > 0 ? Number(r.reply_to) : undefined,
     type: Number(r.type) || undefined,
-    statusBadges: typeBadges(Number(r.type) || 0),
+    statusBadges: replyTypeBadges(Number(r.type) || 0),
     attachments: normalizeAttachs(r.attachs),
     punished: punishedIds.includes(authorid),
     penaltyLevel: penaltyLevelOf(alter.logs),
@@ -1091,7 +1098,7 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
       score2: recScore[2] || 0,
       recommend: recScore[0] || 0,
       fromClient: params[12] || undefined,
-      statusBadges: typeBadges(Number(params[4]) || 0),
+      statusBadges: replyTypeBadges(Number(params[4]) || 0),
       attachments: attachs,
       punished: punishedIds.includes(authorid),
       // 帖子礼物：proc 第 16 个字符串实参 `atItem`（`id,count,id,count…`）
