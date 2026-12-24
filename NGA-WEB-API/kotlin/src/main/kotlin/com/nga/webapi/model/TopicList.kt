@@ -77,6 +77,7 @@ data class TypeBadge(
  * 1=隐藏 5=被举报 6=不再提示 7=编辑(时间不受限) 9/14=审核中 10=锁定 15=合集入口 21=版面镜像。
  * 审核位 9/14 合并为同一个标签；去重保序。
  */
+/** 从 `type` 字段解析状态徽章（主题行用；去重，保序） */
 fun typeStatusBadges(type: Int): List<TypeBadge> {
     val out = mutableListOf<TypeBadge>()
     fun push(pos: Int, key: String, label: String, kind: String) {
@@ -93,6 +94,22 @@ fun typeStatusBadges(type: Int): List<TypeBadge> {
     push(5, "reported", "举报", "warn")
     push(15, "isset", "合集入口", "info")
     push(21, "isforum", "版面入口", "info")
+    return out
+}
+
+/**
+ * 回复（楼层 / 热评 / 楼中楼）的状态徽章：共用位 + 回复专属位。
+ *
+ * 位 26（`1 shl 26` = 67108864）= 审核未通过（Kotlin `ReplyStatus.NOT_VERIFIED`；
+ * 官方 `common.js` 回复状态表同值映射为「审核 / 审核未通过」）。
+ * **主题同位 26 是 `TopicStatus.SHOW_IMAGE`（带图）**，所以只能用于回复，
+ * 不能放进 [typeStatusBadges]，否则主题行会被误标。口径对齐 web-vite `replyTypeBadges`。
+ */
+fun replyTypeStatusBadges(type: Int): List<TypeBadge> {
+    val out = typeStatusBadges(type).toMutableList()
+    if (type and (1 shl 26) != 0 && out.none { it.label == "审核未通过" }) {
+        out += TypeBadge("notverified", "审核未通过", "warn")
+    }
     return out
 }
 

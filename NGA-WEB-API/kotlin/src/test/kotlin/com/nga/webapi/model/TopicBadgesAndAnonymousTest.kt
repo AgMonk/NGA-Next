@@ -112,6 +112,22 @@ class TopicBadgesAndAnonymousTest {
     }
 
     @Test
+    fun `reply post bit 26 is not verified while topic same bit is not`() {
+        // 位 26（67108864）：回复 = 审核未通过（实测 tid=25209967 pid=487060184）；主题同位是「带图」
+        val reply = TopicPost(type = 67108864)
+        assertEquals(listOf("审核未通过"), reply.statusBadges.map { it.label })
+        assertEquals("notverified", reply.statusBadges.first().key)
+        assertEquals("warn", reply.statusBadges.first().kind)
+
+        // 主题行不因位 26 被误标成审核未通过
+        assertTrue(TopicSummary(type = 67108864).statusBadges.isEmpty())
+
+        // 与审核中并现时两条都要（位 9/14 仍合并为一条「审核」）
+        val both = TopicPost(type = (1 shl 9) or (1 shl 26))
+        assertEquals(listOf("审核", "审核未通过"), both.statusBadges.map { it.label })
+    }
+
+    @Test
     fun `plain row has no badges`() {
         assertTrue(TopicSummary(type = 0).statusBadges.isEmpty())
     }
