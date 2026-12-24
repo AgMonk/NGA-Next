@@ -58,6 +58,13 @@ data class TopicListUiState(
     val forumHeaderExpanded: Boolean = false,
     /** 版头主楼请求中（不阻塞列表）。 */
     val forumHeaderLoading: Boolean = false,
+    /**
+     * 整页列表成功替换（首次加载 / 翻页 / 刷新 / 切排序 / 切精华）后自增。
+     * UI 监听它在**新数据落地之后**回顶：如果像以前那样在 `refresh()` 调完立刻
+     * `scrollToItem(0)`，当时还是旧列表，随后新列表按 key 锚定旧首行，下拉刷新新增
+     * 置顶帖后列表就会停在旧首行（滚动位置错乱）。
+     */
+    val scrollTopSeq: Long = 0,
 ) {
     val isEmpty: Boolean get() = items.isEmpty() && !loading && error == null
 
@@ -316,6 +323,8 @@ class TopicListViewModel(
                     collectionName = result.collectionName ?: current.collectionName,
                     subForums = result.subForums.ifEmpty { current.subForums },
                     items = result.items.distinctBy { it.tid },
+                    // 新列表落地后才让 UI 回顶（见 scrollTopSeq 注释）
+                    scrollTopSeq = current.scrollTopSeq + 1,
                     page = page,
                     totalRows = result.totalRows,
                     rowsPage = result.rowsPage,

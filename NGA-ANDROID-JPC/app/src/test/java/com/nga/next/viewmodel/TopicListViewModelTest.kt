@@ -115,6 +115,45 @@ class TopicListViewModelTest {
     }
 
     @Test
+    fun `列表成功替换才自增回顶序号 刷新请求中保持旧值`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7)
+        advanceUntilIdle()
+        val afterOpen = vm.uiState.value.scrollTopSeq
+        assertEquals(1L, afterOpen)
+
+        // 刷新请求中旧列表还在展示：此时序号不能先变，否则 UI 滚的是旧列表，
+        // 新列表一到又会按 item key 锚定刷新前的首行（下拉刷新后停留在旧首行）。
+        vm.refresh()
+        assertEquals(afterOpen, vm.uiState.value.scrollTopSeq)
+        advanceUntilIdle()
+        assertEquals(afterOpen + 1, vm.uiState.value.scrollTopSeq)
+
+        vm.goto(page = 2)
+        advanceUntilIdle()
+        assertEquals(afterOpen + 2, vm.uiState.value.scrollTopSeq)
+
+        vm.cycleOrder()
+        advanceUntilIdle()
+        assertEquals(afterOpen + 3, vm.uiState.value.scrollTopSeq)
+    }
+
+    @Test
+    fun `刷新失败 不自增回顶序号`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7)
+        advanceUntilIdle()
+        val seq = vm.uiState.value.scrollTopSeq
+
+        repo.onList = { _, _, _, _, _ -> throw NgaApiException.ApiError(500, 0, "52:网络错误") }
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertEquals(seq, vm.uiState.value.scrollTopSeq)
+        assertNotNull(vm.uiState.value.error)
+    }
+
+    @Test
     fun `排序循环 默认-回复-发帖-默认`() = runTest(main.dispatcher) {
         val vm = TopicListViewModel(repo)
         vm.open(fid = 7)

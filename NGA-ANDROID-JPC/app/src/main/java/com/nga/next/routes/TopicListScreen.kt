@@ -46,10 +46,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -193,6 +195,18 @@ fun TopicListScreen(
     // 3.6 版面权限弹窗（`view_privilege`，只读）
     val privileges by vm.privileges.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    // 刷新/翻页/切排序成功后回顶：必须等 VM 把新列表落地（scrollTopSeq 自增）再滚，
+    // 否则旧列表刚滚到 0，新列表又会按 item key 锚定刷新前的首行（下拉刷新新增帖子后停在旧首行）。
+    // handled 用 rememberSaveable：从正文页返回重挂时 SaveableStateHolder 恢复滚动位置，
+    // 不能把同一次进入已处理的序号再当成一次新替换而滚回顶部。
+    var handledScrollTopSeq by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(state.scrollTopSeq) {
+        val seq = state.scrollTopSeq
+        if (seq > 0L && seq != handledScrollTopSeq) {
+            handledScrollTopSeq = seq
+            listState.scrollToItem(0)
+        }
+    }
     // 右下浮动按钮组：向下滚动（内容上移）时自动隐藏、向上滚动或有新位置时恢复。
     // 判定抽在 `ui/common/FloatActionsVisibility.kt`，正文页挂的是同一套（2026-12-15 用户口径：
     // 别复制粘贴两份实现）；列表底部 96dp 安全区仍保留，隐藏期间最后一行也不会被遮挡。
@@ -271,15 +285,9 @@ fun TopicListScreen(
         ShareLinks.forumBbCode(fid, state.title)
     }
 
-    // 刷新/切排序都会整页重载，必须回到顶部，否则用户看到的是「内容变了但还在第 40 屏」。
-    fun reloadTop(action: () -> Unit) {
-        action()
-        scope.launch { listState.scrollToItem(0) }
-    }
-
-    // 下拉刷新、右下角刷新按钮、错误条/空态重试统一入口：强制回源当前页 + 回顶，
-    // 刷新指示器由 vm.refresh() 置位的 state.refreshing 驱动。
-    val refreshNow: () -> Unit = { reloadTop { vm.refresh(stid = stid) } }
+    // 下拉刷新、右下角刷新按钮、错误条/空态重试统一入口：强制回源当前页。
+    // 回顶不在这里做，由 VM 在列表成功替换后自增 scrollTopSeq 驱动上面的 LaunchedEffect。
+    val refreshNow: () -> Unit = { vm.refresh(stid = stid) }
 
     /**
      * 4.5 列表行点击：合集/版面入口行**不能**再打开主题正文（qa 两次打回的就是这条）。
@@ -341,11 +349,7 @@ fun TopicListScreen(
         )
     }
 
-    // 翻页/刷新/切排序都是整页替换，一律回到列表顶部
-    fun goPage(action: () -> Unit) {
-        action()
-        scope.launch { listState.scrollToItem(0) }
-    }
+    // 翻页整页替换后回顶同样由 VM 的 scrollTopSeq 驱动（见上方 LaunchedEffect）。
 
     // 4.13 行内收藏已移除：本屏不再有行内收藏行为，收藏主题走正文页右滑抽屉/收藏夹。
 
@@ -387,7 +391,7 @@ fun TopicListScreen(
                         trailing = { dismiss ->
                             DropdownMenuItem(
                                 text = { Text(orderLabel(state.order)) },
-                                onClick = { dismiss(); reloadTop { vm.cycleOrder() } },
+                                onClick = { dismiss(); vm.cycleOrder() },
                             )
                             DropdownMenuItem(
                                 text = { Text(if (state.digestOnly) "精华区（当前）" else "精华区") },
@@ -484,7 +488,7 @@ fun TopicListScreen(
                 onDismiss = { showJumpDialog = false },
                 onJump = { page ->
                     showJumpDialog = false
-                    goPage { vm.goto(page, stid = stid) }
+                    vm.goto(page, stid = stid)
                 },
             )
         }
@@ -645,8 +649,8 @@ fun TopicListScreen(
                                     page = state.page,
                                     hasPrev = state.hasPrev,
                                     hasNext = state.hasNext,
-                                    onPrev = { goPage { vm.prev(stid = stid) } },
-                                    onNext = { goPage { vm.next(stid = stid) } },
+                                    onPrev = { vm.prev(stid = stid) },
+                                    onNext = { vm.next(stid = stid) },
                                 )
                             }
                         }
