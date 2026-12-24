@@ -1,7 +1,9 @@
 name: android-jpc-dev
 
-# Android 开发版（Debug）定时打包，与本地 `tools/publish-dev.ps1` 产物/下载地址保持一致：
-#   - 每小时第 05 分（UTC 的分钟与北京时间相同）巡检固定 tag `android-jpc-dev`；
+# Android 开发版（Debug）自动打包，与本地 `tools/publish-dev.ps1` 产物/下载地址保持一致：
+#   - main 推送命中 Android 相关路径（NGA-ANDROID-JPC / NGA-WEB-API/kotlin /
+#     NGA-BBSCODE-TO-JSON/kotlin / 本工作流文件）时立即触发；
+#   - 另保留每小时第 05 分（UTC 的分钟与北京时间相同）巡检兜底（GitHub schedule 可能延迟/丢事件）；
 #   - tag 指向的提交 == main 最新提交 → 跳过；否则重新打包 Debug APK；
 #   - 打包成功后删除旧的 tag 与 Release，再用同一个 tag 指向本次提交重建预发布 Release，
 #     资产固定名 `NGA-Next-dev.apk`，下载链接不变：
@@ -10,6 +12,14 @@ name: android-jpc-dev
 #     ~/.android/debug.keystore），与本地开发版同签名，可覆盖安装并保留登录态。
 
 on:
+  push:
+    branches: [main]
+    # 与 Release notes 的观察路径保持一致，另加本工作流文件本身（改打包流程后也能验证）
+    paths:
+      - 'NGA-ANDROID-JPC/**'
+      - 'NGA-WEB-API/kotlin/**'
+      - 'NGA-BBSCODE-TO-JSON/kotlin/**'
+      - '.github/workflows/android-jpc-dev.yml'
   schedule:
     # 每小时第 05 分（GitHub Actions cron 固定 UTC；分钟数不受时区整小时偏移影响）
     - cron: '5 * * * *'

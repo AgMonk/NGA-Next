@@ -75,17 +75,19 @@ NGA-ANDROID-JPC/
 - **同一时刻最多 2 个 Gradle 编译**：每个 daemon 约 2 GB 堆，再多会拖慢全场。
 - **模拟器起不来**：先看 `adb devices` 是否只剩 `offline` 的旧实例，`adb kill-server` 再试，必要时 `-wipe-data`。
 
-## 8. 开发版打包与发布（GitHub Actions 自动巡检为主，本地脚本兜底）
+## 8. 开发版打包与发布（GitHub Actions 自动打包为主，本地脚本兜底）
 
 触发词：「发开发版」「开发版发布」「打包开发版」（命中时直接执行，不要只给方案）。
 
-**机制**（`.github/workflows/android-jpc-dev.yml`，定时巡检 tag + 固定下载地址）：
+**机制**（`.github/workflows/android-jpc-dev.yml`，push 即时触发 + 每小时巡检兜底 + 固定下载地址）：
 
 - 固定 tag `android-jpc-dev` 同时是「当前开发版指向哪个提交」的标记；资产固定命名 `NGA-Next-dev.apk`，预发布（prerelease，`--latest=false`，不抢正式版 latest）。下载链接保持不变：
   - 原地址：`https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk`
   - 加速（仓库约定的 `v4.gh-proxy.org` 前缀）：`https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk`
 - 触发：
-  - `schedule`：每小时第 05 分巡检。`check` job 比对 `android-jpc-dev` 指向的提交与 `main` 最新提交 `HEAD`：相同则跳过，不同（或 tag 不存在）才打包。
+  - `push`：推送到 `main` 且改动命中 `NGA-ANDROID-JPC/**`、`NGA-WEB-API/kotlin/**`、`NGA-BBSCODE-TO-JSON/kotlin/**`、`.github/workflows/android-jpc-dev.yml` 时立即触发。
+  - `schedule`：每小时第 05 分巡检兜底（GitHub 的 schedule 可能延迟甚至丢事件，不能作为唯一触发）。
+  - 以上两种事件和 `workflow_dispatch` 都会先由 `check` job 比对 `android-jpc-dev` 指向的提交与 `main` 最新提交 `HEAD`：相同则跳过，不同（或 tag 不存在）才打包。
   - `workflow_dispatch`：手动触发，输入 `force=true` 可忽略 tag 是否已指向最新提交，强制重打当前 `main`。
 - `build` job 做什么：
   1. 校验仓库 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（`DESKTOP-2I9ES8H` 本机 `~/.android/debug.keystore` 的 base64）存在 → JDK 17 → 用 runner 自带 `sdkmanager` 补装 `platforms;android-37.1`、`build-tools;37.0.0`、`platform-tools`（不用 `android-actions/setup-android`）。
@@ -97,8 +99,8 @@ NGA-ANDROID-JPC/
 
 **执行步骤**（发开发版默认走 Actions）：
 
-1. 确认要发的改动已提交并推送 `main`（workflow 从 `main` 构建；本地未提交/未推送的改动不会进包）。文档/脚本改动没有 APK 变化时也会让 tag 与 `main` 不同而触发一次重打，属正常现象。
-2. 等下一次整点第 05 分自动巡检即可；要立刻发就手动 dispatch（`force=true` 用于同一提交强制重打）：
+1. 确认要发的改动已提交并推送 `main`（workflow 从 `main` 构建；本地未提交/未推送的改动不会进包）。
+2. 影响 Android 构建的改动推送到 `main` 后会自动触发，无需等整点；只有文档等未命中 paths 的改动不会触发。要立刻重打当前提交或推送未触发时再手动 dispatch（`force=true` 用于同一提交强制重打）：
 
    ```powershell
    $out = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
@@ -122,7 +124,7 @@ pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1
 - Token 顺序：`-Token` → `GH_TOKEN` → `GITHUB_TOKEN` → `gh auth token` → `git credential fill`（本机 Windows 凭据管理器）。
 - 与 Actions 机制的差异（重要）：
   - 本地脚本是 **PATCH 已有 Release + 换资产**，不会移动 `android-jpc-dev` tag；Release 不存在时用 `tag_name` 新建，tag 落在默认分支当时的 HEAD。
-  - 因此本地脚本发出的包**只在 tag 恰好等于 `main` 最新提交时才能保持**；只要 `main` 有了更新提交，下一次每小时巡检就会用 Actions 从 `main` 重打并替换资产。本地未提交的改动或较旧的基线，最多保留到下一轮巡检。
+  - 因此本地脚本发出的包**只在 tag 恰好等于 `main` 最新提交时才能保持**；只要 `main` 有了更新提交，下一次 push 触发或每小时巡检就会用 Actions 从 `main` 重打并替换资产。本地未提交的改动或较旧的基线，最多保留到下一次触发。
   - 本地构建不受 tag 比较约束，也不经 Actions；工作区若有影响 APK 的未提交源码改动，notes 会标明「未提交改动：是」，发版前先确认。
   - 若希望本地版本不被巡检覆盖：先把改动提交并推送 `main`（走正常 Actions 发布），或临时用自定义 `-Tag` / `-AssetName` 发到别的 Release（下载链接随之变化，不要覆盖固定开发版通道）。
 - 脚本依赖 `pwsh`、Gradle 依赖缓存（`GRADLE_USER_HOME`）与可用的 Android SDK；若当前在云主机环境，需切回本机（`DESKTOP-2I9ES8H`）再执行。
