@@ -49,7 +49,7 @@
 
 **单工作区**，不再做多 worktree 隔离：
 
-- 直接在仓库根开发，Android 源码在**本地分支 `android/base`**，**不 push 到远程**（`main` 只承载文档与上游代码）。
+- 直接在仓库根、`main` 分支开发，每完成一轮改动就直接 push（遵循全局 Git 使用规范）。
 - 任务由主会话下派、子智能体开发、主会话真机验收，完整流程见 **`SKILLS/主会话派活与验收.md`**。同一文件同一时刻只有一个执行方在改。
 - 任务状态直接编辑 `功能追踪表.md`（`状态`/`负责` 两列由主会话维护即可）。旧的 `tools/board.ps1` 看板与 `tools/worktree.ps1` 的 create/sync/merge/device-acquire 机制**已停用**，模块内的 `NGA-ANDROID-JPC/AGENTS.md` 已同步改写。
 - 设备**真机优先**，没有真机才起模拟器（细节见 `NGA-ANDROID-JPC/AGENTS.md` §2）；装包用 `adb install -r` 保留登录态，验收期间不重装清数据。
@@ -80,6 +80,15 @@ android-jpc: 实现首页帖子列表
 | NGA-WEB-API | web-api |
 | NGA-WEB-VITE | web-vite |
 | NGA-ANDROID-JPC | android-jpc |
+
+## 整合提交（仅用户明确要求时）
+
+触发词：「整合提交」。按以下规则执行：
+
+- 将整合范围内的提交**按修改的模块分组，每个分组一个提交**，然后**强制 push**。
+- 未指定范围时，以**当天的所有提交**作为整合范围。
+- 若整合范围内遇到**含有 release tag 的提交**，则该提交及其之前的提交都排除在整合范围外。
+- 整合前先用 `git log` / `git tag --contains` 核对范围，只处理本会话相关改动，不带上工作区里的无关改动。
 
 ## Web 端构建与部署（强制）
 
