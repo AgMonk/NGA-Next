@@ -323,7 +323,7 @@ fun TopicListScreen(
         when (val action = resolveLongPressAction(topic, SettingsStore.topicLongPressMode)) {
             LongPressAction.None -> Unit
             is LongPressAction.LastPage ->
-                onOpenTopicAtPage(topic.tid, action.pages, listRowTitlePlain(topic.displaySubject))
+                onOpenTopicAtPage(topic.openTid, action.pages, listRowTitlePlain(topic.displaySubject))
             is LongPressAction.ChoosePage -> pagePickTarget = topic
         }
     }
@@ -494,7 +494,7 @@ fun TopicListScreen(
                 total = target.estimatedPages,
                 onDismiss = { pagePickTarget = null },
                 onJump = { page ->
-                    val tid = target.tid
+                    val tid = target.openTid
                     pagePickTarget = null
                     onOpenTopicAtPage(tid, page, listRowTitlePlain(target.displaySubject))
                 },
@@ -918,7 +918,8 @@ internal sealed interface TopicEntryTarget {
  * 3. 位 21「版面镜像」行的 `tid` 是**真主题**，只有 `fid` 指向被镜像的版面。
  */
 internal fun topicEntryTargetOf(topic: TopicSummary): TopicEntryTarget {
-    if (!topic.isEntryRow) return TopicEntryTarget.Topic(topic.tid)
+    // 镜像主题行（quote_from > 0）进原帖（对齐 web-vite rowLink / 官方 forum.js），其余进自身 tid
+    if (!topic.isEntryRow) return TopicEntryTarget.Topic(topic.openTid)
     // 位 15「合集入口」：tid 即合集号（见上），合集名用这一行的标题（父版面名是 `parent[2]`，不能当合集名）
     if (topic.type and COLLECTION_ENTRY_BIT != 0) {
         val stid = topic.stid.takeIf { it > 0L } ?: topic.tid
@@ -932,8 +933,8 @@ internal fun topicEntryTargetOf(topic: TopicSummary): TopicEntryTarget {
         )
     }
     if (topic.fid != 0L) return TopicEntryTarget.Forum(topic.fid, topic.displaySubject)
-    // 既没有合集 id 也没有版面 id：退回原行为，至少能点开看看
-    return TopicEntryTarget.Topic(topic.tid)
+    // **既没有合集 id 也没有版面 id：退回原行为，至少能点开看看
+    return TopicEntryTarget.Topic(topic.openTid)
 }
 
 /** `type` 位 15：合集入口行（`1 shl 15`）。 */

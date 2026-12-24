@@ -28,6 +28,23 @@ class TopicEntryTargetTest {
     }
 
     @Test
+    fun `镜像主题行点开原帖 tid 而不是镜像自身 tid`() {
+        // 实测 2026-12-24：fid=-61285727 的镜像行 tid=48127248、quote_from=48081424、type=134221824
+        val row = TopicSummary(
+            tid = 48127248,
+            fid = -61285727,
+            subject = "[银色黎明裁判所 - Judicatory of Argent Dawn][公告] 标题",
+            type = 134221824,
+            quoteFrom = 48081424,
+        )
+        val target = topicEntryTargetOf(row)
+        assertTrue(target is TopicEntryTarget.Topic)
+        assertEquals(48081424L, (target as TopicEntryTarget.Topic).tid)
+        // 状态栏显示「镜像」角标
+        assertTrue(row.statusBadges.any { it.label == "镜像" })
+    }
+
+    @Test
     fun `合集入口行 tid 就是合集号 父版面号与合集名取自该行`() {
         // 实测：网事杂谈里的 [股市]技术分析 入口行 tid=47206901、type=33792(位15+位10)、
         // topic_misc 为空、parent={"0":510567,"2":"杂谈"}；thread.php?stid=47206901 即该合集
