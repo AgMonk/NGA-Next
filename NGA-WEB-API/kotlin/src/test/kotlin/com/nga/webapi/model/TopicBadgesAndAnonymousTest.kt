@@ -132,6 +132,31 @@ class TopicBadgesAndAnonymousTest {
         assertTrue(TopicSummary(type = 0).statusBadges.isEmpty())
     }
 
+    @Test
+    fun `mirror row badge comes from quote_from not type`() {
+        // 实测 2026-12-24：fid=-61285727 镜像行 tid=48127248、quote_from=48081424、type=134221824
+        // （位 27「内容」+ 位 12，与镜像无关；不能在 type 里找镜像位）
+        val raw = """{"tid":48127248,"fid":-61285727,"quote_from":48081424,""" +
+            """"subject":"[银色黎明裁判所 - Judicatory of Argent Dawn][公告] 标题","type":134221824}"""
+        val row = json.decodeFromString(TopicSummary.serializer(), raw)
+        assertTrue(row.isMirrorRow)
+        assertEquals(48081424L, row.openTid)
+        assertEquals(listOf("镜像"), row.statusBadges.map { it.label })
+        assertEquals("mirror", row.statusBadges.first().key)
+        assertEquals("info", row.statusBadges.first().kind)
+    }
+
+    @Test
+    fun `mirror badge precedes type badges and absent when quote_from is zero`() {
+        val mirror = TopicSummary(tid = 48127248, quoteFrom = 48081424, type = 1 shl 5)
+        assertEquals(listOf("镜像", "举报"), mirror.statusBadges.map { it.label })
+
+        val normal = TopicSummary(tid = 48081424, type = 1 shl 5)
+        assertFalse(normal.isMirrorRow)
+        assertEquals(48081424L, normal.openTid)
+        assertEquals(listOf("举报"), normal.statusBadges.map { it.label })
+    }
+
     // ---------- 行内收藏星 ----------
 
     @Test

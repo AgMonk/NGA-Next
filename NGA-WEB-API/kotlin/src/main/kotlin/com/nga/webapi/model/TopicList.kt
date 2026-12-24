@@ -173,6 +173,21 @@ data class TopicSummary(
     val isFavored: Boolean
         get() = tpcurl.contains("fav=")
 
+    /**
+     * 镜像主题行：自身是原帖在其他版面创建的一份镜像，`quote_from` 指向原帖 tid。
+     *
+     * **镜像没有专属的 `type` 状态位**——实测（2026-12-24，`thread.php?fid=-61285727`）：
+     * 镜像行 `tid=48127248`、`quote_from=48081424`、`type=134221824`
+     * （位 27「内容」+ 位 12，同页非镜像行也带位 27），官方 `forum.js:446` 同样以
+     * `if (quote_from)` 判定并渲染「镜像」标签。对齐 web-vite `isMirrorRow`。
+     */
+    val isMirrorRow: Boolean
+        get() = quoteFrom > 0L
+
+    /** 列表点击 / 进入正文使用的主题 id：镜像行进原帖 [quoteFrom]，其余进自身 [tid]（对齐 web-vite `topicTid`）。 */
+    val openTid: Long
+        get() = if (isMirrorRow) quoteFrom else tid
+
     /** 合集 id；普通主题为 0。取 `topic_misc_var[2]` → `parent[1]` → `topic_misc` 解包。 */
     val stid: Long
         get() = topicMiscVar.longAt(2) ?: parentStid ?: TopicMisc.stid(topicMisc)
@@ -200,13 +215,17 @@ data class TopicSummary(
         get() = topicMiscVar.longAt(TopicMisc.FIELD_FONT)?.toInt() ?: TopicMisc.fontBits(topicMisc)
 
     /**
-     * type 字段状态位（web-vite `typeBadges` 子集，来自 Kotlin `ReplyStatus.kt`）：
-     * 1=隐藏 5=被举报 6=不再提示 7=编辑(时间不受限) 9/14=审核中 10=锁定 15=合集入口 21=版面镜像。
-     * 加 `digest > 0` 的「精华」位；去重保序。
+     * 列表状态徽章：镜像（[isMirrorRow]，来自 `quote_from`，不是 type 位）+ type 状态位
+     * （web-vite `typeBadges` 子集，来自 Kotlin `ReplyStatus.kt`）：
+     * 1=隐藏 5=被举报 6=不再提示 7=编辑(时间不受限) 9/14=审核中 10=锁定 15=合集入口 21=版面入口。
+     * 镜像在前（对齐 web-vite `topicRowBadges` / 官方 `forum.js:446-449` 的标签顺序）；
+     * 再加 `digest > 0` 的「精华」位；去重保序。
      */
     val statusBadges: List<TypeBadge>
         get() {
-            val out = typeStatusBadges(type).toMutableList()
+            val out = mutableListOf<TypeBadge>()
+            if (isMirrorRow) out += TypeBadge("mirror", "镜像", "info")
+            out += typeStatusBadges(type)
             if (digest > 0) out += TypeBadge("digest", "精华", "info")
             return out
         }
