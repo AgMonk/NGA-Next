@@ -21,8 +21,15 @@ data class NgaCookie(
     val unameHint: String
         get() = runCatching { percentDecode(unameEncoded, NgaCookieCodec.GB18030) }.getOrElse { unameEncoded }
 
-    fun toHeader(): String =
-        "ngaPassportUid=$uid; ngaPassportUrlencodedUname=$unameEncoded; ngaPassportCid=$cid"
+    /**
+     * 拼 `Cookie` 头。`unameEncoded` 为空（粘贴导入缺 uname、尚未补齐时的临时三元组）时
+     * 只带 uid + cid 两段，不输出空的 `ngaPassportUrlencodedUname=`。
+     */
+    fun toHeader(): String = buildString {
+        append("ngaPassportUid=$uid; ")
+        if (unameEncoded.isNotEmpty()) append("ngaPassportUrlencodedUname=$unameEncoded; ")
+        append("ngaPassportCid=$cid")
+    }
 }
 
 object NgaCookieCodec {
@@ -32,9 +39,13 @@ object NgaCookieCodec {
 
     /**
      * 从 WebView 的 Cookie 串（或 `CookieManager.getCookie` 的结果）里抽三元组。
-     * 缺任一必填项返回 null —— 半套 Cookie 会让 ucp 把用户名匿名化，不如直接判未登录。
+     * 缺必填项返回 null —— 半套 Cookie 会让 ucp 把用户名匿名化，不如直接判未登录。
+     *
+     * @param requireUname 是否要求 `ngaPassportUrlencodedUname`。默认 true（WebView 登录必须完整）。
+     *   手工粘贴导入传 false：只需要 uid + cid，用户名由调用方拿这两段 Cookie 查用户信息补齐；
+     *   此时返回值里的 `unameEncoded` 可能为空串。
      */
-    fun parse(cookieHeader: String?): NgaCookie? {
+    fun parse(cookieHeader: String?, requireUname: Boolean = true): NgaCookie? {
         if (cookieHeader.isNullOrBlank()) return null
         val map = HashMap<String, String>()
         cookieHeader.split(';').forEach { part ->
@@ -45,9 +56,10 @@ object NgaCookieCodec {
         }
         val uid = map["ngaPassportUid"]?.toLongOrNull() ?: return null
         if (uid <= 0) return null
-        val uname = map["ngaPassportUrlencodedUname"] ?: return null
+        val uname = map["ngaPassportUrlencodedUname"].orEmpty()
         val cid = map["ngaPassportCid"] ?: return null
-        if (uname.isEmpty() || cid.isEmpty()) return null
+        if (uname.isEmpty() && requireUname) return null
+        if (cid.isEmpty()) return null
         return NgaCookie(uid = uid, unameEncoded = uname, cid = cid)
     }
 

@@ -28,6 +28,11 @@ import kotlinx.coroutines.launch
 class AccountRepository(
     private val dao: AccountDao,
     scope: CoroutineScope,
+    /**
+     * 粘贴导入缺 `ngaPassportUrlencodedUname` 时，用 uid + cid 两段 Cookie 查「自己的用户信息」拿用户名。
+     * 返回明文用户名；查询失败 / Cookie 无效返回 null。默认 null 实现仅用于不涉及粘贴导入的测试装配。
+     */
+    private val lookupUname: suspend (NgaCookie) -> String? = { null },
 ) {
     private val _cachedHeader = MutableStateFlow<String?>(null)
     private val _cachedUid = MutableStateFlow<Long?>(null)
@@ -105,11 +110,22 @@ class AccountRepository(
         }
     }
 
-    /** 手工粘贴 Cookie 串时用；解析不出完整三元组返回 false。 */
+    /** 手工粘贴 Cookie 串（WebView 登录回调走这里）；解析不出完整三元组返回 false。 */
     suspend fun onCookieHeader(raw: String): Boolean {
         val cookie = NgaCookieCodec.parse(raw) ?: return false
         onLoggedIn(cookie)
         return true
+    }
+
+    /**
+     * 手工粘贴 Cookie 串（账号管理页弹窗）：允许省略 `ngaPassportUrlencodedUname`，
+     * 省略时通过 [lookupUname] 用 uid + cid 查询自己的用户信息补齐用户名。
+     * 结果用于给界面提示：格式不合法 / 查询不到用户信息 / 成功。
+     */
+    suspend fun importCookie(raw: String): CookieImportResult {
+        val (result, cookie) = resolveImportedCookie(raw, lookupUname)
+        if (result == CookieImportResult.Ok && cookie != null) onLoggedIn(cookie)
+        return result
     }
 
     /**

@@ -27,6 +27,28 @@ class NgaCookieTest {
     }
 
     @Test
+    fun `宽松解析允许缺 uname 但 uid 与 cid 仍必填`() {
+        val cookie = NgaCookieCodec.parse("ngaPassportUid=39841854; ngaPassportCid=abc123; other=1", requireUname = false)!!
+        assertEquals(39841854L, cookie.uid)
+        assertEquals("", cookie.unameEncoded)
+        assertEquals("abc123", cookie.cid)
+        // 宽松模式仍要求 cid 与合法 uid
+        assertNull(NgaCookieCodec.parse("ngaPassportUid=1", requireUname = false))
+        assertNull(NgaCookieCodec.parse("ngaPassportCid=x", requireUname = false))
+        assertNull(NgaCookieCodec.parse("ngaPassportUid=0; ngaPassportCid=x", requireUname = false))
+        // 默认严格模式行为不变
+        assertNull(NgaCookieCodec.parse("ngaPassportUid=39841854; ngaPassportCid=abc123"))
+    }
+
+    @Test
+    fun `uname 为空时请求头不带空 uname 段`() {
+        assertEquals(
+            "ngaPassportUid=7; ngaPassportCid=c",
+            NgaCookie(uid = 7, unameEncoded = "", cid = "c").toHeader(),
+        )
+    }
+
+    @Test
     fun `cookie 头顺序固定，uname 原样回送`() {
         val cookie = NgaCookie(uid = 7, unameEncoded = "%D2%F8", cid = "c")
         assertEquals("ngaPassportUid=7; ngaPassportUrlencodedUname=%D2%F8; ngaPassportCid=c", cookie.toHeader())

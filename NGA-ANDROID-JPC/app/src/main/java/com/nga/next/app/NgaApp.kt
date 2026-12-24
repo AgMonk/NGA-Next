@@ -74,6 +74,7 @@ import com.nga.webapi.api.TopicListApi
 import com.nga.webapi.api.TopicReadApi
 import com.nga.webapi.api.UserApi
 import com.nga.webapi.core.NgaClient
+import com.nga.webapi.model.NgaCookie
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -164,9 +165,26 @@ class AppContainer(context: Context) {
     /**
      * Cookie 由账号层注入：拦截器**同步**读缓存头，账号切换后自动跟随
      * （见 [AccountRepository] 的 `observeActive` 订阅）。
+     *
+     * 粘贴导入缺 `ngaPassportUrlencodedUname` 时，用 uid + cid 两段 Cookie 临时建一个客户端，
+     * 查一次「自己的用户信息」补出用户名：优先 `func=ucp` HTML 形态（不占 ucp get 的 8 次/90s
+     * 限流），失败再回退 `__lib=ucp&__act=get` JSON 形态。
      */
     val accountRepository: AccountRepository by lazy {
-        AccountRepository(database.accountDao(), appScope)
+        AccountRepository(database.accountDao(), appScope) { cookie ->
+            lookupOwnUname(cookie)
+        }
+    }
+
+    private suspend fun lookupOwnUname(cookie: NgaCookie): String? {
+        val client = NgaClient(
+            client = clients.apiWithCookie(cookie.toHeader()),
+            baseUrl = API_BASE.toHttpUrl(),
+        )
+        val api = UserApi(client)
+        val htmlName = runCatching { api.infoHtml(cookie.uid).username }.getOrNull()?.trim()
+        if (!htmlName.isNullOrEmpty()) return htmlName
+        return runCatching { api.info(cookie.uid).username }.getOrNull()?.trim()
     }
 
     /** 四个场景的 OkHttp（大写 SNI / IP 池 / 302 拦截 / 超时档）。 */

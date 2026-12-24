@@ -3,6 +3,7 @@ package com.nga.next.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nga.next.data.AccountRepository
+import com.nga.next.data.CookieImportResult
 import com.nga.next.database.AccountEntity
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,11 +51,19 @@ class AccountViewModel(private val repository: AccountRepository) : ViewModel() 
         }
     }
 
-    /** 手工粘贴 Cookie 串（桌面浏览器 F12 复制那一套流程）。 */
+    /**
+     * 手工粘贴 Cookie 串（桌面浏览器 F12 复制那一套流程）。
+     * 只要求 `ngaPassportUid` + `ngaPassportCid`；缺 `ngaPassportUrlencodedUname` 时
+     * 由仓库用该 Cookie 查自己的用户信息补齐用户名。
+     */
     fun importCookie(text: String) {
         viewModelScope.launch {
-            val ok = repository.onCookieHeader(text)
-            _messages.tryEmit(if (ok) "导入成功" else "Cookie 不完整：需要 ngaPassportUid / Uname / Cid 三项")
+            val msg = when (repository.importCookie(text)) {
+                CookieImportResult.Ok -> "导入成功"
+                CookieImportResult.Invalid -> "Cookie 不完整：至少需要 ngaPassportUid / ngaPassportCid 两项"
+                CookieImportResult.LookupFailed -> "导入失败：无法用该 Cookie 查询到用户信息，请确认 Cookie 有效且含 ngaPassportUid / ngaPassportCid"
+            }
+            _messages.tryEmit(msg)
         }
     }
 

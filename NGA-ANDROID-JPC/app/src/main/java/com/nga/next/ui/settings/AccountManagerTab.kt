@@ -132,8 +132,9 @@ fun AccountManagerTab(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "在浏览器登录 bbs.nga.cn 后，从请求头或 Cookies 面板复制整串 " +
-                            "Cookie 值（含 ngaPassportUid / ngaPassportUrlencodedUname / " +
-                            "ngaPassportCid 三项），多余字段会被忽略。",
+                            "Cookie 值（至少含 ngaPassportUid / ngaPassportCid 两项；" +
+                            "ngaPassportUrlencodedUname 可省略，导入时会用该 Cookie 查询用户信息自动补齐用户名），" +
+                            "多余字段会被忽略。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
