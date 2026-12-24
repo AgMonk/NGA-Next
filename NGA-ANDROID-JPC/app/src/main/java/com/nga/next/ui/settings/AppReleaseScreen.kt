@@ -2,10 +2,15 @@ package com.nga.next.ui.settings
 
 import com.nga.next.ui.common.NgaBackButton
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.nga.next.BuildConfig
 import com.nga.next.app.AppContainer
 import com.nga.next.ui.components.NgaIcons
@@ -55,9 +61,10 @@ import kotlinx.coroutines.launch
  * - 开发版：本地发布脚本维护的滚动预发布 `android-jpc-dev`（`NGA-Next-dev.apk`），
  *   不做版本号比较，存在即可下载。
  *
- * 安全口径（验收 §1）：本页**不下载、不安装、不写文件**；「下载」只通过
- * [Intent.ACTION_VIEW] 把 APK 地址交给系统浏览器 / 下载器。远端 Release 没有附带
- * APK 资产时，下载按钮置灰并提示去浏览器打开 Release 页。
+ * 下载口径：本页不自行落盘、不自动安装；点「代理加速 / 原地址」时把 APK 地址交给
+ * 系统下载服务（[android.app.DownloadManager]），由系统通知栏展示进度并保存到「下载」目录
+ * （Android 9 及以下先申请存储权限）。「在浏览器打开 Release 页」仍通过
+ * [Intent.ACTION_VIEW] 交给系统浏览器。远端 Release 没有附带 APK 资产时，下载按钮置灰并提示去浏览器打开 Release 页。
  *
  * 网络访问优先走仓库内既有的 GitHub 代理前缀 `https://v4.gh-proxy.org/`（见 [GITHUB_PROXY_PREFIX]），
  * 检查请求失败自动回退直连；下载按钮同时提供加速地址与 GitHub 原地址。
@@ -90,6 +97,9 @@ private enum class ReleaseChannel(val label: String) {
     DEV("开发版"),
 }
 
+/** 等待旧系统存储权限授权的 APK 下载请求。 */
+private data class PendingApkDownload(val url: String, val assetName: String?)
+
 /**
  * 更新页正文（B7.4）：不带 Scaffold / 顶栏，供两处复用——
  * 独立页 [AppReleaseScreen]，以及设置页的「更新」分页（`SettingsScreen` 的 tab 2）。
@@ -105,6 +115,26 @@ fun AppReleaseContent(
     // null = 加载中；非空即对应通道检查的终态。
     var stableState by remember { mutableStateOf<ReleaseCheck?>(null) }
     var devState by remember { mutableStateOf<DevReleaseCheck?>(null) }
+    var pendingDownload by remember { mutableStateOf<PendingApkDownload?>(null) }
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val pending = pendingDownload
+        pendingDownload = null
+        when {
+            pending == null -> Unit
+            granted -> startApkDownload(context, pending.url, pending.assetName)
+            else -> Toast.makeText(context, "未授予存储权限，无法调用系统下载", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val downloadApk: (String, String?) -> Unit = { url, assetName ->
+        if (needsLegacyStoragePermission(context)) {
+            pendingDownload = PendingApkDownload(url, assetName)
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            startApkDownload(context, url, assetName)
+        }
+    }
 
     val reloadStable: () -> Unit = {
         stableState = null
@@ -202,6 +232,7 @@ fun AppReleaseContent(
                     versionCode = BuildConfig.VERSION_CODE,
                     releases = result.releases,
                     context = context,
+                    onDownload = downloadApk,
                 )
 
                 ReleaseCheck.Failed -> FailedBlock(onRetry = reloadStable)
@@ -213,6 +244,7 @@ fun AppReleaseContent(
                 is DevReleaseCheck.Available -> DevAvailableBlock(
                     release = result.release,
                     context = context,
+                    onDownload = downloadApk,
                 )
 
                 DevReleaseCheck.NotFound -> DevMissingBlock()
@@ -240,6 +272,7 @@ private fun StableReleasesBlock(
     versionCode: Int,
     releases: List<GithubRelease>,
     context: Context,
+    onDownload: (url: String, assetName: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isDev = isDevVersion(currentVersion)
@@ -294,12 +327,12 @@ private fun StableReleasesBlock(
             }
         } else {
             releases.forEach { release ->
-                StableReleaseCard(release = release, context = context)
+                StableReleaseCard(release = release, context = context, onDownload = onDownload)
             }
         }
 
         Text(
-            text = "下载默认走 GitHub 加速代理（$GITHUB_PROXY_PREFIX）；打不开时可用原地址。",
+            text = "下载调用系统下载服务（默认走 GitHub 加速代理 $GITHUB_PROXY_PREFIX）；完成后在通知栏点击安装。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -311,6 +344,7 @@ private fun StableReleasesBlock(
 private fun StableReleaseCard(
     release: GithubRelease,
     context: Context,
+    onDownload: (url: String, assetName: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val apkUrl = release.apkAssetUrl
@@ -357,7 +391,11 @@ private fun StableReleaseCard(
             )
 
             if (apkUrl != null) {
-                DownloadButtonsRow(apkUrl = apkUrl, context = context)
+                DownloadButtonsRow(
+                    apkUrl = apkUrl,
+                    assetName = release.apkAsset?.name,
+                    onDownload = onDownload,
+                )
             } else {
                 Text(
                     text = "该版本未附带 APK，请在浏览器打开 Release 页查看。",
@@ -376,11 +414,12 @@ private fun StableReleaseCard(
     }
 }
 
-/** 同一行两个下载按钮：左「代理加速」、右「原地址」。 */
+/** 同一行两个下载按钮：左「代理加速」、右「原地址」，均交给系统下载服务。 */
 @Composable
 private fun DownloadButtonsRow(
     apkUrl: String,
-    context: Context,
+    assetName: String?,
+    onDownload: (url: String, assetName: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -389,11 +428,11 @@ private fun DownloadButtonsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Button(
-            onClick = { openUrl(context, toGitHubProxyUrl(apkUrl)) },
+            onClick = { onDownload(toGitHubProxyUrl(apkUrl), assetName) },
             modifier = Modifier.weight(1f),
         ) { Text("代理加速") }
         OutlinedButton(
-            onClick = { openUrl(context, apkUrl) },
+            onClick = { onDownload(apkUrl, assetName) },
             modifier = Modifier.weight(1f),
         ) { Text("原地址") }
     }
@@ -404,6 +443,7 @@ private fun DownloadButtonsRow(
 private fun DevAvailableBlock(
     release: GithubRelease,
     context: Context,
+    onDownload: (url: String, assetName: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val apkUrl = release.apkAssetUrl
@@ -462,9 +502,13 @@ private fun DevAvailableBlock(
         }
 
         if (apkUrl != null) {
-            DownloadButtonsRow(apkUrl = apkUrl, context = context)
+            DownloadButtonsRow(
+                apkUrl = apkUrl,
+                assetName = release.apkAsset?.name,
+                onDownload = onDownload,
+            )
             Text(
-                text = "下载默认走 GitHub 加速代理（$GITHUB_PROXY_PREFIX）；打不开时可用原地址。",
+                text = "下载调用系统下载服务（默认走 GitHub 加速代理 $GITHUB_PROXY_PREFIX）；完成后在通知栏点击安装。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -539,9 +583,29 @@ private fun FailedBlock(
     }
 }
 
+/** Android 9 及以下写公共「下载」目录需要运行时存储权限；Android 10+ 不需要。 */
+private fun needsLegacyStoragePermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        ) != PackageManager.PERMISSION_GRANTED
+
+/** 调用系统下载服务入队 APK，并用 Toast 反馈结果（不启动浏览器、不在应用内直接下载）。 */
+private fun startApkDownload(context: Context, url: String, assetName: String?) {
+    val fileName = apkDownloadFileName(assetName)
+    val result = enqueueApkDownload(context, url, fileName)
+    val message = if (result.isSuccess) {
+        "已交给系统下载，完成后在通知栏点击安装"
+    } else {
+        "调用系统下载失败"
+    }
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
+
 /**
- * 拉起系统浏览器 / 下载器打开 URL；没有可处理的应用时只弹 Toast，不让页面崩。
- * 这里只做外部跳转，应用本身不下载、不安装。
+ * 拉起系统浏览器打开 Release 页等普通链接；没有可处理的应用时只弹 Toast，不让页面崩。
+ * APK 下载按钮不走这里，而是交给系统下载服务。
  */
 private fun openUrl(context: Context, url: String?) {
     if (url.isNullOrBlank()) return

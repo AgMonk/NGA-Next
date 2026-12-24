@@ -26,7 +26,7 @@ import java.time.format.DateTimeFormatter
  * `deploy-auto.ps1`、`installer/install.ps1.template` 的默认代理前缀 `https://v4.gh-proxy.org/`）：
  * 请求与下载均**代理优先、直连兜底**。
  *
- * 本文件不做任何自动下载 / 安装 / 写文件；网络只发 GET，下载动作交给系统浏览器 / 下载器。
+ * 本文件不做任何自动下载 / 安装 / 写文件；网络只发 GET，下载按钮由界面交给系统下载服务。
  */
 
 /** GitHub Release 资产条目（挑 APK 与展示下载次数需要的字段）。 */
