@@ -1391,6 +1391,7 @@ if(z.__imgC.firstChild && z.__imgC.firstChild.src.substr(0,10)=='data:image'){
 		)
 	}
 
+z.__urlKey = url.replace(/^([^.]+)\..+/,'$1')
 z.__infoC.innerHTML=''
 
 if(!utf8oname && typeof(attach)=='string')
@@ -2730,12 +2731,25 @@ op._.addContent(
 			)
 op._.show()
 
+var na = {}
+Array.prototype.forEach.call(this.o_attachList.childNodes,function(o){
+	var g
+	try{
+	g = o.__imgC.getElementsByTagName('img')[0]
+	}catch(e){}
+	if(g && g.src.substr(0,4)!='http'){
+		console.log(o.__urlKey)
+		na[o.__urlKey] = g.src;
+		}
+	})
+
 ubbcode.bbsCode({c:pc,
-	opt:1,
+	opt:1 | 131072,
 	tId:Math.floor(Math.random*10000),
 	pId:Math.floor(Math.random*10000),
 	authorId:w.__CURRENT_UID,
 	noImg:0,
+	waitApplyAttch:na,
 	rvrc:w.__GP.rvrc,
 	isLesser:w.__GP.lesser,
 	callBack:function(){window.setTimeout(function(){op._.show();opc.style.visibility='inherit'},500)}
