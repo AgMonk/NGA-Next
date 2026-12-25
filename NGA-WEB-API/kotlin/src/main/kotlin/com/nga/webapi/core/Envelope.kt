@@ -66,8 +66,8 @@ data class Envelope(
             val errorEl = root["error"]
             val msg = (root["__MESSAGE"] ?: root["message"])?.jsonPrimitive?.content
 
-            val code: Int
-            val detail: String?
+            var code: Int
+            var detail: String?
             when (errorEl) {
                 null -> { code = 0; detail = null }
                 is JsonObject -> {
@@ -93,7 +93,58 @@ data class Envelope(
                     detail = if (code == 0) null else msg
                 }
             }
+            // 部分 `__output=8` 响应只在 `data.__MESSAGE` 里给业务码：
+            // `{"0":59,"1":"此回复正等待审核","3":403}`（数字键对象或数组），
+            // 而顶层 `error` 缺失 / 为 0。对齐 web-vite 的 `replyDiagnosis`：
+            // `[0]` 既可能是 `59:文案`，也可能只是纯数字码，文案在 `[1]`。
+            if (code == 0) {
+                val lines = dataMessageLines(root["data"])
+                val head = lines.firstOrNull()?.trim().orEmpty()
+                if (head.isNotEmpty()) {
+                    val parsed = parseMessageHead(head, lines.getOrNull(1))
+                    // `0` / 空串仍是成功态；只有非 0 才升级成错误信封。
+                    if (parsed.first != 0) {
+                        code = parsed.first
+                        detail = parsed.second
+                    }
+                }
+            }
             return Envelope(code = code, message = detail ?: msg, element = root["data"])
+        }
+
+        /** `data.__MESSAGE` 可能为数字键对象或数组；按 `0/1/2…` 顺序取可读文案。 */
+        private fun dataMessageLines(data: JsonElement?): List<String> {
+            val message = (data as? JsonObject)?.get("__MESSAGE") ?: return emptyList()
+            return when (message) {
+                is kotlinx.serialization.json.JsonArray -> message.map { it.textOrNull().orEmpty() }
+                is JsonObject -> message.entries
+                    .sortedBy { it.key.toIntOrNull() ?: Int.MAX_VALUE }
+                    .map { it.value.textOrNull().orEmpty() }
+                else -> emptyList()
+            }
+        }
+
+        private val MESSAGE_HEAD_REGEX = Regex("""^\s*(\d+)\s*:\s*([\s\S]*)$""")
+
+        /**
+         * 解析 `__MESSAGE[0]`：既支持 `59:此回复正等待审核`，也支持纯数字码 `59`
+         * + `__MESSAGE[1]="此回复正等待审核"`（前者实测于 post.php prepare 错误）。
+         */
+        private fun parseMessageHead(head: String, next: String?): Pair<Int, String> {
+            val m = MESSAGE_HEAD_REGEX.matchEntire(head)
+            val nextText = next?.trim().orEmpty()
+            if (m != null) {
+                val code = m.groupValues[1].toIntOrNull() ?: -1
+                val text = m.groupValues[2].trim().ifEmpty { nextText }
+                    .ifEmpty { if (code > 0) "服务端错误码 $code" else head }
+                return code to text
+            }
+            val numeric = head.toIntOrNull()
+            if (numeric != null) {
+                val text = nextText.ifEmpty { head }
+                return numeric to text
+            }
+            return -1 to nextText.ifEmpty { head }
         }
     }
 }

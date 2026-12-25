@@ -151,6 +151,44 @@ class ReplyDiagnosisApiTest {
     }
 
     @Test
+    fun `explain 实际 HTTP 403 数字键错误形态 解析审核中原因`() = runBlocking {
+        server.respondStatus(
+            403,
+            """{"error":{"0":"59:此回复正等待审核","1":"<br/><a href='/nuke.php?__lib=view_privilege&__act=view&id=-993945'>[查看所需权限]</a>","2":""},"data":{"__MESSAGE":{"0":59,"1":"此回复正等待审核","3":403}},"encode":"gbk","time":1}""",
+        )
+
+        val reason = api.explain(pid = 888079094, tid = 47928797, fid = -993945)
+
+        assertEquals(59, reason!!.code)
+        assertEquals("此回复正等待审核", reason.message)
+    }
+
+    @Test
+    fun `explain 仅 data 数字键消息 无 error 首行 解析审核中原因`() = runBlocking {
+        server.respond(
+            """{"data":{"__MESSAGE":{"0":59,"1":"此回复正等待审核","3":403}},"time":1}""",
+        )
+
+        val reason = api.explain(pid = 888079094, tid = 47928797, fid = -993945)
+
+        assertEquals(59, reason!!.code)
+        assertEquals("此回复正等待审核", reason.message)
+    }
+
+    @Test
+    fun `explain 实际 HTTP 403 仅 data 数字键消息 解析审核中原因`() = runBlocking {
+        server.respondStatus(
+            403,
+            """{"data":{"__MESSAGE":{"0":59,"1":"此回复正等待审核","3":403}},"time":1}""",
+        )
+
+        val reason = api.explain(pid = 888079094, tid = 47928797, fid = -993945)
+
+        assertEquals(59, reason!!.code)
+        assertEquals("此回复正等待审核", reason.message)
+    }
+
+    @Test
     fun `positionOf 整帖已删 返回空`() = runBlocking {
         server.respond("""{"data":{"__T":{"tid":0,"fid":0}},"time":1}""")
 

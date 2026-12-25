@@ -540,7 +540,7 @@ curl -sS -X POST \
 
    - 主题页 hash 锚点定位失败时（`TopicReadView.scrollAndReport`）：`#P<pid>` / `#pid<pid>Anchor` 解析出 pid，`tid/fid` 已在 `detail` 里，只需一次 prepare；
    - 点 `[pid]` 旁 `+` 打开的「回复内容」弹窗取不到回复时（`PidPeekDialog` / `store/pidPeek`）：弹窗只有 pid，需先用 `read.php?pid=&__output=11` 的 `__T` 补 `tid/fid`（该楼不可见时 `__T` 照常返回），再发 prepare；
-   - Android 正文页 `pid + to=1` 定位后目标楼不在返回页（`TopicReadViewModel` / `TopicReadScreen`）、以及 `read.php?pid=` 反查 tid 失败（`HomeScreen` / `UserScreen` / `TopicReadScreen` 的 `[pid]` 链接）：都先走 `ReplyDiagnosisApi.explain` 发一次 `action=reply` 只读 prepare，有结论展示服务端报错，无结论回退「找不到对应楼层」。
+   - Android 正文页 `pid + to=1` 定位后目标楼不在返回页（`TopicReadViewModel` / `TopicReadScreen`）、以及 `read.php?pid=` 反查 tid 失败（`HomeScreen` / `UserScreen` / `TopicReadScreen` 的 `[pid]` 链接）：都先走 `ReplyDiagnosisApi.explain` 发一次 `action=reply` 只读 prepare，有结论展示服务端报错，无结论回退「找不到对应楼层」。Android 共享 `Envelope.of` 也兼容 `data.__MESSAGE` 数字键对象/数组的「`[0]`=纯数字码、`[1]`=文案」形态（不依赖顶层 `error.0` 是否带 `code:` 前缀），`ReplyDiagnosisApiTest` 覆盖真实 HTTP 403、纯 `__MESSAGE` 形态与数字键错误形态。
 
    ⚠️ **不能在「该楼层当前不可见」的占位块上加按钮**：占位槽只有 `lou`，`item` 是 `undefined`，**拿不到 pid**，无法发起诊断（用户指正，2026-12-11）。
 
