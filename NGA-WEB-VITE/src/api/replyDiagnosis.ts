@@ -91,11 +91,25 @@ export async function diagnoseInvisibleReply(p: {
   const errObj =
     err && typeof err === 'object' && !Array.isArray(err) ? (err as Record<string, unknown>) : undefined
 
-  // 文案形如 "58:此回复被锁定"
-  const head = String(msg[0] ?? errObj?.['0'] ?? '')
+  // 文案形如 "58:此回复被锁定"；但 `__MESSAGE` 数字键对象/数组里
+  // `0` 可能只是纯数字错误码（实测审核中：`{"0":59,"1":"此回复正等待审核","3":403}`），
+  // 此时消息在 `1`。两种形态都要解析，不能只匹配 `code:message`。
+  const msgHead = String(msg[0] ?? '').trim()
+  const errHead = String(errObj?.['0'] ?? '').trim()
+  const head = msgHead || errHead
   const m = /^\s*(\d+)\s*:\s*([\s\S]*)$/.exec(head)
-  const code = m ? Number(m[1]) : undefined
-  const message = (m ? m[2] : '') || String(msg[1] ?? '') || (code ? `服务端错误码 ${code}` : '')
+  let code: number | undefined
+  let message = ''
+  if (m) {
+    code = Number(m[1])
+    message = m[2].trim()
+  } else if (/^\d+$/.test(head)) {
+    code = Number(head)
+    message = String(msg[1] ?? '').trim()
+  } else {
+    message = head
+  }
+  if (!message) message = String(msg[1] ?? '').trim() || (code ? `服务端错误码 ${code}` : '')
   const extra = [msg[2], errObj?.['1'], errObj?.['2']]
     .filter((x) => typeof x === 'string' && x)
     .join(' ')
