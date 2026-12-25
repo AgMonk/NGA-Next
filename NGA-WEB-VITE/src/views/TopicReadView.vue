@@ -18,7 +18,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchReplyLocation, fetchTopic, type ReplyItem, type TopicDetail } from '@/api/topicRead'
 import type { QuotedPreview, SendPostResult } from '@/api/post'
-import { explainInvisibleReply } from '@/api/replyDiagnosis'
+import { explainInvisibleReply, floorLocationFailureText } from '@/api/replyDiagnosis'
 import TopicReplyItem from '@/components/TopicReplyItem.vue'
 import QuickReplyDialog from '@/components/QuickReplyDialog.vue'
 import CommentDialog from '@/components/CommentDialog.vue'
@@ -246,15 +246,11 @@ async function scrollAndReport(hash: string) {
   const m = /^#(?:P|pid)(\d+)/i.exec(hash)
   const pid = m ? Number(m[1]) : 0
   if (!pid) {
-    ElMessage.warning('目标楼层不在当前页（可能已删除、审核中或被屏蔽）')
+    ElMessage.warning('找不到对应楼层')
     return
   }
   const reason = await explainInvisibleReply(pid, { tid: detail.value?.tid, fid: detail.value?.fid })
-  ElMessage.warning(
-    reason
-      ? `目标楼层不可见：${reason.message}`
-      : '目标楼层不在当前页（可能已删除、审核中或被屏蔽）',
-  )
+  ElMessage.warning(floorLocationFailureText(reason))
 }
 
 async function load() {
@@ -449,8 +445,11 @@ async function syncLoad() {
           hash,
         })
         return // 换页：replace 触发 watch 走正常加载
-      } catch (e) {
-        errorText.value = e instanceof Error ? e.message : String(e)
+      } catch {
+        // to=1 定位失败也先发一次只读 reply prepare 问原因（审核中/锁定等），
+        // 问不出结论再回退「找不到对应楼层」。
+        const reason = await explainInvisibleReply(pid)
+        errorText.value = floorLocationFailureText(reason)
         loading.value = false
         return
       }

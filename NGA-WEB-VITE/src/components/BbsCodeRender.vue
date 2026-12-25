@@ -31,6 +31,7 @@ import { RouterLink, useRouter, type RouteLocationRaw } from 'vue-router'
 import { ElImage, ElMessage } from 'element-plus'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation, anonymousNameOf } from '@/api/topicRead'
+import { explainInvisibleReply, floorLocationFailureText } from '@/api/replyDiagnosis'
 import { resolveUserByNameOrUid } from '@/api/user'
 import { toProxyUrl } from '@/utils/imageUrl'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
@@ -174,11 +175,11 @@ export default defineComponent({
           query: { page: String(loc.page) },
           hash: `#P${loc.pid || pid}`,
         })
-      } catch (e) {
-        // 定位失败是请求/数据问题，不能报成「功能暂未开放」（会把用户引向错误结论）
-        ElMessage.warning(
-          `楼层定位失败：${e instanceof Error ? e.message : String(e)}`,
-        )
+      } catch {
+        // 定位失败是请求/数据问题，不能报成「功能暂未开放」（会把用户引向错误结论）；
+        // 先发一次只读 reply prepare 问服务端原因，问不出再回退「找不到对应楼层」。
+        const reason = await explainInvisibleReply(pid)
+        ElMessage.warning(floorLocationFailureText(reason))
       }
     }
 

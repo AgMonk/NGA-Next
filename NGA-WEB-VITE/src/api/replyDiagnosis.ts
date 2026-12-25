@@ -23,7 +23,7 @@ export interface ReplyPosition {
 
 /** 服务端给出的不可见原因 */
 export interface InvisibleReason {
-  /** 服务端错误码：`58`=此回复被锁定、`23`=非作者/版主、`56`=版面 ID 不存在… */
+  /** 服务端错误码：`58`=此回复被锁定、`59`=此回复正等待审核、`23`=非作者/版主、`56`=版面 ID 不存在… */
   code?: number
   /** 服务端原文（`__MESSAGE[1]` / `error[0]` 去掉 `code:` 前缀） */
   message: string
@@ -126,12 +126,28 @@ export async function explainInvisibleReply(
       fid = pos.fid
     }
     const r = await diagnoseInvisibleReply({ pid, tid, fid })
-    // 39 = 发言冷却、2048 = 未登录/参数：都不是"这楼为什么看不见"
-    if (r.code === 39 || r.code === 2048) return undefined
+    // 1 = 未登录、39 = 发言冷却、2048 = 未登录/参数：都不是"这楼为什么看不见"
+    if (r.code === 1 || r.code === 39 || r.code === 2048) return undefined
     // 没报错 = 该楼可回复，说明它本身可见，只是页面没渲染/翻页没到位
     if (!r.code) return undefined
     return r
   } catch {
     return undefined
   }
+}
+
+/**
+ * 楼层定位失败时给用户的提示文案（与 Android `floorLocationFailureText` 对齐）。
+ *
+ * - 有服务端诊断结论：展示报错原文 `服务端：<code>:<message>`（如 `59:此回复正等待审核`）；
+ * - 问不出原因：回退通用提示「找不到对应楼层」。
+ */
+export function floorLocationFailureText(reason?: InvisibleReason): string {
+  if (!reason) return '找不到对应楼层'
+  const code = reason.code
+  const message = reason.message.trim()
+  if (code !== undefined) {
+    return message ? `服务端：${code}:${message}` : `服务端错误码 ${code}`
+  }
+  return message || '找不到对应楼层'
 }

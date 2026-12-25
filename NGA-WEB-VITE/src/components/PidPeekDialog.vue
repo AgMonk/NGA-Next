@@ -13,6 +13,7 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import { fetchReplyLocation } from '@/api/topicRead'
+import { explainInvisibleReply, floorLocationFailureText } from '@/api/replyDiagnosis'
 import { usePidPeekStore, type PidPeekBlock } from '@/stores/pidPeek'
 import { useAccountsStore } from '@/stores/accounts'
 
@@ -76,8 +77,9 @@ async function goToReply(pid: number) {
       query: { page: String(loc.page) },
       hash: `#P${loc.pid || pid}`,
     })
-  } catch (e) {
-    ElMessage.error(`定位回复失败：${e instanceof Error ? e.message : String(e)}`)
+  } catch {
+    const reason = await explainInvisibleReply(pid)
+    ElMessage.warning(floorLocationFailureText(reason))
   }
 }
 </script>
