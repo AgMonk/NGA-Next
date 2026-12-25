@@ -231,6 +231,37 @@ data class TopicUserMeta(
     /** `__F.custom_level` 解析结果，按 rank 降序。 */
     val customLevels: List<CustomLevel> = emptyList(),
 ) {
+    /**
+     * 合并同主题另一页的用户元信息。
+     *
+     * 服务端每页的 `__GROUPS` / `__MEDALS` / `__REPUTATIONS` 只带**当前页用户引用到的条目**
+     * （实测 tid=48163608 第 1 页有 66=Old God，第 2 页没有该组），所以跨页必须取并集，
+     * 不能拿后加载页的整表覆盖主题级元信息，否则预加载邻页会把当前页楼层的组名/徽章冲掉。
+     */
+    fun merge(other: TopicUserMeta): TopicUserMeta {
+        val kind = reputationKind ?: other.reputationKind
+        val values = when {
+            reputationKind == null -> other.reputationValues
+            other.reputationKind == null || other.reputationKind == reputationKind ->
+                reputationValues + other.reputationValues
+            else -> reputationValues
+        }
+        val name = when {
+            reputationName != null && (other.reputationKind == null || other.reputationKind == reputationKind) ->
+                reputationName
+            other.reputationKind == null || other.reputationKind == kind -> other.reputationName ?: reputationName
+            else -> reputationName
+        }
+        return TopicUserMeta(
+            groups = groups + other.groups,
+            medals = medals + other.medals,
+            reputationKind = kind,
+            reputationName = name,
+            reputationValues = values,
+            customLevels = customLevels.ifEmpty { other.customLevels },
+        )
+    }
+
     /** 用户组名；无 `memberid` 或表里没有该组时为 null。 */
     fun groupNameOf(user: NgaUser?): String? =
         user?.let { groups[it.memberid] }?.takeIf { it.isNotBlank() }

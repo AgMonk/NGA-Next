@@ -1495,7 +1495,7 @@ class TopicReadViewModel(
             title = result.header?.subject ?: current.title,
             forumName = result.forumName ?: current.forumName,
             attachBase = result.attachBase ?: current.attachBase,
-            userMeta = result.userMeta.takeIf { it != TopicUserMeta() } ?: current.userMeta,
+            userMeta = current.userMeta.merge(result.userMeta),
             topicAuthorId = result.header?.authorid?.takeIf { it > 0 } ?: current.topicAuthorId,
             vote = result.vote ?: current.vote,
             pages = cleanedPages,
