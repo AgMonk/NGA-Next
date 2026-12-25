@@ -1,13 +1,14 @@
 name: android-jpc-dev
 
-# Android 开发版（Debug）自动打包，与本地 `tools/publish-dev.ps1` 产物/下载地址保持一致：
+# Android 开发版（Debug）自动打包与发布：
 #   - main 推送命中 Android 相关路径（NGA-ANDROID-JPC / NGA-WEB-API/kotlin /
 #     NGA-BBSCODE-TO-JSON/kotlin / 本工作流文件）时立即触发；
 #   - 另保留每小时第 05 分（UTC 的分钟与北京时间相同）巡检兜底（GitHub schedule 可能延迟/丢事件）；
-#   - tag 指向的提交 == main 最新提交 → 跳过；否则重新打包 Debug APK；
-#   - 打包成功后删除旧的 tag 与 Release，再用同一个 tag 指向本次提交重建预发布 Release，
-#     资产固定名 `NGA-Next-dev.apk`，下载链接不变：
-#       https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk
+#   - 最新开发版 tag 指向的提交 == main 最新提交 → 跳过；否则重新打包 Debug APK；
+#   - 每次发布使用独立 tag：`android-jpc-dev-<打包时间 yyyyMMdd-HHmmss>`（UTC+8），
+#     预发布（prerelease，`--latest=false`），资产固定名 `NGA-Next-dev.apk`；
+#   - 发布后清理历史开发版，只保留最新 5 个时间戳 tag 的 Release 与 tag（与正式版一致）；
+#     同时清理迁移前的旧固定滚动标签 `android-jpc-dev`。
 #   - Debug 签名使用仓库 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（DESKTOP-2I9ES8H 本机
 #     ~/.android/debug.keystore），与本地开发版同签名，可覆盖安装并保留登录态。
 
@@ -26,7 +27,7 @@ on:
   workflow_dispatch: # 允许手动触发
     inputs:
       force:
-        description: '强制重新打包并发布（忽略标签是否已指向最新提交）'
+        description: '强制重新打包并发布（忽略最新开发版标签是否已指向最新提交）'
         type: boolean
         default: false
 
@@ -39,12 +40,13 @@ concurrency:
 
 env:
   APP_DIR: NGA-ANDROID-JPC
-  TAG: android-jpc-dev
+  TAG_PREFIX: android-jpc-dev-
+  LEGACY_TAG: android-jpc-dev
   ASSET_NAME: NGA-Next-dev.apk
 
 jobs:
   check:
-    name: 检查标签是否指向最新提交
+    name: 检查最新开发版标签是否指向最新提交
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.check.outputs.build }}
@@ -56,28 +58,39 @@ jobs:
           fetch-depth: 0 # 需要本地 tag 才能解析旧标签指向的提交
           fetch-tags: true
 
-      - name: 比对 android-jpc-dev 与最新提交
+      - name: 比对最新开发版标签与最新提交
         id: check
         env:
           FORCE: ${{ inputs.force }}
         run: |
           LATEST=$(git rev-parse HEAD)
-          # ^{commit} 兼容轻量标签与附注标签
-          TAG_SHA=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" 2>/dev/null || true)
+          # 只把带打包时间后缀的开发版 tag 视为「当前开发版」
+          PREV_TAG=$(git tag -l "${TAG_PREFIX}*" --sort=-creatordate \
+            | grep -E '^android-jpc-dev-[0-9]{8}-[0-9]{6}$' | head -n 1 || true)
+          TAG_SHA=""
+          if [ -n "$PREV_TAG" ]; then
+            # ^{commit} 兼容轻量标签与附注标签
+            TAG_SHA=$(git rev-parse -q --verify "refs/tags/${PREV_TAG}^{commit}" 2>/dev/null || true)
+          fi
+          PREV_SHA="$TAG_SHA"
+          # 首次迁移时用旧固定标签的提交作为 Release notes 基线
+          if [ -z "$PREV_SHA" ]; then
+            PREV_SHA=$(git rev-parse -q --verify "refs/tags/${LEGACY_TAG}^{commit}" 2>/dev/null || true)
+          fi
           echo "最新提交：$LATEST"
-          echo "标签 $TAG 指向：${TAG_SHA:-（不存在）}"
-          echo "prev_sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
+          echo "最新开发版标签：${PREV_TAG:-（不存在）} -> ${TAG_SHA:-（不存在）}"
+          echo "prev_sha=$PREV_SHA" >> "$GITHUB_OUTPUT"
           if [ "$FORCE" = "true" ]; then
             echo "手动强制发布，继续执行"
             echo "build=true" >> "$GITHUB_OUTPUT"
           elif [ -z "$TAG_SHA" ]; then
-            echo "标签 $TAG 不存在，开始打包"
+            echo "尚无带时间戳的开发版标签，开始打包"
             echo "build=true" >> "$GITHUB_OUTPUT"
           elif [ "$TAG_SHA" != "$LATEST" ]; then
-            echo "标签未指向最新提交，开始打包"
+            echo "最新开发版标签未指向最新提交，开始打包"
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
-            echo "标签已指向最新提交，跳过本次打包"
+            echo "最新开发版标签已指向最新提交，跳过本次打包"
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -90,13 +103,22 @@ jobs:
       contents: write # 删除/创建 tag 与 Release 必需
     env:
       PREV_SHA: ${{ needs.check.outputs.prev_sha }}
-      TZ: Asia/Shanghai # Release notes 与标题使用北京时间
+      TZ: Asia/Shanghai # tag 打包时间、Release notes 与标题使用北京时间
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0 # 生成 Release notes 需要完整历史
           fetch-tags: true
+
+      - name: 生成开发版标签（打包时间后缀）
+        run: |
+          NOW=$(date '+%Y%m%d-%H%M%S')
+          BUILD_TIME=$(date '+%Y-%m-%d %H:%M:%S')
+          TAG="${TAG_PREFIX}${NOW}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "BUILD_TIME=$BUILD_TIME" >> "$GITHUB_ENV"
+          echo "开发版标签：$TAG（打包时间 $BUILD_TIME UTC+8）"
 
       - name: 检查 Debug 签名 Secret 是否存在
         env:
@@ -177,7 +199,7 @@ jobs:
           SHA: ${{ steps.package.outputs.sha256 }}
           SIZE_MB: ${{ steps.package.outputs.size_mb }}
         run: |
-          NOW=$(date '+%Y-%m-%d %H:%M')
+          NOW="${BUILD_TIME:-$(date '+%Y-%m-%d %H:%M:%S')}"
           COMMIT_SHORT=$(git rev-parse --short HEAD)
           WATCH_PATHS='NGA-ANDROID-JPC NGA-WEB-API/kotlin NGA-BBSCODE-TO-JSON/kotlin'
           if [ -n "$PREV_SHA" ]; then
@@ -208,23 +230,14 @@ jobs:
           echo "title=Android 开发版 $NOW" >> "$GITHUB_OUTPUT"
         id: notes
 
-      - name: 移除旧标签与旧 Release 并用该标签发布
+      - name: 发布本次开发版（独立时间戳 tag）
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           APK_PATH: ${{ steps.package.outputs.path }}
           TITLE: ${{ steps.notes.outputs.title }}
         run: |
-          # 先删旧 Release（--cleanup-tag 同时删除远端 tag）
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "删除已有 Release：$TAG"
-            gh release delete "$TAG" --yes --cleanup-tag
-          fi
-          # 兜底：Release 不存在但 tag 还在时，单独删除远端 tag
-          if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
-            echo "删除已有远端标签：$TAG"
-            git push origin ":refs/tags/$TAG"
-          fi
-          # 用同一个固定 tag 指向本次最新提交并创建预发布（不改动 main 的 latest Release）
+          # 每次构建使用独立的 `android-jpc-dev-<打包时间>` tag 指向本次提交，创建预发布（不改动 main 的 latest Release）
+          echo "创建开发版预发布：$TAG（$TITLE）"
           gh release create "$TAG" "$APK_PATH" \
             --title "$TITLE" \
             --notes-file "$RUNNER_TEMP/notes.md" \
@@ -245,3 +258,53 @@ jobs:
             exit 1
           fi
           echo "校验通过：$TAG -> $REMOTE_TAG_SHA，资产 $ASSET_NAME 存在"
+
+      - name: 清理历史开发版（保留最新 5 个 Release 与 tag）
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          KEEP: '5'
+        run: |
+          # 只匹配带打包时间后缀的开发版 tag；按时间戳从新到旧排序，保留前 $KEEP 个
+          list_dev_tags() {
+            git ls-remote --tags --refs origin \
+              | awk '{sub("refs/tags/", "", $2); print $2}' \
+              | grep -E '^android-jpc-dev-[0-9]{8}-[0-9]{6}$' \
+              | sort -r
+          }
+          mapfile -t TAGS < <(list_dev_tags)
+          echo "android-jpc 开发版 tag 共 ${#TAGS[@]} 个（从新到旧）：${TAGS[*]:-（无）}"
+          if [ "${#TAGS[@]}" -gt "$KEEP" ]; then
+            for OLD in "${TAGS[@]:$KEEP}"; do
+              # 双保险：本次刚发布的 tag 永不清理
+              if [ "$OLD" = "$TAG" ]; then
+                echo "跳过本次发布的 tag：$OLD"
+                continue
+              fi
+              echo "清理旧开发版：$OLD"
+              # 先删 Release（--cleanup-tag 会一并删除对应 tag）
+              if gh release view "$OLD" >/dev/null 2>&1; then
+                gh release delete "$OLD" --yes --cleanup-tag
+              fi
+              # 兜底：Release 不存在或 tag 未被一并删除时，单独删除远端 tag
+              if [ -n "$(git ls-remote --tags origin "refs/tags/$OLD")" ]; then
+                git push origin ":refs/tags/$OLD"
+              fi
+            done
+          else
+            echo "数量不超过 $KEEP 个，无需清理历史版本"
+          fi
+          # 迁移清理：旧固定滚动标签 android-jpc-dev 已由时间戳 tag 取代
+          if gh release view "$LEGACY_TAG" >/dev/null 2>&1; then
+            echo "清理旧固定开发版 Release：$LEGACY_TAG"
+            gh release delete "$LEGACY_TAG" --yes --cleanup-tag
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$LEGACY_TAG")" ]; then
+            echo "清理旧固定开发版远端标签：$LEGACY_TAG"
+            git push origin ":refs/tags/$LEGACY_TAG"
+          fi
+          mapfile -t REMAIN < <(list_dev_tags)
+          echo "清理完成，android-jpc 开发版 tag 剩余 ${#REMAIN[@]} 个：${REMAIN[*]:-（无）}"
+          if [ "${#REMAIN[@]}" -gt "$KEEP" ]; then
+            echo "清理后开发版 tag 仍多于 $KEEP 个" >&2
+            exit 1
+          fi

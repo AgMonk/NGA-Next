@@ -79,23 +79,23 @@ NGA-ANDROID-JPC/
 
 触发词：「发开发版」「开发版发布」「打包开发版」（命中时直接执行，不要只给方案）。
 
-**机制**（`.github/workflows/android-jpc-dev.yml`，push 即时触发 + 每小时巡检兜底 + 固定下载地址）：
+**机制**（`.github/workflows/android-jpc-dev.yml`，push 即时触发 + 每小时巡检兜底 + 时间戳 tag 发布，保留最新 5 个）：
 
-- 固定 tag `android-jpc-dev` 同时是「当前开发版指向哪个提交」的标记；资产固定命名 `NGA-Next-dev.apk`，预发布（prerelease，`--latest=false`，不抢正式版 latest）。下载链接保持不变：
-  - 原地址：`https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk`
-  - 加速（仓库约定的 `v4.gh-proxy.org` 前缀）：`https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk`
+- 每次构建使用独立 tag `android-jpc-dev-<打包时间 yyyyMMdd-HHmmss>`（UTC+8），指向本次 `GITHUB_SHA`，创建预发布 Release（prerelease，`--latest=false`，不抢正式版 latest）；资产固定命名 `NGA-Next-dev.apk`，下载地址随 tag 变化。
+- 发布成功后清理历史开发版：按时间戳从新到旧只保留最新 5 个 `android-jpc-dev-yyyyMMdd-HHmmss` 的 Release 与 tag，其余删除；迁移前的旧固定滚动标签 `android-jpc-dev` 也一并清理。
 - 触发：
   - `push`：推送到 `main` 且改动命中 `NGA-ANDROID-JPC/**`、`NGA-WEB-API/kotlin/**`、`NGA-BBSCODE-TO-JSON/kotlin/**`、`.github/workflows/android-jpc-dev.yml` 时立即触发。
   - `schedule`：每小时第 05 分巡检兜底（GitHub 的 schedule 可能延迟甚至丢事件，不能作为唯一触发）。
-  - 以上两种事件和 `workflow_dispatch` 都会先由 `check` job 比对 `android-jpc-dev` 指向的提交与 `main` 最新提交 `HEAD`：相同则跳过，不同（或 tag 不存在）才打包。
-  - `workflow_dispatch`：手动触发，输入 `force=true` 可忽略 tag 是否已指向最新提交，强制重打当前 `main`。
+  - 以上两种事件和 `workflow_dispatch` 都会先由 `check` job 找最新的 `android-jpc-dev-yyyyMMdd-HHmmss` tag：若它指向的提交与 `main` 最新提交 `HEAD` 相同则跳过，不同（或尚无时间戳 tag）才打包。
+  - `workflow_dispatch`：手动触发，输入 `force=true` 可忽略最新开发版 tag 是否已指向最新提交，强制重打当前 `main`（生成新的时间戳 tag/Release）。
 - `build` job 做什么：
-  1. 校验仓库 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（`DESKTOP-2I9ES8H` 本机 `~/.android/debug.keystore` 的 base64）存在 → JDK 17 → 用 runner 自带 `sdkmanager` 补装 `platforms;android-37.1`、`build-tools;37.0.0`、`platform-tools`（不用 `android-actions/setup-android`）。
+  1. 按北京时间生成本次 tag `android-jpc-dev-yyyyMMdd-HHmmss`；校验仓库 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（`DESKTOP-2I9ES8H` 本机 `~/.android/debug.keystore` 的 base64）存在 → JDK 17 → 用 runner 自带 `sdkmanager` 补装 `platforms;android-37.1`、`build-tools;37.0.0`、`platform-tools`（不用 `android-actions/setup-android`）。
   2. `gradle/actions/setup-gradle` 缓存 `~/.gradle`；把 Secret 还原到 runner 的 `~/.android/debug.keystore`（校验能用默认密码 `android` 打开、别名 `androiddebugkey`），用这把固定 keystore 签名，可覆盖安装此后的 Actions 开发版并保留登录态。注意：Secret 来自 `DESKTOP-2I9ES8H` 的 `~/.android/debug.keystore`，与其它机器（如 `GIN-WORK`）本地 `~/.android/debug.keystore` 不是同一把 key，证书指纹不同。
   3. `chmod +x gradlew` → `./gradlew :app:assembleDebug --no-daemon --console=plain`；产物复制为 `NGA-Next-dev.apk` 并算 SHA-256 与体积。
-  4. 生成 Release notes：构建时间（UTC+8）、提交短 SHA @ `main`、构建类型、产物与 SHA-256、自上次开发版（`<!-- dev-sha:... -->` 记录的提交）以来 `NGA-ANDROID-JPC` / `NGA-WEB-API/kotlin` / `NGA-BBSCODE-TO-JSON/kotlin` 的提交（首次发布列最近 10 条）。
-  5. 删除旧 Release（`gh release delete --yes --cleanup-tag`，兜底单独推删远端 tag）→ 用同一 tag `android-jpc-dev` 指向本次 `GITHUB_SHA` 重建预发布 Release（`--prerelease --latest=false`）→ 校验 Release 非草稿/预发布、资产 `NGA-Next-dev.apk` 存在、远端 tag 指向 `GITHUB_SHA`。
-- `concurrency: android-jpc-dev`（不取消进行中的运行），同一时刻只有一轮打包。
+  4. 生成 Release notes：构建时间（UTC+8）、提交短 SHA @ `main`、构建类型、产物与 SHA-256、自上次开发版（最新时间戳 tag 的 `<!-- dev-sha:... -->` 记录，首次迁移回退旧固定标签）以来 `NGA-ANDROID-JPC` / `NGA-WEB-API/kotlin` / `NGA-BBSCODE-TO-JSON/kotlin` 的提交（首次发布列最近 10 条）。
+  5. 用本次时间戳 tag 创建预发布 Release（`--target "$GITHUB_SHA" --prerelease --latest=false`）→ 校验 Release 非草稿/预发布、资产 `NGA-Next-dev.apk` 存在、远端 tag 指向 `GITHUB_SHA`。
+  6. 清理旧开发版 Release/远端 tag：只保留最新 5 个时间戳 tag（本次发布的双保险永不删）；旧固定标签 `android-jpc-dev` 的 Release 与 tag 也清理掉。
+- `concurrency: android-jpc-dev`（不取消进行中的运行），同一时刻只有一轮打包；开发版 channel 在设置-更新页展示最近最多 5 个 `android-jpc-dev-*` 预发布（缓存 `release:dev:v3`，6 小时，TTL 同正式版）。
 
 **执行步骤**（发开发版默认走 Actions）：
 
@@ -111,7 +111,7 @@ NGA-ANDROID-JPC/
    ```
 
 3. 轮询该 workflow run 直到 `completed`，核对 `conclusion=success`；失败时下载 job log 定位（常规检查：Secret 是否存在、keystore 能否打开、SDK 组件、`gradlew` 可执行位、资产/标签校验）。
-4. 核验：`GET /repos/AgMonk/NGA-Next/releases/tags/android-jpc-dev` 应为非 draft、`prerelease=true`，资产含 `NGA-Next-dev.apk`，且 `git ls-remote --tags --refs origin refs/tags/android-jpc-dev` 指向本次 `main` 提交。用户要下载地址时给**完整 URL**，不要给短链（用户明确反感短链预览）。
+4. 核验：`GET /repos/AgMonk/NGA-Next/releases?per_page=30` 中最新 `android-jpc-dev-yyyyMMdd-HHmmss` 应为非 draft、`prerelease=true`，资产含 `NGA-Next-dev.apk`，且 `git ls-remote --tags --refs origin refs/tags/<该 tag>` 指向本次 `main` 提交；开发版时间戳 tag 总数不超过 5。用户要下载地址时给**完整 URL**（`https://github.com/AgMonk/NGA-Next/releases/download/<tag>/NGA-Next-dev.apk`，代理地址同加 `https://v4.gh-proxy.org/` 前缀），不要给短链（用户明确反感短链预览）。
 
 **本地脚本兜底**（`tools/publish-dev.ps1`，需 PowerShell 7+）：用于不 push 就想在真机验证本地改动、或 Actions 不可用时临时出包。
 
@@ -119,14 +119,13 @@ NGA-ANDROID-JPC/
 pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1
 ```
 
-- 做什么：探测 `JAVA_HOME`（回退 `~/.jdks/ms-17*`）与 `ANDROID_HOME`（回退 `local.properties` 的 `sdk.dir`）→ `gradlew.bat --offline :app:assembleDebug --console=plain`（产物 `app/build/outputs/apk/debug/NGA-Next-debug-<yyyyMMdd-HHmm>.apk`）→ 生成 notes（构建时间、本地提交与分支、是否有影响 APK 的未提交改动、自上次开发版以来的提交、`<!-- dev-sha:... -->`）→ 更新或创建 tag `android-jpc-dev` 的预发布 Release，替换旧 `.apk` 资产为 `NGA-Next-dev.apk` 并校验远端字节数与本地一致。
-- 参数：`-SkipBuild`（复用现有最新 debug APK 只发布）、`-Online`（新增依赖时去掉 `--offline`）、`-DryRun`（只构建并打印 notes，不写 GitHub）、`-Token`；`-Tag` / `-AssetName` 一般不改，改了会改变下载链接。
+- 做什么：探测 `JAVA_HOME`（回退 `~/.jdks/ms-17*`）与 `ANDROID_HOME`（回退 `local.properties` 的 `sdk.dir`）→ `gradlew.bat --offline :app:assembleDebug --console=plain`（产物 `app/build/outputs/apk/debug/NGA-Next-debug-<yyyyMMdd-HHmm>.apk`）→ 生成 notes（构建时间、本地提交与分支、是否有影响 APK 的未提交改动、自上次开发版以来的提交、`<!-- dev-sha:... -->`）→ 创建时间戳 tag `android-jpc-dev-yyyyMMdd-HHmmss` 的预发布 Release，上传 `NGA-Next-dev.apk` 并校验远端字节数与本地一致 → 清理最旧开发版 Release/tag 只保留最新 5 个（并清理旧固定标签 `android-jpc-dev`）。
+- 参数：`-SkipBuild`（复用现有最新 debug APK 只发布）、`-Online`（新增依赖时去掉 `--offline`）、`-DryRun`（只构建并打印 notes，不写 GitHub）、`-Token`；`-Tag` 留空自动按当前时间生成，`-AssetName` 一般不改。
 - Token 顺序：`-Token` → `GH_TOKEN` → `GITHUB_TOKEN` → `gh auth token` → `git credential fill`（本机 Windows 凭据管理器）。
 - 与 Actions 机制的差异（重要）：
-  - 本地脚本是 **PATCH 已有 Release + 换资产**，不会移动 `android-jpc-dev` tag；Release 不存在时用 `tag_name` 新建，tag 落在默认分支当时的 HEAD。
-  - 因此本地脚本发出的包**只在 tag 恰好等于 `main` 最新提交时才能保持**；只要 `main` 有了更新提交，下一次 push 触发或每小时巡检就会用 Actions 从 `main` 重打并替换资产。本地未提交的改动或较旧的基线，最多保留到下一次触发。
+  - 本地脚本现在与 Actions 一样每次创建独立时间戳 tag 的预发布 Release，并只保留最新 5 个；它不会移动旧 tag，也不会触发 Actions。
   - 本地构建不受 tag 比较约束，也不经 Actions；工作区若有影响 APK 的未提交源码改动，notes 会标明「未提交改动：是」，发版前先确认。
-  - 若希望本地版本不被巡检覆盖：先把改动提交并推送 `main`（走正常 Actions 发布），或临时用自定义 `-Tag` / `-AssetName` 发到别的 Release（下载链接随之变化，不要覆盖固定开发版通道）。
+  - 若希望本地版本不被每小时巡检淘汰：先把改动提交并推送 `main`（走正常 Actions 发布），或临时用自定义 `-Tag` / `-AssetName` 发到别的 Release。
 - 脚本依赖 `pwsh`、Gradle 依赖缓存（`GRADLE_USER_HOME`）与可用的 Android SDK；若当前在云主机环境，需切回本机（`DESKTOP-2I9ES8H`）再执行。
 
 **注意**：

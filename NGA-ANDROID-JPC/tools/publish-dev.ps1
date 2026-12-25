@@ -7,8 +7,9 @@
     流程：
       1. 调用 gradlew :app:assembleDebug 出包（-SkipBuild 时复用现有最新包）；
       2. 生成 Release notes（构建时间、本地提交、未提交改动、自上次开发版以来的提交）；
-      3. 创建或更新固定 tag（默认 android-jpc-dev）的预发布 Release（prerelease），
-         资产固定命名为 NGA-Next-dev.apk，下载地址保持不变。
+      3. 创建独立时间戳 tag（默认 android-jpc-dev-yyyyMMdd-HHmmss）的预发布 Release（prerelease），
+         资产固定命名为 NGA-Next-dev.apk；
+      4. 发布后清理历史开发版，只保留最新 5 个时间戳 tag 的 Release 与 tag（并清理旧固定标签 android-jpc-dev）。
 
     Token 获取顺序：-Token 参数 → GH_TOKEN → GITHUB_TOKEN → `gh auth token`
     → `git credential fill`（Windows 凭据管理器）。
@@ -24,8 +25,8 @@
 #>
 [CmdletBinding()]
 param(
-    # Release tag（固定滚动更新，不要和发布版的 android-jpc-v* 冲突）
-    [string]$Tag = 'android-jpc-dev',
+    # Release tag；留空时按打包时间自动生成 android-jpc-dev-yyyyMMdd-HHmmss
+    [string]$Tag = '',
     # Release 资产名（固定文件名，保证下载链接稳定）
     [string]$AssetName = 'NGA-Next-dev.apk',
     # GitHub Token（缺省按环境变量 / gh / git 凭据顺序获取）
@@ -272,6 +273,9 @@ $owner = $repoInfo.Owner
 $repo = $repoInfo.Repo
 
 $now = Get-Date
+if ([string]::IsNullOrWhiteSpace($Tag)) {
+    $Tag = "android-jpc-dev-$($now.ToString('yyyyMMdd-HHmmss'))"
+}
 $commitFull = (& git -C $repoRoot rev-parse HEAD).Trim()
 $commitShort = $commitFull.Substring(0, [Math]::Min(7, $commitFull.Length))
 $branch = (& git -C $repoRoot branch --show-current).Trim()
@@ -282,9 +286,9 @@ $sizeMb = [Math]::Round($apk.Length / 1MB, 1)
 Write-Step "APK：$($apk.Name)（$sizeMb MB，$($apk.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))）"
 Write-Step "仓库：$owner/$repo  Tag：$Tag  本地提交：$commitShort @ $branch（未提交改动：$dirty）"
 
-# 先查已有 Release（取上次构建的 commit 用于生成增量提交列表）
+# 先查已有 Release（目标 tag 与最新开发版，取上次构建的 commit 用于生成增量提交列表）
 $release = $null
-$token = $null
+$latestDevRelease = $null
 if (-not $DryRun) {
     $token = Resolve-GitHubToken -Explicit $Token
     $script:ghHeaders = @{
@@ -294,21 +298,30 @@ if (-not $DryRun) {
         'User-Agent'           = 'NGA-Next-publish-dev'
     }
     $release = Invoke-GitHubApi -Method Get -Path "/repos/$owner/$repo/releases/tags/$Tag" -AllowNotFound
+    $allReleases = @(Invoke-GitHubApi -Method Get -Path "/repos/$owner/$repo/releases?per_page=100")
 }
 else {
     # DryRun：公开仓库可匿名读；失败则按首次发布处理
     $script:ghHeaders = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'NGA-Next-publish-dev' }
     try {
         $release = Invoke-GitHubApi -Method Get -Path "/repos/$owner/$repo/releases/tags/$Tag" -AllowNotFound
+        $allReleases = @(Invoke-GitHubApi -Method Get -Path "/repos/$owner/$repo/releases?per_page=100")
     }
     catch {
         $release = $null
+        $allReleases = @()
     }
+}
+$latestDevRelease = @($allReleases | Where-Object {
+        $_.prerelease -and [string]$_.tag_name -match '^android-jpc-dev-\d{8}-\d{6}$'
+    } | Sort-Object { [string]$_.tag_name } -Descending | Select-Object -First 1)
+if (-not $latestDevRelease) {
+    $latestDevRelease = @($allReleases | Where-Object { [string]$_.tag_name -eq 'android-jpc-dev' } | Select-Object -First 1)
 }
 
 $prevSha = $null
-if ($release -and $release.body) {
-    $m = [regex]::Match([string]$release.body, '<!--\s*dev-sha:\s*([0-9a-fA-F]{7,40})\s*-->')
+if ($latestDevRelease -and $latestDevRelease.body) {
+    $m = [regex]::Match([string]$latestDevRelease.body, '<!--\s*dev-sha:\s*([0-9a-fA-F]{7,40})\s*-->')
     if ($m.Success) { $prevSha = $m.Groups[1].Value }
 }
 
@@ -316,7 +329,7 @@ $bodyText = Get-BuildNotes -PreviousSha $prevSha -AssetName $AssetName -Branch $
     -CommitShort $commitShort -CommitFull $commitFull -Dirty $dirty -DirtyCount $statusLines.Count `
     -SizeMb $sizeMb -Now $now
 
-$title = "Android 开发版 $($now.ToString('yyyy-MM-dd HH:mm'))"
+$title = "Android 开发版 $($now.ToString('yyyy-MM-dd HH:mm:ss'))"
 
 Write-Host ''
 Write-Host '---------- Release notes ----------'
@@ -376,4 +389,37 @@ if ([int64]$uploaded.size -ne [int64]$apk.Length) {
 Write-Host ''
 Write-Host "开发版已发布：$($final.html_url)" -ForegroundColor Green
 Write-Host "下载地址：$($uploaded.browser_download_url)"
-write-Host "资产大小：$($uploaded.size) 字节（已校验与本地一致）"
+Write-Host "资产大小：$($uploaded.size) 字节（已校验与本地一致）"
+
+# 清理历史开发版：只保留最新 5 个时间戳 tag 的 Release 与 tag；同时清理旧固定标签 android-jpc-dev
+$allReleasesAfter = @(Invoke-GitHubApi -Method Get -Path "/repos/$owner/$repo/releases?per_page=100")
+$devTimestampReleases = @($allReleasesAfter | Where-Object {
+        [string]$_.tag_name -match '^android-jpc-dev-\d{8}-\d{6}$'
+    } | Sort-Object { [string]$_.tag_name } -Descending)
+$keepTags = @($devTimestampReleases | Select-Object -First 5 | ForEach-Object { [string]$_.tag_name })
+if ($keepTags -notcontains $Tag) {
+    # 目标 tag 不在最新 5 个内时也保留本次刚发布的 tag，避免刚发完就被清理
+    $keepTags = @($Tag) + @($keepTags | Where-Object { $_ -ne $Tag } | Select-Object -First 4)
+}
+foreach ($old in $devTimestampReleases) {
+    $oldTag = [string]$old.tag_name
+    if ($keepTags -contains $oldTag) { continue }
+    Write-Step "清理旧开发版：$oldTag"
+    $null = Invoke-GitHubApi -Method Delete -Path "/repos/$owner/$repo/releases/$($old.id)"
+    try {
+        $null = Invoke-GitHubApi -Method Delete -Path "/repos/$owner/$repo/git/refs/tags/$oldTag"
+    }
+    catch {
+        Write-Host "    标签 $oldTag 可能已被清理：$($_.Exception.Message)"
+    }
+}
+foreach ($legacy in @($allReleasesAfter | Where-Object { [string]$_.tag_name -eq 'android-jpc-dev' })) {
+    Write-Step "清理旧固定开发版：android-jpc-dev"
+    $null = Invoke-GitHubApi -Method Delete -Path "/repos/$owner/$repo/releases/$($legacy.id)"
+    try {
+        $null = Invoke-GitHubApi -Method Delete -Path "/repos/$owner/$repo/git/refs/tags/android-jpc-dev"
+    }
+    catch {
+        Write-Host "    旧固定标签可能已被清理：$($_.Exception.Message)"
+    }
+}

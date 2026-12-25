@@ -128,6 +128,9 @@ fun parseRelease(json: String, jsonDecoder: Json = releaseJson): GithubRelease? 
 /** 正式版最多展示最近 5 个 Release。 */
 const val STABLE_RELEASE_LIMIT = 5
 
+/** 开发版最多展示最近 5 个预发布 Release（与正式版一致）。 */
+const val DEV_RELEASE_LIMIT = 5
+
 /**
  * 从 GitHub `/releases` 列表 JSON 里挑出最近的 Android 正式版：
  * 非草稿、非预发布、tag 以 [ANDROID_STABLE_TAG_PREFIX] 开头（列表已按创建时间倒序），
@@ -155,6 +158,28 @@ fun parseLatestStableRelease(json: String, jsonDecoder: Json = releaseJson): Git
 
 private fun String?.isAndroidStableTag(): Boolean =
     !isNullOrBlank() && trim().startsWith(ANDROID_STABLE_TAG_PREFIX, ignoreCase = true)
+
+/**
+ * 从 GitHub `/releases` 列表 JSON 里挑出最近的 Android 开发版：
+ * 非草稿、预发布、tag 为 `android-jpc-dev-yyyyMMdd-HHmmss`（按列表返回顺序，最新在前），
+ * 最多取 [limit] 个（默认 [DEV_RELEASE_LIMIT]）。非法 JSON 返回空列表。
+ */
+fun parseDevReleases(
+    json: String,
+    jsonDecoder: Json = releaseJson,
+    limit: Int = DEV_RELEASE_LIMIT,
+): List<GithubRelease> = runCatching {
+    val releases = jsonDecoder.decodeFromString(ListSerializer(GithubRelease.serializer()), json)
+    releases.asSequence()
+        .filter { !it.draft && it.prerelease && it.tagName.isAndroidDevTag() }
+        .take(limit.coerceAtLeast(0))
+        .toList()
+}.getOrDefault(emptyList())
+
+private val androidDevTagRegex = Regex("^android-jpc-dev-\\d{8}-\\d{6}$")
+
+private fun String?.isAndroidDevTag(): Boolean =
+    !isNullOrBlank() && androidDevTagRegex.matches(trim())
 
 private val versionCoreRegex = Regex("\\d+(?:\\.\\d+)*")
 
@@ -215,6 +240,8 @@ fun compareVersions(a: String, b: String): Int {
  * 当成 `0` 去比，反而可能把 `0.1.0` 判成「比最新版新」，所以这里先拦掉。
  */
 fun isNewer(latestTag: String, currentVersion: String): Boolean {
+    // 开发版 tag（android-jpc-dev / android-jpc-dev-yyyyMMdd-HHmmss）里的时间戳数字不能参与版本比较
+    if (latestTag.trim().startsWith("android-jpc-dev", ignoreCase = true)) return false
     if (!parseVersion(latestTag).hasDigits || !parseVersion(currentVersion).hasDigits) return false
     return compareVersions(latestTag, currentVersion) > 0
 }
@@ -250,12 +277,12 @@ sealed interface ReleaseCheck {
     object Failed : ReleaseCheck
 }
 
-/** 开发版（滚动预发布）检查终态；开发版不做版本号比较，存在即可下载。 */
+/** 开发版（预发布）检查终态；开发版不做版本号比较，存在即可下载，最多 [DEV_RELEASE_LIMIT] 个。 */
 sealed interface DevReleaseCheck {
-    /** 仓库里存在开发版 Release。 */
-    data class Available(val release: GithubRelease) : DevReleaseCheck
+    /** 仓库里存在开发版 Release 列表，按 GitHub 返回顺序（最新在前），最多 5 个。 */
+    data class Releases(val releases: List<GithubRelease>) : DevReleaseCheck
 
-    /** 还没发布过开发版（tag 不存在）。 */
+    /** 还没发布过符合 tag 规则的开发版。 */
     object NotFound : DevReleaseCheck
 
     /** 网络 / 解析失败，可重试。 */
@@ -282,16 +309,20 @@ private sealed interface ExtractResult {
     object Invalid : ExtractResult
 }
 
-/** 从单个 Release JSON 里提取（开发版 `/releases/tags/{tag}` 用）。 */
-private fun extractSingleRelease(body: String): ExtractResult =
-    parseRelease(body)?.let { ExtractResult.Found(listOf(it), body) } ?: ExtractResult.Invalid
-
 /**
  * 从 `/releases` 列表 JSON 里提取最近最多 [STABLE_RELEASE_LIMIT] 个 Android 正式版；
  * 缓存落筛选后的 Release 数组 JSON（只存最多 5 条，避免整页 30 条占空间）。
  */
 private fun extractStableReleases(body: String): ExtractResult {
     val releases = parseStableReleases(body)
+    if (releases.isEmpty()) return ExtractResult.Empty
+    val json = releaseJson.encodeToString(ListSerializer(GithubRelease.serializer()), releases)
+    return ExtractResult.Found(releases, json)
+}
+
+/** 从 `/releases` 列表 JSON 里提取最近最多 [DEV_RELEASE_LIMIT] 个 Android 开发版。 */
+private fun extractDevReleases(body: String): ExtractResult {
+    val releases = parseDevReleases(body)
     if (releases.isEmpty()) return ExtractResult.Empty
     val json = releaseJson.encodeToString(ListSerializer(GithubRelease.serializer()), releases)
     return ExtractResult.Found(releases, json)
@@ -358,8 +389,8 @@ const val RELEASE_CACHE_TTL_MILLIS = 6 * 60 * 60 * 1000L
 /** 正式版缓存键带本地版本：升级装包后本地版本变了，旧判定不能复用；v4 = 新增资产下载次数（download_count），旧缓存无该字段需回源。 */
 internal fun stableReleaseCacheKey(currentVersion: String): String = "release:stable:v4:$currentVersion"
 
-/** 开发版缓存键（滚动 tag 固定，不参与版本比较）；v2 = 新增资产下载次数（download_count），旧缓存无该字段需回源。 */
-internal const val DEV_RELEASE_CACHE_KEY = "release:dev:v2"
+/** 开发版缓存键；v3 = 改为 `/releases` 列表筛选最近最多 5 个 `android-jpc-dev-yyyyMMdd-HHmmss`。 */
+internal const val DEV_RELEASE_CACHE_KEY = "release:dev:v3"
 
 /** 版本比较的判定口径（缓存的 Release 列表也要走同一套，保证命中与回源结果一致）。 */
 private fun judgeStable(releases: List<GithubRelease>, currentVersion: String): ReleaseCheck =
@@ -411,12 +442,13 @@ suspend fun checkRelease(
 }
 
 /**
- * 拉取开发版 Release（固定滚动 tag [DEV_RELEASE_TAG] 的预发布）。
+ * 拉取最近最多 [DEV_RELEASE_LIMIT] 个开发版 Release（预发布，tag 形如 `android-jpc-dev-yyyyMMdd-HHmmss`）。
  *
- * 代理优先、直连兜底；tag 不存在（404）返回 [DevReleaseCheck.NotFound]，
+ * 与正式版一样拉 `/releases` 列表再按 tag/预发布条件筛选；代理优先、直连兜底。
+ * 列表里没有符合条件的开发版返回 [DevReleaseCheck.NotFound]，
  * 其它网络 / 解析失败返回 [DevReleaseCheck.Failed]。
  *
- * @param cache 同 [checkRelease]：命中 6 小时缓存不打网络；404 不写缓存，并清掉旧缓存
+ * @param cache 同 [checkRelease]：命中 6 小时缓存不打网络；无结果不写缓存，并清掉旧缓存
  *   （刚发布的开发版不应被旧条目挡住）
  * @param force 手动刷新：跳过缓存读取
  */
@@ -428,11 +460,11 @@ suspend fun checkDevRelease(
 ): DevReleaseCheck = withContext(Dispatchers.IO) {
     if (!force && cache != null) {
         val cached = cache.getEntry(DEV_RELEASE_CACHE_KEY, RELEASE_CACHE_SCOPE, now = now())?.payload
-        val release = cached?.let { parseRelease(it) }
-        if (release != null) return@withContext DevReleaseCheck.Available(release)
+        val releases = cached?.let { parseDevReleases(it) }.orEmpty()
+        if (releases.isNotEmpty()) return@withContext DevReleaseCheck.Releases(releases)
         if (cached != null) cache.invalidate(DEV_RELEASE_CACHE_KEY)
     }
-    when (val outcome = fetchRelease(client, gitHubRequestUrls(DEV_RELEASE_URL), ::extractSingleRelease)) {
+    when (val outcome = fetchRelease(client, gitHubRequestUrls(DEV_RELEASES_URL), ::extractDevReleases)) {
         is ReleaseFetch.Success -> {
             cache?.put(
                 key = DEV_RELEASE_CACHE_KEY,
@@ -441,7 +473,7 @@ suspend fun checkDevRelease(
                 ttlMillis = RELEASE_CACHE_TTL_MILLIS,
                 now = now(),
             )
-            DevReleaseCheck.Available(outcome.releases.first())
+            DevReleaseCheck.Releases(outcome.releases)
         }
         ReleaseFetch.NotFound, ReleaseFetch.Empty -> {
             cache?.invalidate(DEV_RELEASE_CACHE_KEY)
@@ -512,6 +544,8 @@ internal const val ANDROID_STABLE_TAG_PREFIX = "android-jpc-v"
 /** Android 正式版：拉取 Release 列表后按前缀/正式版条件筛选（避免拿到 Web 的正式 Release）。 */
 internal const val STABLE_RELEASES_URL = "$GITHUB_API_REPO_URL/releases?per_page=30"
 
-/** 开发版：本地发布脚本 `tools/publish-dev.ps1` 维护的滚动预发布 tag。 */
-internal const val DEV_RELEASE_TAG = "android-jpc-dev"
-internal const val DEV_RELEASE_URL = "$GITHUB_API_REPO_URL/releases/tags/$DEV_RELEASE_TAG"
+/** Android 开发版 tag 前缀（`android-jpc-dev-<yyyyMMdd-HHmmss>`，由 workflow 发布）。 */
+internal const val DEV_RELEASE_TAG_PREFIX = "android-jpc-dev-"
+
+/** Android 开发版：与正式版一样拉 Release 列表，按预发布 + 时间戳 tag 筛选。 */
+internal const val DEV_RELEASES_URL = "$GITHUB_API_REPO_URL/releases?per_page=30"

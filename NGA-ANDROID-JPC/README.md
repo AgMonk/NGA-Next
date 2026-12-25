@@ -56,7 +56,7 @@ adb -s emulator-5554 shell am start -n com.nga.next.debug/com.nga.next.app.MainA
 - 状态管理统一 ViewModel + StateFlow（`UiState` 密封类 + `collectAsStateWithLifecycle`），约定见 §4.1。
 - 签名配置读 `jks/props.properties`（本地）或环境变量（CI），`jks/` 与 `local.properties` 不入仓；文件缺失时 `assembleDebug` 仍可跑。
 - Release 由 `.github/workflows/android-jpc-release.yml` 在 `android-jpc-v*` tag 触发，产物挂 GitHub Release。
-- 开发版（Debug 包）本地发布：在仓库根执行 `pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1`，先 `assembleDebug` 再创建/更新预发布 Release `android-jpc-dev`，资产固定为 `NGA-Next-dev.apk`（下载地址不变）；`-SkipBuild` 复用现有最新包只上传，`-DryRun` 只构建不写 GitHub。
+- 开发版（Debug 包）本地发布：在仓库根执行 `pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1`，先 `assembleDebug` 再创建时间戳 tag（`android-jpc-dev-yyyyMMdd-HHmmss`）的预发布 Release，资产固定为 `NGA-Next-dev.apk`，发布后只保留最新 5 个开发版；`-SkipBuild` 复用现有最新包只上传，`-DryRun` 只构建不写 GitHub。
 - API 模块（`../NGA-WEB-API/kotlin`）不单独发布，debug/release 均通过 `includeBuild` 从源码构建。
 - 本地缓存走 Room（`cache_entry` / `topic_read_cache`），旧的 JSON 文件缓存不再使用；NGA 直连所需的 SNI/DNS/超时/302 全在 `network/` 里实现。
 

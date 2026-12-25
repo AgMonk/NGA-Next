@@ -5,7 +5,7 @@ name: android-jpc-release
 #   tag 即幂等标记：tag 已存在 = 该版本已发布过，直接跳过（手动 force 可覆盖同名 Release）。
 #   另保留两种立即触发：push tag `android-jpc-v*`、workflow_dispatch。
 #   发布成功后清理历史版本：正式版系列 `android-jpc-vX.Y.Z` 只保留最新 5 个，
-#   其余旧版本的 Release 与 tag 一并删除（开发版固定标签 `android-jpc-dev` 不在清理范围内）。
+#   其余旧版本的 Release 与 tag 一并删除（开发版时间戳标签 `android-jpc-dev-*` 不在清理范围内）。
 # 版本号唯一来源：NGA-ANDROID-JPC/version.properties 的 versionName（X.Y.Z），
 #   versionCode 由 app/build.gradle.kts 按 major*10000 + minor*100 + patch 推导。
 # API 模块（NGA-WEB-API/kotlin）与 BBCode 库（NGA-BBSCODE-TO-JSON/kotlin）走 includeBuild

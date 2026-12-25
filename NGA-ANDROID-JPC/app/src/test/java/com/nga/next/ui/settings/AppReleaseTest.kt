@@ -354,32 +354,62 @@ class AppReleaseTest {
 
     @Test
     fun `devTagIsNotTreatedAsNewerStableVersion`() {
-        // android-jpc-dev 没有数字版本段，不能触发正式版更新提示
-        assertFalse(isNewer(DEV_RELEASE_TAG, "0.1.0"))
-        assertFalse(isNewer(DEV_RELEASE_TAG, "0.1.0-debug"))
+        // 开发版时间戳 tag 不参与正式版更新提示
+        assertFalse(isNewer("${DEV_RELEASE_TAG_PREFIX}20261225-143005", "0.1.0"))
+        assertFalse(isNewer("${DEV_RELEASE_TAG_PREFIX}20261225-143005", "0.1.0-debug"))
     }
 
     @Test
-    fun `devReleaseUrlPointsToRollingPrereleaseTag`() {
-        assertEquals("android-jpc-dev", DEV_RELEASE_TAG)
+    fun `devReleasesUrlListsReleasesForFiltering`() {
+        assertEquals("android-jpc-dev-", DEV_RELEASE_TAG_PREFIX)
+        assertEquals("$GITHUB_API_REPO_URL/releases?per_page=30", DEV_RELEASES_URL)
+    }
+
+    @Test
+    fun `parseDevReleasesKeepsUpToFiveRecentTimestampedPrereleases`() {
+        val items = buildList {
+            add("""{"tag_name":"web-9.9.9","draft":false,"prerelease":false}""")
+            add("""{"tag_name":"android-jpc-v9.9.9","draft":false,"prerelease":false}""")
+            add("""{"tag_name":"android-jpc-dev","draft":false,"prerelease":true}""")
+            add("""{"tag_name":"android-jpc-dev-20261225-150000","draft":true,"prerelease":true}""")
+            add("""{"tag_name":"android-jpc-dev-20261225-160000","draft":false,"prerelease":false}""")
+            add("""{"tag_name":"android-jpc-dev-not-a-time","draft":false,"prerelease":true}""")
+            for (minute in 20 downTo 10 step 2) {
+                add(
+                    """{"tag_name":"android-jpc-dev-20261225-15${minute}00","name":"dev $minute","draft":false,"prerelease":true}""",
+                )
+            }
+        }
+        val json = items.joinToString(",", "[", "]")
+
+        val result = parseDevReleases(json)
         assertEquals(
-            "https://api.github.com/repos/AgMonk/NGA-Next/releases/tags/android-jpc-dev",
-            DEV_RELEASE_URL,
+            listOf(
+                "android-jpc-dev-20261225-152000",
+                "android-jpc-dev-20261225-151800",
+                "android-jpc-dev-20261225-151600",
+                "android-jpc-dev-20261225-151400",
+                "android-jpc-dev-20261225-151200",
+            ),
+            result.map { it.tagName },
         )
+        assertEquals(2, parseDevReleases(json, limit = 2).size)
+        assertEquals(emptyList<GithubRelease>(), parseDevReleases("not a json"))
     }
 
     @Test
     fun `parsesDevPrereleaseJsonWithFixedAssetName`() {
+        val tag = "android-jpc-dev-20261218-183500"
         val json = """
             {
-              "tag_name": "android-jpc-dev",
-              "name": "Android 开发版 2026-12-18 18:35",
-              "body": "## 本地开发版构建",
-              "html_url": "https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-dev",
+              "tag_name": "$tag",
+              "name": "Android 开发版 2026-12-18 18:35:00",
+              "body": "## 开发版构建（GitHub Actions）",
+              "html_url": "https://github.com/AgMonk/NGA-Next/releases/tag/$tag",
               "prerelease": true,
               "draft": false,
               "assets": [
-                {"name": "NGA-Next-dev.apk", "browser_download_url": "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk"}
+                {"name": "NGA-Next-dev.apk", "browser_download_url": "https://github.com/AgMonk/NGA-Next/releases/download/$tag/NGA-Next-dev.apk"}
               ],
               "published_at": "2026-12-18T10:35:00Z"
             }
@@ -387,19 +417,19 @@ class AppReleaseTest {
 
         val release = parseRelease(json)
         requireNotNull(release)
-        assertEquals("android-jpc-dev", release.tagName)
-        assertEquals("Android 开发版 2026-12-18 18:35", release.name)
+        assertEquals(tag, release.tagName)
+        assertEquals("Android 开发版 2026-12-18 18:35:00", release.name)
         assertEquals(
-            "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk",
+            "https://github.com/AgMonk/NGA-Next/releases/download/$tag/NGA-Next-dev.apk",
             release.apkAssetUrl,
         )
     }
 
     @Test
     fun `toGitHubProxyUrlUsesExistingRepoProxyPrefix`() {
-        val direct = "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk"
+        val direct = "https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev-20261225-143005/NGA-Next-dev.apk"
         assertEquals(
-            "https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev/NGA-Next-dev.apk",
+            "https://v4.gh-proxy.org/https://github.com/AgMonk/NGA-Next/releases/download/android-jpc-dev-20261225-143005/NGA-Next-dev.apk",
             toGitHubProxyUrl(direct),
         )
         // 已带前缀不重复拼接；空串/空白原样返回
@@ -410,15 +440,19 @@ class AppReleaseTest {
 
     @Test
     fun `requestUrlsPreferProxyThenFallbackToDirect`() {
-        val api = "https://api.github.com/repos/AgMonk/NGA-Next/releases/tags/android-jpc-dev"
+        val api = "$GITHUB_API_REPO_URL/releases/tags/android-jpc-dev-20261225-143005"
         assertEquals(
             listOf("https://v4.gh-proxy.org/$api", api),
             gitHubRequestUrls(api),
         )
-        // 稳定版 Release 列表同样代理优先
+        // 稳定版 / 开发版 Release 列表同样代理优先
         assertEquals(
             listOf("https://v4.gh-proxy.org/$STABLE_RELEASES_URL", STABLE_RELEASES_URL),
             gitHubRequestUrls(STABLE_RELEASES_URL),
+        )
+        assertEquals(
+            listOf("https://v4.gh-proxy.org/$DEV_RELEASES_URL", DEV_RELEASES_URL),
+            gitHubRequestUrls(DEV_RELEASES_URL),
         )
         // 已是代理地址只保留自身；空串无候选
         val proxied = toGitHubProxyUrl(api)

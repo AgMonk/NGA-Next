@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
  * 顶部「正式版 / 开发版」通道切换：
  * - 正式版：GitHub `releases` 列表筛选最近最多 5 个 Android 正式版，逐个展示发布时间（换算为当前系统时区）、
  *   下载次数、更新说明与同一行「代理加速 / 原地址」两个下载按钮；当前为开发版时不推送更新提醒；
- * - 开发版：本地发布脚本维护的滚动预发布 `android-jpc-dev`（`NGA-Next-dev.apk`），
+ * - 开发版：预发布列表，tag 形如 `android-jpc-dev-yyyyMMdd-HHmmss`，最近最多 5 个（`NGA-Next-dev.apk`），
  *   不做版本号比较，存在即可下载。
  *
  * 下载口径：本页不自行落盘、不自动安装；点「代理加速 / 原地址」时把 APK 地址交给
@@ -91,7 +91,7 @@ fun AppReleaseScreen(
     }
 }
 
-/** 更新通道：正式版（最新 Release）/ 开发版（滚动预发布 Debug 包）。 */
+/** 更新通道：正式版（最近 5 个 Release）/ 开发版（最近 5 个预发布 Debug 包）。 */
 private enum class ReleaseChannel(val label: String) {
     STABLE("正式版"),
     DEV("开发版"),
@@ -197,7 +197,7 @@ fun AppReleaseContent(
             )
             if (channel == ReleaseChannel.DEV) {
                 Text(
-                    text = "Debug 滚动构建",
+                    text = "Debug 预发布",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -241,8 +241,8 @@ fun AppReleaseContent(
             ReleaseChannel.DEV -> when (val result = devState) {
                 null -> LoadingBlock()
 
-                is DevReleaseCheck.Available -> DevAvailableBlock(
-                    release = result.release,
+                is DevReleaseCheck.Releases -> DevReleasesBlock(
+                    releases = result.releases,
                     context = context,
                     onDownload = downloadApk,
                 )
@@ -438,9 +438,49 @@ private fun DownloadButtonsRow(
     }
 }
 
-/** 开发版可用：滚动预发布 Debug 包，直接给下载入口（同样代理优先）。 */
+/** 开发版通道：最近最多 5 个预发布 Debug 包，逐个展示下载入口（同样代理优先）。 */
 @Composable
-private fun DevAvailableBlock(
+private fun DevReleasesBlock(
+    releases: List<GithubRelease>,
+    context: Context,
+    onDownload: (url: String, assetName: String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(text = "最近开发版（最多 $DEV_RELEASE_LIMIT 个）", style = MaterialTheme.typography.titleSmall)
+
+        if (releases.isEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "仓库里还没有符合条件的 Android 开发版 Release。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        } else {
+            releases.forEach { release ->
+                DevReleaseCard(release = release, context = context, onDownload = onDownload)
+            }
+        }
+
+        Text(
+            text = "下载调用系统下载服务（默认走 GitHub 加速代理 $GITHUB_PROXY_PREFIX）；完成后在通知栏点击安装。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 单个开发版：标题、tag、构建时间、更新说明、同一行双下载按钮（代理加速 / 原地址）。 */
+@Composable
+private fun DevReleaseCard(
     release: GithubRelease,
     context: Context,
     onDownload: (url: String, assetName: String?) -> Unit,
@@ -449,81 +489,65 @@ private fun DevAvailableBlock(
     val apkUrl = release.apkAssetUrl
     val releaseUrl = release.htmlUrl
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+    Card(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = release.name?.takeIf { it.isNotBlank() } ?: release.tagName.orEmpty(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "开发版 · 预发布（tag：${release.tagName.orEmpty()}）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            formatReleaseTime(release.publishedAt)?.let { time ->
                 Text(
-                    text = release.name?.takeIf { it.isNotBlank() } ?: release.tagName.orEmpty(),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "开发版 · 预发布（tag：${release.tagName.orEmpty()}）",
+                    text = "构建时间：$time",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                formatReleaseTime(release.publishedAt)?.let { time ->
-                    Text(
-                        text = "构建时间：$time",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                release.apkDownloadCount?.let { count ->
-                    Text(
-                        text = "下载次数：$count",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(text = "更新说明", style = MaterialTheme.typography.titleSmall)
+            release.apkDownloadCount?.let { count ->
                 Text(
-                    text = release.body?.takeIf { it.isNotBlank() } ?: "（该开发版未附带更新说明）",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "下载次数：$count",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
 
-        if (apkUrl != null) {
-            DownloadButtonsRow(
-                apkUrl = apkUrl,
-                assetName = release.apkAsset?.name,
-                onDownload = onDownload,
-            )
-            Text(
-                text = "下载调用系统下载服务（默认走 GitHub 加速代理 $GITHUB_PROXY_PREFIX）；完成后在通知栏点击安装。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(
-                text = "该开发版未附带 APK，请在浏览器打开 Release 页查看。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-        OutlinedButton(
-            onClick = { openUrl(context, releaseUrl) },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("在浏览器打开 Release 页") }
+            Text(text = "更新说明", style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = release.body?.takeIf { it.isNotBlank() } ?: "（该开发版未附带更新说明）",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            if (apkUrl != null) {
+                DownloadButtonsRow(
+                    apkUrl = apkUrl,
+                    assetName = release.apkAsset?.name,
+                    onDownload = onDownload,
+                )
+            } else {
+                Text(
+                    text = "该开发版未附带 APK，请在浏览器打开 Release 页查看。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (!releaseUrl.isNullOrBlank()) {
+                TextButton(
+                    onClick = { openUrl(context, releaseUrl) },
+                    modifier = Modifier.align(Alignment.End),
+                ) { Text("在浏览器打开 Release 页") }
+            }
+        }
     }
 }
 
@@ -545,7 +569,7 @@ private fun DevMissingBlock(
             ) {
                 Text(text = "暂无开发版", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "仓库里还没有发布过开发版（预发布 tag：$DEV_RELEASE_TAG）。",
+                    text = "仓库里还没有发布过开发版（预发布 tag：${DEV_RELEASE_TAG_PREFIX}yyyyMMdd-HHmmss）。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

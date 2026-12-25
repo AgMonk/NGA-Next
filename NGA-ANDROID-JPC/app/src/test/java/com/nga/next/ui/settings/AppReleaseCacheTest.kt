@@ -239,11 +239,15 @@ class AppReleaseCacheTest {
     }
 
     @Test
-    fun `开发版可用结果同样进缓存 404 清掉旧缓存且不写`() = runTest {
+    fun `开发版列表同样进缓存 404 清掉旧缓存且不写`() = runTest {
         responses = mutableListOf(200 to DEV_RELEASE_JSON)
         val first = dev()
         assertEquals(1, requests)
-        assertTrue(first is DevReleaseCheck.Available)
+        assertTrue(first is DevReleaseCheck.Releases)
+        assertEquals(
+            listOf("android-jpc-dev-20261225-141005"),
+            (first as DevReleaseCheck.Releases).releases.map { it.tagName },
+        )
         assertEquals(DEV_RELEASE_CACHE_KEY, dao.rows.values.single().key)
         assertEquals(RELEASE_CACHE_SCOPE, dao.rows.values.single().scope)
 
@@ -270,8 +274,10 @@ class AppReleaseCacheTest {
             """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-v0.1.0-debug",""" +
             """"draft":false,"prerelease":false}]"""
 
-        const val DEV_RELEASE_JSON = """{"tag_name":"android-jpc-dev","name":"开发版","body":"滚动构建",""" +
-            """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-dev",""" +
-            """"assets":[{"name":"NGA-Next-dev.apk","browser_download_url":"https://github.com/a/dev.apk"}]}"""
+        const val DEV_RELEASE_JSON = """[{"tag_name":"android-jpc-dev-20261225-141005","name":"Android 开发版 2026-12-25 14:10:05",""" +
+            """"body":"开发版构建","draft":false,"prerelease":true,""" +
+            """"html_url":"https://github.com/AgMonk/NGA-Next/releases/tag/android-jpc-dev-20261225-141005",""" +
+            """"published_at":"2026-12-25T06:10:05Z",""" +
+            """"assets":[{"name":"NGA-Next-dev.apk","browser_download_url":"https://github.com/a/dev.apk"}]}]"""
     }
 }
