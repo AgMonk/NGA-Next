@@ -38,6 +38,14 @@ fun invisibleReasonBody(reason: InvisibleReason?, fallback: String): String {
 }
 
 /**
+ * 楼层定位失败时给用户的提示文案。
+ *
+ * 有服务端诊断结论就展示报错原文（如锁定/审核状态），问不出原因才回退通用提示。
+ */
+fun floorLocationFailureText(reason: InvisibleReason?): String =
+    invisibleReasonBody(reason, "找不到对应楼层")
+
+/**
  * 补充提示语；没有对应场景时返回 null（UI 不展示提示行）。
  *
  * - `58`：该楼被锁定，需版主解锁；

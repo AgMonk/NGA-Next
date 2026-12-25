@@ -36,6 +36,7 @@ import com.nga.next.ui.settings.checkOnStartup
 import com.nga.next.ui.account.LoginWebViewScreen
 import com.nga.next.viewmodel.AccountViewModel
 import com.nga.next.ui.bbcode.NgaRoute
+import com.nga.next.ui.floor.floorLocationFailureText
 import com.nga.next.ui.components.MainTab
 import com.nga.next.ui.components.NgaBottomBar
 import com.nga.next.viewmodel.QuickReplyKind
@@ -235,9 +236,12 @@ fun NgaAppRoot(
                 if (tid != null && tid > 0L) {
                     screen = enterTopicRead(tid, Screen.Home, pid = route.pid)
                 } else {
+                    val reason = runCatching {
+                        container.replyDiagnosisApi.explain(route.pid)
+                    }.getOrNull()
                     Toast.makeText(
                         clipboardContext,
-                        "楼层定位失败：找不到对应楼层",
+                        floorLocationFailureText(reason),
                         Toast.LENGTH_SHORT,
                     ).show()
                 }

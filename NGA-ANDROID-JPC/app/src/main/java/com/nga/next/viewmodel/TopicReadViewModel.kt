@@ -571,7 +571,7 @@ class TopicReadViewModel(
      */
     private val invisibleReasons = mutableMapOf<Long, InvisibleReason?>()
 
-    private suspend fun explainInvisible(pid: Long): InvisibleReason? {
+    suspend fun explainInvisible(pid: Long): InvisibleReason? {
         val api = diagnosis ?: return null
         if (invisibleReasons.containsKey(pid)) return invisibleReasons[pid]
         val state = _uiState.value

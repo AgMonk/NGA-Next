@@ -42,6 +42,20 @@ class InvisibleReasonTextTest {
     }
 
     @Test
+    fun `定位失败 有服务端原因展示报错`() {
+        assertEquals(
+            "服务端：58:此回复被锁定",
+            floorLocationFailureText(InvisibleReason(58, "此回复被锁定")),
+        )
+    }
+
+    @Test
+    fun `定位失败 问不出原因回退通用提示`() {
+        assertEquals("找不到对应楼层", floorLocationFailureText(null))
+        assertEquals("找不到对应楼层", floorLocationFailureText(InvisibleReason(null, "")))
+    }
+
+    @Test
     fun `提示语 锁定与非作者`() {
         assertEquals(
             "该楼已被锁定，需版主解锁后才能查看",

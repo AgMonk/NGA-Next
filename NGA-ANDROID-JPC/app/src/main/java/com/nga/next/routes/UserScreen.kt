@@ -57,6 +57,7 @@ import com.nga.next.ui.bbcode.NgaUrlRoutes
 import com.nga.next.ui.common.ShareLinks
 import com.nga.webapi.api.SearchApi
 import com.nga.next.ui.components.NgaCommonMenuButton
+import com.nga.next.ui.floor.floorLocationFailureText
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.user.AvatarEditSection
 import com.nga.next.ui.user.IpLocationPanel
@@ -170,7 +171,14 @@ onBack: () -> Unit,
             val page = runCatching { container.topicReadApi.readReplyByPid(pid) }.getOrNull()
             val post = page?.posts?.firstOrNull { it.pid == pid } ?: page?.posts?.firstOrNull()
             val tid = post?.tid?.takeIf { it > 0L } ?: page?.header?.tid?.takeIf { it > 0L }
-            if (tid != null) onResolved(tid) else snackbar.showSnackbar("楼层定位失败：找不到对应楼层")
+            if (tid != null) {
+                onResolved(tid)
+            } else {
+                val reason = runCatching {
+                    container.replyDiagnosisApi.explain(pid)
+                }.getOrNull()
+                snackbar.showSnackbar(floorLocationFailureText(reason))
+            }
         }
     }
     val bbContext = BbCodeContext(

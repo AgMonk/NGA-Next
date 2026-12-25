@@ -1637,3 +1637,9 @@ web-vite 实现「操作记录」（处罚 / 评分…）时核对的分段格�
 2. **`type` 里没有镜像位**：`134221824 = 134217728（位 27「内容」，admin 项）+ 4096（位 12）`，同页非镜像行也带位 27（`134217824`）；官方 `forum.js:446` 以 `if(quote_from)` 渲染「镜像」标签，**不要给 type 表加镜像位**。
 3. **反向字段**：原帖 `read.php?tid=48081424` 的 `__T` 给出 `fid=10, quote_to=48127248`；镜像行 `read.php?tid=48127248` 为 `fid=-61285727, quote_from=48081424, quote_to=""`。列表行只有 `quote_from`，没有 `quote_to`。
 4. **客户端口径**：web-vite `utils/topicMisc.ts` 的 `isMirrorRow` / `topicRowBadges` 在列表徽章里前置「镜像」标签（`kind=info`，悬停提示「镜像主题：原帖在其他版面，点击进入原帖」）；标题前缀 `[源版面名]` 由服务端下发，原样展示。Android 与 web-vite 同源：共享模型 `TopicSummary.isMirrorRow` / `openTid` 在 `statusBadges` 里前置 `TypeBadge("mirror", "镜像", "info")`（`NGA-WEB-API/kotlin`），`TopicListScreen` 的 `topicEntryTargetOf` 与长按翻页入口统一用 `openTid`（镜像行点开原帖 `quote_from`）。详见 `TopicListApi.md` §15。
+
+### 9.64 审核中回复的 prepare 报错码 `59` 与 `to=1` 定位失败诊断（`[实测]` 2026-12-26，`pid=888079094`）
+
+1. **审核中楼层对作者本人仍可见、对他人整行缺失**：`tid=47928797` 第 1 页，作者账号（uid=39841854）读 `__R` 含 `pid=888079094, lou=1, type=512`（位 9=审核中）；其他账号读同一页 `__R__ROWS=19`，`pid=888079094` 不在 `__R`。`read.php?pid=888079094&to=1` 仍 302 到 `tid=47928797&page=1#pid888079094Anchor`，因此客户端会落到第 1 页却找不到该楼。
+2. **prepare 会给出原因 `59:此回复正等待审核`**：`read.php?pid=888079094&__output=11` 仍回 `__T{tid:47928797,fid:-993945,subject:"bbscode渲染测试"}`；对其他账号用对应参数发 `POST post.php?__output=8&__inchst=UTF8`（body `action=reply&fid=-993945&tid=47928797&pid=888079094`）返回 `{"error":{"0":"59:此回复正等待审核","1":"<…view_privilege…id=-993945…>","2":""},"data":{"__MESSAGE":{"0":59,"1":"此回复正等待审核","3":403}},"encode":"gbk"}`。详见 `PostApi.md` 的「用 prepare 反查」节。
+3. **客户端口径**：`to=1` 定位后目标 pid 不在返回页，或 `read.php?pid=` 反查不到 tid 时，不直接弹通用提示；先对目标楼发一次 `action=reply` 只读 prepare（带 `fid/tid/pid`），有服务端诊断结论就展示报错（如 `59:此回复正等待审核`、`58:此回复被锁定`），过滤 `39/2048/1` 等我方状态错误后仍无结论才回退「找不到对应楼层」。Android 已接在 `ReplyDiagnosisApi.explain` + `TopicReadViewModel.explainInvisible`，覆盖正文页 `pid + to=1` 定位与 `read.php?pid=` 路由反查失败路径。

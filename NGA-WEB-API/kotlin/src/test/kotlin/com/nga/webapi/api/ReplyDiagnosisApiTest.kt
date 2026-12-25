@@ -109,6 +109,7 @@ class ReplyDiagnosisApiTest {
         assertEquals("/post.php", req.path)
         // action/fid/tid/pid 放 body；prepare 不带 step（step=2 会被当成提交）
         assertTrue(req.body, req.body.contains("action=reply"))
+        assertTrue(req.body, req.body.contains("fid=-993945"))
         assertTrue(req.body, req.body.contains("tid=47523310"))
         assertTrue(req.body, req.body.contains("pid=890141583"))
         assertFalse(req.body, req.body.contains("step=2"))
@@ -135,6 +136,18 @@ class ReplyDiagnosisApiTest {
         val reason = api.explain(pid = 890141583, tid = 47523310, fid = -993945)
 
         assertNull(reason)
+    }
+
+    @Test
+    fun `explain 实际数字键错误形态 解析审核中原因`() = runBlocking {
+        server.respond(
+            """{"error":{"0":"59:此回复正等待审核","1":"<br/><a href='/nuke.php?__lib=view_privilege&__act=view&id=-993945'>[查看所需权限]</a>","2":""},"data":{"__MESSAGE":{"0":59,"1":"此回复正等待审核","3":403}},"time":1}""",
+        )
+
+        val reason = api.explain(pid = 888079094, tid = 47928797, fid = -993945)
+
+        assertEquals(59, reason!!.code)
+        assertEquals("此回复正等待审核", reason.message)
     }
 
     @Test

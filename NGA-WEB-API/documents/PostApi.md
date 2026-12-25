@@ -534,11 +534,13 @@ curl -sS -X POST \
 4. **403 类错误信封形态**：`error={"0":"58:此回复被锁定","1":"<br/><a href='/nuke.php?__lib=view_privilege&__act=view&id=-547859'>[查看所需的权限/条件]</a>","2":""}`，`data.__MESSAGE={"0":58,"1":"此回复被锁定","2":"<同一段链接>","3":403}`。`error[1]` / `__MESSAGE[2]` 里的 `view_privilege&id=<fid>` 就是官方「为什么看不到」的入口（本仓库已有 `PrivilegeDialog` 对接 `view_privilege`）。
 
 5. **错误码补充**：`58` = 此回复被锁定（此前未记录）。与已知的 `23`（非作者/版主）、`39`（发言冷却）、`56`（版面 ID 不存在）、`2048`（参数/长度/未登录）并列。注意 **fid 缺失会被前置拦成 `56:版面ID0不存在`**，所以必须先拿到 `fid`。
+   **`59` = 此回复正等待审核**（`[实测]` 2026-12-26，`pid=888079094`、`tid=47928797`、`fid=-993945`）：该楼作者本人请求 `read.php?tid=47928797&page=1` 时 `__R` 仍返回该行但 `type=512`（位 9 审核中）；换其他账号读同一页，`__R` 为 19 行、该楼整行缺失，`read.php?pid=888079094&__output=11` 仍返回 `__T{tid:47928797,fid:-993945}`；对该楼发 `action=reply&fid=-993945&tid=47928797&pid=888079094` 的 prepare 返回数字键对象形态：`error={"0":"59:此回复正等待审核","1":"<view_privilege…>","2":""}`、`data.__MESSAGE={"0":59,"1":"此回复正等待审核","3":403}`。客户端不能只按「不存在」处理：`to=1` 定位回来找不到目标楼时也要先 prepare，把 `59:此回复正等待审核` 等服务端报错透出，问不出原因才回退「找不到对应楼层」。
 
 6. **客户端可行做法（已落地，见 `NGA-WEB-VITE/src/api/replyDiagnosis.ts`）**：用该楼 `tid/fid/pid` 发一次只读 `action=reply` prepare → 显示 `__MESSAGE[1]`，有 `view_privilege` 链接时带上 `id=<fid>`。落地位置只有两处，都是**手上确实有 pid** 的场景：
 
    - 主题页 hash 锚点定位失败时（`TopicReadView.scrollAndReport`）：`#P<pid>` / `#pid<pid>Anchor` 解析出 pid，`tid/fid` 已在 `detail` 里，只需一次 prepare；
-   - 点 `[pid]` 旁 `+` 打开的「回复内容」弹窗取不到回复时（`PidPeekDialog` / `store/pidPeek`）：弹窗只有 pid，需先用 `read.php?pid=&__output=11` 的 `__T` 补 `tid/fid`（该楼不可见时 `__T` 照常返回），再发 prepare。
+   - 点 `[pid]` 旁 `+` 打开的「回复内容」弹窗取不到回复时（`PidPeekDialog` / `store/pidPeek`）：弹窗只有 pid，需先用 `read.php?pid=&__output=11` 的 `__T` 补 `tid/fid`（该楼不可见时 `__T` 照常返回），再发 prepare；
+   - Android 正文页 `pid + to=1` 定位后目标楼不在返回页（`TopicReadViewModel` / `TopicReadScreen`）、以及 `read.php?pid=` 反查 tid 失败（`HomeScreen` / `UserScreen` / `TopicReadScreen` 的 `[pid]` 链接）：都先走 `ReplyDiagnosisApi.explain` 发一次 `action=reply` 只读 prepare，有结论展示服务端报错，无结论回退「找不到对应楼层」。
 
    ⚠️ **不能在「该楼层当前不可见」的占位块上加按钮**：占位槽只有 `lou`，`item` 是 `undefined`，**拿不到 pid**，无法发起诊断（用户指正，2026-12-11）。
 

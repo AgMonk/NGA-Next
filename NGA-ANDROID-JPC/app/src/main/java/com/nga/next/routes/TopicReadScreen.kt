@@ -108,6 +108,7 @@ import com.nga.next.ui.floor.LevelTableDialog
 import com.nga.next.ui.floor.floorAgreeCount
 import com.nga.next.ui.floor.floorAuthorName
 import com.nga.next.ui.floor.floorDisagreeLabel
+import com.nga.next.ui.floor.floorLocationFailureText
 import com.nga.next.ui.floor.floorRateTone
 import com.nga.next.ui.floor.FloorRateTone
 import com.nga.next.ui.floor.floorReputationText
@@ -503,7 +504,12 @@ var showFloorJump by remember { mutableStateOf(false) }
                     runCatching { vm.resolveReplyTid(pid) }
                         .onSuccess { resolvedTid ->
                             when {
-                                resolvedTid == null -> snackbar.showSnackbar("楼层定位失败：找不到对应楼层")
+                                resolvedTid == null -> {
+                                    val reason = runCatching {
+                                        container.replyDiagnosisApi.explain(pid)
+                                    }.getOrNull()
+                                    snackbar.showSnackbar(floorLocationFailureText(reason))
+                                }
                                 resolvedTid == tid -> vm.locatePid(pid)
                                 else -> onOpenTopicAtPid(resolvedTid, pid)
                             }
@@ -664,7 +670,10 @@ var showFloorJump by remember { mutableStateOf(false) }
             val offset = if (state.vote != null) 1 else 0
             pageListState(state.page).animateScrollToItem(index + offset)
         } else {
-            snackbar.showSnackbar("链接指向的楼层不在本页或已被删除")
+            // 找不到目标楼时先发一次只读 reply prepare：审核/锁定等状态会返回服务端报错，
+            // 问不出原因再回退「找不到对应楼层」。
+            val reason = vm.explainInvisible(target)
+            snackbar.showSnackbar(floorLocationFailureText(reason))
         }
         vm.consumePendingPid()
     }
