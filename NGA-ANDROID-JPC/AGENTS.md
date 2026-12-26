@@ -90,7 +90,7 @@ NGA-ANDROID-JPC/
   - `workflow_dispatch`：手动触发，输入 `force=true` 可忽略最新开发版 tag 是否已指向最新提交，强制重打当前 `main`（生成新的时间戳 tag/Release）。
 - `build` job 做什么：
   1. 按北京时间生成本次 tag `android-jpc-dev-yyyyMMdd-HHmmss`；校验仓库 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（`DESKTOP-2I9ES8H` 本机 `~/.android/debug.keystore` 的 base64）存在 → JDK 17 → 用 runner 自带 `sdkmanager` 补装 `platforms;android-37.1`、`build-tools;37.0.0`、`platform-tools`（不用 `android-actions/setup-android`）。
-  2. `gradle/actions/setup-gradle` 缓存 `~/.gradle`；把 Secret 还原到 runner 的 `~/.android/debug.keystore`（校验能用默认密码 `android` 打开、别名 `androiddebugkey`），用这把固定 keystore 签名，可覆盖安装此后的 Actions 开发版并保留登录态。注意：Secret 来自 `DESKTOP-2I9ES8H` 的 `~/.android/debug.keystore`，与其它机器（如 `GIN-WORK`）本地 `~/.android/debug.keystore` 不是同一把 key，证书指纹不同。
+  2. `gradle/actions/setup-gradle` 缓存 `~/.gradle`；把 Secret 还原到 runner 的 `~/.android/debug.keystore`（校验能用默认密码 `android` 打开、别名 `androiddebugkey`），并通过环境变量 `ANDROID_DEBUG_KEYSTORE_FILE` 显式传给 `app/build.gradle.kts` 的 `debug` signingConfig（不依赖 AGP 默认偏好路径）；打包后用 `apksigner verify --print-certs` 校验 APK 证书 SHA-256 与该 keystore 导出一致，不一致直接失败。注意：Secret 来自 `DESKTOP-2I9ES8H` 的 `~/.android/debug.keystore`，与其它机器（如 `GIN-WORK`）本地 `~/.android/debug.keystore` 不是同一把 key，证书指纹不同。
   3. `chmod +x gradlew` → `./gradlew :app:assembleDebug --no-daemon --console=plain`；产物复制为 `NGA-Next-dev.apk` 并算 SHA-256 与体积。
   4. 生成 Release notes：构建时间（UTC+8）、提交短 SHA @ `main`、构建类型、产物与 SHA-256、自上次开发版（最新时间戳 tag 的 `<!-- dev-sha:... -->` 记录，首次迁移回退旧固定标签）以来 `NGA-ANDROID-JPC` / `NGA-WEB-API/kotlin` / `NGA-BBSCODE-TO-JSON/kotlin` 的提交（首次发布列最近 10 条）。
   5. 用本次时间戳 tag 创建预发布 Release（`--target "$GITHUB_SHA" --prerelease --latest=false`）→ 校验 Release 非草稿/预发布、资产 `NGA-Next-dev.apk` 存在、远端 tag 指向 `GITHUB_SHA`。
@@ -130,7 +130,7 @@ pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1
 
 **注意**：
 
-- 签名一致性：Actions 开发版统一用 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（当前证书 SHA-256 `3a0384e7fc8863e8a2aef07b9238de861362fa2f8586183bb51e039d7651e9f6`）；本地脚本用当前机器 `~/.android/debug.keystore`（`GIN-WORK` 上证书 SHA-256 `2743402a01287613e625287ad1a5aa22ca696b5521158d02817b8219999bf9fe`）。两者签名不同，**不能互相覆盖安装**；只有在本机 keystore 与 Secret 是同一份（如 `DESKTOP-2I9ES8H`）时才一致。同一通道内覆盖安装可保留登录态；跨签名安装需先卸载 `com.nga.next.debug`（会丢登录态与本地数据）。正式版仍走 GitHub Actions（tag `android-jpc-v*`，见 `.github/workflows/android-jpc-release.yml` 与 §9），两者通道互不冲突。
+- 签名一致性：Actions 开发版统一用 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（当前证书 SHA-256 `c8603f16f5bc119617a1fa37945d1ed32796b4a8b3567237df433e85a340c756`，即 `DESKTOP-2I9ES8H` 本机 `~/.android/debug.keystore`）；本地脚本用当前机器 `~/.android/debug.keystore`（`GIN-WORK` 上证书 SHA-256 `2743402a01287613e625287ad1a5aa22ca696b5521158d02817b8219999bf9fe`）。两者签名不同，**不能互相覆盖安装**；只有在本机 keystore 与 Secret 是同一份（如 `DESKTOP-2I9ES8H`）时才一致。同一通道内覆盖安装可保留登录态；跨签名安装需先卸载 `com.nga.next.debug`（会丢登录态与本地数据）。正式版仍走 GitHub Actions（tag `android-jpc-v*`，见 `.github/workflows/android-jpc-release.yml` 与 §9），两者通道互不冲突。
 - 发版只构建/上传，**不会自动提交**：没 push 到 `main` 的代码不会被 Actions 打进开发版。
 - 旧版本 App 的更新检查若本身有 bug，重发开发版后仍需用户手动装一次新版才恢复。
 

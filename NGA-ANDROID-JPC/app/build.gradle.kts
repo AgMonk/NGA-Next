@@ -21,6 +21,7 @@ fun signingValue(envKey: String, propKey: String): String? =
     System.getenv(envKey)?.takeIf { it.isNotBlank() }
         ?: signingProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
 
+val debugStoreFile = System.getenv("ANDROID_DEBUG_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
 val releaseStoreFile = signingValue("ANDROID_STORE_FILE", "RELEASE_FILE")
 val releaseKeyAlias = signingValue("ANDROID_KEY_ALIAS", "RELEASE_KEY_ALIAS")
 val releaseStorePassword = signingValue("ANDROID_STORE_PASSWORD", "RELEASE_STORE_PASSWORD")
@@ -73,6 +74,16 @@ android {
     }
 
     signingConfigs {
+        // CI 恢复的 debug.keystore 显式传入；不依赖 AGP 在 runner 上推导的默认偏好目录，
+        // 否则 AGP 找不到文件时会在每次构建现场生成一份新的 Debug 证书，导致开发版无法互相覆盖安装。
+        if (debugStoreFile != null) {
+            getByName("debug") {
+                storeFile = file(debugStoreFile)
+                keyAlias = "androiddebugkey"
+                storePassword = "android"
+                keyPassword = "android"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = rootProject.file(releaseStoreFile!!)

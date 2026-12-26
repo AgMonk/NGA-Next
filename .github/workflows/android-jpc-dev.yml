@@ -10,7 +10,8 @@ name: android-jpc-dev
 #   - 发布后清理历史开发版，只保留最新 5 个时间戳 tag 的 Release 与 tag（与正式版一致）；
 #     同时清理迁移前的旧固定滚动标签 `android-jpc-dev`。
 #   - Debug 签名使用仓库 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（DESKTOP-2I9ES8H 本机
-#     ~/.android/debug.keystore），与本地开发版同签名，可覆盖安装并保留登录态。
+#     ~/.android/debug.keystore），并通过 ANDROID_DEBUG_KEYSTORE_FILE 显式交给 Gradle，
+#     与本地开发版同签名，可覆盖安装并保留登录态；打包后校验 APK 证书指纹与 keystore 一致。
 
 on:
   push:
@@ -168,6 +169,8 @@ jobs:
           keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android | grep -q androiddebugkey \
             || echo "警告：keystore 中未找到 androiddebugkey 别名"
           echo "debug.keystore 已还原：$(sha256sum "$HOME/.android/debug.keystore" | awk '{print $1}')"
+          # 显式传给 build.gradle.kts 的 debug signingConfig，避免依赖 AGP 在 runner 上推导的默认偏好路径
+          echo "ANDROID_DEBUG_KEYSTORE_FILE=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
 
       - name: 构建 Debug APK
         working-directory: ${{ env.APP_DIR }}
@@ -175,6 +178,27 @@ jobs:
           # git 索引里 gradlew 若丢了可执行位（Windows 侧提交常见），Linux runner 上会 exit 126
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: 校验 Debug 签名证书与密钥库一致
+        run: |
+          APK=$(ls "$APP_DIR"/app/build/outputs/apk/debug/*.apk | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "未找到 Debug APK" >&2
+            exit 1
+          fi
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.out"
+          APK_CERT=$(awk -F': ' '/SHA-256 digest/ {print $NF; exit}' "$RUNNER_TEMP/apksigner.out" \
+            | tr -d '[:space:]' | tr 'A-F' 'a-f')
+          KEY_CERT=$(keytool -exportcert -keystore "$ANDROID_DEBUG_KEYSTORE_FILE" \
+            -storepass android -alias androiddebugkey \
+            | openssl sha256 | awk '{print $NF}' | tr 'A-F' 'a-f')
+          echo "APK 证书 SHA-256：$APK_CERT"
+          echo "密钥库证书 SHA-256：$KEY_CERT"
+          if [ -z "$APK_CERT" ] || [ "$APK_CERT" != "$KEY_CERT" ]; then
+            echo "签名证书不一致：Debug APK 不是用仓库 Secret 里的 debug.keystore 签的" >&2
+            exit 1
+          fi
 
       - name: 整理产物（固定文件名 + SHA-256）
         id: package
