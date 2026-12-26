@@ -97,6 +97,25 @@ class TopicListViewModelTest {
     }
 
     @Test
+    fun `重新进入版面回顶序号单调递增 避免复用旧序号吞掉回顶`() = runTest(main.dispatcher) {
+        val vm = TopicListViewModel(repo)
+        vm.open(fid = 7, entryId = 1)
+        advanceUntilIdle()
+        val firstSeq = vm.uiState.value.scrollTopSeq
+        assertEquals(1L, firstSeq)
+
+        // 新 entryId 清空列表时沿用旧序号，加载完成再加一：不能重新从 1 开始，
+        // 否则旧页面 rememberSaveable 里的 handledScrollTopSeq=1 会把新列表的回顶当成已处理。
+        vm.open(fid = 7, entryId = 2)
+        assertTrue(vm.uiState.value.loading)
+        assertEquals(firstSeq, vm.uiState.value.scrollTopSeq)
+        advanceUntilIdle()
+
+        assertEquals(1, vm.uiState.value.page)
+        assertEquals(firstSeq + 1, vm.uiState.value.scrollTopSeq)
+    }
+
+    @Test
     fun `手动刷新置 refreshing 并在完成后复位`() = runTest(main.dispatcher) {
         val vm = TopicListViewModel(repo)
         vm.open(fid = 7)

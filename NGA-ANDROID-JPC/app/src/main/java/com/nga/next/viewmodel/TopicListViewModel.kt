@@ -172,11 +172,16 @@ class TopicListViewModel(
             current.digestOnly == digestOnly && openedEntryId == entryId
         ) return
         openedEntryId = entryId
+        // 回顶序号在 VM 生命周期内单调递增。重新进入版面（新 entryId）时不能把序号重置回 0：
+        // 如果下一次加载又落到 1，而旧页面 rememberSaveable 的 handledScrollTopSeq 仍是 1，
+        // UI 会误以为这次列表替换已经处理过回顶，从而停留在 SaveableStateHolder 恢复的旧滚动位置。
+        val carriedScrollTopSeq = current.scrollTopSeq
         _uiState.value = TopicListUiState(
             fid = fid,
             forumName = fallbackTitle,
             loading = true,
             digestOnly = digestOnly,
+            scrollTopSeq = carriedScrollTopSeq,
         )
         // 切版面后旧权限弹窗不能残留
         _privileges.value = null

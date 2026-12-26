@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -194,16 +195,20 @@ fun TopicListScreen(
     var expandedBlockedTids by remember { mutableStateOf(setOf<Long>()) }
     // 3.6 版面权限弹窗（`view_privilege`，只读）
     val privileges by vm.privileges.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
+    // LazyListState / handled 序号按本次进入（entryId）分组：
+    // - 同一次进入从正文等二级页返回：key 不变，SaveableStateHolder 照常恢复滚动位置；
+    // - 重新进入版面：即使外层路由 key 因历史版本保存状态发生碰撞，这里的复合 key 也会新建
+    //   LazyListState，不会继承上一次进入停在底部的滚动偏移。
+    val listState = key(entryId) { rememberLazyListState() }
     // 刷新/翻页/切排序成功后回顶：必须等 VM 把新列表落地（scrollTopSeq 自增）再滚，
     // 否则旧列表刚滚到 0，新列表又会按 item key 锚定刷新前的首行（下拉刷新新增帖子后停在旧首行）。
     // handled 用 rememberSaveable：从正文页返回重挂时 SaveableStateHolder 恢复滚动位置，
     // 不能把同一次进入已处理的序号再当成一次新替换而滚回顶部。
-    var handledScrollTopSeq by rememberSaveable { mutableLongStateOf(0L) }
+    val handledScrollTopSeq = key(entryId) { rememberSaveable { mutableLongStateOf(0L) } }
     LaunchedEffect(state.scrollTopSeq) {
         val seq = state.scrollTopSeq
-        if (seq > 0L && seq != handledScrollTopSeq) {
-            handledScrollTopSeq = seq
+        if (seq > 0L && seq != handledScrollTopSeq.longValue) {
+            handledScrollTopSeq.longValue = seq
             listState.scrollToItem(0)
         }
     }
