@@ -1,0 +1,46 @@
+name: NGA-OFFICIAL-JS - 官方脚本同步
+
+on:
+  schedule:
+    # 每天 UTC 16:00 = 北京时间 0:00
+    - cron: '0 16 * * *'
+  workflow_dispatch:          # 允许手动触发
+
+concurrency:
+  group: official-js-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    # 需要推送 commit：GITHUB_TOKEN 默认只读，必须显式申请写权限
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup git
+        run: |
+          git config user.name "official-js-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run fetch_scripts.py
+        run: |
+          python3 --version
+          python3 NGA-OFFICIAL-JS/scripts/fetch_scripts.py
+
+      - name: Commit & push
+        run: |
+          # 只提交本任务产出的路径（脚本会写 data/*.js 与 scripts.json，并删除失效的 data/*.js），
+          # 不用 git add -A，避免把无关改动一并带入
+          git add -A -- NGA-OFFICIAL-JS/data NGA-OFFICIAL-JS/scripts.json
+          if git diff --cached --quiet; then
+            echo "scripts.json 无变化，跳过 commit"
+            exit 0
+          fi
+          DATE=$(date -u +%Y-%m-%d)
+          git commit -m "official-js: sync $DATE"
+          git push origin HEAD
