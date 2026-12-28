@@ -63,6 +63,7 @@
 - GitHub Actions 工作流显示名称统一为 **`{模块名} - 流程名中文`**（如 `NGA-ANDROID-JPC - 正式版发布`、`NGA-WEB-VITE - 正式版发布`）。
 - 合版与清理流程（两端各自独立进行）：在对应 worktree 中完成改动 → 确认版本号与 changelog 已提交并 push → 若 `main` 已有其他模块新提交或共享文档（尤其 `00-conventions.md`）也有改动，先在 worktree 执行 `git fetch origin && git merge origin/main` 处理冲突并重跑校验 → 回到仓库根主工作区（`main`）`git fetch origin && git pull --ff-only` 后合并：`git merge --no-ff --cleanup=verbatim -F <模块目录>/changelog/<版本号>.md dev-xxx-{目标版本号}` → `git push origin main`（一次推送对应一次正式版发布）→ 合并成功后删除该 worktree 与临时分支（确认无未提交保留内容后执行 `git worktree remove --force worktrees/dev-xxx-{目标版本号}`——构建产物/依赖缓存等被忽略文件会让不带 `--force` 的 remove 失败；随后 `git branch -d dev-xxx-{目标版本号}`、`git push origin --delete dev-xxx-{目标版本号}`）。若 Android 与 Web 同批发版，分别从各自临时分支合并，不合并同一个分支。
 - **合并到 `main` 时依然按模块分组**：每个模块的改动只从对应模块的临时分支合并，不要将不同模块混进同一个合并提交；合并时保留分支内按模块分组的提交（例如 `android-jpc:` / `web-vite:` 与 `web-api:` 文档回灌各自成组），不要 squash 成一个混合提交。每个模块合并进 `main` 的合并提交信息直接使用该模块 `changelog/<版本号>.md` 的内容（`-F` + `--cleanup=verbatim` 保留 `##` 标题原样），不再额外手写。
+- **不同模块的提交必须分次 push**：每次 `git push origin main` 的待推送区间内只能包含一个模块的提交，不得把多个模块的提交合在一次 push 中推送。多个模块需要发版时，按模块依次完成合并并立即单独 push（例如先合并并 push `android-jpc`，再合并并 push `web-vite`），确保各模块的正式版工作流独立触发。
 - 模块目录内的纯文档改动（`*.md`）不触发正式版工作流，但仍先提交到对应模块 worktree 的临时分支（契约回灌跟随发现方所属客户端的分支），随该版本合并进 `main`；代码与模块内文档都不要直接往 `main` 提（仓库级协作文档/CI 配置见上）。
 
 ## 多会话协作
