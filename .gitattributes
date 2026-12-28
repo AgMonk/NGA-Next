@@ -1,0 +1,3 @@
+# Windows 上 core.autocrlf=true 时，checkout 会把文本换成 CRLF；
+# shell 脚本带 CRLF 在 Linux 上会 `bad interpreter: /usr/bin/env bash^M`，这里强制 LF。
+*.sh text eol=lf

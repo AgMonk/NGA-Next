@@ -1,0 +1,53 @@
+# 临时抓取产物
+NGA-OFFICIAL-JS/scripts/_raw.html
+NGA-OFFICIAL-JS/scripts/*.part
+
+# Cookies / 凭据（禁止入库）
+**/*cookie*
+**/*Cookie*
+**/*COOKIE*
+**/.uploads/
+
+# 嵌套 worktree（web-vite 在主工作区目录内）
+web-vite/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 工具/编辑器目录
+.opencode/
+
+# 构建缓存
+.gradle/
+/.dumate/
+/.idea/
+
+# 例外：源码文件叫 NgaCookie*.kt，别被凭据规则误伤
+!**/*.kt
+# Kotlin / Android 构建缓存（worktree 各自一份，不入库）
+**/build/
+**/.kotlin/
+# 多 Agent 工作区（仓库内，避免跨目录授权）
+worktrees/
+
+# JVM 崩溃转储（gradle / 测试进程 native OOM 产物，禁止入库）
+hs_err_pid*.log
+replay_pid*.log
+
+# 本地临时产物（截图/审计脚本/dump，不入库）
+NGA-ANDROID-JPC/.tmp/
+NGA-ANDROID-JPC/.workbuddy/
+.workbuddy/
+.sessions/
+/.tmp/
+
+# 本机 SDK 路径（不入库）
+**/local.properties
