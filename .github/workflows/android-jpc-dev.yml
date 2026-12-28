@@ -1,0 +1,382 @@
+name: NGA-ANDROID-JPC - 开发版发布
+
+# Android 开发版（Debug）自动打包与发布：
+#   - 不常驻 dev 分支：Android 版本开发在从 main 创建的临时分支 `dev-android-{目标版本号}` 上进行
+#     （见仓库根 AGENTS.md，Web 用独立的 `dev-web-{目标版本号}` 分支，不混用）；
+#     推送到 `dev-android-*` 且命中 Android 相关路径（NGA-ANDROID-JPC / NGA-WEB-API/kotlin /
+#     NGA-BBSCODE-TO-JSON/kotlin / 本工作流文件）时立即触发；
+#   - 另保留每小时第 05 分（UTC 的分钟与北京时间相同）巡检兜底（GitHub schedule 可能延迟/丢事件）：
+#     巡检只取提交最新的 `dev-android-*` 远程分支作为目标提交；没有该前缀的临时分支时跳过，不会打包 main；
+#   - 最新开发版 tag 指向的提交 == 目标分支最新提交 → 跳过；否则重新打包 Debug APK；
+#   - 每次发布使用独立 tag：`android-jpc-dev-<打包时间 yyyyMMdd-HHmmss>`（UTC+8），
+#     预发布（prerelease，`--latest=false`），资产固定名 `NGA-Next-dev.apk`；
+#   - 发布后清理历史开发版，只保留最新 5 个时间戳 tag 的 Release 与 tag（与正式版一致）；
+#     同时清理迁移前的旧固定滚动标签 `android-jpc-dev`。
+#   - Debug 签名使用仓库 Secret `ANDROID_DEBUG_KEYSTORE_BASE64`（HOME-PC 本机
+#     ~/.android/debug.keystore），并通过 ANDROID_DEBUG_KEYSTORE_FILE 显式交给 Gradle，
+#     与本地开发版同签名，可覆盖安装并保留登录态；打包后校验 APK 证书指纹与 keystore 一致。
+
+on:
+  push:
+    branches:
+      - 'dev-android-*'
+    # 与开发相关的路径：改动这些目录才值得重打开发版（本工作流文件也纳入，改流程后能验证）
+    paths:
+      - 'NGA-ANDROID-JPC/**'
+      - '!NGA-ANDROID-JPC/*.md'
+      - '!NGA-ANDROID-JPC/**/*.md'
+      - 'NGA-WEB-API/kotlin/**'
+      - 'NGA-BBSCODE-TO-JSON/kotlin/**'
+      - '.github/workflows/android-jpc-dev.yml'
+  schedule:
+    # 每小时第 05 分（GitHub Actions cron 固定 UTC；分钟数不受时区整小时偏移影响）
+    - cron: '5 * * * *'
+  workflow_dispatch: # 允许手动触发
+    inputs:
+      force:
+        description: '强制重新打包并发布（忽略最新开发版标签是否已指向最新提交）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-jpc-dev
+  cancel-in-progress: false
+
+env:
+  APP_DIR: NGA-ANDROID-JPC
+  TAG_PREFIX: android-jpc-dev-
+  LEGACY_TAG: android-jpc-dev
+  ASSET_NAME: NGA-Next-dev.apk
+
+jobs:
+  check:
+    name: 检查最新开发版标签是否指向目标提交
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      prev_sha: ${{ steps.check.outputs.prev_sha }}
+      sha: ${{ steps.target.outputs.sha }}
+      branch: ${{ steps.target.outputs.branch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 需要本地 tag 才能解析旧标签指向的提交
+          fetch-tags: true
+
+      - name: 解析目标提交（schedule 取最新 dev-android-* 临时分支）
+        id: target
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "schedule" ]; then
+            # 巡检跑在默认分支 main 上：改为找提交最新的 dev-android-* 远程临时分支
+            git fetch origin '+refs/heads/dev-android-*:refs/remotes/origin/dev-android-*' --no-tags || true
+            LINE=$(git for-each-ref --sort=-committerdate --count=1 \
+              --format='%(refname:lstrip=3) %(objectname)' 'refs/remotes/origin/dev-android-*' || true)
+            if [ -n "$LINE" ]; then
+              BRANCH="${LINE%% *}"
+              SHA="${LINE#* }"
+            else
+              BRANCH=""
+              SHA=""
+            fi
+          else
+            BRANCH="${GITHUB_REF_NAME}"
+            SHA="${GITHUB_SHA}"
+            case "$BRANCH" in
+              dev-android-*) ;;
+              *)
+                echo "开发版只能从 dev-android-* 临时分支触发或手动运行，当前分支：$BRANCH" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "目标分支：${BRANCH:-（无）}，目标提交：${SHA:-（无）}"
+
+      - name: 比对最新开发版标签与目标提交
+        id: check
+        env:
+          FORCE: ${{ inputs.force }}
+          LATEST: ${{ steps.target.outputs.sha }}
+        run: |
+          if [ -z "$LATEST" ]; then
+            echo "当前没有 dev-android-* 临时开发分支，跳过本次巡检打包"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 只把带打包时间后缀的开发版 tag 视为「当前开发版」；按时间戳名排序保证与清理口径一致
+          PREV_TAG=$(git tag -l "${TAG_PREFIX}*" \
+            | grep -E '^android-jpc-dev-[0-9]{8}-[0-9]{6}$' | sort -r | head -n 1 || true)
+          TAG_SHA=""
+          if [ -n "$PREV_TAG" ]; then
+            # ^{commit} 兼容轻量标签与附注标签
+            TAG_SHA=$(git rev-parse -q --verify "refs/tags/${PREV_TAG}^{commit}" 2>/dev/null || true)
+          fi
+          PREV_SHA="$TAG_SHA"
+          # 首次迁移时用旧固定标签的提交作为 Release notes 基线
+          if [ -z "$PREV_SHA" ]; then
+            PREV_SHA=$(git rev-parse -q --verify "refs/tags/${LEGACY_TAG}^{commit}" 2>/dev/null || true)
+          fi
+          echo "目标提交：$LATEST"
+          echo "最新开发版标签：${PREV_TAG:-（不存在）} -> ${TAG_SHA:-（不存在）}"
+          echo "prev_sha=$PREV_SHA" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE" = "true" ]; then
+            echo "手动强制发布，继续执行"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ -z "$TAG_SHA" ]; then
+            echo "尚无带时间戳的开发版标签，开始打包"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$TAG_SHA" != "$LATEST" ]; then
+            echo "最新开发版标签未指向目标提交，开始打包"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "最新开发版标签已指向目标提交，跳过本次打包"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: 构建并发布开发版
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 删除/创建 tag 与 Release 必需
+    env:
+      PREV_SHA: ${{ needs.check.outputs.prev_sha }}
+      TARGET_SHA: ${{ needs.check.outputs.sha }}
+      TARGET_BRANCH: ${{ needs.check.outputs.branch }}
+      TZ: Asia/Shanghai # tag 打包时间、Release notes 与标题使用北京时间
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.sha }} # schedule 巡检时目标为 dev-* 分支提交而非 main
+          fetch-depth: 0 # 生成 Release notes 需要完整历史
+          fetch-tags: true
+
+      - name: 生成开发版标签（打包时间后缀）
+        run: |
+          NOW=$(date '+%Y%m%d-%H%M%S')
+          BUILD_TIME=$(date '+%Y-%m-%d %H:%M:%S')
+          TAG="${TAG_PREFIX}${NOW}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "BUILD_TIME=$BUILD_TIME" >> "$GITHUB_ENV"
+          echo "开发版标签：$TAG（打包时间 $BUILD_TIME UTC+8）"
+
+      - name: 检查 Debug 签名 Secret 是否存在
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "缺少仓库 Secret：ANDROID_DEBUG_KEYSTORE_BASE64（HOME-PC 的 ~/.android/debug.keystore 的 base64）" >&2
+            echo "请到 Settings → Secrets and variables → Actions 配置" >&2
+            exit 1
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      # 与 android-jpc-release.yml 一致：直接用 runner 自带 sdkmanager 补装组件
+      - name: 安装 SDK 组件（platform 37.1 / build-tools 37.0.0）
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMGR=$(command -v sdkmanager || true)
+          if [ -z "$SDKMGR" ]; then
+            SDKMGR=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          fi
+          if [ -z "$SDKMGR" ] || [ ! -x "$SDKMGR" ]; then
+            echo "找不到 sdkmanager（ANDROID_HOME=$ANDROID_HOME）" >&2
+            exit 1
+          fi
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" --install "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+
+      - name: Setup Gradle（缓存 ~/.gradle，复用 wrapper 与依赖）
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 还原 debug.keystore（与本地开发版同签名）
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$HOME/.android"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+          # 只验证能打开 keystore，不打印密码（AGP debug 默认密码 android / 别名 androiddebugkey）
+          if ! keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android >/dev/null 2>&1; then
+            echo "debug.keystore 无法用默认密码 android 打开，Debug 签名会失败" >&2
+            exit 1
+          fi
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android | grep -q androiddebugkey \
+            || echo "警告：keystore 中未找到 androiddebugkey 别名"
+          echo "debug.keystore 已还原：$(sha256sum "$HOME/.android/debug.keystore" | awk '{print $1}')"
+          # 显式传给 build.gradle.kts 的 debug signingConfig，避免依赖 AGP 在 runner 上推导的默认偏好路径
+          echo "ANDROID_DEBUG_KEYSTORE_FILE=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+
+      - name: 构建 Debug APK
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          # git 索引里 gradlew 若丢了可执行位（Windows 侧提交常见），Linux runner 上会 exit 126
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: 校验 Debug 签名证书与密钥库一致
+        run: |
+          APK=$(ls "$APP_DIR"/app/build/outputs/apk/debug/*.apk | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "未找到 Debug APK" >&2
+            exit 1
+          fi
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.out"
+          APK_CERT=$(awk -F': ' '/SHA-256 digest/ {print $NF; exit}' "$RUNNER_TEMP/apksigner.out" \
+            | tr -d '[:space:]' | tr 'A-F' 'a-f')
+          KEY_CERT=$(keytool -exportcert -keystore "$ANDROID_DEBUG_KEYSTORE_FILE" \
+            -storepass android -alias androiddebugkey \
+            | openssl sha256 | awk '{print $NF}' | tr 'A-F' 'a-f')
+          echo "APK 证书 SHA-256：$APK_CERT"
+          echo "密钥库证书 SHA-256：$KEY_CERT"
+          if [ -z "$APK_CERT" ] || [ "$APK_CERT" != "$KEY_CERT" ]; then
+            echo "签名证书不一致：Debug APK 不是用仓库 Secret 里的 debug.keystore 签的" >&2
+            exit 1
+          fi
+
+      - name: 整理产物（固定文件名 + SHA-256）
+        id: package
+        run: |
+          APK=$(ls "$APP_DIR"/app/build/outputs/apk/debug/*.apk | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "未找到 Debug APK" >&2
+            exit 1
+          fi
+          mkdir -p release
+          cp "$APK" "release/$ASSET_NAME"
+          SHA=$(sha256sum "release/$ASSET_NAME" | awk '{print $1}')
+          SIZE_MB=$(awk "BEGIN{printf \"%.1f\", $(stat -c%s "release/$ASSET_NAME")/1048576}")
+          echo "path=$GITHUB_WORKSPACE/release/$ASSET_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "size_mb=$SIZE_MB" >> "$GITHUB_OUTPUT"
+          ls -lh "release/$ASSET_NAME"
+          echo "SHA-256：$SHA"
+
+      - name: 生成 Release notes
+        env:
+          SHA: ${{ steps.package.outputs.sha256 }}
+          SIZE_MB: ${{ steps.package.outputs.size_mb }}
+        run: |
+          NOW="${BUILD_TIME:-$(date '+%Y-%m-%d %H:%M:%S')}"
+          COMMIT_SHORT=$(git rev-parse --short HEAD)
+          WATCH_PATHS='NGA-ANDROID-JPC NGA-WEB-API/kotlin NGA-BBSCODE-TO-JSON/kotlin'
+          if [ -n "$PREV_SHA" ]; then
+            HEADER="自上次开发版（\`$(git rev-parse --short "$PREV_SHA")\`）以来的提交"
+            BODY=$(git log "$PREV_SHA..HEAD" --no-merges --pretty=format:'- %s (%h)' -- $WATCH_PATHS)
+          else
+            HEADER="最近 10 条提交（首次发布开发版）"
+            BODY=$(git log -10 --no-merges --pretty=format:'- %s (%h)' -- $WATCH_PATHS)
+          fi
+          [ -z "$BODY" ] && BODY="（本次没有相关模块的提交记录）"
+
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## 开发版构建（GitHub Actions）
+
+          - 构建时间：$NOW（UTC+8）
+          - 提交：\`$COMMIT_SHORT\` @ \`$TARGET_BRANCH\`
+          - 构建类型：Debug（debug 签名，可覆盖安装并保留登录态）
+          - 产物：\`$ASSET_NAME\`（$SIZE_MB MB）
+          - SHA-256：\`$SHA\`
+
+          ### $HEADER
+
+          $BODY
+
+          <!-- dev-sha: $TARGET_SHA -->
+          EOF
+          cat "$RUNNER_TEMP/notes.md"
+          echo "title=Android 开发版 $NOW" >> "$GITHUB_OUTPUT"
+        id: notes
+
+      - name: 发布本次开发版（独立时间戳 tag）
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          APK_PATH: ${{ steps.package.outputs.path }}
+          TITLE: ${{ steps.notes.outputs.title }}
+        run: |
+          # 每次构建使用独立的 `android-jpc-dev-<打包时间>` tag 指向本次提交，创建预发布（不抢正式版的 latest Release）
+          echo "创建开发版预发布：$TAG（$TITLE）"
+          gh release create "$TAG" "$APK_PATH" \
+            --title "$TITLE" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --target "$TARGET_SHA" \
+            --prerelease \
+            --latest=false
+          echo "已发布：$TAG"
+
+      - name: 校验 Release 与标签
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$TAG" --json isDraft,isPrerelease,assets --jq '{draft: .isDraft, prerelease: .isPrerelease, assets: [.assets[].name]}'
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx "$ASSET_NAME"
+          REMOTE_TAG_SHA=$(git ls-remote --tags --refs origin "refs/tags/$TAG" | awk '{print $1}' | head -n 1)
+          if [ "$REMOTE_TAG_SHA" != "$TARGET_SHA" ]; then
+            echo "校验失败：远端标签 $TAG 指向 $REMOTE_TAG_SHA，应为 $TARGET_SHA" >&2
+            exit 1
+          fi
+          echo "校验通过：$TAG -> $REMOTE_TAG_SHA，资产 $ASSET_NAME 存在"
+
+      - name: 清理历史开发版（保留最新 5 个 Release 与 tag）
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          KEEP: '5'
+        run: |
+          # 只匹配带打包时间后缀的开发版 tag；按时间戳从新到旧排序，保留前 $KEEP 个
+          list_dev_tags() {
+            git ls-remote --tags --refs origin \
+              | awk '{sub("refs/tags/", "", $2); print $2}' \
+              | grep -E '^android-jpc-dev-[0-9]{8}-[0-9]{6}$' \
+              | sort -r
+          }
+          mapfile -t TAGS < <(list_dev_tags)
+          echo "android-jpc 开发版 tag 共 ${#TAGS[@]} 个（从新到旧）：${TAGS[*]:-（无）}"
+          if [ "${#TAGS[@]}" -gt "$KEEP" ]; then
+            for OLD in "${TAGS[@]:$KEEP}"; do
+              # 双保险：本次刚发布的 tag 永不清理
+              if [ "$OLD" = "$TAG" ]; then
+                echo "跳过本次发布的 tag：$OLD"
+                continue
+              fi
+              echo "清理旧开发版：$OLD"
+              # 先删 Release（--cleanup-tag 会一并删除对应 tag）
+              if gh release view "$OLD" >/dev/null 2>&1; then
+                gh release delete "$OLD" --yes --cleanup-tag
+              fi
+              # 兜底：Release 不存在或 tag 未被一并删除时，单独删除远端 tag
+              if [ -n "$(git ls-remote --tags origin "refs/tags/$OLD")" ]; then
+                git push origin ":refs/tags/$OLD"
+              fi
+            done
+          else
+            echo "数量不超过 $KEEP 个，无需清理历史版本"
+          fi
+          # 迁移清理：旧固定滚动标签 android-jpc-dev 已由时间戳 tag 取代
+          if gh release view "$LEGACY_TAG" >/dev/null 2>&1; then
+            echo "清理旧固定开发版 Release：$LEGACY_TAG"
+            gh release delete "$LEGACY_TAG" --yes --cleanup-tag
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$LEGACY_TAG")" ]; then
+            echo "清理旧固定开发版远端标签：$LEGACY_TAG"
+            git push origin ":refs/tags/$LEGACY_TAG"
+          fi
+          mapfile -t REMAIN < <(list_dev_tags)
+          echo "清理完成，android-jpc 开发版 tag 剩余 ${#REMAIN[@]} 个：${REMAIN[*]:-（无）}"
+          if [ "${#REMAIN[@]}" -gt "$KEEP" ]; then
+            echo "清理后开发版 tag 仍多于 $KEEP 个" >&2
+            exit 1
+          fi
