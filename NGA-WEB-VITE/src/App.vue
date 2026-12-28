@@ -23,7 +23,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
-import { Bell, ChatDotRound, Checked, DataAnalysis, Download, Link, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
+import { Bell, ChatDotRound, Checked, DataAnalysis, Download, Key, Link, Menu, Promotion, Search, Setting, ShoppingBag, Star } from '@element-plus/icons-vue'
 import AccountSwitcher from '@/components/AccountSwitcher.vue'
 import NoticesDrawer from '@/components/NoticesDrawer.vue'
 import OpenOfficialLinkDialog from '@/components/OpenOfficialLinkDialog.vue'
@@ -232,6 +232,15 @@ onBeforeUnmount(() => {
         >
           <el-icon><Checked /></el-icon>
         </button>
+        <!-- Base64 转换器：左右分布多行输入，编码/解码与 BBCode 复制 -->
+        <router-link
+          class="nav-item nav-base64"
+          to="/base64"
+          title="Base64 转换器"
+          aria-label="Base64 转换器"
+        >
+          <el-icon><Key /></el-icon>
+        </router-link>
         <!-- 打开官方链接：粘贴 NGA 官方地址，换算成本站路由后跳转 -->
         <button
           type="button"
@@ -374,6 +383,11 @@ onBeforeUnmount(() => {
 .nav-search.is-search-active {
   color: var(--nga-color-primary);
   border-bottom-color: var(--nga-color-primary);
+}
+.nav-base64 {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 /* 收藏夹入口：样式对齐搜索/铃铛，处于收藏夹页时高亮 */
 .nav-favor {

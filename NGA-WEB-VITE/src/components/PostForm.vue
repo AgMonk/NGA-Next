@@ -61,6 +61,7 @@ import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSourc
 import BrokenImage from '@/components/BrokenImage.vue'
 import { TOOLBAR_COLORS, inverseText } from '@/utils/colorContrast'
 import { smartPostPrefill, smartPostSubmit } from '@/utils/smartPost'
+import { applySelectedQuote } from '@/utils/selectionQuote'
 
 const props = withDefaults(
   defineProps<{
@@ -76,6 +77,8 @@ const props = withDefaults(
     quoted?: QuotedPreview | null
     quotedLoading?: boolean
     quotedError?: string
+    /** 正文选区引用：用选中文本替换官方引用正文（已转义）；普通引用为空串 */
+    quoteSelection?: string
     submitText?: string
     autoFocus?: boolean
   }>(),
@@ -88,6 +91,7 @@ const props = withDefaults(
     quoted: null,
     quotedLoading: false,
     quotedError: '',
+    quoteSelection: '',
     submitText: '',
     autoFocus: true,
   },
@@ -393,10 +397,21 @@ async function loadPrepare() {
     prepare.value = info
     subject.value = info.subject
     // 发帖预填优化只处理回复 / 引用 / 编辑的预填正文，新主题正文保持原样
-    content.value =
+    const prefill =
       props.action === 'new'
         ? info.content
         : smartPostPrefill(info.content, settings.settings.smartPostPrefillOptimize)
+    // 正文选区「引用」：官方引用块保留模板头，正文替换成选中部分
+    content.value =
+      props.action === 'quote' && props.quoteSelection
+        ? applySelectedQuote(
+            prefill,
+            props.quoteSelection,
+            props.quoted,
+            props.tid || info.tid || 0,
+            props.pid || info.pid || 0,
+          )
+        : prefill
     // 编辑模式带出已有附件（服务端会保留，这里只用于展示与单条删除）。
     // 超时续写态**同样列出**：删除与否由服务端裁决，被拒时把原话透给用户，不做前端预判
     existingAttachList.value = isModify.value ? info.existingAttachments : []
@@ -422,7 +437,7 @@ async function loadKeys(fid: number) {
 
 onMounted(() => void loadPrepare())
 watch(
-  () => [props.action, props.fid, props.tid, props.pid],
+  () => [props.action, props.fid, props.tid, props.pid, props.quoteSelection],
   () => void loadPrepare(),
 )
 

@@ -21,6 +21,7 @@ import { fetchReplyByPid, fetchTopic, type ReplyItem, type TopicDetail } from '@
 import type { PostAction, QuotedPreview, SendPostResult } from '@/api/post'
 import PostForm from '@/components/PostForm.vue'
 import { anonymousNameOf } from '@/utils/anonymous'
+import { readSelectedQuoteForPost } from '@/utils/selectionQuote'
 import { useAccountsStore } from '@/stores/accounts'
 
 const route = useRoute()
@@ -49,6 +50,7 @@ const lou = computed(() => num(route.query.lou))
 const querySubject = computed(() => str(route.query.subject))
 
 const quoted = ref<QuotedPreview | null>(null)
+const quoteSelection = ref('')
 const quotedLoading = ref(false)
 const quotedError = ref('')
 const topicSubject = ref(querySubject.value)
@@ -99,6 +101,7 @@ async function loadQuoted() {
     // 单帖视图的 lou 恒为 0（相对值），楼层号只能用路由带来的 query.lou
     quoted.value = {
       pid: pid.value,
+      authorid: res.reply.authorid,
       floorLabel: floorLabel.value || undefined,
       author: authorNameOf(res.reply, { users: res.users, anonymous: res.anonymous }),
       timeText: res.reply.postdate,
@@ -135,6 +138,19 @@ async function init() {
   detail.value = undefined
   floorLabel.value = lou.value ? `${lou.value} 楼` : ''
   topicSubject.value = querySubject.value
+  quoteSelection.value = ''
+  quoted.value = null
+  // 快捷回复弹窗「完整模式」携带的正文选区引用（sessionStorage + selectedQuote=1）
+  if (action.value === 'quote' && route.query.selectedQuote === '1') {
+    const stored = readSelectedQuoteForPost()
+    if (stored) {
+      quoteSelection.value = stored.text
+      if (stored.quoted) {
+        quoted.value = stored.quoted
+        if (!floorLabel.value && stored.quoted.floorLabel) floorLabel.value = stored.quoted.floorLabel
+      }
+    }
+  }
   await loadQuoted()
   // 被回复楼层的响应已经带了主题标题；回复主题/新主题才需要额外补上下文
   if (!showQuoted.value) void loadTopicContext()
@@ -210,6 +226,7 @@ function goBack() {
         :quoted="quoted"
         :quoted-loading="quotedLoading"
         :quoted-error="quotedError"
+        :quote-selection="quoteSelection"
         @success="onSuccess"
         @cancel="goBack"
       />

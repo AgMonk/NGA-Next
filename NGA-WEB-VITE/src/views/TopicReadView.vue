@@ -28,6 +28,13 @@ import ItemUseDialog from '@/components/ItemUseDialog.vue'
 import AnonymousRevealDialog from '@/components/AnonymousRevealDialog.vue'
 import VoteBlock from '@/components/VoteBlock.vue'
 import BlockedPlaceholder from '@/components/BlockedPlaceholder.vue'
+import SelectedTextMenu from '@/components/SelectedTextMenu.vue'
+import { decodeBase64Strict, isBase64Decodable } from '@/utils/base64'
+import {
+  escapeSelectedForQuote,
+  floorContentOfRange,
+  restoreSelectionText,
+} from '@/utils/selectionQuote'
 import { useBlockFilterStore } from '@/stores/blockFilter'
 import type { BlockHit } from '@/utils/blockMatch'
 import { stripSubjectTags } from '@/utils/subjectTags'
@@ -619,6 +626,8 @@ const quickVisible = ref(false)
 const quickAction = ref<'reply' | 'quote'>('reply')
 const quickPid = ref(0)
 const quickQuoted = ref<QuotedPreview | null>(null)
+/** 正文选区引用时替换官方引用正文的选中文本（已按 `[quote]` 规则转义）；普通引用为空串 */
+const quickQuoteSelection = ref('')
 
 /** 评论（贴条）弹窗目标 pid */
 const commentVisible = ref(false)
@@ -652,6 +661,7 @@ function previewOf(pid: number): QuotedPreview | null {
       : (d.users[reply.authorid]?.username ?? '')
   return {
     pid,
+    authorid: reply.authorid,
     floorLabel: floorLabelOf(reply),
     author,
     timeText: reply.postdate,
@@ -663,14 +673,21 @@ function openReply(pid = 0) {
   quickAction.value = 'reply'
   quickPid.value = pid
   quickQuoted.value = pid ? previewOf(pid) : null
+  quickQuoteSelection.value = ''
   quickVisible.value = true
 }
 
-function openQuote(pid: number) {
+/**
+ * 打开引用弹窗：
+ * - 普通引用（楼层按钮）不传 `selectedText`，走官方引用预填；
+ * - 正文选区「引用」传入选中文本，替换官方引用块正文（`quoteSelection`）。
+ */
+function openQuote(pid: number, selectedText?: string) {
   if (!pid) return
   quickAction.value = 'quote'
   quickPid.value = pid
   quickQuoted.value = previewOf(pid)
+  quickQuoteSelection.value = selectedText ? escapeSelectedForQuote(selectedText) : ''
   quickVisible.value = true
 }
 
@@ -872,7 +889,141 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => window.addEventListener('keydown', onKeydown))
+/* ── 正文选区菜单（复制 / 引用 / 条件解码）──────────────────── */
+
+interface SelectionMenuState {
+  x: number
+  y: number
+  /** 还原后的选中文本（表情 `[s:...]`、非表情图片 `[图片]`） */
+  text: string
+  pid: number
+  canDecode: boolean
+}
+
+const selectionMenu = ref<SelectionMenuState | null>(null)
+let selectionMenuTimer: number | undefined
+
+function clearSelection() {
+  window.getSelection()?.removeAllRanges()
+  selectionMenu.value = null
+}
+
+function hideSelectionMenu() {
+  selectionMenu.value = null
+}
+
+function scheduleSelectionMenuUpdate(delay = 10) {
+  if (selectionMenuTimer !== undefined) window.clearTimeout(selectionMenuTimer)
+  selectionMenuTimer = window.setTimeout(() => {
+    selectionMenuTimer = undefined
+    updateSelectionMenu()
+  }, delay)
+}
+
+function updateSelectionMenu() {
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+    selectionMenu.value = null
+    return
+  }
+  const range = sel.getRangeAt(0)
+  // 只允许单楼层正文内的选区（跨楼层/跨区域不弹菜单）
+  const floor = floorContentOfRange(range)
+  if (!floor) {
+    selectionMenu.value = null
+    return
+  }
+  const pid = Number(floor.dataset.replyPid || 0)
+  if (!pid) {
+    selectionMenu.value = null
+    return
+  }
+  const text = restoreSelectionText(range)
+  if (!text) {
+    selectionMenu.value = null
+    return
+  }
+  const rects = range.getClientRects()
+  const rect = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect()
+  const menuHalfWidth = 110
+  const x = Math.min(Math.max(rect.left + rect.width / 2, menuHalfWidth), window.innerWidth - menuHalfWidth)
+  let y = rect.bottom + 8
+  if (y > window.innerHeight - 56) y = Math.max(8, rect.top - 46)
+  selectionMenu.value = { x, y, text, pid, canDecode: isBase64Decodable(text) }
+}
+
+function onSelectionPointerUp(e: Event) {
+  const target = e.target as Element | null
+  if (target?.closest?.('.selected-text-menu')) return
+  scheduleSelectionMenuUpdate(0)
+}
+
+function onSelectionKeyUp() {
+  scheduleSelectionMenuUpdate(0)
+}
+
+function onDocumentSelectionChange() {
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+    selectionMenu.value = null
+    return
+  }
+  // 已有菜单时，拖动选择手柄/调整选区后跟着更新位置与内容
+  if (selectionMenu.value) scheduleSelectionMenuUpdate(100)
+}
+
+function onDocumentPointerDown(e: PointerEvent) {
+  const target = e.target as Element | null
+  if (target?.closest?.('.selected-text-menu')) return
+  hideSelectionMenu()
+}
+
+async function copySelectedText() {
+  const menu = selectionMenu.value
+  if (!menu) return
+  try {
+    await navigator.clipboard.writeText(menu.text)
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.error('复制失败，请手动复制')
+  }
+  clearSelection()
+}
+
+function quoteSelectedText() {
+  const menu = selectionMenu.value
+  if (!menu) return
+  const { pid, text } = menu
+  clearSelection()
+  openQuote(pid, text)
+}
+
+async function decodeSelectedText() {
+  const menu = selectionMenu.value
+  if (!menu) return
+  const decoded = decodeBase64Strict(menu.text)
+  if (decoded === null) {
+    ElMessage.error('不是合法的 Base64 文本')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(decoded)
+    ElMessage.success('已解码并复制')
+  } catch {
+    ElMessage.error('解码成功，但复制失败')
+  }
+  clearSelection()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  document.addEventListener('pointerup', onSelectionPointerUp)
+  document.addEventListener('touchend', onSelectionPointerUp)
+  document.addEventListener('keyup', onSelectionKeyUp)
+  document.addEventListener('selectionchange', onDocumentSelectionChange)
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+  document.addEventListener('scroll', hideSelectionMenu, true)
+})
 
 /** 快捷键说明弹窗：行数据与 `onKeydown` 的实际行为一一对应（改行为须同步这里） */
 const shortcutsVisible = ref(false)
@@ -891,6 +1042,13 @@ watch(route, () => void syncLoad(), { immediate: true })
 // 离开页面时停掉锚点校正循环（否则会继续对已卸载的节点做 rAF），并移除快捷键监听
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('pointerup', onSelectionPointerUp)
+  document.removeEventListener('touchend', onSelectionPointerUp)
+  document.removeEventListener('keyup', onSelectionKeyUp)
+  document.removeEventListener('selectionchange', onDocumentSelectionChange)
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+  document.removeEventListener('scroll', hideSelectionMenu, true)
+  if (selectionMenuTimer !== undefined) window.clearTimeout(selectionMenuTimer)
   cancelAnchorWatch()
 })
 </script>
@@ -1080,7 +1238,19 @@ onUnmounted(() => {
       :pid="quickPid"
       :subject="detail.subject"
       :quoted="quickQuoted"
+      :quote-selection="quickQuoteSelection"
       @success="onPosted"
+    />
+
+    <!-- 正文选区浮动菜单：复制 / 引用 / 条件解码 -->
+    <SelectedTextMenu
+      v-if="selectionMenu"
+      :x="selectionMenu.x"
+      :y="selectionMenu.y"
+      :can-decode="selectionMenu.canDecode"
+      @copy="copySelectedText"
+      @quote="quoteSelectedText"
+      @decode="decodeSelectedText"
     />
 
     <!-- 评论（贴条）弹窗 -->

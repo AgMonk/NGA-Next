@@ -831,7 +831,13 @@ watchEffect(() => {
       <h3 v-if="item.subject" class="reply-subject">{{ item.subject }}</h3>
 
       <!-- 正文：统一 BBCode 渲染（HTML 降级模式的 postcontent 内容同为 BBCode 源码） -->
-      <div v-if="item.content" class="reply-content">
+      <div
+        v-if="item.content"
+        class="reply-content"
+        :data-reply-pid="item.pid"
+        :data-reply-fid="detail.fid"
+        :data-reply-tid="item.tid || detail.tid"
+      >
         <BbsCodeRender
           :bbcode="item.content"
           :author-id="item.authorid"

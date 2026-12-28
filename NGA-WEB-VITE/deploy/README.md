@@ -349,8 +349,8 @@ docker run -d --name nga-next-web -p 20635:80 --restart unless-stopped nga-next-
 ### 发布新版本
 
 1. 在仓库根主工作区（保持 `main`）先 `git checkout main && git fetch origin && git pull --ff-only`，再创建独立 worktree 与当前版本的临时分支 `dev-web-{目标版本号}`：`git worktree add worktrees/dev-web-0.1.5 -b dev-web-0.1.5 main`；后续修改、构建、提交、push 和本机部署都在 `worktrees/dev-web-{目标版本号}` 目录内进行（新 worktree 首次构建先 `npm ci`，本地部署缓存/初始化见 `NGA-WEB-VITE/AGENTS.md`）。该分支只放 Web 端改动，不要混入 Android 端提交；同一特性需两端实现时两端分别提交。
-2. 在 worktree 内修改 `NGA-WEB-VITE/package.json` 的 `version`（只升不降），并创建 `NGA-WEB-VITE/changelog/{目标版本号}.md` 描述本版本修改内容。
-3. 回到仓库根主工作区（`main`），先 `git fetch origin && git pull --ff-only`（若 `main` 已有其他模块新提交或同样改过共享文档，先在 worktree 执行 `git fetch origin && git merge origin/main` 解决冲突并重跑校验），再合并并 push：`git merge --no-ff dev-web-{目标版本号} && git push origin main` —— `main` 上 `NGA-WEB-VITE/**`（纯 `*.md` 除外）的推送会自动触发 `NGA-WEB-VITE - 正式版发布`，一次推送对应一个版本；忘了升版本号或缺少/写空 changelog 会被工作流直接判失败。
+2. 在 worktree 内修改 `NGA-WEB-VITE/package.json` 的 `version`（只升不降），并创建 `NGA-WEB-VITE/changelog/{目标版本号}.md` 描述本版本修改内容；changelog 固定按「新增」「优化」「修正」三个维度分节（`## 新增` / `## 优化` / `## 修正`）。
+3. 回到仓库根主工作区（`main`），先 `git fetch origin && git pull --ff-only`（若 `main` 已有其他模块新提交或同样改过共享文档，先在 worktree 执行 `git fetch origin && git merge origin/main` 解决冲突并重跑校验），再合并并 push：`git merge --no-ff --cleanup=verbatim -F NGA-WEB-VITE/changelog/{目标版本号}.md dev-web-{目标版本号} && git push origin main`（合并提交信息直接使用该 changelog 文件内容，保留 `##` 标题）—— `main` 上 `NGA-WEB-VITE/**`（纯 `*.md` 除外）的推送会自动触发 `NGA-WEB-VITE - 正式版发布`，一次推送对应一个版本；忘了升版本号或缺少/写空 changelog 会被工作流直接判失败。
 4. 工作流会创建 tag `web-<version>` 和资产 `NGA-Next-Web-<version>-<yyyyMMddHHmm>.zip`，更新说明取 `NGA-WEB-VITE/changelog/<version>.md` 的内容。
 5. 合并成功后确认 worktree 无未提交保留内容，删除 worktree 与临时分支：`git worktree remove --force worktrees/dev-web-{目标版本号}`、`git branch -d dev-web-{目标版本号}`、远端 `git push origin --delete dev-web-{目标版本号}`（构建产物 / `node_modules` 等被忽略文件会让普通 `git worktree remove` 拒绝删除）。
 6. Windows 自动模式重新双击 `deploy-auto.bat`；Docker 重新双击 `docker-up.bat`。

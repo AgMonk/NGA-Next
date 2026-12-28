@@ -10,6 +10,7 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { QuotedPreview, SendPostResult } from '@/api/post'
 import PostForm from '@/components/PostForm.vue'
+import { clearSelectedQuoteForPost, storeSelectedQuoteForPost } from '@/utils/selectionQuote'
 
 const props = withDefaults(
   defineProps<{
@@ -20,8 +21,10 @@ const props = withDefaults(
     pid?: number
     subject?: string
     quoted?: QuotedPreview | null
+    /** 正文选区引用：替换官方引用正文的选中文本（已转义）；普通引用为空串 */
+    quoteSelection?: string
   }>(),
-  { fid: 0, pid: 0, subject: '', quoted: null },
+  { fid: 0, pid: 0, subject: '', quoted: null, quoteSelection: '' },
 )
 const emit = defineEmits<{
   'update:modelValue': [boolean]
@@ -46,6 +49,9 @@ function onSuccess(result: SendPostResult) {
 }
 
 function openFull() {
+  const hasSelection = props.action === 'quote' && props.quoteSelection !== ''
+  if (hasSelection) storeSelectedQuoteForPost(props.quoteSelection, props.quoted ?? null)
+  else clearSelectedQuoteForPost()
   emit('update:modelValue', false)
   void router.push({
     name: 'post',
@@ -54,6 +60,7 @@ function openFull() {
       tid: String(props.tid),
       ...(props.fid ? { fid: String(props.fid) } : {}),
       ...(props.pid ? { pid: String(props.pid) } : {}),
+      ...(hasSelection ? { selectedQuote: '1' } : {}),
     },
   })
 }
@@ -78,6 +85,7 @@ function openFull() {
       :pid="pid"
       :subject="subject"
       :quoted="quoted"
+      :quote-selection="quoteSelection"
       @success="onSuccess"
       @cancel="visible = false"
     />

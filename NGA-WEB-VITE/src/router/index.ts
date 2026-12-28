@@ -172,6 +172,16 @@ const router = createRouter({
       meta: { title: '签到 / 任务' },
     },
     {
+      /**
+       * Base64 转换器：独立路由页，左右分布多行输入框。
+       * 编码/解码与「编码并复制为BBCode」均以左栏为输入、右栏为结果。
+       */
+      path: '/base64',
+      name: 'base64',
+      component: () => import('@/views/Base64ConverterView.vue'),
+      meta: { title: 'Base64 转换器' },
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/SettingsView.vue'),

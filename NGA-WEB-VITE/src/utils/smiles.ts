@@ -43,3 +43,9 @@ export function smileUrlOf(rawParam: string | undefined): string | undefined {
   if (!rawParam) return undefined
   return SMILE_MAP.get(`[s:${normalizeSmileParam(rawParam)}]`)
 }
+
+/** `[s:<raw>]` / smile 标签的 rawParam → 规范 BBCode（如 `[s:a2:干杯]`）。 */
+export function smileBbcodeOf(rawParam: string | undefined): string | undefined {
+  if (!rawParam) return undefined
+  return `[s:${normalizeSmileParam(rawParam)}]`
+}

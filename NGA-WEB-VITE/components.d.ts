@@ -82,6 +82,7 @@ declare module 'vue' {
     ReportDialog: typeof import('./src/components/ReportDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SelectedTextMenu: typeof import('./src/components/SelectedTextMenu.vue')['default']
     SignatureEditDialog: typeof import('./src/components/SignatureEditDialog.vue')['default']
     SubForumsDialog: typeof import('./src/components/SubForumsDialog.vue')['default']
     ThemeSwitcher: typeof import('./src/components/ThemeSwitcher.vue')['default']

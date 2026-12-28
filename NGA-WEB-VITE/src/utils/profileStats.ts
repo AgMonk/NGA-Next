@@ -150,20 +150,22 @@ export function timeSpanOf(records: ActivityRecord[]): { first: number; last: nu
   return Number.isFinite(first) ? { first, last } : undefined
 }
 
-/** unix 秒 → `YYYY-MM-DD HH:mm`（本地时区） */
+/** unix 秒 → `YY-MM-DD HH:mm`（本地时区，年份只保留后两位） */
 export function fmtTime(sec?: number | null): string {
   if (!sec || !Number.isFinite(sec)) return '—'
   const d = new Date(sec * 1000)
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+  const y = String(d.getFullYear()).slice(-2)
+  return `${y}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-/** 毫秒时间戳 → `YYYY-MM-DD HH:mm:ss`（本地时区） */
+/** 毫秒时间戳 → `YY-MM-DD HH:mm:ss`（本地时区，年份只保留后两位） */
 export function fmtMs(ms?: number | null): string {
   if (!ms || !Number.isFinite(ms)) return '—'
   const d = new Date(ms)
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  const y = String(d.getFullYear()).slice(-2)
+  return `${y}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
 /** 毫秒时间戳 → `HH:mm:ss`（本地时区；查询日志时间戳用，比 fmtMs 紧凑） */

@@ -26,9 +26,10 @@
  * 天然支持递归 AST。样式用全局选择器（.bbs-render 前缀隔离，无 scoped）。
  * 全部渲染逻辑位于 setup 闭包内（useRouter 须在 setup 上下文调用）。
  */
-import { computed, defineComponent, Fragment, h, type PropType, type VNode } from 'vue'
+import { computed, defineComponent, Fragment, h, type Component, type PropType, type VNode } from 'vue'
 import { RouterLink, useRouter, type RouteLocationRaw } from 'vue-router'
-import { ElImage, ElMessage } from 'element-plus'
+import { ElIcon, ElImage, ElMessage, ElTooltip } from 'element-plus'
+import { CopyDocument, Download } from '@element-plus/icons-vue'
 import { parse, type BbscodeNode, type TagNode } from '@/utils/bbscode'
 import { fetchReplyLocation } from '@/api/topicRead'
 import { explainInvisibleReply, floorLocationFailureText } from '@/api/replyDiagnosis'
@@ -36,8 +37,15 @@ import { resolveUserByNameOrUid } from '@/api/user'
 import { anonymousUidDisplay } from '@/utils/anonymous'
 import { toProxyUrl } from '@/utils/imageUrl'
 import { displaySrc, imageExhausted, reportImageError } from '@/utils/imageSource'
+import { downloadBlob } from '@/utils/profileExport'
+import {
+  describeActionError,
+  imageBbcodeOf,
+  imageDownloadName,
+  originalImageCandidates,
+} from '@/utils/bodyImage'
 import { parseNgaLink, splitNgaLinks } from '@/utils/ngaLink'
-import { smileUrlOf } from '@/utils/smiles'
+import { smileBbcodeOf, smileUrlOf } from '@/utils/smiles'
 import { mediaKindOf, mediaNameOf } from '@/utils/media'
 import { isBiliUrl } from '@/utils/bili'
 import BrokenImage from '@/components/BrokenImage.vue'
@@ -422,6 +430,66 @@ export default defineComponent({
         .catch((e) => ElMessage.error(`复制失败：${String(e)}`))
     }
 
+    /** 正文图片「复制 BBCode」：地址原样（保留缩略后缀、相对/绝对形态），不带尺寸参数 */
+    function copyImageBbcode(rawUrl: string) {
+      if (!rawUrl) {
+        ElMessage.warning('图片地址为空')
+        return
+      }
+      void navigator.clipboard
+        .writeText(imageBbcodeOf(rawUrl))
+        .then(() => ElMessage.success('已复制图片 BBCode'))
+        .catch((e) => ElMessage.error(`复制失败：${describeActionError(e)}`))
+    }
+
+    /** 正文图片「保存原图」：先去缩略后缀取原图，fetch → blob → a[download]；代理/直连依次兜底 */
+    async function saveOriginalImage(rawUrl: string) {
+      const candidates = originalImageCandidates(rawUrl)
+      if (!candidates.length) {
+        ElMessage.warning('图片地址无效')
+        return
+      }
+      const name = imageDownloadName(rawUrl)
+      let lastErr: unknown
+      for (const target of candidates) {
+        try {
+          const resp = await fetch(target, { credentials: 'omit', mode: 'cors' })
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+          const blob = await resp.blob()
+          if (!blob.size) throw new Error('响应内容为空')
+          downloadBlob(name, blob)
+          ElMessage.success('已保存原图')
+          return
+        } catch (e) {
+          lastErr = e
+        }
+      }
+      ElMessage.error(`保存原图失败：${describeActionError(lastErr)}`)
+    }
+
+    /** 悬浮操作区里的单个按钮（图标 + 文案），点击不冒泡到图片预览 */
+    function imageActionButton(
+      icon: Component,
+      label: string,
+      title: string,
+      onClick: (e: MouseEvent) => void,
+    ): VNode {
+      return h(
+        'button',
+        {
+          type: 'button',
+          class: 'bb-img-action',
+          title,
+          onClick: (e: MouseEvent) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onClick(e)
+          },
+        },
+        [h(ElIcon, { class: 'bb-img-action-icon' }, () => h(icon)), h('span', label)],
+      )
+    }
+
     /**
      * 站内路由链接：直接渲染成 `router-link`（普通左键站内跳转，
      * 带修饰键时由 RouterLink 交还浏览器开新标签，与原来的手写判断等价）。
@@ -719,16 +787,17 @@ export default defineComponent({
       }
       // 两条取图路径都失败 → 「裂开的图片」占位（保留 [img=W,H] 的显示尺寸）
       if (imageExhausted(url)) {
-        return h(BrokenImage, { style, title: `${node.params.dscp ?? '图片'}加载失败` })
+        return h(BrokenImage, { style, title: `${node.params.dscp ?? '图片'}加载失败`, 'data-image-text': '[图片]' })
       }
       const index = imageEntries.value.findIndex((i) => i.display === src)
-      return h(ElImage, {
+      const image = h(ElImage, {
         // key 跟随最终地址：切换「直连/站内」或失败回退时强制重建组件实例，
         // 否则 el-image 内部的 imageSrc 状态会停留在旧地址（实测：prop 已更新、
         // 内部 <img> 仍是旧 src 且不再重试）
         key: src,
         src,
         class: 'bb-img',
+        'data-image-text': '[图片]',
         alt: node.params.dscp ?? url,
         fit: 'scale-down',
         lazy: true,
@@ -740,6 +809,38 @@ export default defineComponent({
         // 首选方式失败 → 记进失败表，重渲染时自动换另一种方式（`utils/imageSource.ts`）
         onError: () => reportImageError(url),
       })
+      // 悬浮操作区：el-tooltip hover 触发，鼠标可从图片移入 popper 点击按钮；
+      // 按钮在 teleported popper 内，不冒泡到图片，点击图片仍走 el-image 预览/翻页
+      return h(
+        ElTooltip,
+        {
+          placement: 'bottom',
+          trigger: 'hover',
+          enterable: true,
+          offset: 8,
+          showArrow: false,
+          hideAfter: 150,
+          popperClass: 'bb-img-actions-popper',
+        },
+        {
+          default: () => image,
+          content: () =>
+            h('div', { class: 'bb-img-actions' }, [
+              imageActionButton(
+                CopyDocument,
+                '复制 BBCode',
+                '复制图片 BBCode（地址原样，保留缩略后缀）',
+                () => copyImageBbcode(url),
+              ),
+              imageActionButton(
+                Download,
+                '保存原图',
+                '去掉缩略后缀后下载原图',
+                () => void saveOriginalImage(url),
+              ),
+            ]),
+        },
+      )
     }
 
     interface RandomBlockImage {
@@ -1141,11 +1242,17 @@ export default defineComponent({
           // 查 bbscode-smiles 映射（[s::1] / [s:a2:干杯]）；未命中降级为占位文本
           const raw = smileUrlOf(node.rawParams)
           const url = raw ? displaySrc(raw) : undefined
+          const smileCode = smileBbcodeOf(node.rawParams) ?? `[s:${value}]`
           if (url && raw) {
-            if (imageExhausted(raw)) return h(BrokenImage, { inline: true, title: '表情加载失败' })
+            if (imageExhausted(raw)) {
+              return h('span', { class: 'bb-smile-fallback', 'data-bbcode': smileCode }, [
+                h(BrokenImage, { inline: true, title: '表情加载失败' }),
+              ])
+            }
             return h('img', {
               src: url,
               class: 'bb-smile',
+              'data-bbcode': smileCode,
               alt: `[表情 ${value}]`,
               loading: 'lazy',
               onError: () => reportImageError(raw),
@@ -1551,6 +1658,32 @@ export default defineComponent({
 }
 .bbs-render .bb-img .el-image__inner {
   max-height: 60vh;
+}
+/* 正文图片悬浮操作区（el-tooltip popper teleported 到 body，故不带 .bbs-render 前缀） */
+.bb-img-actions-popper {
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+}
+.bb-img-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--el-fill-color-blank);
+  color: var(--el-color-primary);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.bb-img-action:hover {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.bb-img-action-icon {
+  font-size: 13px;
 }
 .bbs-render .bb-smile {
   display: inline-block;

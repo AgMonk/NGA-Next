@@ -183,6 +183,8 @@ export interface SendPostResult {
  */
 export interface QuotedPreview {
   pid: number
+  /** 被引用楼层作者 uid（选区引用的兜底引用块需要） */
+  authorid?: number
   /** 楼层标识（如「3 楼」，未知时为空） */
   floorLabel?: string
   author?: string

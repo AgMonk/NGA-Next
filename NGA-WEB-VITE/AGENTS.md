@@ -2,7 +2,7 @@
 
 本目录（`NGA-WEB-VITE`）的模块专属规则。全局规则以仓库根 `AGENTS.md` 为准（参考来源优先级、契约发现回灌、分支模型、commit 前缀 `web-vite:`、临时文件规则等）；改动 Web 端前先读本文。
 
-> 分支与版本：仓库根主工作区始终保持 `main`；Web 版本开发使用从 `main` 创建的独立 worktree 与临时分支：`git worktree add worktrees/dev-web-0.1.5 -b dev-web-0.1.5 main`（对应目录 `worktrees/dev-web-{目标版本号}`、分支 `dev-web-{目标版本号}`，见仓库根 `AGENTS.md` 分支模型），所有修改、构建、提交、push 都在该 worktree 内进行。该分支只放 Web 端及其依赖改动，不混入 Android 提交；同一特性需要在两端实现时，Android 与 Web 各自在自己的 worktree / 分支分别提交。版本号在 `NGA-WEB-VITE/package.json`，本版本更新说明写在 `changelog/<version>.md`；发布步骤见 `deploy/README.md` 的「发布新版本」。
+> 分支与版本：仓库根主工作区始终保持 `main`；Web 版本开发使用从 `main` 创建的独立 worktree 与临时分支：`git worktree add worktrees/dev-web-0.1.5 -b dev-web-0.1.5 main`（对应目录 `worktrees/dev-web-{目标版本号}`、分支 `dev-web-{目标版本号}`，见仓库根 `AGENTS.md` 分支模型），所有修改、构建、提交、push 都在该 worktree 内进行。该分支只放 Web 端及其依赖改动，不混入 Android 提交；同一特性需要在两端实现时，Android 与 Web 各自在自己的 worktree / 分支分别提交。版本号在 `NGA-WEB-VITE/package.json`，本版本更新说明写在 `changelog/<version>.md`（固定按「新增」「优化」「修正」三个维度分节）；合并 `main` 时合并提交信息直接使用该 changelog 文件内容；发布步骤见 `deploy/README.md` 的「发布新版本」。
 
 ## 1. Web 端测试浏览器优先级（强制）
 
