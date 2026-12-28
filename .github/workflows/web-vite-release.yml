@@ -1,0 +1,250 @@
+name: NGA-WEB-VITE - 正式版发布
+
+# 正式版发布模型（main 发布分支 + 按模块拆分的临时分支）：
+#   - main 只接收发布：Web 版本开发在从 main 创建的临时分支 `dev-web-{目标版本号}` 上进行
+#     （Android 用独立的 `dev-android-{目标版本号}` 分支，不混用），
+#     分支上先提升 NGA-WEB-VITE/package.json 的 version，并创建
+#     NGA-WEB-VITE/changelog/<version>.md 描述本版本修改内容；合并 main 后删除临时分支。
+#   - 触发：main 分支上命中 NGA-WEB-VITE/**（纯 *.md 文档除外）的 push；另保留 workflow_dispatch 手动兜底。
+#   - tag `web-<version>` 即幂等标记：push 时若 tag 已存在 = 版本号没提升 → 直接失败，
+#     提示先升 version 再合入 main；workflow_dispatch 传 force=true 时改为覆盖同名 Release。
+#   - Release 更新说明直接取 NGA-WEB-VITE/changelog/<version>.md 原文，再追加安装包；
+#     changelog 缺失或为空时 check job 直接失败。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'NGA-WEB-VITE/**'
+      - '!NGA-WEB-VITE/*.md'
+      - '!NGA-WEB-VITE/**/*.md'
+  workflow_dispatch: # 手动兜底：重发当前分支上的版本
+    inputs:
+      force:
+        description: '强制重新打包并发布（tag 已存在时覆盖同名 Release）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-vite-release
+  cancel-in-progress: false
+
+env:
+  WEB_DIR: NGA-WEB-VITE
+  NODE_VERSION: '22'
+
+jobs:
+  check:
+    name: 检查版本号与 tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      build: ${{ steps.tag.outputs.build }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 校验手动触发只能从 main 发布
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "正式版只能从 main 分支手动触发，当前分支：${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: 读取 package.json 版本号
+        id: version
+        run: |
+          VERSION=$(node -p "require('./$WEB_DIR/package.json').version")
+          if [ -z "$VERSION" ] || [ "$VERSION" = "undefined" ]; then
+            echo "无法从 $WEB_DIR/package.json 读取 version" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=web-$VERSION" >> "$GITHUB_OUTPUT"
+          echo "版本号：$VERSION"
+          echo "目标 tag：web-$VERSION"
+
+      - name: 校验本版本 changelog 存在且非空
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          CHANGELOG="NGA-WEB-VITE/changelog/$VERSION.md"
+          if [ ! -f "$CHANGELOG" ]; then
+            echo "缺少 $CHANGELOG：合入 main 前必须在模块 changelog/ 下创建 <version>.md 描述本版本修改内容" >&2
+            exit 1
+          fi
+          if ! grep -q '[^[:space:]]' "$CHANGELOG"; then
+            echo "$CHANGELOG 内容为空：请填写本版本修改内容后再合入 main" >&2
+            exit 1
+          fi
+          echo "已找到版本 changelog：$CHANGELOG"
+
+      - name: 检查 tag 是否存在（push 时即校验版本号已提升）
+        id: tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          FORCE: ${{ inputs.force }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -z "$(git ls-remote --tags --refs origin "refs/tags/$TAG")" ]; then
+            echo "tag $TAG 不存在，开始打包"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$FORCE" = "true" ] && [ "$EVENT" != "push" ]; then
+            echo "tag $TAG 已存在，本次为手动强制发布，继续执行"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag $TAG 已存在：版本号 $VERSION 已经发布过。" >&2
+            echo "按规范，main 上每次 Web 更新都必须提升 $WEB_DIR/package.json 的 version 后再推送。" >&2
+            exit 1
+          fi
+
+  release:
+    name: 打包并发布 Release
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 手动触发时生成 Release notes 需要完整历史
+          fetch-tags: true # 需要已有 web-* tag 作为对比基线
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ env.WEB_DIR }}/package-lock.json
+
+      - name: 安装依赖
+        working-directory: ${{ env.WEB_DIR }}
+        run: npm ci
+
+      - name: 构建
+        working-directory: ${{ env.WEB_DIR }}
+        run: npm run build
+
+      - name: 打包为 zip
+        id: package
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          DIST="$WEB_DIR/dist"
+          if [ ! -f "$DIST/index.html" ]; then
+            echo "构建产物缺失：$DIST/index.html 不存在" >&2
+            exit 1
+          fi
+
+          # 打包时间取北京时间，格式 yyyyMMddHHmm。
+          # 不用 TZ=Asia/Shanghai：缺 tzdata 的环境会静默退回 UTC，这里显式 +8 小时（中国无夏令时）
+          TS=$(date -u -d '+8 hours' +%Y%m%d%H%M)
+          NAME="NGA-Next-Web-$VERSION-$TS.zip"
+          mkdir -p release
+
+          # 压缩 dist 的内容（解压后 index.html 直接在根层，便于静态部署）
+          ( cd "$DIST" && zip -rq "$GITHUB_WORKSPACE/release/$NAME" . )
+
+          echo "filename=$NAME" >> "$GITHUB_OUTPUT"
+          echo "path=$GITHUB_WORKSPACE/release/$NAME" >> "$GITHUB_OUTPUT"
+          ls -lh "release/$NAME"
+
+      - name: 构建 Windows 安装包
+        id: installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'release'
+          & "$env:GITHUB_WORKSPACE/$env:WEB_DIR/deploy/installer/build-installer.ps1" -OutputDir $outDir
+          $zip = Join-Path $outDir 'NGA-Next-Installer.zip'
+          if (-not (Test-Path -LiteralPath $zip)) {
+            throw "安装包未生成：$zip"
+          }
+          "path=$zip" >> $env:GITHUB_OUTPUT
+          "sha256=$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+          Get-ChildItem -LiteralPath $outDir | Select-Object Name, Length
+
+      - name: 生成 Release notes（变更取 changelog/<版本>.md）
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          CHANGELOG="$WEB_DIR/changelog/$VERSION.md"
+          if [ ! -f "$CHANGELOG" ] || ! grep -q '[^[:space:]]' "$CHANGELOG"; then
+            echo "缺少或为空的版本 changelog：$CHANGELOG" >&2
+            exit 1
+          fi
+
+          {
+            cat "$CHANGELOG"
+            printf '\n\n## 安装包\n\n- `NGA-Next-Installer.zip`：Windows 在线安装脚本（仅含 `install.bat` / `install.ps1`）\n'
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: 探测 token 是否有写权限
+        env:
+          # 优先用 PAT：仓库默认 workflow 权限若为只读，GITHUB_TOKEN 无法创建 Release
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          # 用一个必然失败的 sha 探测写权限：有权限返回 422（对象不存在），只读返回 403。
+          # 该请求不会创建任何 ref，仅用于确认当前 token 的实际能力。
+          CODE=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -d '{"ref":"refs/tags/__permission_probe__","sha":"0000000000000000000000000000000000000000"}' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs")
+          echo "写权限探测返回 HTTP $CODE（422=可写，403=只读）"
+          if [ "$CODE" = "403" ]; then
+            echo "::warning::当前 token 为只读，无法创建 Release：请把 Settings → Actions → General → Workflow permissions 改为 Read and write，或配置 RELEASE_TOKEN secret"
+          fi
+
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+          NAME: ${{ steps.package.outputs.filename }}
+          ZIP: ${{ steps.package.outputs.path }}
+          INSTALLER_ZIP: ${{ steps.installer.outputs.path }}
+          FORCE: ${{ inputs.force }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # tag 不存在时，gh release create 会自动按本次提交创建 tag（即幂等标记生效）
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$FORCE" = "true" ] && [ "$EVENT" != "push" ]; then
+              echo "强制发布：删除已存在的 Release $TAG（保留 tag）"
+              gh release delete "$TAG" --yes
+            else
+              echo "Release $TAG 已存在，跳过发布"
+              exit 0
+            fi
+          fi
+
+          gh release create "$TAG" "$ZIP" "$INSTALLER_ZIP" \
+            --title "$NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --target "$GITHUB_SHA"
+
+          echo "已发布：$TAG"
+
+      - name: 校验 Release 安装包资产
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+          INSTALLER_SHA256: ${{ steps.installer.outputs.sha256 }}
+        run: |
+          # 页面使用 /releases/latest/download/NGA-Next-Installer.zip；
+          # 这里至少校验本次 tag 的固定资产名可以下载，避免发布缺附件。
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx 'NGA-Next-Installer.zip'
+          curl -fsSL -o "$RUNNER_TEMP/NGA-Next-Installer.zip" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/NGA-Next-Installer.zip"
+          ACTUAL=$(sha256sum "$RUNNER_TEMP/NGA-Next-Installer.zip" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')
+          EXPECTED=$(printf '%s' "$INSTALLER_SHA256" | tr '[:upper:]' '[:lower:]')
+          echo "asset sha256=$ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"

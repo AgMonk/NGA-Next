@@ -1,0 +1,584 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    NGA-Next Windows 在线安装器：下载 nginx、最新 Web Release，生成配置并启动。
+
+.DESCRIPTION
+    本文件由 deploy/installer/build-installer.ps1 从 install.ps1.template 生成，
+    nginx 配置模板已以 Base64 形式内嵌，运行时不需要额外的 config 目录。
+
+    默认安装到 %LOCALAPPDATA%\NGA-Next，默认端口 20635。
+    双击 install.bat 运行；也可以带参数静默安装：
+      install.bat -InstallDir D:\NGA-Next -Port 8080 -UpstreamMode direct -NonInteractive
+#>
+[CmdletBinding()]
+param(
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'NGA-Next'),
+    [ValidateRange(1, 65535)]
+    [int]$Port = 20635,
+    [string]$NginxVersion = '1.28.0',
+    [ValidateSet('bypass', 'direct')]
+    [string]$UpstreamMode = 'bypass',
+    [string]$ReleaseVersion = '',
+    [string]$GitHubRepo = 'AgMonk/NGA-Next',
+    [string]$GitHubProxy = 'https://v4.gh-proxy.org/',
+    [switch]$NoGitHubProxy,
+    [switch]$Force,
+    [switch]$NoStart,
+    [switch]$NonInteractive
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+# build-installer.ps1 会把下面的占位符替换成各配置文件的 Base64 内容。
+# 压缩包里只有安装脚本，配置模板在运行时从这里释放到临时目录。
+$EmbeddedConfig = @{
+    'nginx.windows.conf.template' = '__CFG_NGINX_WINDOWS_CONF_TEMPLATE__'
+    'server.conf.template'         = '__CFG_SERVER_CONF_TEMPLATE__'
+    'upstreams.bypass.conf'        = '__CFG_UPSTREAMS_BYPASS_CONF__'
+    'upstreams.direct.conf'        = '__CFG_UPSTREAMS_DIRECT_CONF__'
+    'edge-ip-web.inc'              = '__CFG_EDGE_IP_WEB_INC__'
+    'edge-ip-img.inc'              = '__CFG_EDGE_IP_IMG_INC__'
+    'edge-ip-res.inc'              = '__CFG_EDGE_IP_RES_INC__'
+}
+
+function Write-Step {
+    param([string]$Message)
+    Write-Host "`n==> $Message" -ForegroundColor Cyan
+}
+
+function Get-Download {
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][string]$OutFile,
+        [hashtable]$Headers
+    )
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $OutFile) {
+                Remove-Item -LiteralPath $OutFile -Force
+            }
+            Write-Host "    下载 $Uri"
+            $request = @{
+                Uri             = $Uri
+                OutFile         = $OutFile
+                UseBasicParsing = $true
+                TimeoutSec      = 300
+            }
+            if ($Headers) { $request.Headers = $Headers }
+            $null = Invoke-WebRequest @request
+            return
+        }
+        catch {
+            $lastError = $_
+            if ($attempt -lt 3) {
+                $delay = 2 * $attempt
+                Write-Warning "    第 $attempt 次下载失败，${delay}s 后重试：$($_.Exception.Message)"
+                Start-Sleep -Seconds $delay
+            }
+        }
+    }
+    throw "下载失败（已重试 3 次）：$Uri`n$($lastError.Exception.Message)"
+}
+
+function Get-ProxyPrefixes {
+    if ($NoGitHubProxy) { return @() }
+    $prefixes = @()
+    if (-not [string]::IsNullOrWhiteSpace($GitHubProxy)) {
+        $prefixes += $GitHubProxy.Trim()
+    }
+    $prefixes += 'https://gh-proxy.org/'
+    $prefixes += 'https://v6.gh-proxy.org/'
+    $prefixes += 'https://cdn.gh-proxy.org/'
+
+    $result = @()
+    foreach ($prefix in $prefixes) {
+        if ([string]::IsNullOrWhiteSpace($prefix)) { continue }
+        if (-not $prefix.EndsWith('/')) { $prefix += '/' }
+        $result += $prefix
+    }
+    return $result | Select-Object -Unique
+}
+
+function Get-DownloadUrls {
+    param([Parameter(Mandatory)][string]$Uri)
+    $urls = @()
+    foreach ($prefix in (Get-ProxyPrefixes)) {
+        if ($Uri.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $urls += ($prefix + $Uri)
+    }
+    $urls += $Uri
+    return $urls | Select-Object -Unique
+}
+
+function Invoke-GitHubApi {
+    param([Parameter(Mandatory)][string]$Path)
+    $headers = @{
+        'User-Agent' = 'NGA-Next-Installer'
+        'Accept'     = 'application/vnd.github+json'
+    }
+    $direct = "https://api.github.com$Path"
+    $lastError = $null
+    foreach ($uri in (Get-DownloadUrls $direct)) {
+        try {
+            return Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 60
+        }
+        catch {
+            $lastError = $_
+            Write-Warning "GitHub API 请求失败（$uri）：$($_.Exception.Message)"
+        }
+    }
+    throw "GitHub API 请求失败：$($lastError.Exception.Message)"
+}
+
+function Read-Default {
+    param(
+        [Parameter(Mandatory)][string]$Prompt,
+        [Parameter(Mandatory)][string]$Default
+    )
+    $value = Read-Host "$Prompt（默认：$Default，直接回车使用默认）"
+    if ([string]::IsNullOrWhiteSpace($value)) { return $Default }
+    return $value.Trim()
+}
+
+function Read-Port {
+    param([Parameter(Mandatory)][int]$Default)
+    while ($true) {
+        $value = Read-Host "监听端口（默认：$Default，直接回车使用默认）"
+        if ([string]::IsNullOrWhiteSpace($value)) { return $Default }
+        $portValue = 0
+        if ([int]::TryParse($value.Trim(), [ref]$portValue) -and $portValue -ge 1 -and $portValue -le 65535) {
+            return $portValue
+        }
+        Write-Warning "端口必须是 1-65535 的整数。"
+    }
+}
+
+function Stop-Nginx {
+    param([string]$Prefix)
+    $exe = Join-Path $Prefix 'nginx.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { return }
+
+    Push-Location $Prefix
+    try {
+        & $exe -s quit 2>$null | Out-Null
+    }
+    catch {
+        # 未运行时 nginx 会返回非零；继续按 pid 兜底
+    }
+    finally {
+        Pop-Location
+    }
+    Start-Sleep -Seconds 1
+
+    $pidFile = Join-Path $Prefix 'logs\nginx.pid'
+    if (Test-Path -LiteralPath $pidFile) {
+        $nginxPid = 0
+        [void][int]::TryParse((Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1), [ref]$nginxPid)
+        if ($nginxPid -gt 0) {
+            $proc = Get-Process -Id $nginxPid -ErrorAction SilentlyContinue
+            if ($proc -and $proc.ProcessName -eq 'nginx') {
+                Stop-Process -Id $nginxPid -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 1
+            }
+        }
+    }
+}
+
+function Expand-EmbeddedConfig {
+    param([Parameter(Mandatory)][string]$Destination)
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+    foreach ($name in $EmbeddedConfig.Keys) {
+        $value = [string]$EmbeddedConfig[$name]
+        if ($value.StartsWith('__CFG_')) {
+            throw "安装器配置未注入：$name。请使用 build-installer.ps1 重新生成安装包。"
+        }
+        $bytes = [Convert]::FromBase64String($value)
+        [IO.File]::WriteAllBytes((Join-Path $Destination $name), $bytes)
+    }
+}
+
+function Render-Template {
+    param(
+        [Parameter(Mandatory)][string]$Template,
+        [Parameter(Mandatory)][string]$Output,
+        [Parameter(Mandatory)][hashtable]$Tokens
+    )
+    $text = Get-Content -LiteralPath $Template -Raw -Encoding UTF8
+    foreach ($key in $Tokens.Keys) {
+        $text = $text.Replace($key, [string]$Tokens[$key])
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText($Output, $text, $utf8NoBom)
+}
+
+function Resolve-Release {
+    if ($ReleaseVersion) {
+        $tag = $ReleaseVersion.Trim()
+        if (-not $tag.StartsWith('web-')) { $tag = "web-$tag" }
+        Write-Host "    查询 Release：$tag"
+        $release = Invoke-GitHubApi "/repos/$GitHubRepo/releases/tags/$tag"
+        $asset = $release.assets | Where-Object { $_.name -like 'NGA-Next-Web-*.zip' } | Select-Object -First 1
+        if (-not $asset) { throw "Release $tag 中没有 NGA-Next-Web-*.zip 资产。" }
+        return [pscustomobject]@{
+            Tag    = $release.tag_name
+            Name   = $asset.name
+            Url    = $asset.browser_download_url
+            ApiUrl = $asset.url
+        }
+    }
+
+    Write-Host "    查询最新 web-* Release：$GitHubRepo"
+    $releases = @(Invoke-GitHubApi "/repos/$GitHubRepo/releases?per_page=30")
+    foreach ($release in $releases) {
+        if ($release.tag_name -notlike 'web-*') { continue }
+        if ($release.draft) { continue }
+        $asset = $release.assets | Where-Object { $_.name -like 'NGA-Next-Web-*.zip' } | Select-Object -First 1
+        if ($asset) {
+            return [pscustomobject]@{
+                Tag    = $release.tag_name
+                Name   = $asset.name
+                Url    = $asset.browser_download_url
+                ApiUrl = $asset.url
+            }
+        }
+    }
+    throw "没有找到含 NGA-Next-Web-*.zip 的 web-* Release。请先在仓库发布 Web Release。"
+}
+
+function New-Shortcut {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Target,
+        [Parameter(Mandatory)][string]$WorkingDirectory
+    )
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($Path)
+        $shortcut.TargetPath = $Target
+        $shortcut.WorkingDirectory = $WorkingDirectory
+        $shortcut.Description = 'NGA-Next Windows 客户端'
+        $shortcut.Save()
+    }
+    catch {
+        Write-Warning "创建快捷方式失败（不影响安装）：$($_.Exception.Message)"
+    }
+}
+
+function Write-BatchFile {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Text
+    )
+    # cmd.exe 对 LF 换行兼容性差，生成的 bat 统一写 CRLF、UTF-8 无 BOM。
+    $normalized = $Text -replace "`r?`n", "`r`n"
+    [IO.File]::WriteAllText($Path, $normalized, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# ---------------------------------------------------------------------------
+# 交互参数
+# ---------------------------------------------------------------------------
+$canPrompt = (-not $NonInteractive) -and [Environment]::UserInteractive
+if ($canPrompt) {
+    Write-Host "NGA-Next Windows 安装器（直接回车使用默认值）" -ForegroundColor Green
+    if (-not $PSBoundParameters.ContainsKey('InstallDir')) {
+        $InstallDir = Read-Default '安装目录' $InstallDir
+    }
+    if (-not $PSBoundParameters.ContainsKey('Port')) {
+        $Port = Read-Port $Port
+    }
+    if (-not $PSBoundParameters.ContainsKey('UpstreamMode')) {
+        while ($true) {
+            $value = Read-Host "上游模式 bypass/direct（默认：bypass，直接回车使用默认）"
+            if ([string]::IsNullOrWhiteSpace($value)) { $UpstreamMode = 'bypass'; break }
+            $value = $value.Trim().ToLowerInvariant()
+            if ($value -in @('bypass', 'direct')) { $UpstreamMode = $value; break }
+            Write-Warning "只能输入 bypass 或 direct。"
+        }
+    }
+    if (-not $PSBoundParameters.ContainsKey('ReleaseVersion')) {
+        $value = Read-Host 'Release 版本（留空=最新 web-*，直接回车使用默认）'
+        if (-not [string]::IsNullOrWhiteSpace($value)) { $ReleaseVersion = $value.Trim() }
+    }
+}
+
+if (-not [IO.Path]::IsPathRooted($InstallDir)) {
+    $InstallDir = Join-Path (Get-Location).Path $InstallDir
+}
+$InstallDir = [IO.Path]::GetFullPath($InstallDir)
+
+$nginxDir = Join-Path $InstallDir 'nginx'
+$wwwDir = Join-Path $InstallDir 'www'
+$tmpDir = Join-Path $InstallDir 'tmp'
+$configDir = Join-Path $tmpDir 'config'
+$nginxExe = Join-Path $nginxDir 'nginx.exe'
+$exitCode = 0
+$transcriptStarted = $false
+
+try {
+    foreach ($dir in @($InstallDir, $tmpDir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+
+    try {
+        Start-Transcript -Path (Join-Path $InstallDir 'install.log') -Force | Out-Null
+        $transcriptStarted = $true
+    }
+    catch {
+        Write-Warning "无法写入安装日志，继续安装：$($_.Exception.Message)"
+    }
+
+    Write-Host "`nNGA-Next Windows 安装器" -ForegroundColor Green
+    Write-Host "  安装目录 : $InstallDir"
+    Write-Host "  监听端口 : $Port"
+    Write-Host "  上游模式 : $UpstreamMode"
+    Write-Host "  nginx    : $NginxVersion"
+    Write-Host "  GitHub   : $(if ($NoGitHubProxy) { '直连' } else { $GitHubProxy })"
+
+    Write-Step '1/5 准备 nginx'
+    $needNginx = (-not (Test-Path -LiteralPath $nginxExe)) -or $Force
+    if ($needNginx) {
+        $nginxUrl = "https://nginx.org/download/nginx-$NginxVersion.zip"
+        $nginxZip = Join-Path $tmpDir "nginx-$NginxVersion.zip"
+        Get-Download -Uri $nginxUrl -OutFile $nginxZip
+
+        $extractDir = Join-Path $tmpDir "nginx-$NginxVersion"
+        if (Test-Path -LiteralPath $extractDir) {
+            Remove-Item -LiteralPath $extractDir -Recurse -Force
+        }
+        Expand-Archive -LiteralPath $nginxZip -DestinationPath $tmpDir -Force
+        if (-not (Test-Path -LiteralPath (Join-Path $extractDir 'nginx.exe'))) {
+            throw "nginx 压缩包结构不符合预期，未找到 nginx-$NginxVersion\nginx.exe"
+        }
+
+        if (Test-Path -LiteralPath $nginxDir) {
+            Stop-Nginx -Prefix $nginxDir
+            $backup = "$nginxDir.bak-$(Get-Date -Format yyyyMMddHHmmss)"
+            Write-Host "    备份旧 nginx 到：$backup"
+            Move-Item -LiteralPath $nginxDir -Destination $backup
+        }
+        Move-Item -LiteralPath $extractDir -Destination $nginxDir
+        Write-Host "    已安装：$nginxDir"
+    }
+    else {
+        Write-Host "    已存在，跳过下载：$nginxDir"
+    }
+
+    if (-not (Test-Path -LiteralPath $nginxExe)) {
+        throw "nginx 安装失败：$nginxExe 不存在"
+    }
+    New-Item -ItemType Directory -Path (Join-Path $nginxDir 'logs') -Force | Out-Null
+
+    Write-Step '2/5 下载前端 Release'
+    $release = Resolve-Release
+    Write-Host "    版本：$($release.Tag)"
+    Write-Host "    资产：$($release.Name)"
+    $releaseZip = Join-Path $tmpDir $release.Name
+
+    $downloaded = $false
+    $lastDownloadError = $null
+    foreach ($uri in (Get-DownloadUrls $release.Url)) {
+        try {
+            Get-Download -Uri $uri -OutFile $releaseZip
+            $downloaded = $true
+            break
+        }
+        catch {
+            $lastDownloadError = $_
+            Write-Warning "Release 下载失败，尝试下一个地址：$uri"
+        }
+    }
+
+    if (-not $downloaded -and $release.ApiUrl) {
+        $apiHeaders = @{
+            'User-Agent' = 'NGA-Next-Installer'
+            'Accept'     = 'application/octet-stream'
+        }
+        foreach ($uri in (Get-DownloadUrls $release.ApiUrl)) {
+            try {
+                Get-Download -Uri $uri -OutFile $releaseZip -Headers $apiHeaders
+                $downloaded = $true
+                break
+            }
+            catch {
+                $lastDownloadError = $_
+                Write-Warning "Release API 资产下载失败，尝试下一个地址：$uri"
+            }
+        }
+    }
+    if (-not $downloaded) {
+        throw "Release 下载失败：$($lastDownloadError.Exception.Message)"
+    }
+
+    $stageDir = Join-Path $InstallDir 'www.new'
+    if (Test-Path -LiteralPath $stageDir) {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force
+    }
+    Expand-Archive -LiteralPath $releaseZip -DestinationPath $stageDir -Force
+    $stageRoot = $stageDir
+    if (-not (Test-Path -LiteralPath (Join-Path $stageRoot 'index.html'))) {
+        $inner = Get-ChildItem -LiteralPath $stageDir -Directory |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'index.html') } |
+            Select-Object -First 1
+        if ($inner) { $stageRoot = $inner.FullName }
+        else { throw "Release 包解压后没有 index.html：$releaseZip" }
+    }
+
+    Write-Step '3/5 释放配置模板'
+    Expand-EmbeddedConfig -Destination $configDir
+    foreach ($name in @('upstreams.bypass.conf', 'upstreams.direct.conf', 'edge-ip-web.inc', 'edge-ip-img.inc', 'edge-ip-res.inc')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $configDir $name))) {
+            throw "内嵌配置缺失：$name"
+        }
+    }
+
+    Write-Step '4/5 切换前端并生成配置'
+    Stop-Nginx -Prefix $nginxDir
+
+    $wwwBackup = $null
+    if (Test-Path -LiteralPath $wwwDir) {
+        $wwwBackup = "$wwwDir.bak-$(Get-Date -Format yyyyMMddHHmmss)"
+        Write-Host "    备份旧前端到：$wwwBackup"
+        Move-Item -LiteralPath $wwwDir -Destination $wwwBackup
+    }
+    Move-Item -LiteralPath $stageRoot -Destination $wwwDir
+    if (Test-Path -LiteralPath $stageDir) {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    $confDir = Join-Path $nginxDir 'conf'
+    New-Item -ItemType Directory -Path $confDir -Force | Out-Null
+    $webRoot = '"' + ($wwwDir -replace '\\', '/') + '"'
+    Render-Template -Template (Join-Path $configDir 'server.conf.template') `
+        -Output (Join-Path $confDir 'server.conf.inc') `
+        -Tokens @{
+            '__LISTEN_PORT__' = [string]$Port
+            '__WEB_ROOT__'    = $webRoot
+        }
+    Render-Template -Template (Join-Path $configDir 'nginx.windows.conf.template') `
+        -Output (Join-Path $confDir 'nginx.conf') `
+        -Tokens @{
+            '__UPSTREAM_INCLUDE__' = "upstreams.$UpstreamMode.conf"
+        }
+    foreach ($name in @('upstreams.bypass.conf', 'upstreams.direct.conf', 'edge-ip-web.inc', 'edge-ip-img.inc', 'edge-ip-res.inc')) {
+        Copy-Item -LiteralPath (Join-Path $configDir $name) -Destination (Join-Path $confDir $name) -Force
+    }
+
+    Push-Location $nginxDir
+    try {
+        & $nginxExe -t
+        if ($LASTEXITCODE -ne 0) {
+            throw "nginx 配置校验失败。"
+        }
+    }
+    catch {
+        if ($wwwBackup -and (Test-Path -LiteralPath $wwwBackup)) {
+            if (Test-Path -LiteralPath $wwwDir) {
+                Remove-Item -LiteralPath $wwwDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Move-Item -LiteralPath $wwwBackup -Destination $wwwDir
+            Write-Warning "已恢复旧前端：$wwwDir"
+        }
+        throw
+    }
+    finally {
+        Pop-Location
+    }
+
+    Write-Step '5/5 启动并自检'
+    if ($NoStart) {
+        Write-Host "`n配置已就绪；按 -NoStart 要求未启动。" -ForegroundColor Yellow
+    }
+    else {
+        $nginxProc = Start-Process -FilePath $nginxExe `
+            -WorkingDirectory $nginxDir `
+            -WindowStyle Hidden `
+            -PassThru
+        Start-Sleep -Seconds 1
+        if ($nginxProc.HasExited -and $nginxProc.ExitCode -ne 0) {
+            throw "nginx 启动失败（exit $($nginxProc.ExitCode)），请查看 $nginxDir\logs\error-nga-web.log"
+        }
+
+        $healthy = $false
+        for ($i = 0; $i -lt 20; $i++) {
+            try {
+                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/__nga_health" -UseBasicParsing -TimeoutSec 3
+                if ($resp.StatusCode -eq 200 -and $resp.Content -match 'proxy ok') {
+                    $healthy = $true
+                    break
+                }
+            }
+            catch {
+                Start-Sleep -Milliseconds 500
+            }
+        }
+        if (-not $healthy) {
+            Stop-Nginx -Prefix $nginxDir
+            throw "nginx 已启动，但健康检查失败：http://127.0.0.1:$Port/__nga_health（查看 $nginxDir\logs\error-nga-web.log）"
+        }
+    }
+
+    # 生成日常操作脚本
+    $startBat = @'
+@echo off
+cd /d "%~dp0nginx"
+start "" nginx.exe
+'@
+    $stopBat = @'
+@echo off
+cd /d "%~dp0nginx"
+nginx.exe -s quit
+'@
+    $uninstallBat = @'
+@echo off
+cd /d "%~dp0nginx"
+nginx.exe -s quit >nul 2>nul
+timeout /t 2 /nobreak >nul
+cd /d "%~dp0"
+rmdir /s /q nginx 2>nul
+rmdir /s /q www 2>nul
+rmdir /s /q tmp 2>nul
+del /q start.bat stop.bat 2>nul
+del /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\NGA-Next\NGA-Next.lnk" 2>nul
+rmdir "%APPDATA%\Microsoft\Windows\Start Menu\Programs\NGA-Next" 2>nul
+echo 已卸载 NGA-Next。请手动删除本目录中的日志、备份和 uninstall.bat。
+pause
+'@
+    Write-BatchFile -Path (Join-Path $InstallDir 'start.bat') -Text $startBat
+    Write-BatchFile -Path (Join-Path $InstallDir 'stop.bat') -Text $stopBat
+    Write-BatchFile -Path (Join-Path $InstallDir 'uninstall.bat') -Text $uninstallBat
+
+    $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\NGA-Next'
+    New-Item -ItemType Directory -Path $startMenuDir -Force | Out-Null
+    New-Shortcut -Path (Join-Path $startMenuDir 'NGA-Next.lnk') `
+        -Target (Join-Path $InstallDir 'start.bat') `
+        -WorkingDirectory $InstallDir
+
+    Write-Host "`n安装完成" -ForegroundColor Green
+    Write-Host "  入口      : http://127.0.0.1:$Port/"
+    Write-Host "  安装目录  : $InstallDir"
+    Write-Host "  启动      : $InstallDir\start.bat"
+    Write-Host "  停止      : $InstallDir\stop.bat"
+    Write-Host "  卸载      : $InstallDir\uninstall.bat"
+    Write-Host "  前端版本  : $($release.Tag) / $($release.Name)"
+    Write-Host "  安装日志  : $InstallDir\install.log"
+
+    if (-not $NoStart) {
+        Start-Process "http://127.0.0.1:$Port/"
+    }
+}
+catch {
+    $exitCode = 1
+    Write-Host "`n安装失败：$($_.Exception.Message)" -ForegroundColor Red
+    Write-Host $_.ScriptStackTrace
+}
+finally {
+    if ($transcriptStarted) {
+        try { Stop-Transcript | Out-Null } catch { }
+    }
+}
+
+exit $exitCode
