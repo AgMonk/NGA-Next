@@ -294,18 +294,31 @@ internal object Smiles {
      */
     fun urlOfCode(code: String?): String? = BY_CODE[code?.trim().orEmpty()]
 
-    /** `[s:<raw>]` 的 raw（如 `a2:干杯` / `:1`）→ 表情图地址；未命中返回 null 由调用方降级。 */
-    fun urlOf(rawParam: String?): String? {
-        var raw = rawParam?.trim()?.removePrefix("=")?.takeIf { it.isNotEmpty() } ?: return null
+    /** `[s:<raw>]` 的 raw（如 `a2:干杯` / `:1`）归一成表内参数段；无法识别返回 null。 */
+    private fun normalizeRaw(rawParam: String?): String? {
+        val raw = rawParam?.trim()?.removePrefix("=")?.takeIf { it.isNotEmpty() } ?: return null
         // 默认分组两种写法：raw `1`（`[s:1]`）与 raw `:1` / `::1`（`[s::1]`），统一成 `:1` 再查表
-        raw = when {
+        return when {
             raw.all { it.isDigit() } -> ":" + raw
             raw.startsWith("::") -> raw.substring(1)
             else -> raw
         }
+    }
+
+    /** `[s:<raw>]` 的 raw（如 `a2:干杯` / `:1`）→ 表情图地址；未命中返回 null 由调用方降级。 */
+    fun urlOf(rawParam: String?): String? {
+        val raw = normalizeRaw(rawParam) ?: return null
         return BY_CODE["[s:" + raw + "]"]
     }
 
     /** 解析层把 `[s:a2:干杯]` 归一成 `[smile=a2:干杯]`，rawParams 带前导 `=`。 */
     fun urlOf(tag: TagNode): String? = urlOf(tag.rawParams ?: tag.params["value"])
+
+    /** raw 参数 → 规范化官方表情 BBCode（`[s::1]` / `[s:a2:干杯]`）；无参数返回 null。 */
+    fun codeOf(rawParam: String?): String? {
+        val raw = normalizeRaw(rawParam) ?: return null
+        return "[s:" + raw + "]"
+    }
+
+    fun codeOf(tag: TagNode): String? = codeOf(tag.rawParams ?: tag.params["value"])
 }

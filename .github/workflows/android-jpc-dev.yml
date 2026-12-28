@@ -267,40 +267,24 @@ jobs:
           echo "SHA-256：$SHA"
 
       - name: 生成 Release notes
-        env:
-          SHA: ${{ steps.package.outputs.sha256 }}
-          SIZE_MB: ${{ steps.package.outputs.size_mb }}
+        id: notes
         run: |
           NOW="${BUILD_TIME:-$(date '+%Y-%m-%d %H:%M:%S')}"
-          COMMIT_SHORT=$(git rev-parse --short HEAD)
           WATCH_PATHS='NGA-ANDROID-JPC NGA-WEB-API/kotlin NGA-BBSCODE-TO-JSON/kotlin'
           if [ -n "$PREV_SHA" ]; then
-            HEADER="自上次开发版（\`$(git rev-parse --short "$PREV_SHA")\`）以来的提交"
-            BODY=$(git log "$PREV_SHA..HEAD" --no-merges --pretty=format:'- %s (%h)' -- $WATCH_PATHS)
+            BODY=$(git log "$PREV_SHA..HEAD" --no-merges --pretty=format:'- %s' -- $WATCH_PATHS)
           else
-            HEADER="最近 10 条提交（首次发布开发版）"
-            BODY=$(git log -10 --no-merges --pretty=format:'- %s (%h)' -- $WATCH_PATHS)
+            BODY=$(git log -10 --no-merges --pretty=format:'- %s' -- $WATCH_PATHS)
           fi
           [ -z "$BODY" ] && BODY="（本次没有相关模块的提交记录）"
 
           cat > "$RUNNER_TEMP/notes.md" <<EOF
-          ## 开发版构建（GitHub Actions）
-
-          - 构建时间：$NOW（UTC+8）
-          - 提交：\`$COMMIT_SHORT\` @ \`$TARGET_BRANCH\`
-          - 构建类型：Debug（debug 签名，可覆盖安装并保留登录态）
-          - 产物：\`$ASSET_NAME\`（$SIZE_MB MB）
-          - SHA-256：\`$SHA\`
-
-          ### $HEADER
-
           $BODY
 
           <!-- dev-sha: $TARGET_SHA -->
           EOF
           cat "$RUNNER_TEMP/notes.md"
           echo "title=Android 开发版 $NOW" >> "$GITHUB_OUTPUT"
-        id: notes
 
       - name: 发布本次开发版（独立时间戳 tag）
         env:

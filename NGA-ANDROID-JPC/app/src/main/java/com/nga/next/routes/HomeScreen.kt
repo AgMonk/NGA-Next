@@ -36,6 +36,7 @@ import com.nga.next.ui.settings.checkOnStartup
 import com.nga.next.ui.account.LoginWebViewScreen
 import com.nga.next.viewmodel.AccountViewModel
 import com.nga.next.ui.bbcode.NgaRoute
+import com.nga.next.ui.bbcode.SelectedQuote
 import com.nga.next.ui.floor.floorLocationFailureText
 import com.nga.next.ui.components.MainTab
 import com.nga.next.ui.components.NgaBottomBar
@@ -358,6 +359,7 @@ Screen.Me -> MeScreen(
                     onFindUser = { screen = newSearch(Screen.Me, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(Screen.Me) },
                     onReportHistory = { screen = Screen.ReportHistory(Screen.Me) },
+                    onOpenBase64 = { screen = Screen.Base64Converter(Screen.Me) },
                     onNeedLogin = { screen = loginRoute(Screen.Me) },
                 )
                 is Screen.Settings -> SettingsScreen(
@@ -382,6 +384,7 @@ Screen.Me -> MeScreen(
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
                     onOpenAnonymousReveal = { screen = Screen.AnonymousReveal(from = s) },
+                    onOpenBase64 = { screen = Screen.Base64Converter(s) },
                     onOpenProfileAnalysis = { screen = Screen.ProfileAnalysis(from = s) },
                 )
                 is Screen.ExtraBlock -> ExtraBlockScreen(
@@ -467,6 +470,7 @@ is Screen.User -> UserScreen(
                     // 8.10 用户收藏夹（只读）
                     onOpenFavorites = { uid -> screen = Screen.UserFavorites(uid, s) },
                     onNotices = { screen = Screen.Notices(s) },
+                    onOpenBase64 = { screen = Screen.Base64Converter(s) },
                     onMessages = { screen = Screen.Messages(s) },
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
                     onFindUser = { screen = newSearch(s, tab = 2) },
@@ -526,6 +530,7 @@ is Screen.User -> UserScreen(
                     onFindUser = { screen = newSearch(s, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
+                    onOpenBase64 = { screen = Screen.Base64Converter(s) },
                     // B2.7：列表顶部「已屏蔽 N 条」提示条 → 屏蔽管理页（返回回到本列表）
                     onOpenBlockList = { screen = Screen.BlockList(s) },
                     // 3.6 版面权限弹窗里的用户链接 → 用户中心（返回回到本列表）
@@ -593,7 +598,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     // 5.7 跨主题且链接带 pid：带着 pid 切屏，目标页用 `pid + to=1` 定位
                     onOpenTopicAtPid = { tid, pid -> screen = enterTopicRead(tid, s, pid = pid) },
                     // 7.18 回复 / 引用 / 评论：独立编辑页（成功后回本页，正文按 force 重拉）
-                    onOpenReply = { kind, tid, fid, pid, isOwner ->
+                    onOpenReply = { kind, tid, fid, pid, isOwner, selectedQuote ->
                         screen = Screen.Reply(
                             tid = tid,
                             fid = fid,
@@ -601,6 +606,7 @@ is Screen.TopicRead -> TopicReadScreen(
                             kind = kind,
                             from = s,
                             recentEnabled = isOwner,
+                            selectedQuote = selectedQuote,
                         )
                     },
                     // 12.11 第三方表情包上传：跳专门页，发布成功回正文页
@@ -626,6 +632,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     onFindUser = { screen = newSearch(s, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
+                    onOpenBase64 = { screen = Screen.Base64Converter(s) },
                     // 12.3 编辑楼层：之前这个参数没接线（TopicReadScreen 的默认值是空 lambda），
                     // 自己楼层菜单里的「编辑」点了没反应、EditScreen 从 UI 走不进去。
                     // 主楼 pid = 0 是合法值（read.php 的 __T 不带 pid），EditScreen 按 tid+pid 走 prepareModify。
@@ -760,6 +767,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     pid = s.pid,
                     kind = s.kind,
                     recentEnabled = s.recentEnabled,
+                    quoteSelection = s.selectedQuote,
                     onBack = { screen = s.from },
                     // 回复成功：按响应新楼层 pid 以 `to=1` 模式跳转定位到该回复；
                     // 响应没带 pid 时退回原正文页并强制刷新
@@ -773,6 +781,7 @@ is Screen.TopicRead -> TopicReadScreen(
                     },
                 )
                 // 需求 2：`[pid]` 链式速览独立讨论路由页（顶栏仅返回，标题「<主题标题> 内的讨论」）
+                is Screen.Base64Converter -> Base64ConverterScreen(onBack = { screen = s.from })
                 is Screen.ReplyPeek -> ReplyPeekScreen(
                     container = container,
                     tid = s.tid,
@@ -880,6 +889,7 @@ is Screen.TopicRead -> TopicReadScreen(
     onTopicHistory = { screen = Screen.TopicHistory(Screen.Home) },
     onReplyHistory = { screen = Screen.ReplyHistory(Screen.Home) },
     onReportHistory = { screen = Screen.ReportHistory(Screen.Home) },
+                    onOpenBase64 = { screen = Screen.Base64Converter(Screen.Home) },
                     onFollows = { screen = Screen.Follows(Screen.Home) },
                     onNotices = { screen = Screen.Notices(Screen.Home) },
                     onMessages = { screen = Screen.Messages(Screen.Home) },
@@ -986,6 +996,7 @@ is Screen.Post -> from
     is Screen.Edit -> from
     is Screen.SignatureEdit -> from
     is Screen.Reply -> from
+    is Screen.Base64Converter -> from
     is Screen.ReplyPeek -> from
     is Screen.EmoteUpload -> from
     is Screen.UserPostList -> from
@@ -1040,6 +1051,7 @@ internal fun Screen.routeKey(): String = when (this) {
     is Screen.Edit -> "edit-$tid-$pid"
     is Screen.SignatureEdit -> "signature-$uid"
     is Screen.Reply -> "reply-$tid-$pid"
+    is Screen.Base64Converter -> "base64-converter"
     is Screen.ReplyPeek -> "reply-peek-$tid-$pid"
     is Screen.EmoteUpload -> "emote-upload-$tid"
     is Screen.UserPostList -> "user-post-$uid-$tab-${forumId ?: 0}-$digest"
@@ -1220,7 +1232,12 @@ data class SignatureEdit(val uid: Long, val from: Screen, val initial: String? =
         val from: Screen,
         /** 最近附件仅本帖楼主本人可用（来源正文页判定后带入）。 */
         val recentEnabled: Boolean = false,
+        /** 正文选区引用：非空时 prepare 后用选区文本替换官方引用正文。 */
+        val selectedQuote: SelectedQuote? = null,
     ) : Screen
+
+    /** Base64 转换器独立路由页（上下两半多行输入框）；[from] 回来源屏。 */
+    data class Base64Converter(val from: Screen = Home) : Screen
 
     /**
      * 需求 2：`[pid]` 右侧「+」打开的链式速览独立路由页。

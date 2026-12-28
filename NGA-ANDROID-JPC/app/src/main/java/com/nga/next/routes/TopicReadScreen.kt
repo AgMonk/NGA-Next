@@ -30,6 +30,11 @@ import com.nga.next.ui.bbcode.BbCodeLite
 import com.nga.next.ui.bbcode.ReplyTemplate
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.rememberSelectionState
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -122,6 +127,11 @@ import com.nga.next.ui.notice.NoticeActionButton
 import com.nga.next.ui.common.ShareLinks
 import com.nga.next.viewmodel.QuickReplyKind
 import com.nga.next.ui.bbcode.BbCodeContent
+import com.nga.next.ui.bbcode.SelectedQuote
+import com.nga.next.ui.bbcode.decodeBase64Strict
+import com.nga.next.ui.bbcode.escapeSelectedForQuote
+import com.nga.next.ui.bbcode.isBase64Decodable
+import com.nga.next.ui.bbcode.restoreSelectedText
 import com.nga.next.ui.bbcode.BbCodeEngine
 import com.nga.next.ui.bbcode.BbCodeEngineSetting
 import com.nga.next.ui.bbcode.BbCodeRenderEngine
@@ -252,15 +262,17 @@ fun TopicReadScreen(
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
     onReportHistory: (() -> Unit)? = null,
+    /** 通用菜单「Base64转换器」入口：宿主跳独立 Base64 路由页。 */
+    onOpenBase64: (() -> Unit)? = null,
     /** 6.2 正文里的 `[tid=…]`：同屏打开另一个主题（由宿主路由表提供）。 */
 onOpenTopic: (Long) -> Unit = {},
     /** 12.3 编辑楼层：`(tid, pid)` 交给宿主挂 `Screen.Edit`（主楼 `pid = 0`）。 */
     onEditPost: (Long, Long, Boolean) -> Unit = { _, _, _ -> },
     /**
-     * 7.18 回复 / 引用 / 评论：跳独立编辑页（`kind, tid, fid, pid`）。
+     * 7.18 回复 / 引用 / 评论：跳独立编辑页（`kind, tid, fid, pid`）；第六参非空表示正文选区引用。
      * 2026-12-15 用户口径：弹窗改成专门页面（参照旧 App `PostActivity`）。
      */
-    onOpenReply: (QuickReplyKind, Long, Long, Long, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onOpenReply: (QuickReplyKind, Long, Long, Long, Boolean, SelectedQuote?) -> Unit = { _, _, _, _, _, _ -> },
     /** 12.11 第三方表情包上传：`(tid, fid)` 交给宿主挂 `Screen.EmoteUpload`（入口在顶部更多菜单）。 */
     onOpenEmoteUpload: (Long, Long) -> Unit = { _, _ -> },
     /** 8.9 该用户发布的主题：跳专门列表页（用户中心不再内嵌查这类列表）。 */
@@ -455,7 +467,7 @@ var showFloorJump by remember { mutableStateOf(false) }
     // 未登录同样由 requireLoginFor 拦一道，与楼层菜单里的回复同口径。
     val onFabReply: () -> Unit = {
         requireLoginFor("回复") {
-            onOpenReply(QuickReplyKind.REPLY, tid, state.fid, 0L, isTopicOwner)
+            onOpenReply(QuickReplyKind.REPLY, tid, state.fid, 0L, isTopicOwner, null)
         }
     }
 
@@ -754,6 +766,7 @@ var showFloorJump by remember { mutableStateOf(false) }
                         onReportHistory = onReportHistory,
                         onFavorites = onFavorites,
                         onFindUser = onFindUser,
+                        onOpenBase64 = onOpenBase64,
                         trailing = { dismiss ->
                             // A09：观察主题入口放在主题详情页菜单；浏览该主题时会把楼层回复登记到回复历史
                             DropdownMenuItem(
@@ -1211,6 +1224,19 @@ HorizontalPager(
                                                         state.fid,
                                                         post.pid,
                                                         isTopicOwner,
+                                                        null,
+                                                    )
+                                                }
+                                            },
+                                            onQuoteSelected = { post, quote ->
+                                                requireLoginFor("引用") {
+                                                    onOpenReply(
+                                                        QuickReplyKind.QUOTE,
+                                                        quote.tid.takeIf { it > 0 } ?: state.tid,
+                                                        state.fid,
+                                                        post.pid,
+                                                        isTopicOwner,
+                                                        quote,
                                                     )
                                                 }
                                             },
@@ -1398,6 +1424,8 @@ private fun FloorCard(
     onRate: (Int, TopicPost) -> Unit = { _, _ -> },
     /** 7.18 回复 / 引用 / 评论（kind + 楼层）：跳独立编辑页，页面状态由宿主持有。 */
     onReply: (QuickReplyKind, TopicPost) -> Unit = { _, _ -> },
+    /** 正文选区菜单「引用」：回调选中引用（已还原表情并转义）交宿主跳回复页。 */
+    onQuoteSelected: (TopicPost, SelectedQuote) -> Unit = { _, _ -> },
     /** 5.12 编辑历史（服务端只允许作者/版主，权限不足时展示服务端文案）。 */
     onEditHistory: (TopicPost) -> Unit = {},
     /** 5.13 举报本楼（主楼 `pid = 0`）。 */
@@ -1754,7 +1782,63 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             },
         )
         when (engine) {
-            BbCodeRenderEngine.NATIVE -> BbCodeContent(nodes = ast, context = floorContext)
+            BbCodeRenderEngine.NATIVE -> {
+                val selectionState = rememberSelectionState()
+                val selectionMenuModifier = Modifier
+                    .appendTextContextMenuComponents {
+                        val restored = restoreSelectedText(selectionState.selectedTexts)
+                        if (restored.isNotBlank()) {
+                            item(key = SelectionMenuCopyKey, label = "复制") {
+                                ShareLinks.copy(context, restored, "已复制")
+                                selectionState.clear()
+                                close()
+                            }
+                            item(key = SelectionMenuQuoteKey, label = "引用") {
+                                onQuoteSelected(
+                                    post,
+                                    SelectedQuote(
+                                        text = escapeSelectedForQuote(restored),
+                                        pid = post.pid,
+                                        tid = post.tid.takeIf { it > 0L } ?: meta.tid,
+                                        authorId = post.authorid,
+                                        authorName = username,
+                                        postTime = formatFloorTime(post.postdate),
+                                    ),
+                                )
+                                selectionState.clear()
+                                close()
+                            }
+                            val decoded = decodeBase64Strict(restored)
+                            if (decoded != null) {
+                                item(key = SelectionMenuDecodeKey, label = "解码") {
+                                    ShareLinks.copy(context, decoded, "已解码并复制")
+                                    selectionState.clear()
+                                    close()
+                                }
+                            }
+                        }
+                    }
+                    .filterTextContextMenuComponents { component ->
+                        when (component.key) {
+                            SelectionMenuCopyKey, SelectionMenuQuoteKey -> {
+                                restoreSelectedText(selectionState.selectedTexts).isNotBlank()
+                            }
+                            SelectionMenuDecodeKey -> {
+                                val restored = restoreSelectedText(selectionState.selectedTexts)
+                                restored.isNotBlank() && isBase64Decodable(restored)
+                            }
+                            // 默认复制用占位符文本、无法还原官方表情；统一由上面的自定义项接管
+                            TextContextMenuKeys.CopyKey, TextContextMenuKeys.SelectAllKey -> false
+                            else -> true
+                        }
+                    }
+                SelectionContainer(
+                    state = selectionState,
+                    modifier = Modifier.fillMaxWidth().then(selectionMenuModifier),
+                ) {
+                    BbCodeContent(nodes = ast, context = floorContext)
+                }
+            }
             BbCodeRenderEngine.WEBVIEW -> BbsCodeWebViewBlock(
                 nodes = ast,
                 dark = isSystemInDarkTheme(),
@@ -1893,6 +1977,11 @@ FloorActionRow(
         )
     }
 }
+
+/** 正文选区菜单自定义项 key（过滤默认「复制/全选」时按同一对象比较）。 */
+private object SelectionMenuCopyKey
+private object SelectionMenuQuoteKey
+private object SelectionMenuDecodeKey
 
 /**
  * 楼层与热评/评论共用的操作行回调集合。

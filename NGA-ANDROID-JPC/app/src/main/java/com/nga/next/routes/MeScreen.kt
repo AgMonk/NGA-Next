@@ -132,6 +132,8 @@ fun MeScreen(
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
     onReportHistory: (() -> Unit)? = null,
+    /** 通用菜单「Base64转换器」入口：宿主跳独立 Base64 路由页。 */
+    onOpenBase64: (() -> Unit)? = null,
     onNeedLogin: () -> Unit = {},
 ) {
     val activeUid by container.accountRepository.activeUid.collectAsStateWithLifecycle(initialValue = null)
@@ -255,6 +257,7 @@ fun MeScreen(
                         onTopicHistory = onTopicHistory,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
+                        onOpenBase64 = onOpenBase64,
                     )
                 },
             )

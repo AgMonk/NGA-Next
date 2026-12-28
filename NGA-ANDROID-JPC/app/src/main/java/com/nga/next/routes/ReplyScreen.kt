@@ -28,6 +28,7 @@ import com.nga.next.data.PostHintMatch
 import com.nga.next.data.draftApplies
 import com.nga.next.data.draftUuid
 import com.nga.next.mmkv.SettingsStore
+import com.nga.next.ui.bbcode.SelectedQuote
 import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.post.AttachmentPanel
 import com.nga.next.ui.post.DraftSaveOnLeave
@@ -78,6 +79,8 @@ fun ReplyScreen(
     kind: QuickReplyKind,
     /** 最近附件仅本帖楼主本人可用（楼主 != 自己时附件面板不出现「最近附件」tab，也不发请求）。 */
     recentEnabled: Boolean = false,
+    /** 正文选中文本发起的引用：prepare 返回后把官方引用正文替换为选中文本（不套用旧草稿）。 */
+    quoteSelection: SelectedQuote? = null,
     onBack: () -> Unit,
     /** 发布成功回传服务端解析出的新楼层 pid（解析不到为 null）；宿主据此 `to=1` 定位跳到该回复。 */
     onPosted: (Long?) -> Unit,
@@ -119,7 +122,15 @@ fun ReplyScreen(
         skip = draftCleared || draftRemovedBaseline != null,
     )
 
-    LaunchedEffect(pid, kind) { vm.open(pid, kind) }
+    LaunchedEffect(pid, kind, quoteSelection) {
+        if (quoteSelection != null) {
+            // 选区引用与普通引用共用草稿 key / VM key；进入时清空旧预填，等本次 prepare 的新内容回填
+            content = ""
+            title = ""
+            draftApplied = false
+        }
+        vm.open(pid, kind, quoteSelection)
+    }
     // 成功事件由当前页面生命周期消费；VM 不捕获旧页面的 scope/回调，
     // 避免同一回复目标二次进入复用 VM 时事件仍发往已销毁的旧页面。
     //
@@ -199,8 +210,9 @@ fun ReplyScreen(
         }
     }
     
-    // 草稿回填：只要草稿命中就应用（覆盖服务端预填脚手架 / 引用块）
-    LaunchedEffect(draftKey) {
+    // 草稿回填：只要草稿命中就应用（覆盖服务端预填脚手架 / 引用块）；选区引用不套旧草稿
+    LaunchedEffect(draftKey, quoteSelection) {
+        if (quoteSelection != null) return@LaunchedEffect
         val draft = draftRepository.load(draftKey)
         if (draft != null && draftApplies(draft)) {
             title = draft.title

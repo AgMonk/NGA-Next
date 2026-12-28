@@ -437,13 +437,6 @@ private fun TopicDetailSection(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(
-                            nameOf(topic.fid),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                         TextButton(
                             onClick = { if (topic.tid > 0L) onOpenTopic(topic.tid, null) },
                             modifier = Modifier.weight(1f),

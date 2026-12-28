@@ -149,7 +149,7 @@ pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1
 **机制**（与 Web 的 `web-vite-release.yml` 对齐：`main` 目录推送触发 + 版本号单一来源 + changelog 作为更新说明）：
 
 - 版本号唯一来源：`NGA-ANDROID-JPC/version.properties` 的 `versionName=X.Y.Z`；`app/build.gradle.kts` 读取它并推导 `versionCode = major*10000 + minor*100 + patch`（如 `0.1.2` → `102`），也可用 `-PngaVersionName` 临时覆盖。
-- 每个版本的更新说明：`NGA-ANDROID-JPC/changelog/<versionName>.md`（与 `versionName` 一致，如 `0.1.6.md`），在当前版本 worktree 的临时分支上创建，正式版 Release notes 直接取该文件原文；缺失或为空会被 workflow 的 `check` 直接判失败。
+- 每个版本的更新说明：`NGA-ANDROID-JPC/changelog/<versionName>.md`（与 `versionName` 一致，如 `0.1.6.md`），在当前版本 worktree 的临时分支上创建，固定按「新增」「优化」「修正」三个维度分节（`## 新增` / `## 优化` / `## 修正`）总结本版本变化；正式版 Release notes 直接取该文件原文；缺失或为空会被 workflow 的 `check` 直接判失败。
 - tag 规则：`android-jpc-v<versionName>`（如 `android-jpc-v0.1.2`），由 workflow 发布 Release 时自动创建，同时作为幂等标记（tag 已存在 = 该版本已发布过）。
 - workflow：`.github/workflows/android-jpc-release.yml`
   - 触发：`main` 分支上命中 `NGA-ANDROID-JPC/**`（纯 `*.md` 文档除外）、`NGA-WEB-API/kotlin/**`、`NGA-BBSCODE-TO-JSON/kotlin/**` 的 push（由 `dev-android-{目标版本号}` 临时分支合并而来）；另保留 `workflow_dispatch` 手动兜底（输入 `force=true` 可覆盖同名 Release）。**没有定时巡检**。
@@ -161,8 +161,8 @@ pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1
 **执行步骤**：
 
 1. 在仓库根主工作区（保持 `main`）先 `git checkout main && git pull --ff-only`，再创建当前版本的独立 worktree 与分支 `dev-android-{目标版本号}`：`git worktree add worktrees/dev-android-0.1.6 -b dev-android-0.1.6 main`。首次使用新 worktree 先按 §1 补齐 `local.properties` 等被忽略文件；开发阶段的修改、构建、提交、push 都在 `worktrees/dev-android-0.1.6` 内进行，确认开发版已真机验收。
-2. 在该 worktree 内改版本号并写 changelog：编辑 `NGA-ANDROID-JPC/version.properties` 的 `versionName`（只升不降，三段数字），创建 `NGA-ANDROID-JPC/changelog/<versionName>.md` 描述本版本修改内容；一起提交并 push（commit 前缀 `android-jpc:`，如 `android-jpc: 版本号升至 0.1.6 并补充 changelog`）。若创建 worktree 时已改好版本号与 changelog，可跳过此步，但发版前必须确认二者已在分支上。
-3. 回到仓库根主工作区（`main`），先 `git checkout main && git fetch origin && git pull --ff-only`（若 `main` 已有其他模块新提交或同样改过共享文档，先在 worktree 执行 `git fetch origin && git merge origin/main` 解决冲突并重跑校验），再合并并 push：`git merge --no-ff dev-android-0.1.6 && git push origin main`。**这一步推送就是发布动作**，一次推送对应一个版本；忘了升版本号、缺少或写空 changelog 都会被 workflow 的 `check` 直接判失败。
+2. 在该 worktree 内改版本号并写 changelog：编辑 `NGA-ANDROID-JPC/version.properties` 的 `versionName`（只升不降，三段数字），创建 `NGA-ANDROID-JPC/changelog/<versionName>.md`，按「新增」「优化」「修正」三个维度总结本版本修改内容；一起提交并 push（commit 前缀 `android-jpc:`，如 `android-jpc: 版本号升至 0.1.6 并补充 changelog`）。若创建 worktree 时已改好版本号与 changelog，可跳过此步，但发版前必须确认二者已在分支上。
+3. 回到仓库根主工作区（`main`），先 `git checkout main && git fetch origin && git pull --ff-only`（若 `main` 已有其他模块新提交或同样改过共享文档，先在 worktree 执行 `git fetch origin && git merge origin/main` 解决冲突并重跑校验），再合并并 push：`git merge --no-ff --cleanup=verbatim -F NGA-ANDROID-JPC/changelog/0.1.6.md dev-android-0.1.6 && git push origin main`（合并提交信息直接使用该 changelog 文件内容，保留 `##` 标题）。**这一步推送就是发布动作**，一次推送对应一个版本；忘了升版本号、缺少或写空 changelog 都会被 workflow 的 `check` 直接判失败。
 4. 合并成功后确认 worktree 无未提交保留内容，删除 worktree 与临时分支：`git worktree remove --force worktrees/dev-android-0.1.6 && git branch -d dev-android-0.1.6 && git push origin --delete dev-android-0.1.6`（构建产物等被忽略文件会让普通 `git worktree remove` 拒绝删除）。
 5. 轮询推送触发的 run 直到 `completed`，核对 `conclusion=success`；失败时下载该 run 的 job log 定位后再修（常规检查：版本号是否提升、changelog 是否存在且非空、Secrets 是否存在、Gradle 依赖源、`gradlew` 可执行位、证书校验脚本）。
 6. 核验 Release 与资产：`GET /repos/AgMonk/NGA-Next/releases/tags/android-jpc-v<version>` 应返回非 draft、非 prerelease，资产名 `NGA-Next-<version>.apk`；下载链接：

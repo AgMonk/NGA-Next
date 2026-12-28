@@ -473,9 +473,11 @@ class ProfileAnalysisViewModel(
         private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
         private val DATE_REGEX = Regex("""\d{4}-\d{2}-\d{2}""")
 
-        /** 默认起点：今天往前 30 天。 */
-        fun defaultStartDate(zone: ZoneId = ZoneId.systemDefault()): String =
-            LocalDate.now(zone).minusDays(30).format(DATE_FMT)
+        /** 默认起点：今天往前 6 个月（按日历月回退，月末自动收缩）。 */
+        fun defaultStartDate(
+            zone: ZoneId = ZoneId.systemDefault(),
+            today: LocalDate = LocalDate.now(zone),
+        ): String = today.minusMonths(6).format(DATE_FMT)
 
         /** 默认终点：今天。 */
         fun defaultEndDate(zone: ZoneId = ZoneId.systemDefault()): String =

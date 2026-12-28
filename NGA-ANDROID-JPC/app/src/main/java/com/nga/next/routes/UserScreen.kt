@@ -118,6 +118,8 @@ onBack: () -> Unit,
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
     onReportHistory: (() -> Unit)? = null,
+    /** 通用菜单「Base64转换器」入口：宿主跳独立 Base64 路由页。 */
+    onOpenBase64: (() -> Unit)? = null,
     /**
      * 2.4 编辑签名：开独立编辑页（`Screen.SignatureEdit`），只对本人可用。
      *
@@ -284,6 +286,7 @@ onBack: () -> Unit,
                         onFindUser = onFindUser,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
+                        onOpenBase64 = onOpenBase64,
                         // 页面级分享项（2026-12-16 用户口径：只保留「复制 BBCode」「复制官方链接」，
                         // 不再吊起系统分享面板）
                         trailing = { dismiss ->

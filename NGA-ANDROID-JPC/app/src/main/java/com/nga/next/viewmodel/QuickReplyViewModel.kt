@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.nga.next.app.AppContainer
 import com.nga.next.data.PostRepository
 import com.nga.next.data.TopicReadCacheRepository
+import com.nga.next.ui.bbcode.SelectedQuote
+import com.nga.next.ui.bbcode.applySelectedQuote
 import com.nga.next.ui.post.AttachmentPick
 import com.nga.next.ui.post.attachmentExtAllowed
 import com.nga.next.ui.post.PostOptions as AppPostOptions
@@ -116,8 +118,12 @@ class QuickReplyViewModel(
     private val _topicKeysLoaded = MutableStateFlow(false)
     val topicKeysLoaded: StateFlow<Boolean> = _topicKeysLoaded.asStateFlow()
 
-    fun open(pid: Long, kind: QuickReplyKind) {
-        if (_state.value.pid == pid && _state.value.kind == kind && !_state.value.preparing) return
+    /** 记录本次打开携带的选中引用，保证同一楼切换普通引用 / 选区引用时会重新 prepare。 */
+    private var openedQuote: SelectedQuote? = null
+
+    fun open(pid: Long, kind: QuickReplyKind, quoteSelection: SelectedQuote? = null) {
+        if (_state.value.pid == pid && _state.value.kind == kind && openedQuote == quoteSelection && !_state.value.preparing) return
+        openedQuote = quoteSelection
         // 切换回复目标时复位附件与标签状态，避免串到上一楼
         _pendingAttachments.value = emptyList()
         _existingAttachments.value = emptyList()
@@ -145,8 +151,14 @@ class QuickReplyViewModel(
                     preparedAuth = p.auth
                     preparedAttachUrl = p.attachUrl.takeIf { it.isNotBlank() }
                     _existingAttachments.value = p.existing
+                    val base = smartPostPrefill(p.content, smartPostPrefillEnabled())
+                    val prefilled = if (kind == QuickReplyKind.QUOTE && quoteSelection != null) {
+                        applySelectedQuote(base, quoteSelection, tid = tid, pid = pid)
+                    } else {
+                        base
+                    }
                     _state.value = _state.value.copy(
-                        prefilled = smartPostPrefill(p.content, smartPostPrefillEnabled()),
+                        prefilled = prefilled,
                         title = p.title,
                         costInfo = p.costInfo,
                         warning = p.warning,

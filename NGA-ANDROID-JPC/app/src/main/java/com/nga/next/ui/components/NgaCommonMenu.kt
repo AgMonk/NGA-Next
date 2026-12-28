@@ -1,23 +1,16 @@
 package com.nga.next.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,9 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import java.util.Base64
 
 /**
  * 旧 App `res/menu/common_menu.xml` 的 Compose 版（`MainActivity` 里挂在每个 tab 的 Toolbar 上）。
@@ -44,6 +35,9 @@ import java.util.Base64
  *
  * 扩展位：`showNotices = false` 隐藏菜单内「提醒」行（页面已把提醒提到顶栏时用）；
  * `trailing` 是调用方页面级菜单项，渲染在通用条目之前，`dismiss` 关闭下拉。
+ *
+ * Base64 转换器自 2026-12-28 起改为独立路由页（上下两半多行输入框），宿主通过
+ * [onOpenBase64] 跳转；未接线时该条目置灰。
  */
 @Composable
 fun NgaCommonMenuButton(
@@ -54,12 +48,12 @@ fun NgaCommonMenuButton(
     onReportHistory: (() -> Unit)? = null,
     onFavorites: (() -> Unit)? = null,
     onFindUser: (() -> Unit)? = null,
+    onOpenBase64: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     showNotices: Boolean = true,
     trailing: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    var showBase64 by remember { mutableStateOf(false) }
 
     IconButton(modifier = modifier, onClick = { expanded = true }) {
         Icon(NgaIcons.MoreVert, contentDescription = "更多")
@@ -94,13 +88,13 @@ fun NgaCommonMenuButton(
             )
         }
 
-        // Base64 转换器是纯本地工具（旧 App `Base64ConverterActivity`），不依赖登录与网络，
-        // 所以永远可用：它自己弹窗，不走外面回调。
+        // Base64 转换器是纯本地工具，不依赖登录与网络；独立路由页，由宿主提供跳转。
         DropdownMenuItem(
+            enabled = onOpenBase64 != null,
             text = { Text("Base64转换器") },
             onClick = {
                 expanded = false
-                showBase64 = true
+                onOpenBase64?.invoke()
             },
         )
 
@@ -136,8 +130,6 @@ fun NgaCommonMenuButton(
             }
         }
     }
-
-    if (showBase64) Base64ConverterDialog(onDismiss = { showBase64 = false })
 }
 
 /** 一条通用菜单项：`handler == null` 即「旧 App 有、本项目还没接」的占位条目。 */
@@ -145,72 +137,3 @@ private data class CommonEntry(
     val label: String,
     val handler: (() -> Unit)?,
 )
-
-/**
- * Base64 转换器（旧 App `Base64ConverterActivity` 的最小等价物）。
- *
- * 旧 App 只做「输入 → 编码/解码 → 一键复制」，这里保留同一件事，改成弹窗：
- * 工具类小功能为它单独开一个路由页不值得，弹窗还能保住调用方页面的滚动位置。
- * 解码失败按「不是合法的 Base64」提示，不抛异常（用户手输的场景占多数）。
- */
-@Composable
-private fun Base64ConverterDialog(onDismiss: () -> Unit) {
-    var input by remember { mutableStateOf("") }
-    var output by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    fun encode() {
-        output = runCatching { Base64.getEncoder().encodeToString(input.toByteArray()) }
-            .getOrElse { error = it.message; "" }
-        error = null
-    }
-
-    fun decode() {
-        val decoded = runCatching { String(Base64.getDecoder().decode(input.trim())) }
-        decoded.onSuccess { output = it; error = null }
-            .onFailure { output = ""; error = "不是合法的 Base64 文本" }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Base64 转换器") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    label = { Text("原文 / 密文") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { encode() }) { Text("编码") }
-                    TextButton(onClick = { decode() }) { Text("解码") }
-                }
-                OutlinedTextField(
-                    value = output,
-                    onValueChange = { output = it },
-                    label = { Text("结果") },
-                    modifier = Modifier.fillMaxWidth(),
-                    readOnly = false,
-                    keyboardActions = KeyboardActions(onDone = null),
-                )
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                Text(
-                    text = "结果框可直接长按复制；ImeAction 说明见 功能追踪表 B1.3。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-        dismissButton = {
-            TextButton(onClick = { input = ""; output = ""; error = null }) { Text("清空") }
-        },
-    )
-}

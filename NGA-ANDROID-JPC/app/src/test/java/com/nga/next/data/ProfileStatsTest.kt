@@ -139,9 +139,9 @@ class ProfileStatsTest {
         // 3725 秒 = 1 小时 2 分 5 秒（小时分支按实现口径只到分）
         val duration = ProfileStats.fmtDuration(3_725_000L)
 
-        assertEquals("2023-11-15 00:00", time)
+        assertEquals("23-11-15 00:00", time)
         assertEquals("00:00:00", clock)
-        assertEquals("2023-11-15 00:00:00", msText)
+        assertEquals("23-11-15 00:00:00", msText)
         assertEquals("1 小时 2 分", duration)
     }
 
@@ -152,7 +152,7 @@ class ProfileStatsTest {
 
         // 起点 00:00:00，终点 23:59:59
         assert(start <= end)
-        assertEquals("2023-11-15 00:00", ProfileStats.fmtTime(start, zone))
-        assertEquals("2023-11-15 23:59", ProfileStats.fmtTime(end, zone))
+        assertEquals("23-11-15 00:00", ProfileStats.fmtTime(start, zone))
+        assertEquals("23-11-15 23:59", ProfileStats.fmtTime(end, zone))
     }
 }

@@ -100,16 +100,16 @@ object ProfileStats {
         return if (first != Long.MAX_VALUE) TimeSpan(first, last) else null
     }
 
-    /** unix 秒 → `YYYY-MM-DD HH:mm`（指定时区，默认系统时区）。 */
+    /** unix 秒 → `yy-MM-DD HH:mm`（指定时区，默认系统时区；年份只保留后两位）。 */
     fun fmtTime(sec: Long?, zone: ZoneId = ZoneId.systemDefault()): String {
         if (sec == null || sec <= 0L) return "—"
-        return Instant.ofEpochSecond(sec).atZone(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        return Instant.ofEpochSecond(sec).atZone(zone).format(DateTimeFormatter.ofPattern("yy-MM-dd HH:mm"))
     }
 
-    /** 毫秒时间戳 → `YYYY-MM-DD HH:mm:ss`（指定时区，默认系统时区）。 */
+    /** 毫秒时间戳 → `yy-MM-DD HH:mm:ss`（指定时区，默认系统时区；年份只保留后两位）。 */
     fun fmtMs(ms: Long?, zone: ZoneId = ZoneId.systemDefault()): String {
         if (ms == null || ms <= 0L) return "—"
-        return Instant.ofEpochMilli(ms).atZone(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+        return Instant.ofEpochMilli(ms).atZone(zone).format(DateTimeFormatter.ofPattern("yy-MM-dd HH:mm:ss"))
     }
 
     /** 毫秒时间戳 → `HH:mm:ss`（指定时区，默认系统时区）。 */

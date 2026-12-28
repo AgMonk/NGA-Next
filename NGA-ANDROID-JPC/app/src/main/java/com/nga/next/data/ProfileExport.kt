@@ -389,7 +389,7 @@ object ProfileExport {
   .tbl { width: 100%; border-collapse: collapse; margin-top: 10px; }
   .tbl th, .tbl td { padding: 6px 8px; border-bottom: 1px solid #eef1f5; text-align: left; }
   .tbl th { color: #6b7280; font-weight: 600; background: #fafbfc; }
-  /* 主题明细：时间列固定宽度（略宽于 "YYYY-MM-DD HH:mm" ≈118px）并左对齐，主题列吃掉剩余宽度 */
+  /* 主题明细：时间列固定宽度（略宽于 "yy-MM-DD HH:mm" ≈96px）并左对齐，主题列吃掉剩余宽度 */
   .detail-table { table-layout: fixed; }
   .detail-table .col-time { width: 132px; white-space: nowrap; }
   .detail-table td:last-child { overflow-wrap: anywhere; }

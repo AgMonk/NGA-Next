@@ -85,6 +85,8 @@ fun ForumIndexScreen(
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
     onReportHistory: (() -> Unit)? = null,
+    /** 通用菜单「Base64转换器」入口：宿主跳独立 Base64 路由页。 */
+    onOpenBase64: (() -> Unit)? = null,
     /**
      * 8.12 / 10.8 关注与关注动态入口。
      * 本屏通用菜单未挂该项，参数保留以兼容 HomeScreen 的既有调用，不增删签名。
@@ -159,6 +161,7 @@ fun ForumIndexScreen(
                         onTopicHistory = onTopicHistory,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
+                        onOpenBase64 = onOpenBase64,
                     )
                 },
             )

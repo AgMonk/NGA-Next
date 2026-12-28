@@ -156,4 +156,96 @@ class NgaImageUrlTest {
         assertEquals("https://img.nga.cn/a.jpg", NgaImageUrl.stripThumb("https://img.nga.cn/a.jpg.thumb_s.jpg"))
         assertEquals("https://img.nga.cn/a.jpg", NgaImageUrl.stripThumb("https://img.nga.cn/a.jpg"))
     }
+
+    // ---- 复制 BBCode 地址归一：站内附件转 ./ 相对路径，外站原样；不剔缩略后缀 ----
+
+    @Test
+    fun `绝对站内附件地址转相对路径`() {
+        assertEquals(
+            "./mon_202612/10/a.jpg",
+            NgaImageUrl.bbCodeRelative("https://img.nga.cn/attachments/mon_202612/10/a.jpg"),
+        )
+    }
+
+    @Test
+    fun `复制 BBCode 保留缩略图后缀`() {
+        // .medium.jpg / .thumb.jpg / .thumb_s.jpg / .thumb_ss.jpg 一律保留，不转原图
+        assertEquals(
+            "./mon_202612/10/a.jpg.thumb.jpg",
+            NgaImageUrl.bbCodeRelative("https://img.nga.cn/attachments/mon_202612/10/a.jpg.thumb.jpg"),
+        )
+        assertEquals(
+            "./mon_202612/10/a.jpg.medium.jpg",
+            NgaImageUrl.bbCodeRelative("https://img.nga.cn/attachments/mon_202612/10/a.jpg.medium.jpg"),
+        )
+        assertEquals(
+            "./mon_x.jpg.thumb_s.jpg",
+            NgaImageUrl.bbCodeRelative("./mon_x.jpg.thumb_s.jpg"),
+        )
+    }
+
+    @Test
+    fun `已是相对路径原样保留`() {
+        assertEquals("./mon_x.jpg", NgaImageUrl.bbCodeRelative("./mon_x.jpg"))
+        assertEquals("./mon_x.jpg", NgaImageUrl.bbCodeRelative("attachments/mon_x.jpg"))
+        assertEquals("./mon_x.jpg", NgaImageUrl.bbCodeRelative("mon_x.jpg"))
+    }
+
+    @Test
+    fun `static_attach 代理前缀归一为相对路径`() {
+        assertEquals(
+            "./mon_x.jpg",
+            NgaImageUrl.bbCodeRelative("/static/attach/attachments/mon_x.jpg"),
+        )
+        assertEquals(
+            "./mon_x.jpg",
+            NgaImageUrl.bbCodeRelative("/static/attach/mon_x.jpg"),
+        )
+    }
+
+    @Test
+    fun `旧178附件域名归一为相对路径`() {
+        assertEquals(
+            "./mon_x.jpg",
+            NgaImageUrl.bbCodeRelative("https://img.nga.178.com/attachments/mon_x.jpg"),
+        )
+        assertEquals(
+            "./mon_x.jpg",
+            NgaImageUrl.bbCodeRelative("http://img.nga.178.com/attachments/mon_x.jpg"),
+        )
+    }
+
+    @Test
+    fun `外站绝对地址原样保留不升级scheme`() {
+        assertEquals(
+            "https://example.com/a.png",
+            NgaImageUrl.bbCodeRelative("https://example.com/a.png"),
+        )
+        // http 外站不升级 https，原样返回
+        assertEquals(
+            "http://i.example.com/a.png",
+            NgaImageUrl.bbCodeRelative("http://i.example.com/a.png"),
+        )
+    }
+
+    @Test
+    fun `静态资源域名不转相对路径`() {
+        // img4.nga.cn/ngabbs/ 是徽章/表情等静态资源，不是附件
+        assertEquals(
+            "https://img4.nga.cn/ngabbs/medal/260.gif",
+            NgaImageUrl.bbCodeRelative("https://img4.nga.cn/ngabbs/medal/260.gif"),
+        )
+        // 附件域上非 attachments/ 路径同样不转相对
+        assertEquals(
+            "https://img.nga.cn/ngabbs/medal/260.gif",
+            NgaImageUrl.bbCodeRelative("https://img.nga.cn/ngabbs/medal/260.gif"),
+        )
+    }
+
+    @Test
+    fun `空地址返回空串`() {
+        assertEquals("", NgaImageUrl.bbCodeRelative(""))
+        assertEquals("", NgaImageUrl.bbCodeRelative(null))
+        assertEquals("", NgaImageUrl.bbCodeRelative("   "))
+    }
 }

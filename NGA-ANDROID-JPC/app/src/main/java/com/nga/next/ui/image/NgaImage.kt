@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.nga.next.ui.components.NgaIcons
+import com.nga.next.ui.common.ShareLinks
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -77,6 +81,26 @@ internal fun fitNaturalImageSize(
     return (naturalWidth * scale) to (naturalHeight * scale)
 }
 
+/** 正文图片长按菜单：复制 BBCode / 保存原图（仅正文场景挂载，非正文场景不出现）。 */
+@Composable
+private fun ImageActionMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+    onSave: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text("复制 BBCode") },
+            onClick = { onDismiss(); onCopy() },
+        )
+        DropdownMenuItem(
+            text = { Text("保存原图") },
+            onClick = { onDismiss(); onSave() },
+        )
+    }
+}
+
 /**
  * 正文图片（`[img]` / `[attach]`）。
  *
@@ -91,6 +115,8 @@ internal fun fitNaturalImageSize(
  * @param fitNaturalSize 是否按原图尺寸适配（正文 `[img]` 使用）
  * @param fillWidth 是否占满父容器宽度；行内流式图片（版头多个小图并排）传 false 按内容包裹
  * @param onClick 自定义点击行为（如 `[url][img]…[/img][/url]` 打开链接）；null 时沿用全屏查看器
+ * @param showLongPressMenu 是否为正文图片：长按弹出「复制 BBCode / 保存原图」菜单；
+ *   相册封面、轮播图、徽章等非正文场景传 false，长按沿用旧的直接保存行为
  */
 @Composable
 fun NgaImage(
@@ -100,32 +126,49 @@ fun NgaImage(
     fitNaturalSize: Boolean = false,
     fillWidth: Boolean = true,
     onClick: (() -> Unit)? = null,
+    showLongPressMenu: Boolean = false,
 ) {
     val context = LocalContext.current
     val attachBase = LocalAttachBase.current
-    // A15：点击进全屏查看器（正文里统一挂，楼层自己提供图集），长按直接存相册
+    // A15：点击进全屏查看器（正文里统一挂，楼层自己提供图集），长按由菜单选择复制 / 保存
     val opener = LocalImageOpener.current
     val scope = rememberCoroutineScope()
     val direct = remember(url, attachBase) { NgaImageUrl.direct(url, attachBase) }
     // 查看器/保存统一用原图地址（去掉 `.medium.jpg` 等后缀），也与 collectImageUrls 的口径一致
     val original = remember(direct) { direct?.let(NgaImageUrl::stripThumb) }
+    // 复制 BBCode 用原始地址（保留缩略图后缀，不转原图）；归一交给 imageBbCode
+    val copyAddress = url ?: direct ?: original
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    fun saveOriginal() {
+        val target = original ?: return
+        scope.launch {
+            val outcome = saveToGallery(context, target)
+            val text = outcome.fold(
+                onSuccess = { "已保存到 $it" },
+                onFailure = { "保存失败：${it.message ?: "未知错误"}" },
+            )
+            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun copyBbCode() {
+        ShareLinks.copy(context, ShareLinks.imageBbCode(copyAddress), "已复制 BBCode")
+    }
+
     val clickAction: (() -> Unit)? = onClick ?: if (opener != null && original != null) {
         { opener(original) }
     } else {
         null
     }
-    val clickable = if (original == null || clickAction == null) Modifier else Modifier.combinedClickable(
-        onClick = { clickAction() },
-        onLongClick = {
-            scope.launch {
-                val outcome = saveToGallery(context, original)
-                val text = outcome.fold(
-                    onSuccess = { "已保存到 $it" },
-                    onFailure = { "保存失败：${it.message ?: "未知错误"}" },
-                )
-                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-            }
-        },
+    val onLongClick: (() -> Unit)? = when {
+        original == null || clickAction == null -> null
+        showLongPressMenu -> { { menuExpanded = true } }
+        else -> { { saveOriginal() } }
+    }
+    val clickable = if (onLongClick == null) Modifier else Modifier.combinedClickable(
+        onClick = { clickAction?.invoke() },
+        onLongClick = onLongClick,
     )
     val candidates = remember(direct) { direct?.let(NgaImageUrl::candidates).orEmpty() }
     if (candidates.isEmpty()) {
@@ -205,41 +248,59 @@ fun NgaImage(
                     }
                 },
             )
+            if (showLongPressMenu) {
+                ImageActionMenu(
+                    expanded = menuExpanded,
+                    onDismiss = { menuExpanded = false },
+                    onCopy = { copyBbCode() },
+                    onSave = { saveOriginal() },
+                )
+            }
         }
         return
     }
 
-    SubcomposeAsyncImage(
-        model = ImageRequest.Builder(context)
-            .data(model)
-            .precision(Precision.INEXACT)
-            .crossfade(true)
-            .build(),
-        contentDescription = contentDescription,
-        contentScale = ContentScale.FillWidth,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(max = MAX_IMAGE_HEIGHT)
-            .clip(RoundedCornerShape(6.dp))
-            .then(clickable),
-        loading = {
-            Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
-        },
-        error = {
-            // 换节点重试：只在还有候选时前进一格，避免无限循环
-            if (index < candidates.lastIndex) {
-                LaunchedEffect(index) { index += 1 }
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+    Box(modifier = modifier) {
+        SubcomposeAsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(model)
+                .precision(Precision.INEXACT)
+                .crossfade(true)
+                .build(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = MAX_IMAGE_HEIGHT)
+                .clip(RoundedCornerShape(6.dp))
+                .then(clickable),
+            loading = {
+                Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                 }
-            } else {
-                BrokenImagePlaceholder(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 8.dp),
-                    iconSize = 40.dp,
-                )
-            }
-        },
-    )
+            },
+            error = {
+                // 换节点重试：只在还有候选时前进一格，避免无限循环
+                if (index < candidates.lastIndex) {
+                    LaunchedEffect(index) { index += 1 }
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    BrokenImagePlaceholder(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 8.dp),
+                        iconSize = 40.dp,
+                    )
+                }
+            },
+        )
+        if (showLongPressMenu) {
+            ImageActionMenu(
+                expanded = menuExpanded,
+                onDismiss = { menuExpanded = false },
+                onCopy = { copyBbCode() },
+                onSave = { saveOriginal() },
+            )
+        }
+    }
 }

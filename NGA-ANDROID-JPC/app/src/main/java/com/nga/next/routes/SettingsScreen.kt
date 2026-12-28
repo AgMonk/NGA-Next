@@ -111,6 +111,8 @@ fun SettingsScreen(
     onReplyHistory: (() -> Unit)? = null,
     /** 通用菜单「举报记录」入口（A10 / B1.7）。 */
     onReportHistory: (() -> Unit)? = null,
+    /** 通用菜单「Base64转换器」入口：宿主跳独立 Base64 路由页。 */
+    onOpenBase64: (() -> Unit)? = null,
     /** 增强页「匿名识破」历史入口（A20）；宿主路由到 `Screen.AnonymousReveal`。 */
     onOpenAnonymousReveal: () -> Unit = {},
     /** 增强页「用户画像分析」入口（A21）；宿主路由到 `Screen.ProfileAnalysis`。 */
@@ -175,6 +177,7 @@ fun SettingsScreen(
                         onFindUser = onFindUser,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
+                        onOpenBase64 = onOpenBase64,
                     )
                 },
             )

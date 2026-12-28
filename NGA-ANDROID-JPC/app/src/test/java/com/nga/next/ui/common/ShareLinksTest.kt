@@ -133,11 +133,12 @@ class ShareLinksTest {
     // ---- 图片（大图查看器复制 BBCode）----
 
     @Test
-    fun `imageBbCode 用 img 标签包裹原图地址`() {
+    fun `imageBbCode 用 img 标签包裹地址 站内附件转相对路径`() {
         assertEquals(
-            "[img]https://img.nga.cn/attachments/mon_202105/06/test.jpg[/img]",
+            "[img]./mon_202105/06/test.jpg[/img]",
             ShareLinks.imageBbCode("https://img.nga.cn/attachments/mon_202105/06/test.jpg"),
         )
+        // 外站绝对地址原样保留（仅 trim）
         assertEquals(
             "[img]https://example.com/a.png[/img]",
             ShareLinks.imageBbCode("  https://example.com/a.png  "),

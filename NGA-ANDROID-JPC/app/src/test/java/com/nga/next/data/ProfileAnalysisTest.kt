@@ -16,6 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.time.LocalDate
 import java.time.ZoneId
 
 /**
@@ -446,6 +447,12 @@ class ProfileAnalysisTest {
         advanceUntilIdle()
         // 续跑后回复页为空即收尾 done
         assertEquals(ProfileReportStatus.DONE, vm.uiState.value.status)
+    }
+
+    @Test
+    fun `VM 默认时间跨度为6个月`() {
+        val today = LocalDate.of(2026, 8, 31)
+        assertEquals("2026-02-28", ProfileAnalysisViewModel.defaultStartDate(zone, today))
     }
 
     @Test

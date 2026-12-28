@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import com.nga.next.data.SubjectTags
+import com.nga.next.ui.image.NgaImageUrl
 
 /**
  * 复制用的站内链接与 BBCode 片段（2026-12-16 用户口径：右上角「更多」只提供
@@ -90,8 +91,13 @@ internal object ShareLinks {
         return "[pid=$pid]$user 在 $topic 的回复 $pid[/pid]"
     }
 
-    /** 图片 BBCode：`[img]原图地址[/img]`（全屏大图查看器复制用）。 */
-    fun imageBbCode(url: String): String = "[img]${url.trim()}[/img]"
+    /**
+     * 图片 BBCode：`[img]<地址>[/img]`。
+     *
+     * 地址先经 [NgaImageUrl.bbCodeRelative] 归一：站内附件转相对路径 `./...`（相对 `attachments/`），
+     * 外站绝对地址原样保留；**不剔除缩略图后缀**（去后缀是「保存原图」的口径，见保存流程）。
+     */
+    fun imageBbCode(url: String?): String = "[img]${NgaImageUrl.bbCodeRelative(url)}[/img]"
 
     /** 写入剪贴板并轻提示（与正文页楼层复制同一套系统 `ClipboardManager` 写法）。 */
     fun copy(context: Context, text: String, tip: String = "已复制") {

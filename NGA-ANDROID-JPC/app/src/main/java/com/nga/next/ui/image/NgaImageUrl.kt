@@ -69,6 +69,57 @@ object NgaImageUrl {
     /** 去掉官方缩略图后缀，得到原图地址；无后缀时原样返回。 */
     fun stripThumb(url: String): String = url.replace(THUMB_SUFFIX, "")
 
+    /**
+     * 复制 BBCode 用的地址归一（2026-12-28 口径）：
+     *
+     * - **站内附件**统一转成相对路径 `./...`（相对 `attachments/`），即帖子里能直接复用的写法：
+     *   `https://img.nga.cn/attachments/mon_x.jpg[.thumb.jpg]` → `./mon_x.jpg[.thumb.jpg]`；
+     *   `./mon_x.jpg`、`attachments/mon_x.jpg`、`/static/attach/attachments/mon_x.jpg`、
+     *   旧 `img.nga.178.com/attachments/...` 同样归一为 `./mon_x.jpg`。
+     * - **外站绝对地址**保持原样（仅 trim），不升级 scheme、不改写域名。
+     * - **不剔除缩略图后缀**（`.medium.jpg` / `.thumb.jpg` / `.thumb_s.jpg` / `.thumb_ss.jpg`
+     *   等保留）；去后缀取原图是「保存原图」的口径，见 [stripThumb] / [original]。
+     *
+     * 注意：`img4.nga.cn` 上的 `ngabbs/` 静态资源（徽章、表情）不是附件，不转相对路径。
+     */
+    fun bbCodeRelative(url: String?): String {
+        val u = url?.trim().orEmpty()
+        if (u.isEmpty()) return u
+
+        // 已是相对路径形态
+        if (u.startsWith("./")) return u
+        if (u.startsWith("attachments/", ignoreCase = true)) {
+            return "./" + u.substring("attachments/".length)
+        }
+        // 旧 web 站代理前缀 `/static/attach/...`
+        if (u.startsWith("/static/attach/")) {
+            val rest = u.removePrefix("/static/attach/").trimStart('/')
+            val rel = if (rest.startsWith("attachments/", ignoreCase = true)) {
+                rest.substring("attachments/".length)
+            } else {
+                rest
+            }
+            return "./$rel"
+        }
+
+        // 绝对 URL（含 `//` 协议相对）
+        val schemeEnd = when {
+            u.startsWith("https://", ignoreCase = true) -> "https://".length
+            u.startsWith("http://", ignoreCase = true) -> "http://".length
+            u.startsWith("//") -> 2
+            else -> return "./$u" // 无 scheme、无 ./ 前缀：按附件相对路径处理
+        }
+        val rest = u.substring(schemeEnd)
+        val host = rest.substringBefore('/').lowercase()
+        val tail = rest.substring(host.length).trimStart('/')
+        val normalizedHost = LEGACY_HOSTS[host] ?: host
+        if (normalizedHost == "img.nga.cn" && tail.startsWith("attachments/", ignoreCase = true)) {
+            val rel = tail.substring("attachments/".length)
+            if (rel.isNotEmpty()) return "./$rel"
+        }
+        return u
+    }
+
     /** 直连地址 → 原图地址（用于全屏查看器 / 保存 / 缩略图 404 回退）。 */
     fun original(url: String?, attachBase: String? = null): String? =
         direct(url, attachBase)?.let(::stripThumb)

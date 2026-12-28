@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -481,13 +483,37 @@ private fun FlowImage(
     val click = remember(link, context) {
         link?.let { BbCodeLinks.of(it) }?.let { linkClickOf(it, context) }
     }
-    NgaImage(
-        url = raw,
-        contentDescription = null,
-        fitNaturalSize = true,
-        fillWidth = false,
-        onClick = click,
-    )
+    WithImageSelectionMarker {
+        NgaImage(
+            url = raw,
+            contentDescription = null,
+            fitNaturalSize = true,
+            fillWidth = false,
+            onClick = click,
+            showLongPressMenu = true,
+        )
+    }
+}
+
+/** 非表情图片的选择占位：透明 1dp 文本 `[图片]`，选区跨过图片时被选中并还原成纯文本 `[图片]`。 */
+@Composable
+private fun WithImageSelectionMarker(content: @Composable () -> Unit) {
+    Box {
+        content()
+        Text(
+            text = buildAnnotatedString {
+                append(IMAGE_SELECTION_TEXT)
+                addStringAnnotation(SELECTION_IMAGE_TAG, IMAGE_SELECTION_TEXT, 0, IMAGE_SELECTION_TEXT.length)
+            },
+            fontSize = 1.sp,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .size(1.dp)
+                .alpha(0f)
+                .clearAndSetSemantics {},
+        )
+    }
 }
 
 /**
@@ -891,7 +917,10 @@ private fun appendInline(
                     node.name == "smile" -> {
                         val url = Smiles.urlOf(node)
                         if (url != null) {
-                            builder.appendInlineContent(id = url, alternateText = "[表情]")
+                            val code = Smiles.codeOf(node) ?: "[表情]"
+                            val start = builder.length
+                            builder.appendInlineContent(id = url, alternateText = code)
+                            builder.addStringAnnotation(SELECTION_SMILE_TAG, code, start, builder.length)
                         } else {
                             builder.append("[表情]")
                         }
@@ -912,7 +941,9 @@ private fun appendInline(
                             onClick = linkClickOf(link, context),
                         )
                         if (context.onPidPlus != null && link.pid > 0L) {
+                            val start = builder.length
                             builder.appendInlineContent(id = pidPlusId(link.pid), alternateText = " +")
+                            builder.addStringAnnotation(SELECTION_IGNORE_TAG, "", start, builder.length)
                         }
                     }
                     // 匿名 uid：无用户中心可跳，显示匿名化名（web-vite `case 'uid'` 同口径）
@@ -1247,7 +1278,9 @@ private fun ImageOrMediaBlock(tag: TagNode, context: BbCodeContext) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        else -> NgaImage(url = raw, contentDescription = null, fitNaturalSize = true)
+        else -> WithImageSelectionMarker {
+            NgaImage(url = raw, contentDescription = null, fitNaturalSize = true, showLongPressMenu = true)
+        }
     }
 }
 
@@ -1270,7 +1303,9 @@ private fun MediaBlock(tag: TagNode, context: BbCodeContext) {
     }
     val kind = remember(raw) { BbsCodeMedia.kindOf(raw) }
     when (kind) {
-        BbsMediaKind.IMAGE -> NgaImage(url = raw, contentDescription = null, fitNaturalSize = true)
+        BbsMediaKind.IMAGE -> WithImageSelectionMarker {
+            NgaImage(url = raw, contentDescription = null, fitNaturalSize = true, showLongPressMenu = true)
+        }
         BbsMediaKind.VIDEO, BbsMediaKind.AUDIO -> MediaCard(raw, kind, context)
         else -> MediaCard(raw, BbsMediaKind.OTHER, context)
     }
