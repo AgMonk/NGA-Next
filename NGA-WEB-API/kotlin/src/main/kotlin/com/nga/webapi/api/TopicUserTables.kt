@@ -1,0 +1,121 @@
+package com.nga.webapi.api
+
+import com.nga.webapi.core.LooseJson
+import com.nga.webapi.model.CustomLevel
+import com.nga.webapi.model.MedalInfo
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/**
+ * `read.php` 的两张「用户元信息表」解析：JSON 形态（`__output=8` 的 `__U`）与
+ * HTML 形态（无 `__output`，`userInfo.setAll(<json>)` 里的同名字段）**形状一致**，
+ * 所以两边共用这一份，不要各写一套。
+ *
+ * 表形状（`TopicReadApi.md` §18）：
+ * - `__GROUPS`：`{"42":{"0":"警告等级1","1":98528,"2":42}}` → 取 `[0]` 名、`[2]` 作键；
+ * - `__MEDALS`：`{"260":{"0":"260.gif","1":"一周年","2":"描述","3":260}}`；
+ * - `__REPUTATIONS`：`{"75":{"63919389":-600,"0":"圈内人"}}`，首键即本版种类 id。
+ */
+internal object TopicUserTables {
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+
+    /** `__GROUPS`：memberid → 用户组名。 */
+    fun groups(el: JsonElement?): Map<Int, String> {
+        val obj = el as? JsonObject ?: return emptyMap()
+        return buildMap {
+            obj.values.forEach { item ->
+                val arr = item as? JsonObject ?: return@forEach
+                val id = arr.longAt(2)?.toInt() ?: return@forEach
+                val name = arr.strAt(0).takeIf { it.isNotBlank() } ?: return@forEach
+                put(id, name)
+            }
+        }
+    }
+
+    /** `__MEDALS`：子类型 id → 徽章详情。 */
+    fun medals(el: JsonElement?): Map<Long, MedalInfo> {
+        val obj = el as? JsonObject ?: return emptyMap()
+        return buildMap {
+            obj.values.forEach { item ->
+                val arr = item as? JsonObject ?: return@forEach
+                val id = arr.longAt(3) ?: return@forEach
+                put(
+                    id,
+                    MedalInfo(
+                        id = id,
+                        name = arr.strAt(1),
+                        description = arr.strAt(2),
+                        icon = arr.strAt(0),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** `__REPUTATIONS` 的解包结果。 */
+    data class ReputationTable(val kind: Int, val name: String?, val values: Map<Long, Int>)
+
+    /** `__REPUTATIONS`：首键 = 本版声望种类 id，`"0"` = 种类名，其余数字键 = uid → 值。 */
+    fun reputation(el: JsonElement?): ReputationTable? {
+        val obj = el as? JsonObject ?: return null
+        val first = obj.entries.firstOrNull() ?: return null
+        val kind = first.key.toIntOrNull() ?: return null
+        val entries = first.value as? JsonObject ?: return ReputationTable(kind, null, emptyMap())
+        val values = buildMap {
+            entries.forEach { (k, v) ->
+                val uid = k.toLongOrNull() ?: return@forEach
+                put(uid, v.asIntOrNull() ?: 0)
+            }
+        }
+        return ReputationTable(kind, entries.get("0")?.asStringOrNull(), values)
+    }
+
+    /**
+     * `custom_level`：值是**字符串里的裸键 JSON**（`[{r:-21000,n:"妹妹酱"},…]`，升序存）。
+     * 必须走 [LooseJson.quoteBareKeys]，不能用整串正则补引号（会破坏字符串内部，见 `LooseJson` Kdoc）。
+     * 结果按 rank 降序，方便「从高往低找第一个 value >= rank」。
+     *
+     * 两个来源都走这里：JSON 形态是 `__F.custom_level` 字符串；HTML 形态是页面里的
+     * `__CUSTOM_LEVEL=[{r:100,n:"临时盒饭"},…]` 字面量。
+     */
+    fun customLevels(raw: String?): List<CustomLevel> {
+        val text = raw?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val fixed = LooseJson.quoteBareKeys(text)
+        val arr = runCatching { json.parseToJsonElement(fixed) as? JsonArray }.getOrNull() ?: return emptyList()
+        return arr.mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            val name = o.get("n")?.asStringOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            CustomLevel(rank = o.get("r")?.asIntOrNull() ?: 0, name = name)
+        }.sortedByDescending { it.rank }
+    }
+
+    /** 解析 `__U` / `setAll` 里的用户表（键能转数字的就是用户，负数是匿名桶）。 */
+    fun users(el: JsonObject?): Map<Long, com.nga.webapi.model.NgaUser> {
+        el ?: return emptyMap()
+        return buildMap {
+            el.forEach { (key, value) ->
+                val uid = key.toLongOrNull() ?: return@forEach
+                runCatching {
+                    json.decodeFromJsonElement(com.nga.webapi.model.NgaUser.serializer(), value)
+                }.getOrNull()?.let { put(uid, it) }
+            }
+        }
+    }
+}
+
+internal fun JsonObject.strAt(index: Int): String = get(index.toString())?.asStringOrNull() ?: ""
+
+internal fun JsonObject.longAt(index: Int): Long? = get(index.toString())?.asLongOrNull()
+
+internal fun JsonElement.asStringOrNull(): String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+internal fun JsonElement.asLongOrNull(): Long? =
+    (this as? JsonPrimitive)?.content?.trim()?.toLongOrNull()
+
+internal fun JsonElement.asIntOrNull(): Int? =
+    (this as? JsonPrimitive)?.content?.trim()?.toDoubleOrNull()?.toInt()
