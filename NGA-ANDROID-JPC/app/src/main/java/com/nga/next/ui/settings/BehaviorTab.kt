@@ -37,6 +37,7 @@ fun BehaviorTab() {
     var noticeClearMode by remember { mutableStateOf(SettingsStore.noticeClearMode) }
     var smartPostPrefill by remember { mutableStateOf(SettingsStore.smartPostPrefillOptimize) }
     var smartPostSubmit by remember { mutableStateOf(SettingsStore.smartPostSubmitOptimize) }
+    var checkReleaseOnStartup by remember { mutableStateOf(SettingsStore.checkReleaseOnStartup) }
     val context = LocalContext.current
 
     Column(
@@ -71,6 +72,15 @@ fun BehaviorTab() {
             onSelect = {
                 longPressMode = it
                 SettingsStore.topicLongPressMode = it
+            },
+        )
+        SettingsSwitchRow(
+            title = "启动时检查新版本",
+            description = "冷启动后最多每 24 小时查一次 GitHub 正式版 Release；失败静默，不下载、不安装。当前为开发版时不推送正式版更新提醒；可在「设置 → 更新」页切换到开发版通道手动下载。",
+            checked = checkReleaseOnStartup,
+            onCheckedChange = {
+                checkReleaseOnStartup = it
+                SettingsStore.checkReleaseOnStartup = it
             },
         )
 

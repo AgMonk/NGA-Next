@@ -117,6 +117,8 @@ fun SettingsScreen(
     onOpenAnonymousReveal: () -> Unit = {},
     /** 增强页「用户画像分析」入口（A21）；宿主路由到 `Screen.ProfileAnalysis`。 */
     onOpenProfileAnalysis: () -> Unit = {},
+    /** 更新页「配置代理地址列表」入口；宿主路由到 `Screen.ProxyConfig`。 */
+    onOpenProxyConfig: () -> Unit = {},
 ) {
     val vm: SettingsViewModel = viewModel { SettingsViewModel(container.storageRepository) }
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -219,6 +221,7 @@ fun SettingsScreen(
                                 onOpenReportHistory = onOpenReportHistory,
                                 onOpenAnonymousReveal = onOpenAnonymousReveal,
                                 onOpenProfileAnalysis = onOpenProfileAnalysis,
+                                onOpenProxyConfig = onOpenProxyConfig,
                             )
                         }
                     },
@@ -275,6 +278,7 @@ fun SettingsScreen(
                         onOpenReportHistory = onOpenReportHistory,
                         onOpenAnonymousReveal = onOpenAnonymousReveal,
                         onOpenProfileAnalysis = onOpenProfileAnalysis,
+                        onOpenProxyConfig = onOpenProxyConfig,
                     )
                 }
             }
@@ -300,11 +304,12 @@ private fun SettingsPageContent(
     onOpenReportHistory: () -> Unit,
     onOpenAnonymousReveal: () -> Unit = {},
     onOpenProfileAnalysis: () -> Unit = {},
+    onOpenProxyConfig: () -> Unit = {},
 ) {
     when (page) {
         0 -> BehaviorTab()
         1 -> AccountManagerTab(container, onOpenWebLogin = onOpenWebLogin)
-        2 -> ReleaseTab(container)
+        2 -> ReleaseTab(container, onOpenProxyConfig = onOpenProxyConfig)
         3 -> AppearanceTab()
         4 -> CacheTab(state = state, vm = vm)
         else -> EnhancementsTab(

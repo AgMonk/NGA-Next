@@ -14,15 +14,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -45,12 +48,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.BuildConfig
 import com.nga.next.app.AppContainer
+import com.nga.next.database.GithubProxyEntity
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.markdown.MarkdownContent
+import com.nga.next.viewmodel.GithubProxyViewModel
 import kotlinx.coroutines.launch
 
 /**
@@ -67,8 +75,9 @@ import kotlinx.coroutines.launch
  * （Android 9 及以下先申请存储权限）。「在浏览器打开 Release 页」仍通过
  * [Intent.ACTION_VIEW] 交给系统浏览器。远端 Release 没有附带 APK 资产时，下载按钮置灰并提示去浏览器打开 Release 页。
  *
- * 网络访问优先走仓库内既有的 GitHub 代理前缀 `https://v4.gh-proxy.org/`（见 [GITHUB_PROXY_PREFIX]），
- * 检查请求失败自动回退直连；下载按钮同时提供加速地址与 GitHub 原地址。
+ * 网络访问通过顶部「开发版」右侧的代理下拉选择代理地址（进入页面时按本地已有测速结果自动选最快的地址，
+ * 不等本轮自动测速结束）；列表检查按「当前选中代理 → 其余可达代理 → 直连」逐个尝试，下载时「代理加速」
+ * 按钮按当前选中的代理拼接地址，「原地址」走 GitHub 直连。
  * 网络复用 [AppContainer.clients] 的既有 OkHttp 客户端，不新增依赖。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,6 +110,23 @@ private enum class ReleaseChannel(val label: String) {
 /** 等待旧系统存储权限授权的 APK 下载请求。 */
 private data class PendingApkDownload(val url: String, val assetName: String?)
 
+/** 下载按钮下拉所需的代理列表、测速状态与回调。 */
+private data class ProxyMenuState(
+    val proxies: List<GithubProxyEntity>,
+    val testingPrefixes: Set<String>,
+    val selectedPrefix: String?,
+    val onSelect: (String) -> Unit,
+    val onOpenConfig: () -> Unit,
+)
+
+/** 单个代理的测速状态文案：测速中优先，其次响应时间/不可达/未测速。 */
+internal fun proxyLatencyText(entity: GithubProxyEntity, testing: Boolean): String = when {
+    testing -> "测速中…"
+    entity.latencyMs != null -> "${entity.latencyMs} ms"
+    entity.testedAt != null -> "不可达"
+    else -> "未测速"
+}
+
 /**
  * 更新页正文（B7.4）：不带 Scaffold / 顶栏，供两处复用——
  * 独立页 [AppReleaseScreen]，以及设置页的「更新」分页（`SettingsScreen` 的 tab 2）。
@@ -109,9 +135,39 @@ private data class PendingApkDownload(val url: String, val assetName: String?)
 fun AppReleaseContent(
     container: AppContainer,
     modifier: Modifier = Modifier,
+    onOpenProxyConfig: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val proxyVm: GithubProxyViewModel = viewModel {
+        GithubProxyViewModel(
+            repository = container.githubProxyRepository,
+            client = container.clients.thirdParty,
+        )
+    }
+    val proxies by proxyVm.proxies.collectAsStateWithLifecycle()
+    val testingPrefixes by proxyVm.testingPrefixes.collectAsStateWithLifecycle()
+    val selectedStored by proxyVm.selectedPrefix.collectAsStateWithLifecycle()
+    val effectiveSelected = resolveSelectedProxyPrefix(proxies, selectedStored)
+    val proxyMenu = ProxyMenuState(
+        proxies = proxies,
+        testingPrefixes = testingPrefixes,
+        selectedPrefix = effectiveSelected,
+        onSelect = { prefix -> proxyVm.selectProxy(prefix) },
+        onOpenConfig = onOpenProxyConfig,
+    )
+    var selectionReady by remember { mutableStateOf(false) }
+    // 进入更新页时立即按本地已有测速结果选最快的代理（不等本轮自动测速结果），
+    // 之后的检查/刷新/代理下载都以顶部下拉选择的代理为准。
+    LaunchedEffect(Unit) {
+        val loaded = container.githubProxyRepository.all()
+        val fastest = resolveSelectedProxyPrefix(loaded, null)
+        if (fastest != null) proxyVm.selectProxy(fastest)
+        selectionReady = true
+    }
+    // 进入更新页自动测速：每个地址按自己的最近测速时间做 1 小时间隔判断。
+    LaunchedEffect(Unit) { proxyVm.autoTestStale() }
+
     var channel by remember { mutableStateOf(ReleaseChannel.STABLE) }
     // null = 加载中；非空即对应通道检查的终态。
     var stableState by remember { mutableStateOf<ReleaseCheck?>(null) }
@@ -140,39 +196,56 @@ fun AppReleaseContent(
     val reloadStable: () -> Unit = {
         stableState = null
         scope.launch {
+            val loaded = container.githubProxyRepository.all()
+            val selected = resolveSelectedProxyPrefix(loaded, proxyVm.selectedPrefix.value)
             // 手动刷新一律 force：不吃 6 小时缓存，结果照常回写缓存。
             stableState = checkRelease(
                 client = container.clients.thirdParty,
                 currentVersion = BuildConfig.VERSION_NAME,
                 cache = container.cacheRepository,
                 force = true,
+                proxies = loaded,
+                selectedProxyPrefix = selected,
             )
         }
     }
     val reloadDev: () -> Unit = {
         devState = null
         scope.launch {
+            val loaded = container.githubProxyRepository.all()
+            val selected = resolveSelectedProxyPrefix(loaded, proxyVm.selectedPrefix.value)
             devState = checkDevRelease(
                 client = container.clients.thirdParty,
                 cache = container.cacheRepository,
                 force = true,
+                proxies = loaded,
+                selectedProxyPrefix = selected,
             )
         }
     }
 
-    LaunchedEffect(channel) {
+    LaunchedEffect(channel, selectionReady) {
+        if (!selectionReady) return@LaunchedEffect
         when (channel) {
             ReleaseChannel.STABLE -> if (stableState == null) {
+                val loaded = container.githubProxyRepository.all()
+                val selected = resolveSelectedProxyPrefix(loaded, proxyVm.selectedPrefix.value)
                 stableState = checkRelease(
                     client = container.clients.thirdParty,
                     currentVersion = BuildConfig.VERSION_NAME,
                     cache = container.cacheRepository,
+                    proxies = loaded,
+                    selectedProxyPrefix = selected,
                 )
             }
             ReleaseChannel.DEV -> if (devState == null) {
+                val loaded = container.githubProxyRepository.all()
+                val selected = resolveSelectedProxyPrefix(loaded, proxyVm.selectedPrefix.value)
                 devState = checkDevRelease(
                     client = container.clients.thirdParty,
                     cache = container.cacheRepository,
+                    proxies = loaded,
+                    selectedProxyPrefix = selected,
                 )
             }
         }
@@ -183,27 +256,31 @@ fun AppReleaseContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(
-                selected = channel == ReleaseChannel.STABLE,
-                onClick = { channel = ReleaseChannel.STABLE },
-                label = { Text(ReleaseChannel.STABLE.label) },
-            )
-            FilterChip(
-                selected = channel == ReleaseChannel.DEV,
-                onClick = { channel = ReleaseChannel.DEV },
-                label = { Text(ReleaseChannel.DEV.label) },
-            )
-            if (channel == ReleaseChannel.DEV) {
-                Text(
-                    text = "Debug 预发布",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = channel == ReleaseChannel.STABLE,
+                    onClick = { channel = ReleaseChannel.STABLE },
+                    label = { Text(ReleaseChannel.STABLE.label) },
+                )
+                FilterChip(
+                    selected = channel == ReleaseChannel.DEV,
+                    onClick = { channel = ReleaseChannel.DEV },
+                    label = { Text(ReleaseChannel.DEV.label) },
+                )
+                // 「开发版」右侧的代理选择下拉：更新页的列表检查、刷新与代理下载都以它选中的地址为准。
+                ProxySelectorDropdown(
+                    proxyMenu = proxyMenu,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .widthIn(max = 140.dp),
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
             // 手动刷新：忽略 6 小时缓存重新打接口（正式版 / 开发版都按当前通道走）。
             IconButton(
                 onClick = {
@@ -234,6 +311,7 @@ fun AppReleaseContent(
                     releases = result.releases,
                     context = context,
                     onDownload = downloadApk,
+                    proxyMenu = proxyMenu,
                 )
 
                 ReleaseCheck.Failed -> FailedBlock(onRetry = reloadStable)
@@ -246,6 +324,7 @@ fun AppReleaseContent(
                     releases = result.releases,
                     context = context,
                     onDownload = downloadApk,
+                    proxyMenu = proxyMenu,
                 )
 
                 DevReleaseCheck.NotFound -> DevMissingBlock()
@@ -274,6 +353,7 @@ private fun StableReleasesBlock(
     releases: List<GithubRelease>,
     context: Context,
     onDownload: (url: String, assetName: String?) -> Unit,
+    proxyMenu: ProxyMenuState,
     modifier: Modifier = Modifier,
 ) {
     val isDev = isDevVersion(currentVersion)
@@ -328,24 +408,30 @@ private fun StableReleasesBlock(
             }
         } else {
             releases.forEach { release ->
-                StableReleaseCard(release = release, context = context, onDownload = onDownload)
+                StableReleaseCard(
+                    release = release,
+                    context = context,
+                    onDownload = onDownload,
+                    proxyMenu = proxyMenu,
+                )
             }
         }
 
         Text(
-            text = "下载调用系统下载服务（默认走 GitHub 加速代理 $GITHUB_PROXY_PREFIX）；完成后在通知栏点击安装。",
+            text = "下载调用系统下载服务（「代理加速」按顶部下拉当前选中的代理地址下载）；完成后在通知栏点击安装。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
-/** 单个正式版：标题、发布时间、更新说明、同一行双下载按钮（代理加速 / 原地址）。 */
+/** 单个正式版：标题、发布时间、更新说明、同一行双下载按钮（代理加速（跟顶部代理下拉） / 原地址）。 */
 @Composable
 private fun StableReleaseCard(
     release: GithubRelease,
     context: Context,
     onDownload: (url: String, assetName: String?) -> Unit,
+    proxyMenu: ProxyMenuState,
     modifier: Modifier = Modifier,
 ) {
     val apkUrl = release.apkAssetUrl
@@ -393,6 +479,7 @@ private fun StableReleaseCard(
                     apkUrl = apkUrl,
                     assetName = release.apkAsset?.name,
                     onDownload = onDownload,
+                    proxyMenu = proxyMenu,
                 )
             } else {
                 Text(
@@ -439,12 +526,78 @@ private fun ReleaseBodyText(
     }
 }
 
-/** 同一行两个下载按钮：左「代理加速」、右「原地址」，均交给系统下载服务。 */
+/** 更新页顶部代理选择下拉：展示响应时间并按升序排列，末项进入代理配置页。 */
+@Composable
+private fun ProxySelectorDropdown(
+    proxyMenu: ProxyMenuState,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val sorted = remember(proxyMenu.proxies) { sortGithubProxiesForDisplay(proxyMenu.proxies) }
+    val selected = sorted.firstOrNull {
+        proxyMenu.selectedPrefix != null && it.prefix.equals(proxyMenu.selectedPrefix, ignoreCase = true)
+    }
+    Box(modifier = modifier) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = (selected?.label ?: "选择代理") + " ▾",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            sorted.forEach { proxy ->
+                val isTesting = proxy.prefix in proxyMenu.testingPrefixes
+                val isSelected = proxy.prefix.equals(proxyMenu.selectedPrefix, ignoreCase = true)
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = (if (isSelected) "✓ " else "") + proxy.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "${proxy.prefix} · ${proxyLatencyText(proxy, isTesting)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        proxyMenu.onSelect(proxy.prefix)
+                    },
+                )
+            }
+            if (sorted.isNotEmpty()) {
+                HorizontalDivider()
+            }
+            DropdownMenuItem(
+                text = { Text("配置代理地址列表…") },
+                onClick = {
+                    expanded = false
+                    proxyMenu.onOpenConfig()
+                },
+            )
+        }
+    }
+}
+
+/** 同一行两个下载按钮：左「代理加速」（按顶部下拉选中的代理下载）、右「原地址」。 */
 @Composable
 private fun DownloadButtonsRow(
     apkUrl: String,
     assetName: String?,
     onDownload: (url: String, assetName: String?) -> Unit,
+    proxyMenu: ProxyMenuState,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -453,7 +606,13 @@ private fun DownloadButtonsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Button(
-            onClick = { onDownload(toGitHubProxyUrl(apkUrl), assetName) },
+            onClick = {
+                val prefix = proxyMenu.selectedPrefix
+                if (!prefix.isNullOrBlank()) {
+                    onDownload(buildGithubProxyUrl(prefix, apkUrl), assetName)
+                }
+            },
+            enabled = !proxyMenu.selectedPrefix.isNullOrBlank(),
             modifier = Modifier.weight(1f),
         ) { Text("代理加速") }
         OutlinedButton(
@@ -469,6 +628,7 @@ private fun DevReleasesBlock(
     releases: List<GithubRelease>,
     context: Context,
     onDownload: (url: String, assetName: String?) -> Unit,
+    proxyMenu: ProxyMenuState,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -491,24 +651,30 @@ private fun DevReleasesBlock(
             }
         } else {
             releases.forEach { release ->
-                DevReleaseCard(release = release, context = context, onDownload = onDownload)
+                DevReleaseCard(
+                    release = release,
+                    context = context,
+                    onDownload = onDownload,
+                    proxyMenu = proxyMenu,
+                )
             }
         }
 
         Text(
-            text = "下载调用系统下载服务（默认走 GitHub 加速代理 $GITHUB_PROXY_PREFIX）；完成后在通知栏点击安装。",
+            text = "下载调用系统下载服务（「代理加速」按顶部下拉当前选中的代理地址下载）；完成后在通知栏点击安装。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
-/** 单个开发版：标题、tag、构建时间、更新说明、同一行双下载按钮（代理加速 / 原地址）。 */
+/** 单个开发版：标题、tag、构建时间、更新说明、同一行双下载按钮（代理加速（跟顶部代理下拉） / 原地址）。 */
 @Composable
 private fun DevReleaseCard(
     release: GithubRelease,
     context: Context,
     onDownload: (url: String, assetName: String?) -> Unit,
+    proxyMenu: ProxyMenuState,
     modifier: Modifier = Modifier,
 ) {
     val apkUrl = release.apkAssetUrl
@@ -554,6 +720,7 @@ private fun DevReleaseCard(
                     apkUrl = apkUrl,
                     assetName = release.apkAsset?.name,
                     onDownload = onDownload,
+                    proxyMenu = proxyMenu,
                 )
             } else {
                 Text(

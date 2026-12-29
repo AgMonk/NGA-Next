@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nga.next.app.AppContainer
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.ui.settings.GithubRelease
+import com.nga.next.ui.settings.ProxyConfigScreen
 import com.nga.next.ui.settings.checkOnStartup
 import com.nga.next.ui.account.LoginWebViewScreen
 import com.nga.next.viewmodel.AccountViewModel
@@ -284,7 +285,13 @@ fun NgaAppRoot(
         if (last > 0 && now - last < RELEASE_CHECK_INTERVAL_MS) return@LaunchedEffect
         // 先记时刻再请求：断网/超时也算「查过了」，避免每次冷启动都白等 30s 超时
         SettingsStore.lastReleaseCheckAt = now
-        pendingRelease = checkOnStartup(container.clients.thirdParty, com.nga.next.BuildConfig.VERSION_NAME)
+        val proxies = container.githubProxyRepository.all()
+        pendingRelease = checkOnStartup(
+            client = container.clients.thirdParty,
+            currentVersion = com.nga.next.BuildConfig.VERSION_NAME,
+            proxies = proxies,
+            selectedProxyPrefix = SettingsStore.githubProxyPrefix,
+        )
     }
 
     val tab = screen.tab()
@@ -371,6 +378,7 @@ Screen.Me -> MeScreen(
                     forceInitialTab = s.from != null,
                     showBack = s.from != null,
                     onOpenWebLogin = { screen = Screen.WebLogin(s) },
+                    onOpenProxyConfig = { screen = Screen.ProxyConfig(s) },
                     onOpenEmojiConfig = { screen = Screen.EmojiConfig(s) },
                     onOpenExtraBlock = { screen = Screen.ExtraBlock(s) },
                     onOpenBlockList = { screen = Screen.BlockList(s) },
@@ -410,6 +418,10 @@ Screen.Me -> MeScreen(
                     onBack = { screen = s.from },
                 )
                 is Screen.EmojiConfig -> EmojiConfigScreen(
+                    container = container,
+                    onBack = { screen = s.from },
+                )
+                is Screen.ProxyConfig -> ProxyConfigScreen(
                     container = container,
                     onBack = { screen = s.from },
                 )
@@ -527,7 +539,6 @@ is Screen.User -> UserScreen(
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
                     onMessages = { screen = Screen.Messages(s) },
                     onFavorites = { screen = Screen.Favorites(s) },
-                    onFindUser = { screen = newSearch(s, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
                     onOpenBase64 = { screen = Screen.Base64Converter(s) },
@@ -627,9 +638,10 @@ is Screen.TopicRead -> TopicReadScreen(
                     },
                     // B1.5：正文页通用菜单的「主题历史」同样可点
                     onTopicHistory = { screen = Screen.TopicHistory(s) },
+                    // 更多菜单「跳转到 → 搜索」：跳转到搜索页（搜贴标签）
+                    onOpenSearch = { screen = newSearch(s, tab = 0) },
                     onMessages = { screen = Screen.Messages(s) },
                     onFavorites = { screen = Screen.Favorites(s) },
-                    onFindUser = { screen = newSearch(s, tab = 2) },
                     onReplyHistory = { screen = Screen.ReplyHistory(s) },
                     onReportHistory = { screen = Screen.ReportHistory(s) },
                     onOpenBase64 = { screen = Screen.Base64Converter(s) },
@@ -982,6 +994,7 @@ internal fun Screen.parent(): Screen? = when (this) {
     is Screen.ReplyHistoryLogs -> from
     is Screen.ReportHistory -> from
     is Screen.WebLogin -> from
+    is Screen.ProxyConfig -> from
     is Screen.Search -> from
     is Screen.Favorites -> from
     is Screen.User -> from
@@ -1031,6 +1044,7 @@ internal fun Screen.routeKey(): String = when (this) {
     is Screen.ReplyHistoryLogs -> "reply-history-logs-$taskId"
     is Screen.ReportHistory -> "report-history"
     is Screen.WebLogin -> "web-login"
+    is Screen.ProxyConfig -> "proxy-config"
     is Screen.Search -> "search"
     is Screen.Favorites -> "favorites"
     is Screen.User -> "user-$uid"
@@ -1093,6 +1107,9 @@ internal sealed interface Screen {
 
     /** 账号管理页「网页登录」的独立路由：WebView 登录成功自动入库并返回 [from]。 */
     data class WebLogin(val from: Screen = Settings()) : Screen
+
+    /** 更新页 GitHub 代理地址配置独立路由；[from] 回来源屏（默认设置-更新页）。 */
+    data class ProxyConfig(val from: Screen = Settings(tab = 2)) : Screen
 
     /** 搜索（11.x）；[from] 决定返回回到哪一屏。 */
     data class Search(

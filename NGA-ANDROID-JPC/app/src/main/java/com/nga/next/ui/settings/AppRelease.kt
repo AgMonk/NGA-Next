@@ -1,6 +1,7 @@
 package com.nga.next.ui.settings
 
 import com.nga.next.data.CacheRepository
+import com.nga.next.database.GithubProxyEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -415,6 +416,8 @@ suspend fun checkRelease(
     cache: CacheRepository? = null,
     force: Boolean = false,
     now: () -> Long = { System.currentTimeMillis() },
+    proxies: List<GithubProxyEntity> = emptyList(),
+    selectedProxyPrefix: String? = null,
 ): ReleaseCheck = withContext(Dispatchers.IO) {
     val key = stableReleaseCacheKey(currentVersion)
     if (!force && cache != null) {
@@ -424,7 +427,17 @@ suspend fun checkRelease(
         // 坏行（比如老口径写入的单条 JSON）清掉，别一直占着位置又命中不了。
         if (cached != null) cache.invalidate(key)
     }
-    when (val outcome = fetchRelease(client, gitHubRequestUrls(STABLE_RELEASES_URL), ::extractStableReleases)) {
+    when (
+        val outcome = fetchRelease(
+            client,
+            if (proxies.isEmpty()) {
+                gitHubRequestUrls(STABLE_RELEASES_URL)
+            } else {
+                releaseRequestUrls(STABLE_RELEASES_URL, proxies, selectedProxyPrefix)
+            },
+            ::extractStableReleases,
+        )
+    ) {
         is ReleaseFetch.Success -> {
             cache?.put(
                 key = key,
@@ -457,6 +470,8 @@ suspend fun checkDevRelease(
     cache: CacheRepository? = null,
     force: Boolean = false,
     now: () -> Long = { System.currentTimeMillis() },
+    proxies: List<GithubProxyEntity> = emptyList(),
+    selectedProxyPrefix: String? = null,
 ): DevReleaseCheck = withContext(Dispatchers.IO) {
     if (!force && cache != null) {
         val cached = cache.getEntry(DEV_RELEASE_CACHE_KEY, RELEASE_CACHE_SCOPE, now = now())?.payload
@@ -464,7 +479,17 @@ suspend fun checkDevRelease(
         if (releases.isNotEmpty()) return@withContext DevReleaseCheck.Releases(releases)
         if (cached != null) cache.invalidate(DEV_RELEASE_CACHE_KEY)
     }
-    when (val outcome = fetchRelease(client, gitHubRequestUrls(DEV_RELEASES_URL), ::extractDevReleases)) {
+    when (
+        val outcome = fetchRelease(
+            client,
+            if (proxies.isEmpty()) {
+                gitHubRequestUrls(DEV_RELEASES_URL)
+            } else {
+                releaseRequestUrls(DEV_RELEASES_URL, proxies, selectedProxyPrefix)
+            },
+            ::extractDevReleases,
+        )
+    ) {
         is ReleaseFetch.Success -> {
             cache?.put(
                 key = DEV_RELEASE_CACHE_KEY,
@@ -498,9 +523,18 @@ suspend fun checkDevRelease(
 suspend fun checkOnStartup(
     client: OkHttpClient,
     currentVersion: String,
+    proxies: List<GithubProxyEntity> = emptyList(),
+    selectedProxyPrefix: String? = null,
 ): GithubRelease? {
     if (isDevVersion(currentVersion)) return null
-    return when (val result = checkRelease(client, currentVersion)) {
+    return when (
+        val result = checkRelease(
+            client = client,
+            currentVersion = currentVersion,
+            proxies = proxies,
+            selectedProxyPrefix = selectedProxyPrefix,
+        )
+    ) {
         is ReleaseCheck.Releases -> if (result.hasUpdate) result.releases.firstOrNull() else null
         ReleaseCheck.Failed -> null
     }

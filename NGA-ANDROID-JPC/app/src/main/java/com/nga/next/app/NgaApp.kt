@@ -47,6 +47,7 @@ import com.nga.next.data.DefaultProfileAnalysisRepository
 import com.nga.next.data.DefaultSearchHistoryRepository
 import com.nga.next.data.SearchHistoryRepository
 import com.nga.next.data.StorageRepository
+import com.nga.next.data.GithubProxyRepository
 import com.nga.next.data.TopicHistoryRepository
 import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.database.NgaDatabase
@@ -116,6 +117,11 @@ class AppContainer(context: Context) {
     /** 搜索历史（搜贴 / 搜版面 / 搜人 共用 `search_history` 一张表，每类保留最近 20 条）。 */
     val searchHistoryRepository: SearchHistoryRepository by lazy {
         DefaultSearchHistoryRepository(database.searchHistoryDao())
+    }
+
+    /** 更新页 GitHub 代理地址配置（本地 Room 表 `github_proxy`）。 */
+    val githubProxyRepository: GithubProxyRepository by lazy {
+        GithubProxyRepository(database.githubProxyDao())
     }
 
     /** B1.5 / A11 主题浏览历史（本地 Room 表 `topic_history`，只记最近 100 条）。 */

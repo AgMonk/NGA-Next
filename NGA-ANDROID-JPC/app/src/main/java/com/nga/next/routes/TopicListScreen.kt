@@ -29,8 +29,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -73,7 +71,7 @@ import com.nga.next.ui.forum.TopicTitleStyle
 import com.nga.next.ui.common.PageJumpDialog
 import com.nga.next.ui.common.rememberFloatActionsVisible
 import com.nga.next.ui.components.NgaCommonMenuButton
-import com.nga.next.ui.components.NgaIcons
+import com.nga.next.ui.components.NgaMoreSubMenu
 import com.nga.next.ui.bbcode.BbCodeLite
 import com.nga.next.ui.forum.PrivilegeDialog
 import com.nga.next.ui.forum.SubForumsDialog
@@ -148,8 +146,6 @@ fun TopicListScreen(
     onMessages: (() -> Unit)? = null,
     /** 通用菜单「收藏夹」入口（宿主挂 `Screen.Favorites`）。 */
     onFavorites: (() -> Unit)? = null,
-    /** 通用菜单「找人」入口（宿主挂 `Screen.Search(initialTab = 2)` 搜人页）。 */
-    onFindUser: (() -> Unit)? = null,
     /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
@@ -368,89 +364,131 @@ fun TopicListScreen(
                 title = if (state.digestOnly) "[精]${state.title}" else state.title,
                 onBack = onBack,
                 actions = {
-                    // 旧 App `search.xml`：搜索入口现在携带当前范围跳转搜索页（对齐 web-vite）
-                    IconButton(
-                        onClick = {
-                            val scopeName = if (stid != null) {
-                                state.collectionName ?: titleHint ?: state.title
-                            } else {
-                                state.title
-                            }
-                            onOpenSearch(fid, stid, scopeName, state.subForums)
-                        },
-                    ) {
-                        Icon(NgaIcons.Search, contentDescription = "搜索")
-                    }
                     // 旧 App `common_menu.xml`：提醒入口提到顶栏直接可见（右侧第二个，最右为更多）；
                     // 菜单内不再重复「提醒」行。
                     NoticeActionButton(container = container, onClick = onNotices)
-                    // 旧 App `common_menu.xml`：私信/历史/举报/收藏夹/找人本屏无回调，全传 null 显示「待接入」，
-                    // 仅自带的 Base64 转换器可用；排序、精华区、复制链接/代码、收藏版面作为页面条目追加进同一个下拉。
+                    // 2026-12-29 用户口径（对齐主题详情页）：顶栏搜索图标收进「更多 → 跳转到 → 搜索」；
+                    // 更多菜单前两项为二级菜单「对版面」「跳转到」，私信/收藏夹/主题历史/回复历史/举报记录收进「跳转到」，
+                    // 找人入口移除，排序保留在一级菜单。
                     NgaCommonMenuButton(
                         showNotices = false,
+                        // 主题列表页不再提供「找人」入口（2026-12-29 用户口径）
+                        showFindUser = false,
+                        hiddenEntries = setOf("私信", "收藏夹", "主题历史", "回复历史", "举报记录"),
                         onMessages = onMessages,
                         onFavorites = onFavorites,
-                        onFindUser = onFindUser,
                         // B1.5：主题浏览历史已落地，本屏菜单不再显示「待接入」
                         onTopicHistory = onTopicHistory,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
                         onOpenBase64 = onOpenBase64,
                         trailing = { dismiss ->
+                            var subjectExpanded by remember { mutableStateOf(false) }
+                            var jumpExpanded by remember { mutableStateOf(false) }
+                            // 「对版面」二级菜单：子版面 / 复制官方链接 / 复制bbcode / 版面权限 / 收藏版面
+                            NgaMoreSubMenu("对版面", subjectExpanded, { subjectExpanded = it }) {
+                                // 2.x 子版面：打开合并显示设置弹窗（对齐 web-vite `SubForumsDialog`）。
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (state.subForums.isEmpty()) "子版面"
+                                            else "子版面（${state.subForums.size}）",
+                                        )
+                                    },
+                                    enabled = state.subForums.isNotEmpty(),
+                                    onClick = { subjectExpanded = false; dismiss(); showSubForums = true },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("复制官方链接") },
+                                    onClick = { subjectExpanded = false; dismiss(); copy(forumLink, "已复制官方链接") },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("复制bbcode") },
+                                    onClick = { subjectExpanded = false; dismiss(); copy(forumCode, "已复制 BBCode") },
+                                )
+                                // 3.6 版面权限信息（`view_privilege`，只读）。
+                                // 合集视图没有自己的权限页：`__F.fid` 在合集里指的是**父版面**
+                                // （`__F.name` 是父版面名、合集名在 `set_topic_subject`），所以合集下
+                                // 查的是父版面权限，文案也明说「父版面」，别让用户以为查的是合集自己。
+                                val privilegeFid: Long? =
+                                    if (collectionView) state.parentForumFid else fid.takeIf { it != 0L }
+                                DropdownMenuItem(
+                                    text = { Text(if (collectionView) "父版面权限" else "版面权限") },
+                                    enabled = privilegeFid != null && privileges?.loading != true,
+                                    onClick = {
+                                        subjectExpanded = false
+                                        dismiss()
+                                        vm.openPrivileges(isCollection = collectionView)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (forumFavored) "已收藏" else "收藏版面") },
+                                    enabled = !forumFavorBusy,
+                                    onClick = { subjectExpanded = false; dismiss(); toggleForumFavor() },
+                                )
+                            }
+                            // 「跳转到」二级菜单：精华区 / 版头 / 主题历史 / 回复历史 / 举报记录 / 私信 / 收藏夹 / 搜索
+                            NgaMoreSubMenu("跳转到", jumpExpanded, { jumpExpanded = it }) {
+                                DropdownMenuItem(
+                                    text = { Text(if (state.digestOnly) "精华区（当前）" else "精华区") },
+                                    enabled = !state.digestOnly,
+                                    onClick = {
+                                        jumpExpanded = false
+                                        dismiss()
+                                        if (!state.digestOnly) onOpenDigest(fid, stid, state.title)
+                                    },
+                                )
+                                // 2.x 版头：`__F.topped_topic` 是版头主题 tid，点击直接跳主题详情页；
+                                // 列表内不再展开版头正文（附加信息入口收进「更多」菜单）。
+                                val headerTid = state.forumHeaderTid
+                                DropdownMenuItem(
+                                    text = { Text("版头") },
+                                    enabled = headerTid != null,
+                                    onClick = { jumpExpanded = false; dismiss(); headerTid?.let { onOpenTopic(it, null) } },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("主题历史") },
+                                    onClick = { jumpExpanded = false; dismiss(); onTopicHistory() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("回复历史") },
+                                    enabled = onReplyHistory != null,
+                                    onClick = { jumpExpanded = false; dismiss(); onReplyHistory?.invoke() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("举报记录") },
+                                    enabled = onReportHistory != null,
+                                    onClick = { jumpExpanded = false; dismiss(); onReportHistory?.invoke() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("私信") },
+                                    enabled = onMessages != null,
+                                    onClick = { jumpExpanded = false; dismiss(); onMessages?.invoke() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("收藏夹") },
+                                    enabled = onFavorites != null,
+                                    onClick = { jumpExpanded = false; dismiss(); onFavorites?.invoke() },
+                                )
+                                // 旧 App `search.xml`：搜索入口携带当前范围跳转搜索页（对齐 web-vite）
+                                DropdownMenuItem(
+                                    text = { Text("搜索") },
+                                    onClick = {
+                                        jumpExpanded = false
+                                        dismiss()
+                                        val scopeName = if (stid != null) {
+                                            state.collectionName ?: titleHint ?: state.title
+                                        } else {
+                                            state.title
+                                        }
+                                        onOpenSearch(fid, stid, scopeName, state.subForums)
+                                    },
+                                )
+                            }
+                            // 排序按 2026-12-29 用户口径保留在一级菜单
                             DropdownMenuItem(
                                 text = { Text(orderLabel(state.order)) },
                                 onClick = { dismiss(); vm.cycleOrder() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (state.digestOnly) "精华区（当前）" else "精华区") },
-                                enabled = !state.digestOnly,
-                                onClick = {
-                                    dismiss()
-                                    if (!state.digestOnly) onOpenDigest(fid, stid, state.title)
-                                },
-                            )
-                            // 2.x 版头：`__F.topped_topic` 是版头主题 tid，点击直接跳主题详情页；
-                            // 列表内不再展开版头正文（附加信息入口收进「更多」菜单）。
-                            val headerTid = state.forumHeaderTid
-                            DropdownMenuItem(
-                                text = { Text("版头") },
-                                enabled = headerTid != null,
-                                onClick = { dismiss(); headerTid?.let { onOpenTopic(it, null) } },
-                            )
-                            // 2.x 子版面：打开合并显示设置弹窗（对齐 web-vite `SubForumsDialog`）。
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (state.subForums.isEmpty()) "子版面"
-                                        else "子版面（${state.subForums.size}）",
-                                    )
-                                },
-                                enabled = state.subForums.isNotEmpty(),
-                                onClick = { dismiss(); showSubForums = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("复制官方链接") },
-                                onClick = { dismiss(); copy(forumLink, "已复制官方链接") },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("复制 BBCode") },
-                                onClick = { dismiss(); copy(forumCode, "已复制 BBCode") },
-                            )
-                            // 3.6 版面权限信息（`view_privilege`，只读）。
-                            // 合集视图没有自己的权限页：`__F.fid` 在合集里指的是**父版面**
-                            // （`__F.name` 是父版面名、合集名在 `set_topic_subject`），所以合集下
-                            // 查的是父版面权限，文案也明说「父版面」，别让用户以为查的是合集自己。
-                            val privilegeFid: Long? =
-                                if (collectionView) state.parentForumFid else fid.takeIf { it != 0L }
-                            DropdownMenuItem(
-                                text = { Text(if (collectionView) "父版面权限" else "版面权限") },
-                                enabled = privilegeFid != null && privileges?.loading != true,
-                                onClick = { dismiss(); vm.openPrivileges(isCollection = collectionView) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (forumFavored) "已收藏" else "收藏版面") },
-                                enabled = !forumFavorBusy,
-                                onClick = { dismiss(); toggleForumFavor() },
                             )
                         },
                     )

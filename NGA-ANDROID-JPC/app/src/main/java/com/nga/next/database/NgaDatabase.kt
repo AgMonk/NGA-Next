@@ -146,8 +146,10 @@ interface TopicReadCacheDao {
         ProfileReportEntity::class,
         // 第 38 批：搜索历史（搜贴 / 搜版面 / 搜人 共用一张表）
         SearchHistoryEntity::class,
+        // 更新页 GitHub 代理地址配置（独立表 github_proxy）
+        GithubProxyEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 abstract class NgaDatabase : RoomDatabase() {
@@ -164,6 +166,7 @@ abstract class NgaDatabase : RoomDatabase() {
     abstract fun revealResultDao(): RevealResultDao
     abstract fun profileReportDao(): ProfileReportDao
     abstract fun searchHistoryDao(): SearchHistoryDao
+    abstract fun githubProxyDao(): GithubProxyDao
 
     companion object {
         private const val NAME = "nga-next.db"
@@ -475,6 +478,46 @@ abstract class NgaDatabase : RoomDatabase() {
             }
         }
 
+        /** 更新页 GitHub 代理初始列表（与 gitee 脚本 `github-release-proxy.user.js` 的 4 项一致）。 */
+        private val DEFAULT_GITHUB_PROXY_SEEDS = listOf(
+            "v4ghproxy" to "https://v4.gh-proxy.org/",
+            "ghproxyio" to "https://ghproxy.io/",
+            "ghproxy" to "https://gh-proxy.org/",
+            "cdnghproxy" to "https://cdn.gh-proxy.org/",
+        )
+
+        /** v12 → v13：新增 GitHub 代理地址配置表 `github_proxy`，并硬编码写入初始 4 个代理。 */
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `github_proxy` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `prefix` TEXT NOT NULL,
+                        `latency_ms` INTEGER,
+                        `tested_at` INTEGER,
+                        `created_at` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_github_proxy_prefix` ON `github_proxy` (`prefix`)",
+                )
+                seedGithubProxyDefaults(db)
+            }
+        }
+
+        /** 写入初始代理列表；升级迁移与全新安装（onCreate 回调）共用，均带 OR IGNORE 保证幂等。 */
+        internal fun seedGithubProxyDefaults(db: SupportSQLiteDatabase) {
+            DEFAULT_GITHUB_PROXY_SEEDS.forEach { (label, prefix) ->
+                db.execSQL(
+                    "INSERT OR IGNORE INTO `github_proxy` (`label`, `prefix`, `created_at`) VALUES (?, ?, 0)",
+                    arrayOf<Any>(label, prefix),
+                )
+            }
+        }
+
         fun create(context: Context): NgaDatabase =
             Room.databaseBuilder(context.applicationContext, NgaDatabase::class.java, NAME)
                 .addMigrations(
@@ -489,6 +532,14 @@ abstract class NgaDatabase : RoomDatabase() {
                     MIGRATION_9_10,
                     MIGRATION_10_11,
                     MIGRATION_11_12,
+                    MIGRATION_12_13,
+                )
+                .addCallback(
+                    object : RoomDatabase.Callback() {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            seedGithubProxyDefaults(db)
+                        }
+                    },
                 )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

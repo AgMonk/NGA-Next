@@ -182,6 +182,16 @@ object SettingsStore {
             kv.encode(KEY_CHECK_RELEASE_ON_STARTUP, value)
         }
 
+    /** 更新页当前选中的 GitHub 代理前缀（空 = 未选择，按最快可达兜底）。 */
+    var githubProxyPrefix: String
+        get() = kv.decodeString(KEY_GITHUB_PROXY_PREFIX, "").orEmpty()
+        set(value) {
+            if (value.isBlank()) kv.removeValueForKey(KEY_GITHUB_PROXY_PREFIX)
+            else kv.encode(KEY_GITHUB_PROXY_PREFIX, value)
+        }
+
+    private const val KEY_GITHUB_PROXY_PREFIX = "github_proxy_prefix"
+
     /** 上次启动检查的时刻（epoch 毫秒，0 = 从未查过），用于 B1.9 的 24h 节流。 */
     var lastReleaseCheckAt: Long
         get() = kv.decodeLong(KEY_LAST_RELEASE_CHECK_AT, 0L)

@@ -49,7 +49,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -151,6 +150,7 @@ import com.nga.next.ui.vote.VoteBlock
 import com.nga.next.ui.user.accountStatusOf
 import com.nga.next.ui.webview.BbsCodeWebViewBlock
 import com.nga.next.ui.components.NgaCommonMenuButton
+import com.nga.next.ui.components.NgaMoreSubMenu
 import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.common.NgaSectionTopBar
 import com.nga.next.ui.common.rememberFloatActionsVisible
@@ -252,12 +252,12 @@ fun TopicReadScreen(
     onOpenUser: (Long) -> Unit = {},
     /** B1.5：通用菜单里的「主题历史」入口（宿主挂 `Screen.TopicHistory`）。 */
     onTopicHistory: () -> Unit = {},
+    /** 更多菜单「跳转到 → 搜索」：跳转到搜索页（宿主挂 `Screen.Search`，搜贴标签）。 */
+    onOpenSearch: () -> Unit = {},
     /** 通用菜单「私信」入口（宿主挂 `Screen.Messages`）。 */
     onMessages: (() -> Unit)? = null,
     /** 通用菜单「收藏夹」入口（宿主挂 `Screen.Favorites`）。 */
     onFavorites: (() -> Unit)? = null,
-    /** 通用菜单「找人」入口（宿主挂 `Screen.Search(initialTab = 2)` 搜人页）。 */
-    onFindUser: (() -> Unit)? = null,
     /** A09 / B1.6：通用菜单「回复历史」入口（宿主挂 `Screen.ReplyHistory`）。 */
     onReplyHistory: (() -> Unit)? = null,
     /** A10 / B1.7：通用菜单「举报记录」入口（宿主挂 `Screen.ReportHistory`）。 */
@@ -743,113 +743,186 @@ var showFloorJump by remember { mutableStateOf(false) }
         topBar = {
             // 与主题列表页同一套顶栏（`ui/common/NgaSectionTopBar.kt`，2026-12-15 用户口径：
             // 返回左箭头 + 标题 + 右侧同一组按钮，别两页各写一套）。
-            // 正文页顶栏原先堆了 8 个文字按钮把标题挤没了，现在只外露「搜索（页内查找）/ 提醒 / 更多」，
-            // 其余（复制链接、收藏本帖、筛选视角、跳页、目录）收进同一个「更多」菜单。
+            // 2026-12-29 用户口径：顶栏只保留「提醒 / 更多」；更多菜单前两项为二级菜单
+            // 「对主题」（收藏/观察/扫描/复制官方链接/复制bbcode）与「跳转到」（只看楼主/只看我/主题历史/回复历史/举报记录/搜索），
+            // 只看模式下隐藏「只看」选项，并移除原「全部楼层」「跳页」「找人」三项。
             NgaSectionTopBar(
                 title = currentTopicTitle,
                 onBack = onBack,
                 actions = {
-                    // 搜索 = 页内查找（B4.3）：正文页没有「搜版面」语义，这里对齐列表页那个搜索入口的位置
-                    IconButton(onClick = { inPageSearchOpen = true }) {
-                        Icon(NgaIcons.Search, contentDescription = "页内查找")
-                    }
                     // 提醒入口与主题列表页同位置（用户口径：移除顶栏刷新按钮，换成提醒消息按钮）；
                     // 正文刷新仍在右下浮动按钮组里的刷新按钮；未读时显示数字角标。
                     NoticeActionButton(container = container, onClick = onNotices)
                     NgaCommonMenuButton(
                         // 提醒已提到顶栏，通用菜单不再重复「提醒」行（对齐主题列表页）
                         showNotices = false,
+                        // 主题详情页通用菜单不显示「找人」行（2026-12-29 用户口径）
+                        showFindUser = false,
+                        // 私信 / 收藏夹 / 主题历史 / 回复历史 / 举报记录收进「跳转到」二级菜单，通用区不再重复
+                        hiddenEntries = setOf("私信", "收藏夹", "主题历史", "回复历史", "举报记录"),
                         onMessages = onMessages,
                         // B1.5：正文页也能进主题浏览历史（不再显示「待接入」）
                         onTopicHistory = onTopicHistory,
                         onReplyHistory = onReplyHistory,
                         onReportHistory = onReportHistory,
                         onFavorites = onFavorites,
-                        onFindUser = onFindUser,
                         onOpenBase64 = onOpenBase64,
                         trailing = { dismiss ->
-                            // A09：观察主题入口放在主题详情页菜单；浏览该主题时会把楼层回复登记到回复历史
-                            DropdownMenuItem(
-                                text = { Text("观察此主题") },
-                                onClick = {
-                                    dismiss()
-                                    scope.launch {
-                                        runCatching {
-                                            container.replyHistoryRepository.addObservation(
-                                                kind = ReplyHistoryObservationKind.TOPIC,
-                                                targetId = tid,
-                                                targetName = currentTopicTitle,
-                                            )
-                                        }.onSuccess {
-                                            snackbar.showSnackbar("已加入观察主题")
-                                        }.onFailure {
-                                            snackbar.showSnackbar("添加观察主题失败")
-                                        }
-                                    }
-                                },
-                            )
-                            // 回复历史扫描任务快捷入口：不做弹窗，直接按当前主题最大页数建一条
-                            // SCANNER 任务（起始页 1、结束页 = 当前总页数），并立即触发扫描链。
-                            // 已在跑/排队的同主题扫描任务不重复添加（防止同页并发两次）。
-                            DropdownMenuItem(
-                                text = { Text("扫描此主题") },
-                                onClick = {
-                                    dismiss()
-                                    scope.launch {
-                                        runCatching {
-                                            val repo = container.replyHistoryRepository
-                                            val active = activeScannerTaskOf(repo.listTasks(), tid)
-                                            if (active != null) {
-                                                null to active
-                                            } else {
-                                                val draft = scannerTaskDraftOf(tid, currentTopicTitle, state.totalPages)
-                                                repo.addTask(
-                                                    topicId = draft.topicId,
-                                                    title = draft.title,
-                                                    remark = draft.remark,
-                                                    type = draft.type,
-                                                    startPage = draft.startPage,
-                                                    endPage = draft.endPage,
+                            var subjectExpanded by remember { mutableStateOf(false) }
+                            var jumpExpanded by remember { mutableStateOf(false) }
+                            // 2026-12-29 用户口径：更多菜单前两项为二级菜单入口
+                            // 「对主题」：收藏 / 观察 / 扫描 / 复制官方链接 / 复制bbcode
+                            // 「跳转到」：只看楼主 / 只看我 / 主题历史 / 回复历史 / 举报记录 / 私信 / 收藏夹 / 搜索
+                            NgaMoreSubMenu("对主题", subjectExpanded, { subjectExpanded = it }) {
+                                DropdownMenuItem(
+                                    text = { Text("收藏") },
+                                    onClick = {
+                                        subjectExpanded = false
+                                        dismiss()
+                                        requireLogin { favoritePicker.open(tid, 0, "收藏本帖到") }
+                                    },
+                                )
+                                // A09：观察主题入口放在主题详情页菜单；浏览该主题时会把楼层回复登记到回复历史
+                                DropdownMenuItem(
+                                    text = { Text("观察") },
+                                    onClick = {
+                                        subjectExpanded = false
+                                        dismiss()
+                                        scope.launch {
+                                            runCatching {
+                                                container.replyHistoryRepository.addObservation(
+                                                    kind = ReplyHistoryObservationKind.TOPIC,
+                                                    targetId = tid,
+                                                    targetName = currentTopicTitle,
                                                 )
-                                                val hasRunning = repo.listTasks().any {
-                                                    it.type == ReplyHistoryTaskType.SCANNER &&
-                                                        it.status == ReplyHistoryTaskStatus.IN_PROCESS
+                                            }.onSuccess {
+                                                snackbar.showSnackbar("已加入观察主题")
+                                            }.onFailure {
+                                                snackbar.showSnackbar("添加观察主题失败")
+                                            }
+                                        }
+                                    },
+                                )
+                                // 回复历史扫描任务快捷入口：不做弹窗，直接按当前主题最大页数建一条
+                                // SCANNER 任务（起始页 1、结束页 = 当前总页数），并立即触发扫描链。
+                                // 已在跑/排队的同主题扫描任务不重复添加（防止同页并发两次）。
+                                DropdownMenuItem(
+                                    text = { Text("扫描") },
+                                    onClick = {
+                                        subjectExpanded = false
+                                        dismiss()
+                                        scope.launch {
+                                            runCatching {
+                                                val repo = container.replyHistoryRepository
+                                                val active = activeScannerTaskOf(repo.listTasks(), tid)
+                                                if (active != null) {
+                                                    null to active
+                                                } else {
+                                                    val draft = scannerTaskDraftOf(tid, currentTopicTitle, state.totalPages)
+                                                    repo.addTask(
+                                                        topicId = draft.topicId,
+                                                        title = draft.title,
+                                                        remark = draft.remark,
+                                                        type = draft.type,
+                                                        startPage = draft.startPage,
+                                                        endPage = draft.endPage,
+                                                    )
+                                                    val hasRunning = repo.listTasks().any {
+                                                        it.type == ReplyHistoryTaskType.SCANNER &&
+                                                            it.status == ReplyHistoryTaskStatus.IN_PROCESS
+                                                    }
+                                                    if (!hasRunning) ReplyHistoryWorker.triggerNow(appContext)
+                                                    draft to null
                                                 }
-                                                if (!hasRunning) ReplyHistoryWorker.triggerNow(appContext)
-                                                draft to null
+                                            }.onSuccess { (draft, active) ->
+                                                if (draft != null) {
+                                                    snackbar.showSnackbar("已添加扫描任务：第 ${draft.startPage}~${draft.endPage} 页")
+                                                } else if (active != null) {
+                                                    snackbar.showSnackbar(
+                                                        "该主题已有扫描任务（第 ${active.currentPage}/${active.endPage.coerceAtLeast(active.totalPage)} 页），未重复添加",
+                                                    )
+                                                }
+                                            }.onFailure {
+                                                snackbar.showSnackbar("添加扫描任务失败")
                                             }
-                                        }.onSuccess { (draft, active) ->
-                                            if (draft != null) {
-                                                snackbar.showSnackbar("已添加扫描任务：第 ${draft.startPage}~${draft.endPage} 页")
-                                            } else if (active != null) {
-                                                snackbar.showSnackbar(
-                                                    "该主题已有扫描任务（第 ${active.currentPage}/${active.endPage.coerceAtLeast(active.totalPage)} 页），未重复添加",
+                                        }
+                                    },
+                                )
+                                // 复制组：复制官方链接 / 复制 BBCode（旧 App `mi_copy_link` 的延伸）；
+                                // 系统分享入口已按 2026-12-16 口径移除。
+                                DropdownMenuItem(
+                                    text = { Text("复制官方链接") },
+                                    onClick = { subjectExpanded = false; dismiss(); copyTopicLink() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("复制bbcode") },
+                                    onClick = { subjectExpanded = false; dismiss(); copyTopicBbCode() },
+                                )
+                            }
+                            NgaMoreSubMenu("跳转到", jumpExpanded, { jumpExpanded = it }) {
+                                // 只看模式下隐藏「只看」选项（2026-12-29 用户口径）
+                                if (state.filter == TopicReadFilter.ALL) {
+                                    // 5.4/5.5 筛选视角：只看楼主 / 只看我（只看 TA 从楼层用户名进）；
+                                    // 「全部楼层」入口已按用户口径从菜单移除（筛选视角用「看全部楼层」回退）。
+                                    DropdownMenuItem(
+                                        text = { Text("只看楼主") },
+                                        enabled = state.topicAuthorId > 0L,
+                                        onClick = {
+                                            jumpExpanded = false
+                                            dismiss()
+                                            if (state.topicAuthorId > 0L) {
+                                                onOpenTopicFilter(
+                                                    TopicReadFilter.TOPIC_AUTHOR,
+                                                    state.topicAuthorId,
+                                                    0L,
                                                 )
                                             }
-                                        }.onFailure {
-                                            snackbar.showSnackbar("添加扫描任务失败")
-                                        }
-                                    }
-                                },
-                            )
-                            // 复制组：复制官方链接 / 复制 BBCode（旧 App `mi_copy_link` 的延伸）；
-                            // 系统分享入口已按 2026-12-16 口径移除。
-                            DropdownMenuItem(
-                                text = { Text("复制官方链接") },
-                                onClick = { dismiss(); copyTopicLink() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("复制 BBCode") },
-                                onClick = { dismiss(); copyTopicBbCode() },
-                            )
-                            // 10.3 收藏本帖（主楼）：旧 App 顶栏的星标
-                            DropdownMenuItem(
-                                text = { Text("收藏本帖") },
-                                onClick = {
-                                    dismiss()
-                                    requireLogin { favoritePicker.open(tid, 0, "收藏本帖到") }
-                                },
-                            )
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("只看我") },
+                                        onClick = {
+                                            jumpExpanded = false
+                                            dismiss()
+                                            val uid = selfUid
+                                            if (uid != null && uid > 0L) {
+                                                onOpenTopicFilter(TopicReadFilter.ME, uid, 0L)
+                                            } else {
+                                                scope.launch { snackbar.showSnackbar("未登录，无法只看我") }
+                                            }
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("主题历史") },
+                                    onClick = { jumpExpanded = false; dismiss(); onTopicHistory() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("回复历史") },
+                                    enabled = onReplyHistory != null,
+                                    onClick = { jumpExpanded = false; dismiss(); onReplyHistory?.invoke() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("举报记录") },
+                                    enabled = onReportHistory != null,
+                                    onClick = { jumpExpanded = false; dismiss(); onReportHistory?.invoke() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("私信") },
+                                    enabled = onMessages != null,
+                                    onClick = { jumpExpanded = false; dismiss(); onMessages?.invoke() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("收藏夹") },
+                                    enabled = onFavorites != null,
+                                    onClick = { jumpExpanded = false; dismiss(); onFavorites?.invoke() },
+                                )
+                                // 2026-12-29 用户口径：搜索入口收进「跳转到」二级菜单，点击跳转到搜索页
+                                DropdownMenuItem(
+                                    text = { Text("搜索") },
+                                    onClick = { jumpExpanded = false; dismiss(); onOpenSearch() },
+                                )
+                            }
                             // 12.11 第三方表情包上传：图片作为回复附件 + [code] JSON（写操作，未登录拦一道）
                             DropdownMenuItem(
                                 text = { Text("上传表情包") },
@@ -858,51 +931,7 @@ var showFloorJump by remember { mutableStateOf(false) }
                                     requireLoginFor("上传表情包") { onOpenEmoteUpload(tid, state.fid) }
                                 },
                             )
-                            // 5.4/5.5 筛选视角：全部 / 只看楼主 / 只看我（只看 TA 从楼层用户名进）
-                            DropdownMenuItem(
-                                text = { Text(if (state.filter == TopicReadFilter.ALL) "✓ 全部楼层" else "全部楼层") },
-                                onClick = {
-                                    dismiss()
-                                    if (state.filter != TopicReadFilter.ALL) {
-                                        onOpenTopicFilter(TopicReadFilter.ALL, 0L, 0L)
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (state.filter == TopicReadFilter.TOPIC_AUTHOR) "✓ 只看楼主" else "只看楼主",
-                                    )
-                                },
-                                enabled = state.topicAuthorId > 0L,
-                                onClick = {
-                                    dismiss()
-                                    if (state.topicAuthorId > 0L) {
-                                        onOpenTopicFilter(
-                                            TopicReadFilter.TOPIC_AUTHOR,
-                                            state.topicAuthorId,
-                                            0L,
-                                        )
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (state.filter == TopicReadFilter.ME) "✓ 只看我" else "只看我") },
-                                onClick = {
-                                    dismiss()
-                                    val uid = selfUid
-                                    if (uid != null && uid > 0L) {
-                                        onOpenTopicFilter(TopicReadFilter.ME, uid, 0L)
-                                    } else {
-                                        scope.launch { snackbar.showSnackbar("未登录，无法只看我") }
-                                    }
-                                },
-                            )
-                            // 旧 App 的悬浮翻页按钮：显示「当前页/总页数」，点开跳页对话框
-                            DropdownMenuItem(
-                                text = { Text("跳页 ${state.page}/${state.totalPages}") },
-                                onClick = { dismiss(); showPageJump = true },
-                            )
+                            // 「跳页」入口按 2026-12-29 用户口径从菜单移除：翻页仍走右下浮动页码 chip 与分页页脚。
                             // 右侧书签/速览抽屉（旧 App `mi_bookmark_query`）
                             DropdownMenuItem(
                                 text = { Text("目录") },
