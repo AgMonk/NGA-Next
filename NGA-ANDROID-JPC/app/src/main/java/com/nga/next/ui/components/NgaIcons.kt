@@ -275,6 +275,30 @@ object NgaIcons {
         }
     }
 
+    /** Outlined.FilterList（来自 material-icons 1.7.8 的矢量路径）：搜索页顶栏「过滤」开关。 */
+    val FilterList: ImageVector = icon("FilterList") {
+        ngaPath {
+            moveTo(10.0f, 18.0f)
+            horizontalLineToRelative(4.0f)
+            verticalLineToRelative(-2.0f)
+            horizontalLineToRelative(-4.0f)
+            verticalLineToRelative(2.0f)
+            close()
+            moveTo(3.0f, 6.0f)
+            verticalLineToRelative(2.0f)
+            horizontalLineToRelative(18.0f)
+            verticalLineTo(6.0f)
+            horizontalLineTo(3.0f)
+            close()
+            moveTo(6.0f, 13.0f)
+            horizontalLineToRelative(12.0f)
+            verticalLineToRelative(-2.0f)
+            horizontalLineTo(6.0f)
+            verticalLineToRelative(2.0f)
+            close()
+        }
+    }
+
     /** Outlined.Star（来自 material-icons 1.7.8 的矢量路径）。 */
     val Star: ImageVector = icon("Star") {
         ngaPath {

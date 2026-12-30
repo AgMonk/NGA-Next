@@ -249,6 +249,19 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `搜人命中消费后回到 Idle`() = runTest(main.dispatcher) {
+        val vm = SearchViewModel(repo)
+
+        vm.findPeople(PeopleMode.UID, " 10000001 ")
+        advanceUntilIdle()
+        assertEquals(SearchUiState.Person(10000001L), vm.uiState.value)
+
+        vm.consumePersonResult()
+
+        assertEquals(SearchUiState.Idle, vm.uiState.value)
+    }
+
+    @Test
     fun `反查失败按未登录提示`() = runTest(main.dispatcher) {
         repo.onUid = { throw NgaApiException.NotLoggedIn("需要登录才能按用户名搜索") }
         val vm = SearchViewModel(repo)

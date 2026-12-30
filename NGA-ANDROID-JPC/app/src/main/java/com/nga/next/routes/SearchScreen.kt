@@ -12,14 +12,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -27,7 +29,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,9 +40,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -49,7 +51,8 @@ import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultSearchRepository
 import com.nga.next.data.SearchHistoryKind
 import com.nga.next.ui.bbcode.BbCodeContext
-import com.nga.next.ui.common.NgaBackButton
+import com.nga.next.ui.common.NgaSectionTopBar
+import com.nga.next.ui.components.NgaIcons
 import com.nga.next.ui.forum.TopicHitReplyBlock
 import com.nga.next.ui.forum.TopicRow
 import com.nga.next.viewmodel.PeopleMode
@@ -125,6 +128,13 @@ fun SearchScreen(
     val userHistory by historyRepo.observe(SearchHistoryKind.USER).collectAsStateWithLifecycle(initialValue = emptyList())
 
     var tab by rememberSaveable(requestId) { mutableStateOf(initialTab.coerceIn(0, 2)) }
+    // 搜索条件区显隐：执行搜索请求时自动收起，顶栏过滤按钮可随时展开/收起全部条件。
+    var filtersVisible by rememberSaveable(requestId) { mutableStateOf(true) }
+    // 搜版面 / 搜人的输入与选项提升到页面层，供顶栏搜索按钮与输入框回车共用同一触发逻辑。
+    var forumKeyword by rememberSaveable(requestId) { mutableStateOf("") }
+    var peopleInput by rememberSaveable(requestId) { mutableStateOf("") }
+    var peopleMode by rememberSaveable(requestId) { mutableStateOf(PeopleMode.UID) }
+    val focusManager = LocalFocusManager.current
 
     val seedOptions = remember(requestId, initialScopeFid, initialScopeStid, initialScopeName, initialSubForums) {
         buildScopeOptions(
@@ -155,11 +165,76 @@ fun SearchScreen(
         if (favOptions.isNotEmpty()) vm.addTopicScopeOptions(favOptions)
     }
 
+    // 搜人命中后直接进入用户中心，不展示结果卡片；先消费 Person 状态避免返回时重复跳转。
+    LaunchedEffect(state) {
+        val person = state as? SearchUiState.Person ?: return@LaunchedEffect
+        vm.consumePersonResult()
+        onOpenUser(person.uid)
+    }
+
+    fun hideConditionsAndKeyboard() {
+        filtersVisible = false
+        focusManager.clearFocus()
+    }
+
+    fun executeTopicSearch(keywordOverride: String? = null) {
+        val kw = keywordOverride ?: topicForm.keyword
+        val scope = topicForm.scope
+        if (kw.isBlank() || !scope.isValid) return
+        hideConditionsAndKeyboard()
+        vm.searchTopics(
+            keyword = kw,
+            content = topicForm.content,
+            fids = scope.fids,
+            stid = scope.stid,
+        )
+    }
+
+    fun executeForumSearch(keywordOverride: String? = null) {
+        val kw = keywordOverride ?: forumKeyword
+        if (kw.isBlank()) return
+        hideConditionsAndKeyboard()
+        vm.searchForums(kw)
+    }
+
+    fun executePeopleSearch(inputOverride: String? = null, modeOverride: PeopleMode? = null) {
+        val text = inputOverride ?: peopleInput
+        if (text.isBlank()) return
+        hideConditionsAndKeyboard()
+        vm.findPeople(modeOverride ?: peopleMode, text)
+    }
+
+    val searchEnabled = when (tab) {
+        0 -> topicForm.keyword.isNotBlank() && topicForm.scope.isValid
+        1 -> forumKeyword.isNotBlank()
+        else -> peopleInput.isNotBlank()
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("搜索") },
-                navigationIcon = { NgaBackButton(onClick = onBack) },
+            NgaSectionTopBar(
+                title = "搜索",
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = { filtersVisible = !filtersVisible }) {
+                        Icon(
+                            NgaIcons.FilterList,
+                            contentDescription = if (filtersVisible) "隐藏搜索条件" else "显示搜索条件",
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            when (tab) {
+                                0 -> executeTopicSearch()
+                                1 -> executeForumSearch()
+                                else -> executePeopleSearch()
+                            }
+                        },
+                        enabled = searchEnabled,
+                    ) {
+                        Icon(NgaIcons.Search, contentDescription = "搜索")
+                    }
+                },
             )
         },
     ) { padding ->
@@ -168,7 +243,10 @@ fun SearchScreen(
                 listOf("搜贴", "搜版面", "搜人").forEachIndexed { index, label ->
                     FilterChip(
                         selected = tab == index,
-                        onClick = { tab = index },
+                        onClick = {
+                            tab = index
+                            filtersVisible = true
+                        },
                         label = { Text(label) },
                     )
                 }
@@ -179,6 +257,8 @@ fun SearchScreen(
                     state = state,
                     vm = vm,
                     form = topicForm,
+                    filtersVisible = filtersVisible,
+                    onSubmit = { keywordOverride -> executeTopicSearch(keywordOverride) },
                     onPickerSearch = { kw -> pickerRepo.forums(kw) },
                     history = topicHistory,
                     onDeleteHistory = { uiScope.launch { historyRepo.delete(SearchHistoryKind.TOPIC, it) } },
@@ -192,6 +272,10 @@ fun SearchScreen(
                 1 -> ForumSearchTab(
                     state = state,
                     vm = vm,
+                    keyword = forumKeyword,
+                    onKeywordChange = { forumKeyword = it },
+                    filtersVisible = filtersVisible,
+                    onSubmit = { keywordOverride -> executeForumSearch(keywordOverride) },
                     history = forumHistory,
                     onDeleteHistory = { uiScope.launch { historyRepo.delete(SearchHistoryKind.FORUM, it) } },
                     onClearHistory = { uiScope.launch { historyRepo.clear(SearchHistoryKind.FORUM) } },
@@ -200,11 +284,17 @@ fun SearchScreen(
 
                 else -> PeopleTab(
                     state = state,
-                    vm = vm,
+                    input = peopleInput,
+                    onInputChange = { peopleInput = it },
+                    mode = peopleMode,
+                    onModeChange = { peopleMode = it },
+                    filtersVisible = filtersVisible,
+                    onSubmit = { inputOverride, modeOverride ->
+                        executePeopleSearch(inputOverride, modeOverride)
+                    },
                     history = userHistory,
                     onDeleteHistory = { uiScope.launch { historyRepo.delete(SearchHistoryKind.USER, it) } },
                     onClearHistory = { uiScope.launch { historyRepo.clear(SearchHistoryKind.USER) } },
-                    onOpenUser = onOpenUser,
                 )
             }
         }
@@ -260,6 +350,8 @@ private fun TopicSearchTab(
     state: SearchUiState,
     vm: SearchViewModel,
     form: TopicSearchForm,
+    filtersVisible: Boolean,
+    onSubmit: (String?) -> Unit,
     onPickerSearch: suspend (String) -> List<ForumSearchItem>,
     history: List<String>,
     onDeleteHistory: (String) -> Unit,
@@ -311,20 +403,23 @@ private fun TopicSearchTab(
     // 避免旧实现的 verticalScroll + 内层 LazyColumn 嵌套导致
     // "Vertically scrollable component was measured with an infinity maximum height constraints" 崩。
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        if (filtersVisible) {
+            item {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = keyword,
                     onValueChange = { vm.setTopicKeyword(it) },
                     label = { Text("关键词") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmit(null) }),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 SearchHistorySection(
                     history = history,
                     onPick = { word ->
                         vm.setTopicKeyword(word)
-                        vm.searchTopics(keyword = word, content = content, fids = scope.fids, stid = scope.stid)
+                        onSubmit(word)
                     },
                     onDelete = onDeleteHistory,
                     onClear = onClearHistory,
@@ -443,19 +538,7 @@ private fun TopicSearchTab(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-
-                Button(
-                    onClick = {
-                        vm.searchTopics(
-                            keyword = keyword,
-                            content = content,
-                            fids = scope.fids,
-                            stid = scope.stid,
-                        )
-                    },
-                    enabled = keyword.isNotBlank() && scope.isValid,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                ) { Text("搜索") }
+                }
             }
         }
 
@@ -619,34 +702,36 @@ private fun AddScopeDialog(
 private fun ForumSearchTab(
     state: SearchUiState,
     vm: SearchViewModel,
+    keyword: String,
+    onKeywordChange: (String) -> Unit,
+    filtersVisible: Boolean,
+    onSubmit: (String?) -> Unit,
     history: List<String>,
     onDeleteHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpenForum: (Long, Long?, String) -> Unit,
 ) {
-    var keyword by rememberSaveable { mutableStateOf("") }
-
     Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = keyword,
-            onValueChange = { keyword = it },
-            label = { Text("版面名关键词") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        SearchHistorySection(
-            history = history,
-            onPick = { word ->
-                keyword = word
-                vm.searchForums(word)
-            },
-            onDelete = onDeleteHistory,
-            onClear = onClearHistory,
-        )
-        Button(
-            onClick = { vm.searchForums(keyword) },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        ) { Text("搜索") }
+        if (filtersVisible) {
+            OutlinedTextField(
+                value = keyword,
+                onValueChange = onKeywordChange,
+                label = { Text("版面名关键词") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSubmit(null) }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SearchHistorySection(
+                history = history,
+                onPick = { word ->
+                    onKeywordChange(word)
+                    onSubmit(word)
+                },
+                onDelete = onDeleteHistory,
+                onClear = onClearHistory,
+            )
+        }
 
         SearchStateBlock(state, onOpenTopic = {}) { s ->
             if (s is SearchUiState.Forums) {
@@ -702,72 +787,54 @@ private fun ForumSearchTab(
 @Composable
 private fun PeopleTab(
     state: SearchUiState,
-    vm: SearchViewModel,
+    input: String,
+    onInputChange: (String) -> Unit,
+    mode: PeopleMode,
+    onModeChange: (PeopleMode) -> Unit,
+    filtersVisible: Boolean,
+    onSubmit: (String?, PeopleMode?) -> Unit,
     history: List<String>,
     onDeleteHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onOpenUser: (Long) -> Unit,
 ) {
-    var input by rememberSaveable { mutableStateOf("") }
-    var mode by rememberSaveable { mutableStateOf(PeopleMode.UID) }
-
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-            FilterChip(selected = mode == PeopleMode.UID, onClick = { mode = PeopleMode.UID }, label = { Text("按 UID") })
-            FilterChip(selected = mode == PeopleMode.USERNAME, onClick = { mode = PeopleMode.USERNAME }, label = { Text("按用户名") })
-        }
-        OutlinedTextField(
-            value = input,
-            onValueChange = { input = it },
-            label = { Text(if (mode == PeopleMode.UID) "UID（纯数字）" else "用户名") },
-            singleLine = true,
-            keyboardOptions = if (mode == PeopleMode.UID) {
-                KeyboardOptions(keyboardType = KeyboardType.Number)
-            } else {
-                KeyboardOptions.Default
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        SearchHistorySection(
-            history = history,
-            onPick = { word ->
-                // 复用历史时：UID 档点到非纯数字关键词则切到用户名档，避免明显不匹配的报错
-                if (mode == PeopleMode.UID && word.toLongOrNull() == null) {
-                    mode = PeopleMode.USERNAME
-                }
-                input = word
-                vm.findPeople(mode, word)
-            },
-            onDelete = onDeleteHistory,
-            onClear = onClearHistory,
-        )
-        Button(
-            onClick = { vm.findPeople(mode, input) },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        ) { Text("查找") }
-
-        SearchStateBlock(state, onOpenTopic = {}) { s ->
-            if (s is SearchUiState.Person) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenUser(s.uid) }
-                        .padding(vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "UID ${s.uid}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "点击进入用户中心",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+        if (filtersVisible) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                FilterChip(selected = mode == PeopleMode.UID, onClick = { onModeChange(PeopleMode.UID) }, label = { Text("按 UID") })
+                FilterChip(selected = mode == PeopleMode.USERNAME, onClick = { onModeChange(PeopleMode.USERNAME) }, label = { Text("按用户名") })
             }
+            OutlinedTextField(
+                value = input,
+                onValueChange = onInputChange,
+                label = { Text(if (mode == PeopleMode.UID) "UID（纯数字）" else "用户名") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (mode == PeopleMode.UID) KeyboardType.Number else KeyboardType.Text,
+                    imeAction = ImeAction.Search,
+                ),
+                keyboardActions = KeyboardActions(onSearch = { onSubmit(null, null) }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SearchHistorySection(
+                history = history,
+                onPick = { word ->
+                    // 复用历史时：UID 档点到非纯数字关键词则切到用户名档，避免明显不匹配的报错
+                    val nextMode = if (mode == PeopleMode.UID && word.toLongOrNull() == null) {
+                        PeopleMode.USERNAME
+                    } else {
+                        mode
+                    }
+                    onModeChange(nextMode)
+                    onInputChange(word)
+                    onSubmit(word, nextMode)
+                },
+                onDelete = onDeleteHistory,
+                onClear = onClearHistory,
+            )
         }
+
+        // 搜人命中后由 SearchScreen 直接跳用户中心，这里不再展示结果卡片。
+        SearchStateBlock(state, onOpenTopic = {}) { _ -> }
     }
 }
 

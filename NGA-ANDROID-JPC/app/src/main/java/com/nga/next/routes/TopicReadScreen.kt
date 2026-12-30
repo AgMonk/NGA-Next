@@ -115,13 +115,15 @@ import com.nga.next.ui.floor.floorDisagreeLabel
 import com.nga.next.ui.floor.floorLocationFailureText
 import com.nga.next.ui.floor.floorRateTone
 import com.nga.next.ui.floor.FloorRateTone
-import com.nga.next.ui.floor.floorReputationText
+import com.nga.next.ui.floor.floorReputationEntryText
 import com.nga.next.ui.floor.floorShowsGroupAndReputation
 import com.nga.next.ui.floor.uiFloorSlots
 import com.nga.next.ui.floor.PenaltyBadge
 import com.nga.next.ui.floor.penaltyHighlight
 import com.nga.next.ui.floor.registerDurationText
+import com.nga.next.ui.floor.ReputationDetailDialog
 import com.nga.next.ui.floor.ReportDialog
+import com.nga.next.mmkv.ReputationKindStore
 import com.nga.next.ui.notice.NoticeActionButton
 import com.nga.next.ui.common.ShareLinks
 import com.nga.next.viewmodel.QuickReplyKind
@@ -244,7 +246,7 @@ fun TopicReadScreen(
     titlePlaceholder: String? = null,
     /** 6.2 正文里的 `[tid=…]` 带 pid 时用它一起跳（`onOpenTopic` 的无 pid 版本保持兼容）。 */
     onOpenTopicAtPid: (Long, Long?) -> Unit = { tid, _ -> },
-    /** 7.17「本版主题」：跳到主题所在版面的列表（`__T.fid`）。 */
+    /** 7.17「本版主题」/ 更多-跳转到-当前版面：跳到主题所在版面的列表（`__T.fid`）。 */
     onOpenForum: (Long) -> Unit = {},
     /** 所有只看入口（全部 / 楼主 / TA / 我 / 匿名）统一压入新正文路由，由宿主决定返回与来源。 */
     onOpenTopicFilter: (TopicReadFilter, Long, Long) -> Unit,
@@ -744,7 +746,7 @@ var showFloorJump by remember { mutableStateOf(false) }
             // 与主题列表页同一套顶栏（`ui/common/NgaSectionTopBar.kt`，2026-12-15 用户口径：
             // 返回左箭头 + 标题 + 右侧同一组按钮，别两页各写一套）。
             // 2026-12-29 用户口径：顶栏只保留「提醒 / 更多」；更多菜单前两项为二级菜单
-            // 「对主题」（收藏/观察/扫描/复制官方链接/复制bbcode）与「跳转到」（只看楼主/只看我/主题历史/回复历史/举报记录/搜索），
+            // 「对主题」（收藏/观察/扫描/复制官方链接/复制bbcode）与「跳转到」（当前版面/只看楼主/只看我/主题历史/回复历史/举报记录/搜索），
             // 只看模式下隐藏「只看」选项，并移除原「全部楼层」「跳页」「找人」三项。
             NgaSectionTopBar(
                 title = currentTopicTitle,
@@ -772,7 +774,7 @@ var showFloorJump by remember { mutableStateOf(false) }
                             var jumpExpanded by remember { mutableStateOf(false) }
                             // 2026-12-29 用户口径：更多菜单前两项为二级菜单入口
                             // 「对主题」：收藏 / 观察 / 扫描 / 复制官方链接 / 复制bbcode
-                            // 「跳转到」：只看楼主 / 只看我 / 主题历史 / 回复历史 / 举报记录 / 私信 / 收藏夹 / 搜索
+                            // 「跳转到」：当前版面 / 只看楼主 / 只看我 / 主题历史 / 回复历史 / 举报记录 / 私信 / 收藏夹 / 搜索
                             NgaMoreSubMenu("对主题", subjectExpanded, { subjectExpanded = it }) {
                                 DropdownMenuItem(
                                     text = { Text("收藏") },
@@ -893,6 +895,16 @@ var showFloorJump by remember { mutableStateOf(false) }
                                         },
                                     )
                                 }
+                                // 当前版面：跳到该主题所属版面的主题列表（返回回到本篇主题）
+                                DropdownMenuItem(
+                                    text = { Text("当前版面") },
+                                    enabled = state.fid > 0L,
+                                    onClick = {
+                                        jumpExpanded = false
+                                        dismiss()
+                                        if (state.fid > 0L) onOpenForum(state.fid)
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("主题历史") },
                                     onClick = { jumpExpanded = false; dismiss(); onTopicHistory() },
@@ -1534,6 +1546,9 @@ private fun FloorCard(
     var showSource by remember(post.pid) { mutableStateOf(false) }
     // 7.17 附件弹窗（只读）
     var showAttachDialog by remember(post.pid) { mutableStateOf(false) }
+    // 用户全部声望明细弹窗（解析 __U[uid].reputation 串 + 本地种类名缓存）
+    var showReputationDialog by remember(post.pid) { mutableStateOf(false) }
+    var reputationKindNames by remember(post.pid) { mutableStateOf<Map<Int, String>>(emptyMap()) }
 
     // 7.11 最后编辑（E 段）/ 7.12 操作记录（L/U/A 段）/ 7.13 楼层高亮等级：都由契约层解析
     val alterInfo = remember(post.alterinfo) { AlterInfoParser.parse(post.alterinfo) }
@@ -1550,16 +1565,22 @@ private fun FloorCard(
     val showGroupAndReputation = floorShowsGroupAndReputation(post.authorid)
     val groupName = if (showGroupAndReputation) meta.groupNameOf(user) else null
     // 7.1 本版声望：有自定义等级显示「等级名 数值」，没有就只显示「声望：数值」；
+    // 本版表值为 0/缺失时仍显示可点击「声望」入口，不显示 0 值；
     // 版面声望种类名（`__REPUTATIONS[kind]["0"]`，形如「用户XXX的声望」）不展示。
     // 需求 7：自定义等级不再独占一行，统一放在作者信息第二行。
     // 匿名楼层不展示用户组与声望（负 uid 桶里的资料不是可公示的作者资料）。
     val reputationText = if (showGroupAndReputation) {
-        floorReputationText(
+        floorReputationEntryText(
             value = meta.userMeta.reputationOf(user),
             levelName = meta.userMeta.reputationOf(user)?.let { meta.userMeta.levelNameOf(it) },
         )
     } else {
         null
+    }
+    val rawReputation = user?.reputation.orEmpty()
+    val openReputationDialog: () -> Unit = {
+        reputationKindNames = runCatching { ReputationKindStore.load() }.getOrDefault(emptyMap())
+        showReputationDialog = true
     }
     val medals = meta.medalsOf(user)
     // 引擎 B 的图片点击要从 composition local 取查看器（不能在 lambda 里读 current）
@@ -1651,7 +1672,7 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 }
                 // 需求 7：作者信息固定两行——第一行 用户组（含 memberid）+ 威望；
                 // 第二行 声望 + 发帖数。无论是否有自定义声望等级，都不再独占一行；
-                // 自定义等级名仍按 [floorReputationText] 输出，放在第二行的声望位置。
+                // 自定义等级名仍按 [floorReputationEntryText] 输出，放在第二行的声望位置。
                 // 匿名楼层隐藏用户组与声望（[showGroupAndReputation]），对应空行整行不渲染。
                 if (groupName != null || (prestige != null && prestige != 0.0)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1683,7 +1704,9 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clickable(onClickLabel = "查看全部声望", onClick = openReputationDialog),
                             )
                         }
                         if (postCount > 0) {
@@ -2003,6 +2026,16 @@ FloorActionRow(
             images = gallery,
             startIndex = 0,
             onDismiss = { albumImages = null },
+        )
+    }
+
+    // 用户全部声望明细：解析原始 reputation 串并用缓存映射展示各声望种类
+    if (showReputationDialog && showGroupAndReputation) {
+        ReputationDetailDialog(
+            username = username,
+            reputation = rawReputation,
+            names = reputationKindNames,
+            onDismiss = { showReputationDialog = false },
         )
     }
 }

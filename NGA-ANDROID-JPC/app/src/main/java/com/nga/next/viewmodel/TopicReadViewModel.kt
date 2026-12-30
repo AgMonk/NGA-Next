@@ -11,6 +11,7 @@ import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.network.NgaNetworkException
 import com.nga.next.data.TopicReadFlags
 import com.nga.next.data.TopicReadViewMode
+import com.nga.next.mmkv.ReputationKindStore
 import com.nga.webapi.api.InvisibleReason
 import com.nga.webapi.api.ReplyDiagnosisApi
 import com.nga.webapi.api.TopicReadApi
@@ -517,6 +518,9 @@ class TopicReadViewModel(
         viewModelScope.launch {
             try {
                 val page = api.readReplyByPid(pid)
+                if (page.userMeta.reputationNames.isNotEmpty()) {
+                    runCatching { ReputationKindStore.merge(page.userMeta.reputationNames) }
+                }
                 val post = pickPeekedPost(page.posts, pid)
                 val user = post?.let { page.users[it.authorid] }
                 val reason = if (post == null) explainInvisible(pid) else null
@@ -1455,6 +1459,10 @@ class TopicReadViewModel(
     ) {
         val current = _uiState.value
         if (generation != pageGeneration || current.tid != tid) return
+        // 主题详情解析（JSON / HTML 降级同路径）产出的 __REPUTATIONS 全量种类名写入本地缓存
+        if (result.userMeta.reputationNames.isNotEmpty()) {
+            runCatching { ReputationKindStore.merge(result.userMeta.reputationNames) }
+        }
         val actualPage = if (result.page > 0) result.page else requestedPage
         val existing = current.pages[actualPage]
         val pendingPid = existing?.pendingPid ?: anchorPendingPid

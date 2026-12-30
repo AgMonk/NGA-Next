@@ -11,16 +11,23 @@ package com.nga.next.ui.floor
  * - 没配置等级 →「声望：数值」（**中文冒号**）；
  * - **不展示版面声望种类名**：`__REPUTATIONS[kind]["0"]` 是「用户XXX(uid)的声望」这种带人名的串，
  *   直接拼出来会露出别人的名字（用户明确不要这一项）；
- * - 拿不到该用户在本版的声望（`value == null`，例如游客视角整表为空）→ 不显示。
+ * - 本版声望值为 `0` / 缺失时仍保留可点击入口：显示「声望」，不显示 0 值。
  *
- * @param value 该用户在本版面的声望值（`reputationOf`，可能是 0 或负数）
+ * @param value 该用户在本版面的声望值（`reputationOf`，已截断 ±21000，非 0）
  * @param levelName 版面自定义等级名（`levelNameOf`，没有配置时为 null）
  */
 internal fun floorReputationText(value: Int?, levelName: String?): String? = when {
-    value == null -> null
+    value == null || value == 0 -> null
     !levelName.isNullOrBlank() -> "$levelName $value"
     else -> "声望：$value"
 }
+
+/**
+ * 楼层作者栏声望入口文案：官方数值为 0/缺失时显示「声望」，非 0 时复用 [floorReputationText]。
+ * 只要作者不是匿名楼层（由调用方按 [floorShowsGroupAndReputation] 判定），入口始终可点击。
+ */
+internal fun floorReputationEntryText(value: Int?, levelName: String?): String =
+    floorReputationText(value, levelName) ?: "声望"
 
 /**
  * 这条声望文案是否是「本版自定义等级」形态（`等级名 数值`）。

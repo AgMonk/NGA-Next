@@ -1,8 +1,6 @@
 package com.nga.next.routes
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,9 +34,10 @@ import com.nga.next.app.AppContainer
 import com.nga.next.data.DefaultUserRepository
 import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.common.NgaSectionTopBar
+import com.nga.next.ui.common.PagerRow
 import com.nga.next.ui.components.NgaIcons
-import com.nga.next.ui.user.PagerRow
-import com.nga.next.ui.user.UserTopicRow
+import com.nga.next.ui.forum.TopicHitReplyBlock
+import com.nga.next.ui.forum.TopicRow
 import com.nga.next.viewmodel.UserPostListViewModel
 import com.nga.next.viewmodel.UserPostTab
 import com.nga.webapi.api.UserApi
@@ -55,7 +53,17 @@ import kotlinx.coroutines.launch
  *
  * 结构参照同目录的列表页（[UserFavorScreen] / [FollowScreen]）：
  * 顶栏用 [NgaSectionTopBar]（左箭头返回 + 标题按 tab 变），下面 TabRow + 显式翻页列表；
- * 行渲染复用 `ui/user/UserTopicList.kt` 里的 [UserTopicRow] / [PagerRow]，不另写一套。
+ * 行渲染直接复用主题列表 / 搜索页那一个 [TopicRow]（同一个 `TopicSummary` 行模型 + 斑马色 +
+ * 「合集·xxx」角标 + 状态角标 + 超一个月时间高亮），命中回复块（`__P`）走 [TopicHitReplyBlock]
+ * 作 [TopicRow] 的 footer（与搜索页回复档同款）；不另写一套简化行。
+ *
+ * 数据侧同构依据（2026-12-30 只读实测，5 个端点同信封 `__CU/__GLOBAL/__ROWS/__T/__T__ROWS/
+ * __T__ROWS_PAGE/__R__ROWS_PAGE/__F`，行是同一个对象，只多不少地缺可选字段）：
+ * `thread.php?authorid=` / `searchpost=1&authorid=`（本页）与 `thread.php?fid=`（主题列表）、
+ * `thread.php?key=`（搜贴）都反序列化成 [com.nga.webapi.model.TopicSummary]；authorid 行只是
+ * 少 `icon` / `topic_misc_var` / `__TJ`（模型有默认值，字体位回落解 `topic_misc`），
+ * `searchpost=1` 与搜贴回复档都带 `__P` 命中回复（字段同为 tid/pid/authorid/subject/content/
+ * postdate/type，搜贴多 content_length）。所以展示层不该有第二套行组件。
  *
  * 依赖在 VM 工厂自建（AppContainer 未加字段，导航挂载由 HomeScreen 统一合并），
  * 与 [UserScreen] 里建 `UserViewModel` 的写法保持一致。
@@ -181,25 +189,30 @@ fun UserPostListScreen(
                         )
                     }
                 }
-// 斑马色（2026-12-15 用户口径：回复/主题列表斑马色缺失）：奇数行铺一层更实的 surfaceVariant
+                // 行本体复用主题列表 / 搜索页的 TopicRow：斑马色、状态角标、「合集·xxx」角标、
+                // 作者｜最后回复者(回复数)、发帖/最后回复时间（超一个月高亮）、HTML 实体解码都在里面，
+                // 所以这里不再自己铺 Box 底色、也不再走简化的 UserTopicRow。
                 itemsIndexed(state.items, key = { _, it -> "${it.tid}-${it.hitPid ?: 0}" }) { index, topic ->
-                    Box(
-                        modifier = Modifier.background(
-                            if (index % 2 == 1) {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
-                            } else {
-                                Color.Transparent
-                            },
-                        ),
-                    ) {
-                        UserTopicRow(
-                            topic,
-                            onClick = { onOpenTopic(topic.tid) },
-                            showReplyBlock = state.tab == UserPostTab.REPLIES,
-                            onOpenReply = { pid -> onOpenTopicAtPid(topic.tid, pid) },
-                            bbCodeContext = bbCodeContext,
-                        )
-                    }
+                    // 命中回复块（__P）仅「回复」视角展示；与搜索页回复档、楼层收藏共用 TopicHitReplyBlock
+                    val hitReplyFooter: (@Composable () -> Unit)? =
+                        if (state.tab == UserPostTab.REPLIES && topic.hitPid != null) {
+                            {
+                                TopicHitReplyBlock(
+                                    topic = topic,
+                                    onOpenReply = { pid -> onOpenTopicAtPid(topic.tid, pid) },
+                                    bbCodeContext = bbCodeContext,
+                                )
+                            }
+                        } else {
+                            null
+                        }
+                    TopicRow(
+                        topic = topic,
+                        zebra = index % 2 == 1,
+                        // 镜像行（quote_from > 0）进原帖，与主题列表行同一口径
+                        onClick = { onOpenTopic(topic.openTid) },
+                        footer = hitReplyFooter,
+                    )
                     HorizontalDivider()
                 }
                 if (state.items.isNotEmpty()) {

@@ -2,8 +2,8 @@
  * 楼层「本版声望」文案单测（7.1）：
  * - 版面配了自定义等级 →「等级名 数值」；
  * - 没配等级 →「声望：数值」（中文冒号，且绝不能出现版面声望种类名/人名）；
- * - 值为 null（游客、无表）→ 不显示；
- * - 0 与负数照常显示（0 是合法值，兜底表会给没记录的作者补 0）。
+ * - 本版值为 null 或 0 → 数值文案为空，但楼层入口文案回退为「声望」；
+ * - 负数照常显示。
  */
 
 package com.nga.next.ui.floor
@@ -19,13 +19,11 @@ class FloorReputationTest {
     @Test
     fun `level configured shows level name and value`() {
         assertEquals("圈内人 1500", floorReputationText(1500, "圈内人"))
-        assertEquals("镜花水月 0", floorReputationText(0, "镜花水月"))
         assertEquals("泡沫 -21000", floorReputationText(-21000, "泡沫"))
     }
 
     @Test
     fun `no level configured shows 声望 colon value`() {
-        assertEquals("声望：0", floorReputationText(0, null))
         assertEquals("声望：45", floorReputationText(45, null))
         assertEquals("声望：-310", floorReputationText(-310, null))
     }
@@ -37,9 +35,21 @@ class FloorReputationTest {
     }
 
     @Test
-    fun `missing value renders nothing`() {
+    fun `missing or zero value renders nothing as numeric text`() {
         assertNull(floorReputationText(null, "圈内人"))
         assertNull(floorReputationText(null, null))
+        assertNull(floorReputationText(0, "镜花水月"))
+        assertNull(floorReputationText(0, null))
+    }
+
+    @Test
+    fun `floor entry falls back to 声望 for missing or zero value`() {
+        assertEquals("声望", floorReputationEntryText(null, "圈内人"))
+        assertEquals("声望", floorReputationEntryText(null, null))
+        assertEquals("声望", floorReputationEntryText(0, "镜花水月"))
+        assertEquals("声望", floorReputationEntryText(0, null))
+        assertEquals("圈内人 1500", floorReputationEntryText(1500, "圈内人"))
+        assertEquals("声望：-310", floorReputationEntryText(-310, null))
     }
 
     @Test

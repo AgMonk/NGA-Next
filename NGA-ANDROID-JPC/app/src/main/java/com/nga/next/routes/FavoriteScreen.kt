@@ -62,8 +62,9 @@ import com.nga.next.ui.bbcode.BbCodeContext
 import com.nga.next.ui.common.NgaBackButton
 import com.nga.next.ui.common.PageJumpDialog
 import com.nga.next.ui.common.rememberFloatActionsVisible
+import com.nga.next.ui.forum.TopicHitReplyBlock
 import com.nga.next.ui.forum.TopicListFloatActions
-import com.nga.next.ui.user.UserTopicRow
+import com.nga.next.ui.forum.TopicRow
 import com.nga.next.viewmodel.FavoriteUiState
 import com.nga.next.viewmodel.FavoriteViewModel
 import com.nga.webapi.api.FavoriteApi
@@ -301,14 +302,20 @@ fun FavoriteScreen(
                     items(s.items, key = { it.favorRowKey }) { topic ->
                         val hitPid = topic.hitPid?.takeIf { it > 0 }
                         if (hitPid != null && !topic.isDeniedRow) {
-                            // 楼层收藏：复用“TA 的回复”行（含 __P 回复块 BBCode 渲染）
-                            UserTopicRow(
+                            // 楼层收藏：行本体复用主题列表/搜索页的 TopicRow，`__P` 命中回复走 TopicHitReplyBlock
+                            // 作 footer（与「TA 的回复」、搜索页回复档同款），长按仍是取消收藏。
+                            TopicRow(
                                 topic = topic,
-                                onClick = { onOpenTopic(topic.tid) },
+                                zebra = false,
+                                onClick = { onOpenTopic(topic.openTid) },
                                 onLongClick = { removeTarget = topic },
-                                showReplyBlock = true,
-                                onOpenReply = { pid -> onOpenTopicAtPid(topic.tid, pid) },
-                                bbCodeContext = bbCodeContext,
+                                footer = {
+                                    TopicHitReplyBlock(
+                                        topic = topic,
+                                        onOpenReply = { pid -> onOpenTopicAtPid(topic.tid, pid) },
+                                        bbCodeContext = bbCodeContext,
+                                    )
+                                },
                             )
                         } else {
                             FavoriteTopicRow(

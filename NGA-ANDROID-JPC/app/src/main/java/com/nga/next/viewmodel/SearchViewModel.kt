@@ -284,6 +284,16 @@ class SearchViewModel(
         }
     }
 
+    /**
+     * 消费搜人命中态：搜索页拿到 [SearchUiState.Person] 后直接跳用户中心，
+     * 这里把状态清回 Idle，避免从用户中心返回时再次自动跳转。
+     */
+    fun consumePersonResult() {
+        if (_uiState.value is SearchUiState.Person) {
+            _uiState.value = SearchUiState.Idle
+        }
+    }
+
     private fun recordHistory(kind: SearchHistoryKind, keyword: String) {
         val store = history ?: return
         viewModelScope.launch {
