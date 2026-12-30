@@ -1044,3 +1044,23 @@ web-vite 用 `img4.nga.178.com/ngabbs/medal/<file>`，那是走站内 nginx 代�
 5. **每次只在失败路径问一次并按 `pid` 记住**，不要每次渲染都请求（prepare 会计入发言冷却的检查）。
 
 App 侧：`viewmodel/TopicReadViewModel`（`peekReply` 失败/取不到楼时调 `explain`，结果缓存在 `invisibleReasons`）→ `ui/floor/FloorPeekDialog`（有原因时显示「这楼为什么看不到 / 服务端：58:此回复被锁定 / 该楼已被锁定…」）；占位块（5.20）没有 pid，不做诊断。
+
+---
+
+## 25. 只看作者 / 只看匿名视图的 `__ROWS`、`lou` 与 HTML 降级总页数（2026-12-30 更正）
+
+> §17 第 3、6 条关于「筛选视图 `lou` 保留全帖绝对楼层号」「单页主题 `__ROWS`=全帖楼层数」的结论已被下列实测推翻（当时用的小主题 `tid=47523310` 恰好作者=主题作者，造成误判）。本节为更正，旧文不改写。
+
+1. **只看作者的 `lou` 是过滤后 0 起连续序列号，不是全帖绝对楼层号**（2026-12-30，`__output=8` 登录态）：
+   - `tid=37938704&authorid=60871278`：`__ROWS=7`、`__R` 7 条 `lou=0..6`；同参数 HTML 无 `__PAGE`、`postcontent0..6`。全帖 `__T.replies=227110`。
+   - `tid=37938704&authorid=42140880`：`__ROWS=43`、3 页；页1 `lou=0..19`（全同作者）、页2 `lou=20..39`、页3 `lou=40..42`。
+   - `tid=37938704&authorid=61489912`：`__ROWS=1090`、55 页；页1 `lou=0..18`、页54 `lou=1061..1079`、页55 `lou=1080..1089`。
+   - `tid=47523310&authorid=39841854`（个人版面，作者=主题作者）：`__ROWS=12`、`lou=0,1,2,4..11`（缺楼 3）。旧记录「三视图 `__ROWS` 均为 4」不成立。
+2. **只看匿名（`pid`+`opt=512`）**：`tid=37938704&pid=890503131`：`__ROWS=179`、9 页、页1 `lou=0..17,19`（18 为不可见槽位）、页2 `lou=20..39`、页9 `lou=160..178`；`__T.replies` 始终 227110（全帖）。⚠️ 例外：`tid=47523310&pid=890632744&opt=512` 单行 `lou=3` 但 `__ROWS=12`（该视图自身口径异常，客户端无法从 HTML 还原 12，HTML 按筛选后 `lou` 得 4；总页数均为 1，不影响分页）。
+3. **HTML 降级（无 `__ROWS`）总页数字段 `rows` 的还原**：
+   - 单页筛选视图（HTML 无 `__PAGE`）：`rows = max(末槽 lou + 1, 本页行数)`，即筛选后总楼层数（`37938704&authorid=60871278` → 7，与 JSON `__ROWS=7` 一致）。**禁止用 `setDefault[11]+1`**：`setDefault[11]` 是全帖楼层数（该样本 227111），旧代码 / web-vite 旧逻辑会把它当 `rows`，分页器显示全帖 11356 页（本次修复的 bug）。
+   - 多页筛选视图（HTML 有 `__PAGE`）：`rows = max((总页数-1)×每页行数 + 1, 末槽 lou + 1)`（末页公式需抓完末页后按 `(总页数-1)×rowsPage + 末页行数` 还原；首页只能得下限，如 `42140880` 第 1 页 HTML → 41，JSON 43，但向上取整页数同为 3）。
+   - **筛选标记只能由调用方传入**：HTML 里 `postArg.setDefault` 第 4 项（下标 3）是**主题作者** `__T.authorid`（样本 `37938704` 为 61051965，与筛选作者 60871278 无关），不是筛选条件，不能据此判断是否筛选视图。
+   - 落点：Kotlin `TopicHtmlParser.parse(html, tid, pageHint, filterAuthorId, filterAnonym)`（`TopicReadApi.readTopicHtml` 传 `authorId` 与 `anonymPid != null && anonymPid > 0`）；web-vite `parseTopicHtml(html, tid, page, authorid, anonymPid)`（`fetchTopicFromHtml` 传入），单页筛选视图 `rows = max(maxLou+1, items.length, 1)`。
+   - 回归样本：`NGA-WEB-API/kotlin/src/test/resources/html/`（上述三个真实 HTML），用例 `TopicHtmlParserTest`。
+4. **个人版面声望（§18.5 补充）**：`tid=47523310`（`fid=-993945` 个人版面）JSON `__REPUTATIONS={"-993945":{"0":"用户hjg719(993945)的声望","39841854":1749}}`，而作者 `reputation` 串 `"61_284,102_240,191_45"` **不含** kind `-993945`，值只在 `__REPUTATIONS[kind][uid]` 表里；HTML 形态键序与类型都可能不同：`{"-993945":{"39841854":"1749","0":"用户hjg719(993945)的声望"}}`（值是**字符串**、`"0"` 排在最后）。两端统一口径：用户串有该 kind 用串，否则查 `__REPUTATIONS[kind][uid]`，再否则 0；解析值表时必须 `toIntOrNull` / `Number(v)` 兼容字符串，且不能按位置取键。Kotlin `TopicUserMeta.reputationOf` 原本已兜底（`TopicUserTables.reputation` 兼容字符串）；web-vite 本轮补解析 `reputationValues` 并在 `TopicReplyItem.vue` 回退。

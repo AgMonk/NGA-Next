@@ -65,7 +65,13 @@ internal object TopicHtmlParser {
     private const val MARK_ALERT = "commonui.loadAlertInfo"
     private const val MARK_ATTACH = "ubbcode.attach.load"
 
-    fun parse(html: String, tid: Long, pageHint: String?, filterAuthorId: Long? = null): TopicPage {
+    fun parse(
+        html: String,
+        tid: Long,
+        pageHint: String?,
+        filterAuthorId: Long? = null,
+        filterAnonym: Boolean = false,
+    ): TopicPage {
         val doc = Jsoup.parse(html)
 
         val setDefault = splitArgs(balancedArgs(html, MARK_SET_DEFAULT).orEmpty())
@@ -97,14 +103,21 @@ internal object TopicHtmlParser {
 
         val posts = parsePosts(doc, topicId, fid)
         val maxLou = posts.lastOrNull()?.lou ?: 0
-        // HTML 页没有 `__ROWS`：单页视图用 setDefault[11]+1（全帖楼层数）；
-        // 多页视图取「末页起点 + 本页最大楼层」，保证页码不缩水（作者筛选视图下更保守）。
+        // HTML 页没有 `__ROWS`（实测 2026-12-30，TopicReadApi.md §17 更正）：
+        // - 多页视图：筛选视图（只看作者/只看匿名）取「末页起点 + 末槽 lou」兜下限；全帖视图直接用全帖回复数+1；
+        // - 单页视图（无 `__PAGE`）：`__ROWS` 仍是**筛选后**总楼层数（lou 为 0 起连续筛选序列号），
+        //   取 maxLou+1；**不能**用 `setDefault[11]+1`（全帖回复数+1）——只看作者的单页筛选视图
+        //   （如 tid=37938704&authorid=60871278：7 行 lou=0..6，__ROWS=7）会被算成 227111 层 → 分页器
+        //   显示全帖页数（本次修复的 bug）。全帖单页视图才用 allReplies+1。
+        // 注意：`setDefault[3]`（上面的 authorId）是**主题作者**（= `__T.authorid`），不是筛选条件，
+        // 筛选只能由调用方传进来（HTML 里没有 DOM/变量可直接区分当前是否只看作者）。
+        val filterView = (filterAuthorId ?: 0L) > 0 || filterAnonym
         val totalRows = when {
-            // 作者筛选视图：`setDefault[11]` 是全帖回复数，不能直接用，按页数还原下限
-            filterAuthorId != null && totalPages > 1 -> maxOf((totalPages - 1) * rowsPage + 1, maxLou + 1)
+            filterView && totalPages > 1 -> maxOf((totalPages - 1) * rowsPage + 1, maxLou + 1)
+            filterView -> maxOf(maxLou + 1, posts.size, 1)
             allReplies > 0 -> allReplies + 1
             totalPages > 1 -> maxOf((totalPages - 1) * rowsPage + 1, maxLou + 1)
-            else -> maxOf(maxLou + 1, posts.size)
+            else -> maxOf(maxLou + 1, posts.size, 1)
         }
 
         val title = doc.getElementById("currentTopicName")?.text()?.trim().orEmpty()

@@ -546,7 +546,7 @@ class TopicReadApi(private val client: NgaClient) {
         if (!raw.contains("postArg") || !raw.contains("__CURRENT_TID")) {
             throw NgaApiException.ParseError("read.php HTML 降级（页面不完整，len=${raw.length}）")
         }
-        return TopicHtmlParser.parse(raw, tid, page, authorId)
+        return TopicHtmlParser.parse(raw, tid, page, authorId, anonymPid != null && anonymPid > 0)
     }
 
     private companion object {
