@@ -396,7 +396,10 @@ async function loadAuthor() {
       page: page.value,
       orderBy: orderBy.value,
     })
-    topics.value = dedupByTid(data.rows) as Row[]
+    // 回复检索（searchpost=1）每行是一条回复（同一主题可连续出现多行、各带不同 `__P.pid`），
+    // 不能按 tid / 标题+作者+发帖时间 去重——否则同一主题的回复会被折叠成一行（实测 uid=42997099
+    // 第 1 页 20 条回复只被折叠成 2 个主题）。
+    topics.value = (isAuthorReplies.value ? dedupReplyRows(data.rows) : dedupByTid(data.rows)) as Row[]
     total.value = data.total
     pageSize.value = data.pageSize
     subForums.value = []
@@ -526,6 +529,21 @@ function dedupByTid(rows: TopicRow[]): TopicRow[] {
     const sig = `${r.subject}|${r.author}|${r.postdate}`
     if (seenSig.has(sig)) return false
     seenSig.add(sig)
+    return true
+  })
+}
+
+/**
+ * 回复检索行去重：按命中回复 `__P.pid`（每条回复唯一）。
+ * 同一主题下多条回复是不同行，不能按 tid / 内容签名折叠；缺 `__P.pid` 的行原样保留。
+ */
+function dedupReplyRows(rows: TopicRow[]): TopicRow[] {
+  const seenPid = new Set<number>()
+  return rows.filter((r) => {
+    const pid = Number((r as Row).__P?.pid)
+    if (!Number.isFinite(pid) || pid <= 0) return true
+    if (seenPid.has(pid)) return false
+    seenPid.add(pid)
     return true
   })
 }

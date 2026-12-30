@@ -162,9 +162,12 @@ const MAX_PAGES = 1000
  * 去重，避免重复页虚增并集。
  *
  * `__ROWS` 还原分两种视图：
- * - **单页主题**（`totalPages===1`，HTML 页无 `__PAGE`）：`__ROWS` 是全帖楼层数，
- *   `parseTopicHtml` 已用 `setDefault[11]+1` 还原，直接用 `detail.rows`；此时不能套
- *   末页公式——筛选视图本页可见行数不同（47523310 作者 3 / 匿名 1），会误判两侧不等。
+ * - **单页主题**（`totalPages===1`，HTML 页无 `__PAGE`）：JSON 页 `__ROWS` 本身就是筛选后总数；
+ *   HTML 降级页由 `parseTopicHtml` 按筛选后「末槽 lou + 1」还原（2026-12-30 更正：早先以为单页
+ *   `__ROWS`=全帖楼层数、用 `setDefault[11]+1` 还原，线上实测只看作者单页 tid=37938704&authorid=60871278
+ *   的 JSON `__ROWS`=7，不是全帖 227111；旧口径会让分页器显示全帖页数）。直接用 `detail.rows`。
+ *   注意：只看匿名（opt=512）的单页 JSON 实测 `__ROWS` 仍偏大（tid=47523310 为 12 而本页只有 1 行），
+ *   与只看作者侧不相等时 `judgeReveal` 会按 `__ROWS 不一致` 拒判，属该视图自身口径异常。
  * - **多页视图**：JSON 页直接取 `detail.rows`；HTML 降级页用末页公式
  *   `(totalPages-1)*rowsPage + 末页实际行数` 还原筛选后总数。
  */
@@ -213,7 +216,7 @@ async function collectView(label: string, opts: CollectOptions): Promise<RevealV
     throw new Error(`${label}抓取失败：${message}`)
   }
 
-  // 单页主题直接用 detail.rows（HTML 降级已由 setDefault[11]+1 还原为全帖楼层数）；
+  // 单页主题直接用 detail.rows（HTML 降级已由 parseTopicHtml 按筛选后层数还原，见上）；
   // 多页视图用服务端总页数 + 末页行数还原筛选后总数。
   const lastCount = pageCounts.get(totalPages) ?? 0
   const recovered = totalPages > 1 && pages >= totalPages

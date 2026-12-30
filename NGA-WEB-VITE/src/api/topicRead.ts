@@ -41,6 +41,13 @@ import {
   type TypeBadge,
 } from '@/utils/topicMisc'
 import { anonymousNameOf } from '@/utils/anonymous'
+import {
+  parseReputationKindNames,
+  parseReputationString,
+  rememberReputationKindNames,
+  type ReputationEntry,
+  type ReputationKindNames,
+} from '@/utils/reputation'
 import { ItemType, itemIconUrl } from './item'
 /* ==================== 类型 ==================== */
 
@@ -89,8 +96,10 @@ export interface TopicUser {
   buffs?: BuffMap
   memberid?: number
   groupName?: string
-  /** 各声望种类的值（键=种类 id） */
-  reputation: Record<number, number>
+  /** 原始 `__U[uid].reputation` 串（`种类id_值` 逗号列表；点击声望弹窗展示明细用） */
+  reputationRaw: string
+  /** 解析后的各声望种类（保持原顺序；`***` 保留为占位） */
+  reputation: ReputationEntry[]
   /** 威望（rvrc / 10，官方口径） */
   prestige: number
   postCount?: number
@@ -181,6 +190,13 @@ export interface TopicDetail {
   reputationKind?: number
   /** 版面声望种类名 */
   reputationName?: string
+  /**
+   * `__REPUTATIONS[种类首键]` 的 `uid → 声望值` 表。
+   * 对齐官方 `read.js#level` / `#r` 的取值口径：只看 `__U.__REPUTATIONS` 的首个枚举键，
+   * 不从 `__U[uid].reputation` 串取值；HTML 形态下该表的值可能是字符串（如 `"1749"`），
+   * 解析时统一转 number。
+   */
+  reputationValues: Record<number, number>
   /** 自定义声望等级（按 rank 降序；声望值取 `value >= rank` 的第一个为等级名） */
   customLevels: CustomLevel[]
   /** 主题投票 / 投注 / 评分（`__T.post_misc_var.vote`，解析见 `parseVote`） */
@@ -523,24 +539,58 @@ interface UserContext {
   medals: Record<number, MedalInfo>
   reputationKind?: number
   reputationName?: string
+  reputationValues: Record<number, number>
 }
 
-function parseReputationKind(data: unknown): { kind?: number; name?: string } {
-  if (!data || typeof data !== 'object') return {}
+/**
+ * `__REPUTATIONS`：外层首个枚举键（JS `for...in` / `Object.keys` 顺序）= 官方采用的声望种类，
+ * 其对象里 `"0"` 是种类名，其余数字键 = `uid → 声望值`。官方 `read.js#level` 的 `fid` 判断被注释，
+ * 永远取首个枚举键，不按当前版面 fid 选；客户端按同一口径对齐。
+ * 键顺序两种形态不同（JSON 是 `"0"` 在前，HTML 是各 uid 在前、`"0"` 在尾），只认键名不认位置。
+ */
+function parseReputationKind(data: unknown): {
+  kind?: number
+  name?: string
+  values: Record<number, number>
+  names: ReputationKindNames
+} {
+  const empty: Record<number, number> = {}
+  const names = parseReputationKindNames(data)
+  if (!data || typeof data !== 'object') return { values: empty, names }
   const first = Object.keys(data as Record<string, unknown>)[0]
-  if (first === undefined) return {}
+  if (first === undefined) return { values: empty, names }
   const kind = Number(first)
   const entry = (data as Record<string, unknown>)[first]
-  const name = Array.isArray(entry) ? undefined : (entry as Record<string, unknown> | undefined)?.['0']
-  return { kind: Number.isFinite(kind) ? kind : undefined, name: typeof name === 'string' ? name : undefined }
+  if (Array.isArray(entry) || !entry || typeof entry !== 'object') {
+    return { kind: Number.isFinite(kind) ? kind : undefined, values: empty, names }
+  }
+  const rec = entry as Record<string, unknown>
+  const name = rec['0']
+  const values: Record<number, number> = {}
+  for (const [k, v] of Object.entries(rec)) {
+    const uid = Number(k)
+    // 跳过 `"0"`（种类名）与非数字键；HTML 形态的值可能是字符串（"1749"），统一转 number
+    if (!Number.isFinite(uid) || uid <= 0) continue
+    const n = Number(v)
+    if (Number.isFinite(n)) values[uid] = n
+  }
+  return {
+    kind: Number.isFinite(kind) ? kind : undefined,
+    name: typeof name === 'string' ? name : undefined,
+    values,
+    names,
+  }
 }
 
 function normalizeUserContext(__U: unknown): UserContext {
-  const ctx: UserContext = { users: {}, anonymous: {}, groups: {}, medals: {} }
+  const ctx: UserContext = { users: {}, anonymous: {}, groups: {}, medals: {}, reputationValues: {} }
   if (!__U || typeof __U !== 'object') return ctx
   const repKind = parseReputationKind((__U as Record<string, unknown>)['__REPUTATIONS'])
+  // 每次解析主题详情（JSON 与 HTML 降级同路径）都把 __REPUTATIONS 全部外层键写入种类名缓存
+  rememberReputationKindNames(repKind.names)
   ctx.reputationKind = repKind.kind
   ctx.reputationName = repKind.name
+  ctx.reputationValues = repKind.values
   for (const [key, value] of Object.entries(__U as Record<string, unknown>)) {
     if (key === '__REPUTATIONS') continue
     if (key === '__GROUPS') {
@@ -575,14 +625,8 @@ function normalizeUserContext(__U: unknown): UserContext {
       if (name) ctx.anonymous[uid] = name
       continue
     }
-    const rep: Record<number, number> = {}
-    if (typeof u.reputation === 'string' && u.reputation) {
-      for (const pair of u.reputation.split(',')) {
-        const [k, v] = pair.split('_')
-        const rk = Number(k)
-        if (Number.isFinite(rk)) rep[rk] = Number(v) || 0
-      }
-    }
+    const reputationRaw = typeof u.reputation === 'string' ? u.reputation : ''
+    const rep = parseReputationString(reputationRaw)
     const memberid = Number(u.memberid) || undefined
     const medalIds =
       typeof u.medal === 'string' && u.medal && u.medal !== '0'
@@ -600,6 +644,7 @@ function normalizeUserContext(__U: unknown): UserContext {
       buffs,
       memberid,
       groupName: memberid !== undefined ? ctx.groups[memberid] : undefined,
+      reputationRaw,
       reputation: rep,
       prestige: (Number(u.rvrc) || 0) / 10,
       postCount: Number(u.postnum) || undefined,
@@ -732,6 +777,7 @@ function normalizeTopicRead(data: Record<string, unknown>, source: 'json' | 'htm
     medals: ctx.medals,
     reputationKind: ctx.reputationKind,
     reputationName: ctx.reputationName,
+    reputationValues: ctx.reputationValues,
     vote: parseVote(mainVoteRaw, tid),
     items,
   }
@@ -995,7 +1041,7 @@ export async function fetchTopicFromHtml(
     ...(anonymPid ? { pid: anonymPid, opt: 512 } : {}),
     __inchst: 'UTF8',
   })
-  return parseTopicHtml(html, tid, page)
+  return parseTopicHtml(html, tid, page, authorid, anonymPid)
 }
 
 /**
@@ -1004,8 +1050,18 @@ export async function fetchTopicFromHtml(
  * 与 JSON 形态（`normalizeTopicRead`）并列：正文取 `postcontent<lou>`、楼层参数取
  * `commonui.postArg.proc(...)` 相邻脚本。`tid`/`page` 只是兜底值——页面里的
  * `__CURRENT_TID` / `__PAGE` / `postArg.setDefault` 优先。
+ *
+ * `authorid` / `anonymPid` 是请求所用的筛选条件（HTML 里的 `setDefault[3]` 是主题作者 `__T.authorid`，
+ * 不能当筛选标记）：筛选视图的 `rows` 是**筛选后**的总楼层数，不能回落到全帖回复数 `setDefault[11]+1`，
+ * 否则 只看作者/只看匿名 的单页视图（无 `__PAGE`）会把分页器撑成全帖页数。
  */
-export function parseTopicHtml(html: string, tid: number, page?: number | string): TopicDetail {
+export function parseTopicHtml(
+  html: string,
+  tid: number,
+  page?: number | string,
+  authorid?: number,
+  anonymPid?: number,
+): TopicDetail {
   const doc = new DOMParser().parseFromString(html, 'text/html')
 
   // 主题级：__CURRENT_TID / __PAGE / postArg.setDefault
@@ -1043,7 +1099,7 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
     .filter((n) => Number.isFinite(n) && n > 0)
 
   // 用户上下文：userInfo.setAll(JSON)——平衡括号提取（朴素正则会被 JSON 内 ");" 截断/越界）
-  let ctx: UserContext = { users: {}, anonymous: {}, groups: {}, medals: {} }
+  let ctx: UserContext = { users: {}, anonymous: {}, groups: {}, medals: {}, reputationValues: {} }
   const setAllJson = extractBalancedArgs(html, 'commonui.userInfo.setAll')
   if (setAllJson) {
     try {
@@ -1110,13 +1166,23 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
   const author = ctx.users[authoridHtml]
   const maxLou = items.length ? items[items.length - 1].lou : 0
   const minRows = (totalPages - 1) * rowsPage + 1
-  // `__ROWS` 在 HTML 页无直接字段。实测（2026-12-11，TopicReadApi.md §17）：
-  // - 多页视图：等于筛选后总数，由总页数 + 末页行数还原（见 anonymousReveal.ts collectView）；
-  // - 单页视图（无 __PAGE）：等于**全帖楼层数** = setDefault[11] + 1（setDefault[11] 是全帖回复数），
-  //   不能用本页筛后可见行数——47523310 只看作者 3 条、只看匿名 1 条，JSON `__ROWS` 均为 4。
+  // `__ROWS` 在 HTML 页无直接字段（实测 2026-12-30，TopicReadApi.md §17 更正）：
+  // - 多页视图（有 `__PAGE`）：等于**筛选后**总数，由总页数 + 末页行数还原（见 anonymousReveal.ts collectView）；
+  // - 单页视图（无 `__PAGE`）：也等于筛选后总数，末槽 lou 即筛选后末位（只取 0 起连续序列号），
+  //   取 `maxLou+1`（兜底本页可见行数）。**不能**用 `setDefault[11]+1`（全帖回复数+1）：只看作者的
+  //   单页筛选视图（如 tid=37938704&authorid=60871278，7 行 lou=0..6）会被算成全帖 227111 层 → 分页器
+  //   显示全帖页数，正是本次修复的 bug。
+  // - 无筛选的全帖单页视图：`setDefault[11]+1` 与 `maxLou+1` 一致（全帖楼层数）；仅在少见的
+  //   「全帖单页但 HTML 行不全」时用 `setDefault[11]+1` 兜底。
+  // 筛选标记只能靠请求参数（`setDefault[3]` 是主题作者，不能当筛选条件）
+  const filtered = (authorid ?? 0) > 0 || (anonymPid ?? 0) > 0
   const allReplies = Number(setDefault[11])
   const allRows = Number.isFinite(allReplies) && allReplies > 0 ? allReplies + 1 : 0
-  const rows = totalPages > 1 ? Math.max(maxLou + 1, minRows) : allRows || Math.max(maxLou + 1, minRows)
+  const rows = totalPages > 1
+    ? Math.max(maxLou + 1, minRows)
+    : filtered
+      ? Math.max(maxLou + 1, items.length, 1)
+      : Math.max(allRows, maxLou + 1, items.length, 1)
   // DOM innerText 已由浏览器解码 HTML 实体，仅残留 \uXXXX 需还原
   const subjectText = decodeUnicodeEscapes(doc.getElementById('currentTopicName')?.innerText?.trim() || '')
   return {
@@ -1144,6 +1210,7 @@ export function parseTopicHtml(html: string, tid: number, page?: number | string
     medals: ctx.medals,
     reputationKind: ctx.reputationKind,
     reputationName: ctx.reputationName,
+    reputationValues: ctx.reputationValues,
     // 投票/投注：`postArg.setDefault` 第 9 个参数（下标 8）= vote
     vote: parseVote(setDefault[8], setTid || currentTid),
     items,

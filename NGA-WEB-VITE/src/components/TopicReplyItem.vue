@@ -26,6 +26,7 @@ import { setPostNotice } from '@/api/notice'
 import { deleteAttachment } from '@/api/post'
 import EditHistoryDialog from '@/components/EditHistoryDialog.vue'
 import ReportDialog from '@/components/ReportDialog.vue'
+import ReputationDetailDialog from '@/components/ReputationDetailDialog.vue'
 import { notImplemented } from '@/utils/placeholder'
 import { fmtUnixTimeSec } from '@/utils/format'
 import { decodeHtmlEntities } from '@/utils/html'
@@ -102,9 +103,13 @@ const groupName = computed(() => {
 })
 const reputationValue = computed(() => {
   const u = user.value
-  const kind = props.detail.reputationKind
-  if (!u || kind === undefined) return undefined
-  return u.reputation[kind] ?? 0
+  if (!u) return undefined
+  // 对齐官方 read.js#level：只取 __REPUTATIONS 首个枚举键的 uid 表，不读用户 reputation 串；
+  // 截断 ±21000，0/缺失按「无声望」处理（官方 if(cRv) 才显示声望项）。
+  const raw = props.detail.reputationValues?.[u.uid]
+  if (raw === undefined || !Number.isFinite(raw)) return undefined
+  const clamped = Math.max(-21000, Math.min(21000, raw))
+  return clamped === 0 ? undefined : clamped
 })
 /** 声望等级名（__F.custom_level，从高往低找 value >= rank） */
 const reputationLevel = computed(() => {
@@ -113,6 +118,9 @@ const reputationLevel = computed(() => {
   const levels: CustomLevel[] = props.detail.customLevels ?? []
   return levelNameOf(levels, v)
 })
+/** 本版声望数值为 0/缺失时，作者栏仍显示可点击「声望」入口（弹窗展示原始串明细或空态） */
+const showReputationEntry = computed(() => !isAnonymous.value && !!user.value)
+const reputationDialogVisible = ref(false)
 const ipLoc = computed(() => {
   if (!settings.showIpLoc) return undefined
   return props.ipLocMap?.[String(props.item.authorid)] ?? undefined
@@ -642,12 +650,23 @@ watchEffect(() => {
         <el-tooltip v-if="user.accountStatus" :content="user.accountStatus.title" placement="top">
           <span class="acct-badge" :class="`acct-${user.accountStatus.code}`">{{ user.accountStatus.label }}</span>
         </el-tooltip>
-        <!-- 用户组 + 声望等级 -->
-        <div v-if="groupName || reputationValue !== undefined" class="meta-row">
+        <!-- 用户组 + 声望等级；点击声望查看该用户全部声望明细 -->
+        <div v-if="groupName || showReputationEntry" class="meta-row">
           <span v-if="groupName" class="muted">{{ groupName }}<template v-if="user.memberid">({{ user.memberid }})</template></span>
-          <span v-if="reputationValue !== undefined" class="muted">
+          <span
+            v-if="reputationValue !== undefined"
+            class="muted rep-entry"
+            title="查看全部声望"
+            @click="reputationDialogVisible = true"
+          >
             {{ reputationLevel ? `${reputationLevel}(${reputationValue})` : reputationValue }}
           </span>
+          <span
+            v-else-if="showReputationEntry"
+            class="muted rep-entry"
+            title="查看全部声望"
+            @click="reputationDialogVisible = true"
+          >声望</span>
         </div>
         <!-- 威望 + 发帖数（发帖 <100 标红） -->
         <div class="meta-row">
@@ -1019,6 +1038,13 @@ watchEffect(() => {
       :fid="detail.fid"
       :lou="item.lou"
     />
+    <!-- 用户全部声望明细（解析 __U[uid].reputation 逗号串 + 本地种类名缓存） -->
+    <ReputationDetailDialog
+      v-if="user"
+      v-model="reputationDialogVisible"
+      :username="displayName"
+      :reputation="user.reputationRaw"
+    />
   </div>
 </template>
 
@@ -1091,6 +1117,13 @@ watchEffect(() => {
   color: var(--nga-txt2, #8a93a6);
   font-size: 11px;
   line-height: 1.35;
+}
+.rep-entry {
+  cursor: pointer;
+}
+.rep-entry:hover {
+  color: var(--el-color-primary, #409eff);
+  text-decoration: underline;
 }
 /* 作者列元信息按「组+声望」「威望+发帖」「属地+注册时长」三行组织 */
 .meta-row {
