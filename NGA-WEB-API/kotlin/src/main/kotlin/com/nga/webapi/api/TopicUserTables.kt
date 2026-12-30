@@ -59,19 +59,48 @@ internal object TopicUserTables {
     /** `__REPUTATIONS` 的解包结果。 */
     data class ReputationTable(val kind: Int, val name: String?, val values: Map<Long, Int>)
 
-    /** `__REPUTATIONS`：首键 = 本版声望种类 id，`"0"` = 种类名，其余数字键 = uid → 值。 */
+    /**
+     * `__REPUTATIONS`：外层按 JS `for...in` 枚举顺序的首个键作为官方采用的声望种类 id
+     * （`read.js#level` 的 fid 过滤被注释，永远是首个枚举键），`"0"` = 种类名，其余正数字键 = uid → 值。
+     */
     fun reputation(el: JsonElement?): ReputationTable? {
         val obj = el as? JsonObject ?: return null
-        val first = obj.entries.firstOrNull() ?: return null
+        val first = firstJsEnumerationEntry(obj) ?: return null
         val kind = first.key.toIntOrNull() ?: return null
         val entries = first.value as? JsonObject ?: return ReputationTable(kind, null, emptyMap())
         val values = buildMap {
             entries.forEach { (k, v) ->
                 val uid = k.toLongOrNull() ?: return@forEach
+                if (uid <= 0) return@forEach
                 put(uid, v.asIntOrNull() ?: 0)
             }
         }
         return ReputationTable(kind, entries.get("0")?.asStringOrNull(), values)
+    }
+
+    /**
+     * 取 `for...in` 枚举的第一个键：JS 先按数值升序枚举数组索引键（0..2^32-2 的规范十进制串），
+     * 再按插入顺序枚举其他字符串键。kotlinx `JsonObject` 只保留解析顺序，故需显式挑最小索引键；
+     * 没有索引键时才取解析顺序首键（与 Web `Object.keys` 完全一致）。
+     */
+    private fun firstJsEnumerationEntry(obj: JsonObject): Map.Entry<String, JsonElement>? {
+        var best: Map.Entry<String, JsonElement>? = null
+        var bestIndex = Long.MAX_VALUE
+        for (entry in obj.entries) {
+            val index = jsArrayIndex(entry.key) ?: continue
+            if (index < bestIndex) {
+                bestIndex = index
+                best = entry
+            }
+        }
+        return best ?: obj.entries.firstOrNull()
+    }
+
+    private fun jsArrayIndex(key: String): Long? {
+        if (key.isEmpty() || (key.length > 1 && key[0] == '0')) return null
+        val n = key.toLongOrNull() ?: return null
+        if (n < 0 || n > 4_294_967_294L || n.toString() != key) return null
+        return n
     }
 
     /**

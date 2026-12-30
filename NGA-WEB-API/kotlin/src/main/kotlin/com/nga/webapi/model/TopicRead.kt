@@ -222,10 +222,10 @@ data class TopicUserMeta(
     /** 本版声望种类名（`__U.__REPUTATIONS[kind]["0"]`，如「圈内人」）。 */
     val reputationName: String? = null,
     /**
-     * 本版声望值兜底表（`__U.__REPUTATIONS[kind]` 的 uid → 值）。
+     * 本版声望值兜底表（`__U.__REPUTATIONS[种类首键]` 的 uid → 值）。
      *
-     * 正常从 [NgaUser.reputations] 取（那一串里有**所有**种类），这里只兜
-     * 「`__U[uid].reputation` 缺该项目」的情况（实测两者偶尔不同步）。
+     * 对齐官方 `read.js#level` 后这是**唯一**取值来源，不再读 [NgaUser.reputations] 串
+     * （官方忽略 fid 与用户串，只取 `__REPUTATIONS` 首个枚举键）；0/缺失由 `reputationOf` 归为无声望。
      */
     val reputationValues: Map<Long, Int> = emptyMap(),
     /** `__F.custom_level` 解析结果，按 rank 降序。 */
@@ -266,11 +266,14 @@ data class TopicUserMeta(
     fun groupNameOf(user: NgaUser?): String? =
         user?.let { groups[it.memberid] }?.takeIf { it.isNotBlank() }
 
-    /** 本版声望值：作者没该项时按 0；整页没有种类表时为 null。 */
+    /**
+     * 本版声望值：对齐官方 `read.js#level` —— 只取 `__REPUTATIONS` 首个枚举键的 uid 值表，
+     * 不读 [NgaUser.reputation] 串；截断 ±21000；0 / 缺失视为无声望（返回 null，UI 不显示声望项）。
+     */
     fun reputationOf(user: NgaUser?): Int? {
         user ?: return null
-        val kind = reputationKind ?: return null
-        return user.reputations[kind] ?: reputationValues[user.uid] ?: 0
+        val raw = reputationValues[user.uid] ?: return null
+        return raw.coerceIn(-21000, 21000).takeIf { it != 0 }
     }
 
     /** 作者徽章（按 [NgaUser.medalIds] 顺序，表里查不到就跳过）。 */

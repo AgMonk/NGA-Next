@@ -1064,3 +1064,15 @@ App 侧：`viewmodel/TopicReadViewModel`（`peekReply` 失败/取不到楼时调
    - 落点：Kotlin `TopicHtmlParser.parse(html, tid, pageHint, filterAuthorId, filterAnonym)`（`TopicReadApi.readTopicHtml` 传 `authorId` 与 `anonymPid != null && anonymPid > 0`）；web-vite `parseTopicHtml(html, tid, page, authorid, anonymPid)`（`fetchTopicFromHtml` 传入），单页筛选视图 `rows = max(maxLou+1, items.length, 1)`。
    - 回归样本：`NGA-WEB-API/kotlin/src/test/resources/html/`（上述三个真实 HTML），用例 `TopicHtmlParserTest`。
 4. **个人版面声望（§18.5 补充）**：`tid=47523310`（`fid=-993945` 个人版面）JSON `__REPUTATIONS={"-993945":{"0":"用户hjg719(993945)的声望","39841854":1749}}`，而作者 `reputation` 串 `"61_284,102_240,191_45"` **不含** kind `-993945`，值只在 `__REPUTATIONS[kind][uid]` 表里；HTML 形态键序与类型都可能不同：`{"-993945":{"39841854":"1749","0":"用户hjg719(993945)的声望"}}`（值是**字符串**、`"0"` 排在最后）。两端统一口径：用户串有该 kind 用串，否则查 `__REPUTATIONS[kind][uid]`，再否则 0；解析值表时必须 `toIntOrNull` / `Number(v)` 兼容字符串，且不能按位置取键。Kotlin `TopicUserMeta.reputationOf` 原本已兜底（`TopicUserTables.reputation` 兼容字符串）；web-vite 本轮补解析 `reputationValues` 并在 `TopicReplyItem.vue` 回退。
+
+---
+
+## 26. 楼层声望取值对齐官方 `read.js#level` / `#r`（2026-12-30 更正 §25 第 4 条）
+
+> 官方行为以 `NGA-OFFICIAL-JS/data/read.js`、`common.js` 为准：`level()` 的 `if(k==fid)` 被注释，
+> 永远取 `__U.__REPUTATIONS` 的首个枚举键，不按当前版面 fid 选种类；本节的「只取首键表」取代 §18.5 / §25.4 的「用户串优先」。
+
+1. **取值来源**：`commonui.userInfo.setAll` 原样保存 `__REPUTATIONS`；`level(lite, level, rvrc, fid, uid, …)` 遍历 `for (var k in r)` 取第一个键后 `cRv = r[k][uid]`，`if (!cRv) cRv = 0`，再截断到 `[-21000, 21000]` 并 `break`。**不读 `__U[uid].reputation` 串，也不使用 `fid`**。因此多声望/联动版面（如 `fid=428` 主题）会显示首个枚举键对应的声望（如「手游瓜事件」），这是官方当前显示逻辑，客户端对齐而非按 fid 另选。
+2. **首个枚举键的顺序**：JS `for...in` 先按数值升序枚举规范数组索引键（`0..4294967294`），再按插入顺序枚举负 fid 等字符串键；Web `Object.keys` 与该顺序一致，Kotlin 需按此规则显式选键（见 `TopicUserTables.firstJsEnumerationEntry`）。
+3. **显示条件**：`cRv == 0` / 缺失时 `if(cRv)` 不成立，官方不显示声望项（走 `级别` / `威望` 分支）；自定义等级 `customLevel` 按截断后的 `cRv` 从升序等级表取最高满足档。`#r` 的声望条则遍历全部非 0 种类并同样截断 ±21000。
+4. **两端实现**：Web `parseReputationKind` 取 `Object.keys(__REPUTATIONS)[0]`，`TopicReplyItem.vue` 只用 `reputationValues[uid]`、截断 ±21000、0 不显示；Android `TopicUserTables.reputation` 按 JS 枚举顺序取首键并只解析正整数 uid，`TopicUserMeta.reputationOf` 只用 `reputationValues[uid]`、截断 ±21000、0/缺失返回 null，`FloorReputation.kt` 同步 0 不显示。保留现有紧凑文案（`等级名 数值` / `声望：数值`），不新增官方 `r()` 多声望条。回归：`TopicReputationTest`、`TopicUserMetaTest`、`FloorReputationTest`。

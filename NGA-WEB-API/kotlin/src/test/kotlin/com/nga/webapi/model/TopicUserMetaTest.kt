@@ -65,4 +65,23 @@ class TopicUserMetaTest {
         assertEquals(page1, TopicUserMeta().merge(page1))
         assertNull(TopicUserMeta().merge(TopicUserMeta()).reputationKind)
     }
+
+    @Test
+    fun `声望值只取首键表 不读用户 reputation 串`() {
+        val meta = TopicUserMeta(reputationKind = 191, reputationValues = mapOf(1L to 50))
+        val user = NgaUser(uid = 1, reputation = "191_999,61_20")
+        assertEquals(50, meta.reputationOf(user))
+    }
+
+    @Test
+    fun `声望值截断正负 21000 且 0 或缺失按无声望`() {
+        val meta = TopicUserMeta(
+            reputationKind = 428,
+            reputationValues = mapOf(1L to 30000, 2L to -30000, 3L to 0),
+        )
+        assertEquals(21000, meta.reputationOf(NgaUser(uid = 1)))
+        assertEquals(-21000, meta.reputationOf(NgaUser(uid = 2)))
+        assertNull(meta.reputationOf(NgaUser(uid = 3)))
+        assertNull(meta.reputationOf(NgaUser(uid = 4)))
+    }
 }
