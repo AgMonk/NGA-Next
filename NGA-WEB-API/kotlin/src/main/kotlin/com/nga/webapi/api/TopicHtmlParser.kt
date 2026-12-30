@@ -98,7 +98,9 @@ internal object TopicHtmlParser {
         val users: Map<Long, NgaUser> = TopicUserTables.users(userTable)
         val groups = TopicUserTables.groups(userTable?.get("__GROUPS"))
         val medals = TopicUserTables.medals(userTable?.get("__MEDALS"))
-        val reputation = TopicUserTables.reputation(userTable?.get("__REPUTATIONS"))
+        val reputationEl = userTable?.get("__REPUTATIONS")
+        val reputation = TopicUserTables.reputation(reputationEl)
+        val reputationNames = reputation?.names ?: TopicUserTables.reputationNames(reputationEl)
         val customLevels = TopicUserTables.customLevels(CUSTOM_LEVEL_RE.find(html)?.groupValues?.get(1))
 
         val posts = parsePosts(doc, topicId, fid)
@@ -156,6 +158,7 @@ internal object TopicHtmlParser {
                 medals = medals,
                 reputationKind = reputation?.kind,
                 reputationName = reputation?.name,
+                reputationNames = reputationNames,
                 reputationValues = reputation?.values.orEmpty(),
                 customLevels = customLevels,
             ),

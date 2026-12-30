@@ -453,7 +453,9 @@ class TopicReadApi(private val client: NgaClient) {
         // `__U` 里混着三张「特殊键」表（不是用户），用户循环已按「键能不能转 Long」跳过；这里单独取
         val groups = TopicUserTables.groups(userTable?.get("__GROUPS"))
         val medals: Map<Long, MedalInfo> = TopicUserTables.medals(userTable?.get("__MEDALS"))
-        val reputation = TopicUserTables.reputation(userTable?.get("__REPUTATIONS"))
+        val reputationEl = userTable?.get("__REPUTATIONS")
+        val reputation = TopicUserTables.reputation(reputationEl)
+        val reputationNames = reputation?.names ?: TopicUserTables.reputationNames(reputationEl)
 
         val totalRows = data["__ROWS"]?.jsonPrimitive?.content?.toIntOrNull()
             ?: (header?.replies ?: 0) + 1
@@ -487,6 +489,7 @@ class TopicReadApi(private val client: NgaClient) {
                 medals = medals,
                 reputationKind = reputation?.kind,
                 reputationName = reputation?.name,
+                reputationNames = reputationNames,
                 reputationValues = reputation?.values.orEmpty(),
                 customLevels = TopicUserTables.customLevels(
                     data["__F"]?.takeIf { it is JsonObject }?.jsonObject?.get("custom_level")

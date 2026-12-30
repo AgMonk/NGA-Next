@@ -54,5 +54,9 @@ class TopicHtmlParserTest {
         assertNotNull("样本应带作者用户对象", author)
         // 作者自己的 reputation 串（"61_284,102_240,191_45"）不含个人版面种类 -993945 → 走兜底表
         assertEquals(1749, meta.reputationOf(author))
+        assertEquals(
+            mapOf(-993945 to "用户hjg719(993945)的声望"),
+            meta.reputationNames,
+        )
     }
 }

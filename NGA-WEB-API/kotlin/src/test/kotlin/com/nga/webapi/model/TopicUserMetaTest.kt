@@ -84,4 +84,34 @@ class TopicUserMetaTest {
         assertNull(meta.reputationOf(NgaUser(uid = 3)))
         assertNull(meta.reputationOf(NgaUser(uid = 4)))
     }
+
+    @Test
+    fun `用户声望串解析为有序明细 保留星号占位并跳过非法片段`() {
+        val entries = parseReputationEntries("61_284,102_240,***, -7_-525 ,bad,12_***,61_300")
+        assertEquals(
+            listOf(
+                ReputationEntry(61, "300"),
+                ReputationEntry(102, "240"),
+                ReputationEntry(-7, "-525"),
+                ReputationEntry(12, "***"),
+            ),
+            entries,
+        )
+        assertEquals(emptyList<ReputationEntry>(), parseReputationEntries(""))
+        assertEquals(
+            listOf(ReputationEntry(61, "284"), ReputationEntry(12, "***")),
+            parseReputationEntries("61_284,12_***"),
+        )
+    }
+
+    @Test
+    fun `声望种类名跨页合并取并集 新值与旧值都保留`() {
+        val page1 = TopicUserMeta(reputationNames = mapOf(91 to "脱非入欧", 61 to "N币"))
+        val page2 = TopicUserMeta(reputationNames = mapOf(-61285727 to "瓜版声望", 61 to "N币2"))
+        val merged = page1.merge(page2)
+        assertEquals(
+            mapOf(91 to "脱非入欧", 61 to "N币2", -61285727 to "瓜版声望"),
+            merged.reputationNames,
+        )
+    }
 }

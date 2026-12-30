@@ -140,6 +140,40 @@ data class CustomLevel(
 )
 
 /**
+ * 一条用户声望明细（`__U[uid].reputation` 串按 `,` 拆项后的一项）。
+ *
+ * [value] 保留原始文本：普通整数原样保留，`***` 表示未公开（UI 展示为「未公开」）。
+ */
+data class ReputationEntry(
+    val kind: Int,
+    val value: String,
+)
+
+/**
+ * 解析 `__U[uid].reputation` 逗号串（`种类id_值`，如 `61_284,102_240,191_45`）。
+ *
+ * 口径与 web-vite `parseReputationString` 一致：按第一个 `_` 切分；保留原顺序；
+ * 负种类 id / 负值照常解析；`***` 保留占位；空串与非法片段跳过；
+ * 同种类重复出现时取最后一项（保留首次出现的位置）。
+ */
+fun parseReputationEntries(raw: String): List<ReputationEntry> {
+    if (raw.isEmpty()) return emptyList()
+    val byKind = LinkedHashMap<Int, String>()
+    for (piece in raw.split(',')) {
+        val text = piece.trim()
+        if (text.isEmpty()) continue
+        val sep = text.indexOf('_')
+        if (sep <= 0) continue
+        val kindText = text.substring(0, sep).trim()
+        val valueText = text.substring(sep + 1).trim()
+        val kind = kindText.toIntOrNull() ?: continue
+        if (valueText != "***" && valueText.toIntOrNull() == null) continue
+        byKind[kind] = valueText
+    }
+    return byKind.entries.map { (kind, value) -> ReputationEntry(kind, value) }
+}
+
+/**
  * 楼层作者信息（`data.__U[uid]`）。
  *
  * 游客请求时 `username` 被匿名化成 `UID:<uid>`、`avatar` 为空串——
@@ -181,18 +215,23 @@ data class NgaUser(
     val accountBits: Long get() = if (bit != 0L) bit else bitData
 
     /**
-     * [`reputation`] 解包：`"61_0,157_30,-7_-525"` → `{61:0, 157:30, -7:-525}`。
+     * [`reputation`] 解包后的有序明细（含 `***` 占位；同种类取最后一项）。
      *
-     * 键是**声望种类 id**，具体显示哪个种类由 [TopicPage.reputationKind] 决定。
+     * 键是**声望种类 id**，点击楼层声望后的明细弹窗按这个列表展示。
+     */
+    val reputationEntries: List<ReputationEntry>
+        get() = parseReputationEntries(reputation)
+
+    /**
+     * [`reputation`] 旧口径数字映射：`"61_0,157_30,-7_-525"` → `{61:0, 157:30, -7:-525}`。
+     *
+     * 仅跳过 `***` / 非法数值项，保留与原实现一致的兼容读取。
      */
     val reputations: Map<Int, Int>
         get() = buildMap {
-            reputation.split(',').forEach { pair ->
-                val i = pair.indexOf('_')
-                if (i <= 0) return@forEach
-                val kind = pair.substring(0, i).trim().toIntOrNull() ?: return@forEach
-                val value = pair.substring(i + 1).trim().toIntOrNull() ?: return@forEach
-                put(kind, value)
+            reputationEntries.forEach { entry ->
+                val value = entry.value.toIntOrNull() ?: return@forEach
+                put(entry.kind, value)
             }
         }
 
@@ -221,6 +260,13 @@ data class TopicUserMeta(
     val reputationKind: Int? = null,
     /** 本版声望种类名（`__U.__REPUTATIONS[kind]["0"]`，如「圈内人」）。 */
     val reputationName: String? = null,
+    /**
+     * `__U.__REPUTATIONS` **全部外层键**的种类名映射（种类 id → `"0"` 名称）。
+     *
+     * 楼层官方展示仍只取首个枚举键（[reputationKind]）；本表供客户端缓存全量
+     * 「种类 id → 名称」，用于点击用户声望时解析 `__U[uid].reputation` 串展示明细。
+     */
+    val reputationNames: Map<Int, String> = emptyMap(),
     /**
      * 本版声望值兜底表（`__U.__REPUTATIONS[种类首键]` 的 uid → 值）。
      *
@@ -257,6 +303,7 @@ data class TopicUserMeta(
             medals = medals + other.medals,
             reputationKind = kind,
             reputationName = name,
+            reputationNames = reputationNames + other.reputationNames,
             reputationValues = values,
             customLevels = customLevels.ifEmpty { other.customLevels },
         )

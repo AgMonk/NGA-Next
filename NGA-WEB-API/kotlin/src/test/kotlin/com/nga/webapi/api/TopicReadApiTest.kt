@@ -117,6 +117,24 @@ class TopicReadApiTest {
     }
 
     @Test
+    fun `读主题 JSON 解析产出全部声望种类名`() = runBlocking {
+        val body = readFixture().replace(
+            "\"__U\":{",
+            "\"__U\":{\"__REPUTATIONS\":{\"91\":{\"0\":\" 脱非入欧 \",\"123\":120},\"-61285727\":{\"0\":\"瓜版声望\"}},",
+        )
+        server.respondJson(body)
+
+        val page = api.readTopic(tid = 48045991)
+
+        assertEquals(91, page.userMeta.reputationKind)
+        assertEquals(" 脱非入欧 ", page.userMeta.reputationName)
+        assertEquals(
+            mapOf(91 to "脱非入欧", -61285727 to "瓜版声望"),
+            page.userMeta.reputationNames,
+        )
+    }
+
+    @Test
     fun `只看作者 传 authorid 且 page=e 原样透传`() = runBlocking {
         server.respondJson(readFixture())
         api.readTopic(tid = 1, page = "e", authorId = 123)

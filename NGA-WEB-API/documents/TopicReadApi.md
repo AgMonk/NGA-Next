@@ -1076,3 +1076,14 @@ App 侧：`viewmodel/TopicReadViewModel`（`peekReply` 失败/取不到楼时调
 2. **首个枚举键的顺序**：JS `for...in` 先按数值升序枚举规范数组索引键（`0..4294967294`），再按插入顺序枚举负 fid 等字符串键；Web `Object.keys` 与该顺序一致，Kotlin 需按此规则显式选键（见 `TopicUserTables.firstJsEnumerationEntry`）。
 3. **显示条件**：`cRv == 0` / 缺失时 `if(cRv)` 不成立，官方不显示声望项（走 `级别` / `威望` 分支）；自定义等级 `customLevel` 按截断后的 `cRv` 从升序等级表取最高满足档。`#r` 的声望条则遍历全部非 0 种类并同样截断 ±21000。
 4. **两端实现**：Web `parseReputationKind` 取 `Object.keys(__REPUTATIONS)[0]`，`TopicReplyItem.vue` 只用 `reputationValues[uid]`、截断 ±21000、0 不显示；Android `TopicUserTables.reputation` 按 JS 枚举顺序取首键并只解析正整数 uid，`TopicUserMeta.reputationOf` 只用 `reputationValues[uid]`、截断 ±21000、0/缺失返回 null，`FloorReputation.kt` 同步 0 不显示。保留现有紧凑文案（`等级名 数值` / `声望：数值`），不新增官方 `r()` 多声望条。回归：`TopicReputationTest`、`TopicUserMetaTest`、`FloorReputationTest`。
+
+---
+
+## 27. 用户声望明细：`__U[uid].reputation` 逗号串 + `__REPUTATIONS` 全键名称缓存（2026-12-30）
+
+> 补充 §26：§26 决定楼层上显示的官方单值声望；本节记录点击用户声望后展示该用户**全部声望明细**的数据源与缓存口径。
+
+1. **`__U[uid].reputation` 是全种类扁平串**：格式 `种类id_值,种类id_值,...`（如 `61_284,102_240,191_45`），不是当前版面值；含负 kind / 负值 / 0 均合法，`***` 表示未公开。解析按 `,` 拆项、按第一个 `_` 拆 kind/value，保留原顺序、同 kind 重复取最后一项、跳过非法片段。
+2. **种类名缓存**：遍历主题详情 `__U.__REPUTATIONS` 的**全部外层键**，取每项 `"0"` 为名称（trim、忽略空名），存 `kindId -> name` 的本地 JSON 映射；写入前先读旧缓存合并、新值覆盖旧值。Web 落 `localStorage['nga-next:reputation-kind-names']`，JSON 与 HTML 降级的 `normalizeUserContext` 都写入；Android 由索引/HTML 解析产出 `TopicUserMeta.reputationNames`（`TopicUserTables.reputationNames`），`TopicReadViewModel` 在加载页与速评页时 merge 到 `ReputationKindStore`（独立 MMKV `reputation_kinds`）。
+3. **入口/弹窗**：楼层官方声望数值（§26）有值时点击该文案；官方 0/缺失但原始 `reputation` 串非空时显示轻量「声望」入口，原始串为空不显示。弹窗标题「用户名 的声望」，行文案「种类名（ID）」+ 数值；无缓存回退「声望种类 #ID」；`***` 显示「未公开」；无有效条目显示空态。
+4. **实现与回归**：Web `NGA-WEB-VITE/src/utils/reputation.ts`、`api/topicRead.ts`、`components/ReputationDetailDialog.vue`、`TopicReplyItem.vue`；Android `NGA-WEB-API/kotlin` 的 `ReputationEntry` / `parseReputationEntries` / `TopicUserTables.reputationNames`，App 层 `ReputationKindStore`、`ReputationDetailDialog`、`TopicReadScreen`。测试：`TopicReputationTest`、`TopicUserMetaTest`、`TopicReadApiTest`、`TopicHtmlParserTest`、`ReputationDetailTest`、`ReputationKindStoreTest`。

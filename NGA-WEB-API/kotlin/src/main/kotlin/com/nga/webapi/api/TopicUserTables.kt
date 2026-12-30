@@ -57,7 +57,13 @@ internal object TopicUserTables {
     }
 
     /** `__REPUTATIONS` 的解包结果。 */
-    data class ReputationTable(val kind: Int, val name: String?, val values: Map<Long, Int>)
+    data class ReputationTable(
+        val kind: Int,
+        val name: String?,
+        val values: Map<Long, Int>,
+        /** 全部外层键 → `"0"` 名称（用于缓存声望种类 id → 名称映射）。 */
+        val names: Map<Int, String> = emptyMap(),
+    )
 
     /**
      * `__REPUTATIONS`：外层按 JS `for...in` 枚举顺序的首个键作为官方采用的声望种类 id
@@ -75,7 +81,28 @@ internal object TopicUserTables {
                 put(uid, v.asIntOrNull() ?: 0)
             }
         }
-        return ReputationTable(kind, entries.get("0")?.asStringOrNull(), values)
+        return ReputationTable(
+            kind = kind,
+            name = entries.get("0")?.asStringOrNull(),
+            values = values,
+            names = reputationNames(obj),
+        )
+    }
+
+    /**
+     * 提取 `__REPUTATIONS` **全部外层键**的种类名（种类 id → `"0"` 名称），
+     * 忽略非整数键、非对象条目与空白名称。
+     */
+    fun reputationNames(el: JsonElement?): Map<Int, String> {
+        val obj = el as? JsonObject ?: return emptyMap()
+        return buildMap {
+            obj.forEach { (rawKind, entry) ->
+                val kind = rawKind.toIntOrNull() ?: return@forEach
+                val rec = entry as? JsonObject ?: return@forEach
+                val name = rec.get("0")?.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
+                put(kind, name)
+            }
+        }
     }
 
     /**

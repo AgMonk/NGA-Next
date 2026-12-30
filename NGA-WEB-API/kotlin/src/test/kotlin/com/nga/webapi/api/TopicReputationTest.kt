@@ -46,4 +46,26 @@ class TopicReputationTest {
         assertEquals(mapOf(39841854L to 1749), table.values)
         assertNull(table.values[0L])
     }
+
+    @Test
+    fun `全部外层键提取种类名 首键之外也要收录并忽略空名与非法键`() {
+        val obj = Json.parseToJsonElement(
+            """{
+              "91":{"0":" 脱非入欧 ","42":120},
+              "-61285727":{"0":"用户笨猫汤(61285727)的声望","0x":1},
+              "61":{"0":"   "},
+              "abc":{"0":"非法"},
+              "191":{"1":"无名称"}
+            }""",
+        ) as JsonObject
+        val table = TopicUserTables.reputation(obj)!!
+        // JS 数组索引键按数值升序枚举：61 是最小索引键（即使其名称空白，官方首键仍取它）
+        assertEquals(61, table.kind)
+        assertEquals("   ", table.name)
+        assertEquals(
+            mapOf(91 to "脱非入欧", -61285727 to "用户笨猫汤(61285727)的声望"),
+            table.names,
+        )
+        assertEquals(table.names, TopicUserTables.reputationNames(obj))
+    }
 }
