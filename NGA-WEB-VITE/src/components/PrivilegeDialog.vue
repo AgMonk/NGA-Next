@@ -15,6 +15,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchForumPrivilege } from '@/api/topicList'
+import { parseForumReputationFromHtml, rememberForumReputation } from '@/utils/forumPrivilege'
+import { rememberReputationKindNames } from '@/utils/reputation'
 import { rewriteUserCenterLinks } from '@/utils/userLinks'
 
 const props = defineProps<{ fid: string; modelValue: boolean }>()
@@ -42,6 +44,15 @@ async function loadPrivilege() {
   html.value = ''
   try {
     html.value = await fetchForumPrivilege(props.fid)
+    try {
+      // 顺手记录发布主题声望门槛与种类名：覆盖层压缩存 localStorage，失败不影响权限页展示
+      const parsed = parseForumReputationFromHtml(html.value)
+      rememberReputationKindNames(parsed.kindNames)
+      const fid = Number(props.fid)
+      if (Number.isSafeInteger(fid) && fid !== 0) void rememberForumReputation(fid, parsed)
+    } catch {
+      // 忽略缓存持久化异常
+    }
   } catch (e) {
     errorText.value = `加载失败：${e instanceof Error ? e.message : String(e)}`
   } finally {

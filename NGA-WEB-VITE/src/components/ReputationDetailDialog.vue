@@ -4,9 +4,17 @@
  *
  * 数据源是主题详情 `__U[uid].reputation` 原始逗号串（`种类id_值`），
  * 种类名称取本地缓存的 `__U.__REPUTATIONS` 全外层键映射；缺失显示「声望种类 #ID」，
- * `***` 值显示「未公开」。
+ * `***` 值显示「未公开」。每个种类下方缩进展示关联版面入口（可点击跳转）。
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { fetchUcpUsername } from '@/api/user'
+import {
+  derivedReputationUid,
+  ensureForumReputationCacheReady,
+  getForumsByReputationKind,
+  type ForumReputationForumRef,
+} from '@/utils/forumPrivilege'
+import { forumRouteOf } from '@/utils/forumLink'
 import {
   parseReputationString,
   reputationKindLabel,
@@ -22,13 +30,58 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>()
 
-const rows = computed(() =>
-  parseReputationString(props.reputation).map((entry) => ({
-    kind: entry.kind,
-    label: reputationKindLabel(entry.kind, reputationKindName(entry.kind)),
-    value: reputationValueText(entry.value),
-  })),
+/** 负 kind 的 uid 派生个人声望名：打开弹窗时按 uid 查用户名拼回（不入缓存）。 */
+const derivedUsernames = ref<Record<number, string>>({})
+const forumCacheReady = ref(false)
+let resolveSeq = 0
+
+async function resolveDerivedUsernames() {
+  const seq = ++resolveSeq
+  const kinds = parseReputationString(props.reputation)
+    .map((entry) => entry.kind)
+    .filter((kind) => derivedReputationUid(kind) !== undefined && !reputationKindName(kind))
+  const next: Record<number, string> = {}
+  for (const kind of Array.from(new Set(kinds))) {
+    const uid = derivedReputationUid(kind)
+    if (uid === undefined) continue
+    const uname = await fetchUcpUsername(uid)
+    if (uname) next[kind] = uname
+  }
+  if (seq === resolveSeq) derivedUsernames.value = next
+}
+
+watch(
+  () => [props.modelValue, props.reputation] as const,
+  ([visible]) => {
+    if (!visible) {
+      resolveSeq++
+      derivedUsernames.value = {}
+      forumCacheReady.value = false
+      return
+    }
+    void resolveDerivedUsernames()
+    forumCacheReady.value = false
+    void ensureForumReputationCacheReady().finally(() => {
+      forumCacheReady.value = true
+    })
+  },
+  { immediate: true },
 )
+
+const rows = computed(() => {
+  // 读取 forumCacheReady 作为依赖：覆盖层缓存加载完成后重新计算关联版面。
+  void forumCacheReady.value
+  return parseReputationString(props.reputation).map((entry) => ({
+    kind: entry.kind,
+    label: reputationKindLabel(
+      entry.kind,
+      reputationKindName(entry.kind),
+      derivedUsernames.value[entry.kind],
+    ),
+    value: reputationValueText(entry.value),
+    forums: getForumsByReputationKind(entry.kind) as ForumReputationForumRef[],
+  }))
+})
 </script>
 
 <template>
@@ -40,9 +93,24 @@ const rows = computed(() =>
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div v-if="rows.length" class="rep-list">
-      <div v-for="row in rows" :key="row.kind" class="rep-row">
-        <span class="rep-label">{{ row.label }}</span>
-        <span class="rep-value">{{ row.value }}</span>
+      <div v-for="row in rows" :key="row.kind" class="rep-item">
+        <div class="rep-row">
+          <span class="rep-label">{{ row.label }}</span>
+          <span class="rep-value">{{ row.value }}</span>
+        </div>
+        <div v-if="row.forums.length" class="rep-forums">
+          <span class="rep-forums-label">相关版面：</span>
+          <span class="rep-forums-links">
+            <router-link
+              v-for="forum in row.forums"
+              :key="forum.fid"
+              class="rep-forum-link"
+              :to="forumRouteOf({ fid: forum.fid })"
+              :title="`前往版面：${forum.name}`"
+              @click="emit('update:modelValue', false)"
+            >{{ forum.name }}</router-link>
+          </span>
+        </div>
       </div>
     </div>
     <div v-else class="rep-empty muted">暂无声望数据</div>
@@ -56,17 +124,19 @@ const rows = computed(() =>
   max-height: 52vh;
   overflow: auto;
 }
+.rep-item {
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.rep-item:last-child {
+  border-bottom: 0;
+}
 .rep-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
   padding: 7px 2px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
   font-size: 13px;
-}
-.rep-row:last-child {
-  border-bottom: 0;
 }
 .rep-label {
   color: var(--nga-txt1, #f0edf2);
@@ -76,6 +146,32 @@ const rows = computed(() =>
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
   color: var(--nga-txt1, #f0edf2);
+}
+.rep-forums {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0 2px 8px 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+.rep-forums-label {
+  flex-shrink: 0;
+}
+.rep-forums-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.rep-forum-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
+  word-break: break-all;
+}
+.rep-forum-link:hover {
+  text-decoration: underline;
 }
 .rep-empty {
   padding: 12px 0;

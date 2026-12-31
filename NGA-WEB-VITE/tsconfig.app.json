@@ -8,6 +8,7 @@
     "moduleResolution": "bundler",
     "skipLibCheck": true,
     "noEmit": true,
+    "resolveJsonModule": true,
     "jsx": "preserve",
     "paths": {
       "@/*": ["./src/*"]

@@ -41,6 +41,10 @@ export default defineConfig({
     emptyOutDir:true,
   },
   server: {
+    // 允许 dev server 读取仓库内共享数据（`../NGA-WEB-API/data/forum-privilege.json`）
+    fs: {
+      allow: [fileURLToPath(new URL('..', import.meta.url))],
+    },
     proxy: {
       // 四条前缀全部交给 nginx：dev 与生产走同一条上游链路（读、写都在 /api）
       '/api': toNginx(),
