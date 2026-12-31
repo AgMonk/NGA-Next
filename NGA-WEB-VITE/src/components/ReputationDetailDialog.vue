@@ -149,7 +149,7 @@ const rows = computed(() => {
 }
 .rep-forums {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 4px;
   padding: 0 2px 8px 16px;
   font-size: 12px;
@@ -158,12 +158,15 @@ const rows = computed(() => {
 }
 .rep-forums-label {
   flex-shrink: 0;
+  line-height: 1.5;
 }
 .rep-forums-links {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 4px 10px;
   min-width: 0;
+  line-height: 1.5;
 }
 .rep-forum-link {
   color: var(--el-color-primary);

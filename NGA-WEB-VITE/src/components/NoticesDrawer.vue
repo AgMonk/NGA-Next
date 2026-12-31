@@ -121,7 +121,12 @@ function gotoFloor(item: NoticeItem, pid: number | undefined) {
 }
 
 /** 打开站内主题页 */
-
+function gotoTopic(item: NoticeItem) {
+  if (!item.tid) return
+  store.markRead(item)
+  visible.value = false
+  void router.push({ name: 'topic-read', params: { tid: String(item.tid) } })
+}
 
 /**
  * 私信：直达站内私信页并选中该会话（`/messages?mid=`）。
@@ -130,6 +135,11 @@ function gotoFloor(item: NoticeItem, pid: number | undefined) {
  * 而 `_ABOUT_ID` 就是字段 **6**（同文件 `:32`），本仓库把字段 6 解到 `NoticeItem.tid`，
  * 所以私信提醒里的 `tid` 是**会话 mid**，不是主题号（见 `api/notice.ts` 该字段注释）。
  */
+function gotoMessage(item: NoticeItem) {
+  store.markRead(item)
+  visible.value = false
+  void router.push(messageRoute(item))
+}
 
 
 /**
@@ -211,14 +221,28 @@ function actorName(item: NoticeItem): string {
 }
 
 /**
- * 点击条目 → 标记该条为已读。
+ * 点击条目 → 执行下方一排跳转按钮中的第一个：
+ * 楼层按钮 → 查看主题 → 查看私信；没有跳转入口时仅标记该条为已读。
  *
- * 条目内的链接同样是「看过这条提醒」：各跳转处理器（`gotoUser`/`gotoFloor`/
- * `gotoTopic`/`gotoMessage`）在**确认能跳转后**自行调 `store.markRead(item)`，
- * 故链接仍用 `.stop` 阻断冒泡也不会漏置已读（用户要求，2026-12-11；
- * 此前「跳转不置已读」的行为已废弃）。
+ * 条目内的链接同样是「看过这条提醒」：各跳转处理器（`gotoFloor`/`gotoTopic`/
+ * `gotoMessage`、用户链接的 `onNoticeLink`）在**确认能跳转后**自行调
+ * `store.markRead(item)`，故链接仍用 `.stop` 阻断冒泡也不会漏置已读
+ * （用户要求，2026-12-11；此前「跳转不置已读」的行为已废弃）。
  */
 function onItemClick(item: NoticeItem) {
+  const firstFloor = floorsOf(item)[0]
+  if (firstFloor) {
+    gotoFloor(item, firstFloor.pid)
+    return
+  }
+  if (item.tid && item.bit !== NoticeBit.MSG) {
+    gotoTopic(item)
+    return
+  }
+  if (item.bit === NoticeBit.MSG) {
+    gotoMessage(item)
+    return
+  }
   store.markRead(item)
 }
 
@@ -353,7 +377,6 @@ async function onClear() {
           :key="noticeKey(item) + '-' + i"
           class="notice-item"
           :class="{ unread: !store.isRead(item) }"
-          title="点击标记为已读"
           @click="onItemClick(item)"
         >
           <span class="bit-tag" :class="`bit-${item.bit}`">{{ bitLabel(item) }}</span>
@@ -378,18 +401,16 @@ async function onClear() {
                 class="u-link"
                 @click.stop="gotoFloor(item, f.pid)"
               >{{ f.label }}</a>
-              <router-link
+              <a
                 v-if="item.tid && item.bit !== NoticeBit.MSG"
                 class="u-link"
-                :to="{ name: 'topic-read', params: { tid: String(item.tid) } }"
-                @click.stop="onNoticeLink(item)"
-              >查看主题</router-link>
-              <router-link
+                @click.stop="gotoTopic(item)"
+              >查看主题</a>
+              <a
                 v-if="item.bit === NoticeBit.MSG"
                 class="u-link"
-                :to="messageRoute(item)"
-                @click.stop="onNoticeLink(item)"
-              >查看私信</router-link>
+                @click.stop="gotoMessage(item)"
+              >查看私信</a>
             </div>
           </div>
         </li>

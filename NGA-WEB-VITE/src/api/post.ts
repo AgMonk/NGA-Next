@@ -87,6 +87,12 @@ export interface PrepareInfo {
   contentOrg?: string
   /** 是否版主（1/0） */
   ifModerator: number
+  /**
+   * 当前帖子是否处于「隐藏」状态（`[实测]` 2026-12-31 `pid=892203652`）：
+   * 隐藏时回包 `if_hidden="1"` 且 `post_type & 2` 置位；未隐藏时 `if_hidden` 字段缺失。
+   * 注意 `post_type` 还含其它状态位（实测编辑后为 512 = 审核中），不能按 `post_type == 0` 判未隐藏。
+   */
+  hidden: boolean
   /** 消耗提示固定串（匿名/贴条/投票等），需原样展示 */
   costInfo?: string
   /** 服务端警告（红字，逐条） */
@@ -114,8 +120,11 @@ export interface SendPostParams {
   comment?: boolean
   /** 匿名（主题 50 银币 / 回复 1 银币 / 贴条 1 银币，见 cost_info） */
   anony?: boolean
-  /** 仅版主可见（仅 `new`/`modify` 有意义；其它动作固定「不改变」） */
-  hidden?: boolean
+  /**
+   * 隐藏内容（仅版主可见）：三态 `1` = 隐藏、`2` = 取消隐藏；未改动时不传。
+   * 用 {@link hiddenParamOf} 由「初始是否隐藏 + 当前勾选」计算；new/reply/quote/modify 均适用。
+   */
+  hidden?: 1 | 2
   /** 回复时同时给楼主发送提醒 */
   selfReply?: boolean
   /** 回复仅一次（官方 `tpic_misc_bit1` 位 1073741824，仅 `new`） */
@@ -362,6 +371,9 @@ action: p.action,
     contentOrg:
       typeof data.content_org === 'string' ? decodeHtmlEntities(data.content_org) : undefined,
     ifModerator: Number(data.if_moderator ?? 0),
+    // 隐藏态回显（[实测] 2026-12-31 pid=892203652）：隐藏时 if_hidden="1" 且 post_type & 2；
+    // 未隐藏时 if_hidden 缺失；post_type 另含审核位等，不能按 post_type == 0 判未隐藏。
+    hidden: String(data.if_hidden ?? '') === '1' || (Number(data.post_type ?? 0) & 2) !== 0,
     costInfo: typeof data.cost_info === 'string' ? data.cost_info : undefined,
     warnings: normalizeWarnings(data.warning),
     forumName: typeof forum?.name === 'string' ? forum.name : undefined,
@@ -434,6 +446,16 @@ function voteBodyOf(
 }
 
 /**
+ * 「隐藏」三态参数（对齐官方 `genForm` 的 `_nochange / checked` 语义）：
+ * - 勾选状态与初始状态相同 → `undefined`（不下发，等同 0 = 不改变）；
+ * - 原本未隐藏 → 勾选 = `1`（隐藏）；原本隐藏 → 取消勾选 = `2`（取消隐藏）。
+ */
+export function hiddenParamOf(initiallyHidden: boolean, checked: boolean): 1 | 2 | undefined {
+  if (checked === initiallyHidden) return undefined
+  return checked ? 1 : 2
+}
+
+/**
  * 提交发帖（`post.php`，官方 `genForm` 字段）。
  *
  * 字段取舍（对齐官方 `genForm`，空串/0 官方会丢弃，这里同样不发送）：
@@ -457,9 +479,10 @@ export async function sendPost(p: SendPostParams): Promise<SendPostResult> {
     post_content: encodeNotGbk(p.content),
     // @提及：从原始正文提取 [@用户名]，tab 分隔（官方 post.js:3564-3579,3638）
     mention: extractMention(p.content),
-    // hidden：0 = 不改变、1 = 仅版主可见、2 = 不隐藏（官方 genForm 的 _nochange 语义）。
-    // 只有新主题/编辑表单有这个开关，其余动作固定 0，避免误改可见性。
-    hidden: p.action === 'new' || p.action === 'modify' ? (p.hidden ? 1 : 2) : 0,
+    // hidden：0 = 不改变、1 = 仅版主可见、2 = 取消隐藏（官方 genForm 的 _nochange 语义，
+    // [实测] 2026-12-31 pid=892203652：不传/不改动保持原隐藏态，1 置位，2 清位）。
+    // new/reply/quote/modify 均适用；未改动由 hiddenParamOf 返回 undefined 而不下发。
+    hidden: p.hidden,
     self_reply: p.selfReply ? 1 : 0,
     // 回复仅一次：对齐官方 post.js / 旧 App，把 2^30 位或进 `tpic_misc_bit1`（仅新主题）
     tpic_misc_bit1: p.action === 'new' && p.replyOnce ? 1073741824 : undefined,

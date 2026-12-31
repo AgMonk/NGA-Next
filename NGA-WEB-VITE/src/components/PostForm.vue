@@ -34,6 +34,7 @@ import {
   deleteAttachment,
   fetchRecentAttach,
   fetchTopicKeys,
+  hiddenParamOf,
   preparePost,
   sendPost,
   uploadAttachment,
@@ -123,7 +124,13 @@ const anony = ref(false)
  */
 type AnonyMode = 'none' | 'once' | 'topic'
 const anonyMode = ref<AnonyMode>('none')
-const hiddenOnly = ref(false)
+/**
+ * 隐藏内容（仅版主可见）：当前勾选 + 初始隐藏态（来自 prepare，决定提交 1 / 2 / 不下发）。
+ * 官方 genForm 对 new/reply/quote/modify 四种表单都渲染该勾选（post.js 表单行 o_hidden 无模式条件），
+ * 普通账号也可见可勾选，不按 ifModerator 屏蔽。
+ */
+const hiddenChecked = ref(false)
+const initialHidden = ref(false)
 /**
  * 投票创建（12.8，官方 `post.js:2124-2225`、`common.js:436-442`）。
  *
@@ -257,8 +264,6 @@ const isModify = computed(() => props.action === 'modify')
 // 必填仅新主题（官方 `action == __NEW && subject.length < 1`），编辑主楼沿用原校验。
 const showSubject = computed(() => true)
 const requireSubject = computed(() => isNew.value || (isModify.value && props.pid <= 0))
-/** 仅版主可见开关只在官方 new/modify 表单出现（回复/引用没有该勾选） */
-const showHiddenOnly = computed(() => isNew.value || isModify.value)
 const subjectPlaceholder = computed(() => (requireSubject.value ? '标题' : '标题（可选）'))
 const isQuoteLike = computed(() => props.action === 'reply' || props.action === 'quote')
 const needQuoted = computed(() => isQuoteLike.value && props.pid > 0)
@@ -395,6 +400,9 @@ async function loadPrepare() {
       pid: props.pid || undefined,
     })
     prepare.value = info
+    // 编辑已隐藏帖时回显勾选（new/reply/quote 恒为 false）
+    initialHidden.value = info.hidden
+    hiddenChecked.value = info.hidden
     subject.value = info.subject
     // 发帖预填优化只处理回复 / 引用 / 编辑的预填正文，新主题正文保持原样
     const prefill =
@@ -425,6 +433,8 @@ async function loadPrepare() {
   } catch (e) {
     prepareError.value = errText(e)
     prepare.value = undefined
+    initialHidden.value = false
+    hiddenChecked.value = false
   } finally {
     preparing.value = false
   }
@@ -846,7 +856,7 @@ if (grayKeys.value.length && isNew.value) {
       subject: subject.value.trim() || undefined,
       content: sendContent,
       anony: isModify.value ? undefined : anonyForSubmit.value,
-      hidden: showHiddenOnly.value ? hiddenOnly.value : undefined,
+      hidden: hiddenParamOf(initialHidden.value, hiddenChecked.value),
       modifyAppend: appendMode.value ? appendPos.value : undefined,
 attachments: attachmentsRaw.value,
       attachmentsCheck: attachmentsCheck.value,
@@ -1377,7 +1387,7 @@ attachments: attachmentsRaw.value,
       <!-- 开关：官方编辑表单没有匿名勾选（`post.js` 的 `mode!=__MODIFY` 分支） -->
       <div class="pf-opts">
         <el-checkbox v-if="isNew" v-model="anony">匿名发帖（{{ anonyCost }}）</el-checkbox>
-        <el-checkbox v-if="showHiddenOnly && prepare?.ifModerator" v-model="hiddenOnly">仅版主可见</el-checkbox>
+        <el-checkbox v-model="hiddenChecked">隐藏内容，仅版主可见</el-checkbox>
         <span v-if="isNew && anony" class="pf-anony-warn">
           匿名发布主题需要5000铜币；匿名发布回复需要100铜币；匿名内容违规将加重处罚。
         </span>
