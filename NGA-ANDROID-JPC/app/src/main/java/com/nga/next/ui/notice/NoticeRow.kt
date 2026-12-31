@@ -40,8 +40,8 @@ import java.time.format.DateTimeFormatter
  *
  * 本地未读提示（§9.21.1：服务端拉取即已读，未读由客户端本地已读表判定）：
  * - [unread] 为 true 时左侧画红色竖条、动作行加粗并显示「未读」角标；
- * - **点击已读**：整行任意位置可点，点击必回调 [onMarkRead]（无跳转目标的条目也可点成已读）；
- *   有跳转目标时同时跳转。未读条目的动作行还单独提供「标为已读」入口（只标已读不跳转）。
+ * - **点击已读**：整行任意位置可点，点击行为对下方一排跳转按钮中的第一个保持一致；
+ *   没有跳转按钮时仅回调 [onMarkRead] 标记已读。未读条目的动作行还单独提供「标为已读」入口（只标已读不跳转）。
  *   楼层按钮 / 查看主题 / 查看私信同样标已读；缺 tid 的楼层按钮只提示不标已读（与 web-vite 同口径）。
  *
  * 链接按钮口径对齐 web-vite `NoticesDrawer.vue`：
@@ -50,7 +50,7 @@ import java.time.format.DateTimeFormatter
  * - 「查看主题」：[noticeTopicVisible]（tid>0 且非私信组），点击 [onOpenTopic]；
  * - 「查看私信」：[noticeMessageVisible]（bit=MSG），点击 [onOpenMessage]（mid=field 6，
  *   含 `#SYSTEM#` 系统私信，实测字段 6 即系统会话 id）；
- * - 行点击：先标已读；有私信入口跳私信，其次主题入口；都没有则仅标为已读。
+ * - 行点击：按顺序执行第一个跳转按钮（楼层按钮 → 查看主题 → 查看私信）；没有跳转按钮时仅标为已读。
  *
  * 9.4 的行内「更多 → 关闭/开启该主题回复提醒」入口已按用户要求取消，本行不再有更多按钮。
  */
@@ -68,6 +68,24 @@ fun NoticeRow(
     val topicVisible = noticeTopicVisible(item)
     val messageVisible = noticeMessageVisible(item)
     val unreadColor = MaterialTheme.colorScheme.error
+    val openFloor: (NoticeFloorAction) -> Unit = { action ->
+        when (val target = noticeFloorTarget(item, action.pid)) {
+            is NoticeFloorTarget.TopicPid -> {
+                onMarkRead(item)
+                onOpenTopicAtPid(target.tid, target.pid)
+            }
+            NoticeFloorTarget.MissingTopic -> onMissingTopic()
+            NoticeFloorTarget.None -> Unit
+        }
+    }
+    val openTopic: () -> Unit = {
+        onMarkRead(item)
+        onOpenTopic(item.tid)
+    }
+    val openMessage: () -> Unit = {
+        onMarkRead(item)
+        onOpenMessage(noticeMessageMid(item))
+    }
 
     Row(
         modifier = Modifier
@@ -82,11 +100,11 @@ fun NoticeRow(
                 }
             }
             .clickable {
-                onMarkRead(item)
-                if (messageVisible) {
-                    onOpenMessage(noticeMessageMid(item))
-                } else if (topicVisible) {
-                    onOpenTopic(item.tid)
+                when (val jump = noticePrimaryJump(item)) {
+                    is NoticePrimaryJump.Floor -> openFloor(jump.action)
+                    NoticePrimaryJump.Topic -> openTopic()
+                    NoticePrimaryJump.Message -> openMessage()
+                    NoticePrimaryJump.None -> onMarkRead(item)
                 }
             }
             .padding(vertical = 10.dp, horizontal = 16.dp),
@@ -158,35 +176,35 @@ fun NoticeRow(
                         LinkText("标为已读", onClick = { onMarkRead(item) })
                     }
                     floors.forEach { action ->
-                        FloorLink(
-                            action = action,
-                            onClick = {
-                                when (val target = noticeFloorTarget(item, action.pid)) {
-                                    is NoticeFloorTarget.TopicPid -> {
-                                        onMarkRead(item)
-                                        onOpenTopicAtPid(target.tid, target.pid)
-                                    }
-                                    NoticeFloorTarget.MissingTopic -> onMissingTopic()
-                                    NoticeFloorTarget.None -> Unit
-                                }
-                            },
-                        )
+                        FloorLink(action = action, onClick = { openFloor(action) })
                     }
                     if (topicVisible) {
-                        LinkText("查看主题", onClick = {
-                            onMarkRead(item)
-                            onOpenTopic(item.tid)
-                        })
+                        LinkText("查看主题", onClick = openTopic)
                     }
                     if (messageVisible) {
-                        LinkText("查看私信", onClick = {
-                            onMarkRead(item)
-                            onOpenMessage(noticeMessageMid(item))
-                        })
+                        LinkText("查看私信", onClick = openMessage)
                     }
                 }
             }
         }
+    }
+}
+
+/** 行点击要执行的第一个跳转入口，顺序与下方按钮展示顺序一致。 */
+internal sealed interface NoticePrimaryJump {
+    data class Floor(val action: NoticeFloorAction) : NoticePrimaryJump
+    data object Topic : NoticePrimaryJump
+    data object Message : NoticePrimaryJump
+    data object None : NoticePrimaryJump
+}
+
+/** 取下方一排跳转按钮中的第一个（楼层 → 查看主题 → 查看私信）；没有跳转入口返回 [NoticePrimaryJump.None]。 */
+internal fun noticePrimaryJump(item: NoticeItem): NoticePrimaryJump {
+    noticeFloorActions(item).firstOrNull()?.let { return NoticePrimaryJump.Floor(it) }
+    return when {
+        noticeTopicVisible(item) -> NoticePrimaryJump.Topic
+        noticeMessageVisible(item) -> NoticePrimaryJump.Message
+        else -> NoticePrimaryJump.None
     }
 }
 

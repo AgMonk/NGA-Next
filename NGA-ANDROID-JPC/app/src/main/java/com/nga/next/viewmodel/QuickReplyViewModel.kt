@@ -9,6 +9,7 @@ import com.nga.next.ui.bbcode.SelectedQuote
 import com.nga.next.ui.bbcode.applySelectedQuote
 import com.nga.next.ui.post.AttachmentPick
 import com.nga.next.ui.post.attachmentExtAllowed
+import com.nga.next.ui.post.hiddenParamOf
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.next.ui.post.smartPostPrefill
 import com.nga.next.ui.post.smartPostSubmit
@@ -305,7 +306,8 @@ class QuickReplyViewModel(
         }
         _state.value = s.copy(submitting = true, error = null)
         val apiOptions = PostApi.PostOptions(
-            hidden = options.hidden,
+            // 回复/引用没有既有隐藏态：勾选 → hidden=1，未勾选 → 不下发（贴条由接口层排除）
+            hidden = hiddenParamOf(initiallyHidden = false, checked = options.hidden),
             anonymous = options.anonymous,
             replyOnce = options.replyOnce,
             followPush = options.followPush,

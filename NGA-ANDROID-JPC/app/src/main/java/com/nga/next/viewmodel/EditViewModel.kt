@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.nga.next.data.PostRepository
 import com.nga.next.ui.post.AttachmentPick
 import com.nga.next.ui.post.attachmentExtAllowed
+import com.nga.next.ui.post.hiddenParamOf
 import com.nga.next.ui.post.optionEnabled
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.next.ui.post.smartPostPrefill
@@ -99,6 +100,10 @@ class EditViewModel(
 
     /** 发帖选项（弹窗确认后回写；编辑态禁用项已由弹窗过滤，默认全关）。 */
     var options: AppPostOptions = AppPostOptions()
+        private set
+
+    /** 准备回包回显的初始隐藏态（`prepare modify` 的 `hidden` / `if_hidden="1"`）；用于折算提交三态。 */
+    var initiallyHidden: Boolean = false
         private set
 
     private var ready: EditUiState.Ready? = null
@@ -246,7 +251,8 @@ class EditViewModel(
                         // 编辑态只有「隐藏」可用，禁用项提交前再收敛一次
                         val sanitized = optionEnabled(options, isNewTopic = false, isEditing = true)
                         val apiOptions = PostApi.PostOptions(
-                            hidden = sanitized.hidden,
+                            // 隐藏三态：初始隐藏态来自 prepare，勾选改变才下发 1（隐藏）/ 2（取消隐藏）
+                            hidden = hiddenParamOf(initiallyHidden, sanitized.hidden),
                             anonymous = sanitized.anonymous,
                             replyOnce = sanitized.replyOnce,
                             followPush = sanitized.followPush,
@@ -289,6 +295,7 @@ class EditViewModel(
                 val p = repo.prepareModify(tid, pid)
                 preparedAuth = p.auth
                 preparedAttachUrl = p.attachUrl
+                initiallyHidden = p.hidden
                 EditUiState.Ready(
                     fid = p.fid,
                     // prepareModify 回包的标题 / 正文 / 原文仍是 HTML 转义态，预填前统一反转义（12.12）
@@ -301,6 +308,8 @@ class EditViewModel(
                 .onSuccess { ready ->
                     subject = ready.subject
                     content = ready.content
+                    // 编辑回显：已隐藏帖的选项默认勾选「隐藏」
+                    options = AppPostOptions(hidden = initiallyHidden)
                     this@EditViewModel.ready = ready
                     _uiState.value = ready
                 }

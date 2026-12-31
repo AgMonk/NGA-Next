@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -167,6 +168,40 @@ class PostApiTest {
         assertEquals("原标题", p.subject)
         assertTrue(p.content.startsWith("原正文"))
         assertNull(p.modifyAppend)
+        // 未隐藏：if_hidden 字段缺失、post_type=0 → hidden=false
+        assertFalse(p.hidden)
+
+        // 隐藏态回显（[实测] 2026-12-31 pid=892203652）：if_hidden="1" 且 post_type=514(=512+2) → hidden=true
+        server.respond(
+            """
+            {"data":{
+              "action":"modify","fid":-993945,"tid":48157607,"pid":892203652,
+              "subject":"","content":"隐藏正文","if_hidden":"1","post_type":514,"type":512
+            },"time":1}
+            """.trimIndent(),
+        )
+        val hidden = api.prepareModify(tid = 48157607, pid = 892203652)
+        assertTrue(hidden.hidden)
+
+        // 取消隐藏后：if_hidden 缺失但 post_type 仍带审核位 512 → 不能按 post_type==0 判，应为 false
+        server.respond(
+            """
+            {"data":{
+              "action":"modify","fid":-993945,"tid":48157607,"pid":892203652,
+              "subject":"","content":"隐藏正文","post_type":512,"type":512
+            },"time":1}
+            """.trimIndent(),
+        )
+        val unHidden = api.prepareModify(tid = 48157607, pid = 892203652)
+        assertFalse(unHidden.hidden)
+
+        // 只有 post_type bit1（2）置位、没有 if_hidden 时也按隐藏位判 true（官方 _POST_IF_HIDDEN）
+        server.respond(
+            """
+            {"data":{"action":"modify","fid":-993945,"tid":48157607,"pid":892203652,"post_type":2}}
+            """.trimIndent(),
+        )
+        assertTrue(api.prepareModify(tid = 48157607, pid = 892203652).hidden)
 
         // 超时楼：modify_append=1、content 空、content_org 带原文（§实测补充 2026-12-10）
         server.respond(
@@ -394,13 +429,72 @@ class PostApiTest {
         server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090102}},"time":1}""")
         api.sendNew(
             fid = -10000004, subject = "标题", content = "正文",
-            options = PostApi.PostOptions(hidden = true),
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.HIDDEN),
         )
         val form = server.last!!.form
         assertEquals("1", form["hidden"])
         assertNull(form["anony"])
         assertNull(form["tpic_misc_bit1"])
         assertNull(form["post_opt"])
+    }
+
+    @Test
+    fun `hidden three states on new modify and reply`() = runBlocking {
+        // 新主题：NOT_CHANGE 不下发，CANCEL 发 2
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090102}},"time":1}""")
+        api.sendNew(
+            fid = -10000004, subject = "标题", content = "正文",
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.NOT_CHANGE),
+        )
+        assertNull(server.last!!.form["hidden"])
+
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"发贴完毕 ...","2":48090103}},"time":1}""")
+        api.sendNew(
+            fid = -10000004, subject = "标题", content = "正文",
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.CANCEL),
+        )
+        assertEquals("2", server.last!!.form["hidden"])
+
+        // 编辑：HIDDEN 发 1、CANCEL 发 2、NOT_CHANGE 不下发
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"编辑完毕 ..."}},"time":1}""")
+        api.sendModify(
+            tid = 44276715, pid = 835170143, fid = -10000004,
+            subject = "标题", content = "改后正文", appendMode = null,
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.CANCEL),
+        )
+        assertEquals("2", server.last!!.form["hidden"])
+
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"编辑完毕 ..."}},"time":1}""")
+        api.sendModify(
+            tid = 44276715, pid = 835170143, fid = -10000004,
+            subject = "标题", content = "改后正文", appendMode = null,
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.HIDDEN),
+        )
+        assertEquals("1", server.last!!.form["hidden"])
+
+        server.respond("""{"data":{"__MESSAGE":{"0":"","1":"编辑完毕 ..."}},"time":1}""")
+        api.sendModify(
+            tid = 44276715, pid = 835170143, fid = -10000004,
+            subject = "标题", content = "改后正文", appendMode = null,
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.NOT_CHANGE),
+        )
+        assertNull(server.last!!.form["hidden"])
+
+        // 回复：HIDDEN 可下发（2026-12-31 用户确认允许回复勾选隐藏）
+        server.respond(replyOkFixture())
+        api.sendReply(
+            fid = -10000004, tid = 47523310, pid = 890141583, content = "回复正文",
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.HIDDEN),
+        )
+        assertEquals("1", server.last!!.form["hidden"])
+
+        // 贴条（comment=1）：不透传 hidden
+        server.respond(replyOkFixture())
+        api.sendReply(
+            fid = -10000004, tid = 47523310, pid = 890141583, content = "贴条正文", comment = true,
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.HIDDEN),
+        )
+        assertNull(server.last!!.form["hidden"])
     }
 
     @Test
@@ -472,10 +566,10 @@ class PostApiTest {
     @Test
     fun `post opt value ignores other switches and keeps follow push bit`() {
         // hidden / anonymous / replyOnce 都不进 post_opt
-        val mixed = PostApi.PostOptions(hidden = true, anonymous = true, replyOnce = true)
+        val mixed = PostApi.PostOptions(hidden = PostApi.PostHidden.HIDDEN, anonymous = true, replyOnce = true)
         assertNull(api.postOptValue(mixed, isNewTopic = false))
         // 位组合：当前仅 followPush 一位，OR 结果仍为 8192
-        val withPush = PostApi.PostOptions(hidden = true, anonymous = true, followPush = true)
+        val withPush = PostApi.PostOptions(hidden = PostApi.PostHidden.HIDDEN, anonymous = true, followPush = true)
         assertEquals(8192, api.postOptValue(withPush, isNewTopic = false))
     }
 
@@ -500,16 +594,16 @@ class PostApiTest {
     }
 
     @Test
-    fun `send reply anonymous posts anony 1 and omits hidden`() = runBlocking {
+    fun `send reply anonymous posts anony 1 and passes hidden`() = runBlocking {
         server.respond(replyOkFixture())
         api.sendReply(
             fid = -10000004, tid = 47523310, pid = 890141583, content = "回复正文",
-            options = PostApi.PostOptions(anonymous = true, hidden = true),
+            options = PostApi.PostOptions(anonymous = true, hidden = PostApi.PostHidden.HIDDEN),
         )
         val form = server.last!!.form
         assertEquals("1", form["anony"])
-        // hidden 回复不下发
-        assertNull(form["hidden"])
+        // 回复允许隐藏（2026-12-31 用户确认）
+        assertEquals("1", form["hidden"])
         assertNull(form["tpic_misc_bit1"])
     }
 

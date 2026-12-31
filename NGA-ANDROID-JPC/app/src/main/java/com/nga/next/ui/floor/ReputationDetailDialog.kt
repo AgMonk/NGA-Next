@@ -133,8 +133,7 @@ fun ReputationDetailDialog(
                                                 .clickable {
                                                     onDismiss()
                                                     onOpenForum(forum.fid)
-                                                }
-                                                .padding(vertical = 2.dp),
+                                                },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.primary,
                                         )

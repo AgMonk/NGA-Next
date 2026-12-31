@@ -228,7 +228,7 @@ class PostViewModelTest {
 
         val opt = repo.optionsCalls.single()
         requireNotNull(opt)
-        assertTrue(opt.hidden)
+        assertEquals(PostApi.PostHidden.HIDDEN, opt.hidden)
         assertTrue(opt.anonymous)
         assertTrue(opt.replyOnce)
         assertFalse(opt.followPush)

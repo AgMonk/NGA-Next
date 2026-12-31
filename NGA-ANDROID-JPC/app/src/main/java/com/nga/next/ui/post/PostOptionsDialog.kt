@@ -17,11 +17,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.nga.webapi.api.PostApi
 
 /**
- * 发帖选项（对齐旧 App `dialog_post_option.xml` 的四个开关）。
+ * 发帖选项（对齐旧 App `dialog_post_option.xml` 的四个开关 + 官方 post.js 的 hidden 三态）。
  *
- * @property hidden 隐藏（仅自己和版主可见）
+ * @property hidden 隐藏内容（仅版主可见）；提交值由 [hiddenParamOf] 结合初始隐藏态折算为
+ *   `PostApi.PostHidden`（0 不改变 / 1 隐藏 / 2 取消隐藏）
  * @property anonymous 匿名
  * @property replyOnce 单贴回复（2000 回复内楼主以外用户只能回一次）
  * @property followPush 同步到动态（关注者可从动态看到）
@@ -103,6 +105,21 @@ fun optionEnabled(
 }
 
 /**
+ * 「隐藏」提交三态（对齐官方 `genForm` 的 `_nochange / checked` 语义，`PostApi.PostHidden`）：
+ * - [initiallyHidden] == [checked] → `NOT_CHANGE`（不下发，等同 `hidden=0`）；
+ * - 原本未隐藏 → 勾选 = `HIDDEN`（`hidden=1`）；
+ * - 原本隐藏 → 取消勾选 = `CANCEL`（`hidden=2`）。
+ *
+ * 初始隐藏态来自 `prepare modify` 回包的 `hidden`（`if_hidden="1"` / `post_type & 2`）；
+ * new / reply / quote 没有既有帖子，调用方传 `initiallyHidden = false`。
+ */
+fun hiddenParamOf(initiallyHidden: Boolean, checked: Boolean): PostApi.PostHidden = when {
+    checked == initiallyHidden -> PostApi.PostHidden.NOT_CHANGE
+    checked -> PostApi.PostHidden.HIDDEN
+    else -> PostApi.PostHidden.CANCEL
+}
+
+/**
  * 发帖选项弹窗（纯 UI；不读网络、不持 VM）。
  *
  * 四个 `Switch` 对应 [PostOptions]；禁用项展示原因文案而不是静默置灰。
@@ -134,7 +151,7 @@ fun PostOptionsDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OptionRow(
                     label = "隐藏",
-                    hint = "(仅自己和版主可见)",
+                    hint = "(仅版主可见)",
                     checked = hidden,
                     rule = optionRule(PostOptionKey.Hidden, isNewTopic, isEditing),
                     onCheckedChange = { hidden = it },

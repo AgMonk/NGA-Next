@@ -167,18 +167,49 @@ class TopicReplyApiTest {
     }
 
     @Test
-    fun `send anonymous reply posts anony and omits hidden reply once`() = runBlocking {
+    fun `send anonymous reply posts anony hidden and omits reply once`() = runBlocking {
         server.respond(sendOkFixture())
         api.send(
             TopicReplyApi.QuickAction.REPLY, fid = -10000004, tid = 47523310, pid = 890141583,
             content = "回复内容",
-            options = PostApi.PostOptions(anonymous = true, hidden = true, replyOnce = true),
+            options = PostApi.PostOptions(
+                anonymous = true,
+                hidden = PostApi.PostHidden.HIDDEN,
+                replyOnce = true,
+            ),
         )
         val form = server.last!!.form
         assertEquals("1", form["anony"])
-        assertNull(form["hidden"])
+        // 回复/引用允许隐藏（2026-12-31 用户确认）：HIDDEN 下发 1
+        assertEquals("1", form["hidden"])
         assertNull(form["tpic_misc_bit1"])
         assertNull(form["reply_once"])
+
+        // 取消隐藏（编辑后的三态值）同样透传；NOT_CHANGE 不下发
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.QUOTE, fid = -10000004, tid = 47523310, pid = 890141583,
+            content = "[quote]…[/quote]",
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.CANCEL),
+        )
+        assertEquals("2", server.last!!.form["hidden"])
+
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.REPLY, fid = -10000004, tid = 47523310, pid = 890141583,
+            content = "回复内容",
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.NOT_CHANGE),
+        )
+        org.junit.Assert.assertNull(server.last!!.form["hidden"])
+
+        // 贴条（comment=1）不透传 hidden
+        server.respond(sendOkFixture())
+        api.send(
+            TopicReplyApi.QuickAction.COMMENT, fid = -10000004, tid = 47523310, pid = 890141583,
+            comment = true, content = "贴条内容",
+            options = PostApi.PostOptions(hidden = PostApi.PostHidden.HIDDEN),
+        )
+        org.junit.Assert.assertNull(server.last!!.form["hidden"])
     }
 
     @Test

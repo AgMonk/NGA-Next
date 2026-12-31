@@ -141,6 +141,8 @@ fun EditScreen(
     // prepare 晚到时把原文预填同步进受控 state；草稿已应用时把草稿同步回 VM（prepare 成功会覆盖 VM 字段）
     LaunchedEffect(state) {
         val ready = state as? EditUiState.Ready ?: return@LaunchedEffect
+        // 编辑回显：选项弹窗初始状态取 VM 的回显选项（含 prepare 的初始隐藏态）
+        optionsState = vm.options
         if (draftApplied) {
             vm.updateSubject(title)
             vm.updateContent(content)

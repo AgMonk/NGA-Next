@@ -131,6 +131,12 @@ class PostApi(private val client: NgaClient) {
         /** 上传校验码（12.4 新增附件用）。 */
         val auth: String = "",
         val attachUrl: String = "",
+        /**
+         * 当前是否处于隐藏状态（编辑回显用）。`[实测]` 2026-12-31 `pid=892203652`：
+         * 隐藏时 prepare 回 `if_hidden="1"` 且 `post_type & 2` 置位；未隐藏时 `if_hidden` 缺失。
+         * 注意 `post_type` 还含审核位等（实测编辑后为 512），不能按 `post_type == 0` 判未隐藏。
+         */
+        val hidden: Boolean = false,
     )
 
     /** 编辑结果；成功时 [newPid] 从 `__MESSAGE[6]`（`…&pid=<PID>&to=1`）解析。 */
@@ -168,15 +174,16 @@ class PostApi(private val client: NgaClient) {
      * 发帖 / 回复选项（接口层自有模型，不依赖 App 层枚举）。对应 web-vite `SendPostParams`
      * 的开关子集（`NGA-WEB-VITE/src/api/post.ts`）。
      *
-     * 作用域（官方 `post.js` 表单分支，PostApi.md §2）：
-     * - [hidden] 仅新主题 / 编辑有意义，回复不下发；取值 `1`=仅版主可见；
+     * @property hidden 隐藏（仅版主可见）提交三态（官方 `post.js` 表单 `hidden` 字段 / 实测 2026-12-31）：
+     *   [PostHidden.NOT_CHANGE]=不改变（不下发）、[PostHidden.HIDDEN]=`1` 隐藏、[PostHidden.CANCEL]=`2` 取消隐藏；
+     *   new / reply / quote / modify 均适用（贴条 comment=1 除外）。
      * - [anonymous] 编辑态（modify）禁用，丢弃不下发；
      * - [replyOnce] 仅新主题（「每个用户只可回复一次」），折进 `tpic_misc_bit1` 位 `2^30`；
      *   回复 / 引用 / 编辑丢弃（旧字段 `reply_once` 已废弃，不再发送）；
      * - [followPush] 仅回复 / 引用（「同步动态并通知我」），并入 `post_opt` 位，新主题丢弃。
      */
     data class PostOptions(
-        val hidden: Boolean = false,
+        val hidden: PostHidden = PostHidden.NOT_CHANGE,
         val anonymous: Boolean = false,
         val replyOnce: Boolean = false,
         val followPush: Boolean = false,
@@ -185,6 +192,18 @@ class PostApi(private val client: NgaClient) {
             /** 全关（既有调用点不传选项时的默认形态）。 */
             val NONE = PostOptions()
         }
+    }
+
+    /** 「隐藏」提交三态（官方 `genForm` 的 `_nochange / checked` 语义，`hidden` 字段值）。 */
+    enum class PostHidden(val value: Int) {
+        /** 不改变（不下发，等同 `hidden=0`）。 */
+        NOT_CHANGE(0),
+
+        /** 隐藏内容，仅版主可见（`hidden=1`）。 */
+        HIDDEN(1),
+
+        /** 取消隐藏（`hidden=2`）。 */
+        CANCEL(2),
     }
 
     /**
@@ -224,8 +243,16 @@ class PostApi(private val client: NgaClient) {
             existing = parseExistingAttachments(data["attachs"]),
             auth = data.str("auth") ?: "",
             attachUrl = data.str("attach_url") ?: "",
+            hidden = parseHidden(data),
         )
     }
+
+    /**
+     * prepare 回包的隐藏态：`if_hidden == "1"`（`[实测]` 隐藏时下发、未隐藏缺失）或
+     * `post_type & 2`（官方 `_POST_IF_HIDDEN = 2` 位；`post_type` 另含审核位等，不能按 ==0 判）。
+     */
+    private fun parseHidden(data: JsonObject): Boolean =
+        data.str("if_hidden") == "1" || ((data.str("post_type")?.toIntOrNull() ?: 0) and 2) != 0
 
     /**
      * 回复准备（12.11 第三方表情包上传）：`action=reply` 只读 prepare，取附件上传所需的
@@ -651,8 +678,8 @@ class PostApi(private val client: NgaClient) {
      * 提交回复（12.2，`action=reply`）。成功判定同 [sendNew]：`data.__MESSAGE[0]` 为空 = 成功，
      * `[1]` 文案、`[6]` 跳转链接（`#pid<PID>Anchor`）解析新 pid。
      *
-     * [options] 可选回复开关；默认 null 等价全关。回复生效：[PostOptions.anonymous] /
-     * [PostOptions.followPush]（`post_opt` 位）；[PostOptions.hidden] /
+     * [options] 可选回复开关；默认 null 等价全关。回复/引用生效：[PostOptions.anonymous] /
+     * [PostOptions.followPush]（`post_opt` 位）/ [PostOptions.hidden]（三态，贴条 comment=1 不下发）；
      * [PostOptions.replyOnce] 仅新主题，回复丢弃。[comment] 贴条（comment=1）。
      */
     suspend fun sendReply(
@@ -684,7 +711,7 @@ class PostApi(private val client: NgaClient) {
             put("lite", "htmljs")
             attachmentsRaw?.let { put("attachments", it) }
             checkRaw?.let { put("attachments_check", it) }
-            putOptions(options, isNewTopic = false, isModify = false)
+            putOptions(options, isNewTopic = false, isModify = false, allowHidden = !comment)
             put("__inchst", "UTF8")
         }
         val raw = client.postRaw("/post.php", query, body, DecodeMode.GB18030)
@@ -719,10 +746,12 @@ class PostApi(private val client: NgaClient) {
         options: PostOptions?,
         isNewTopic: Boolean,
         isModify: Boolean,
+        allowHidden: Boolean = true,
     ) {
         options ?: return
-        // 隐藏：仅新主题 / 编辑有意义，回复不下发
-        if (options.hidden && (isNewTopic || isModify)) put("hidden", "1")
+        // 隐藏：三态（0 不改变不下发 / 1 隐藏 / 2 取消隐藏）；new / reply / quote / modify 均适用，
+        // 贴条（comment=1）由调用方以 allowHidden=false 排除。
+        if (allowHidden && options.hidden != PostHidden.NOT_CHANGE) put("hidden", options.hidden.value.toString())
         // 匿名：编辑态官方禁用（`post.js:1923` 的 `mode!=__MODIFY` 分支），丢弃不下发
         if (options.anonymous && !isModify) put("anony", "1")
         // 回复仅一次：官方/旧 App 口径，把 2^30 位写进 tpic_misc_bit1；仅新主题，旧字段 reply_once 不再发送

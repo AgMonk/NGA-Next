@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.nga.next.data.PostRepository
 import com.nga.next.ui.post.AttachmentPick
 import com.nga.next.ui.post.attachmentExtAllowed
+import com.nga.next.ui.post.hiddenParamOf
 import com.nga.next.ui.post.PostOptions as AppPostOptions
 import com.nga.next.ui.post.smartPostSubmit
 import com.nga.webapi.api.PostApi
@@ -200,7 +201,8 @@ class PostViewModel(
                         val full = selectedKey?.let { it.name + s } ?: s
                         val att = _attachments.value
                         val apiOptions = PostApi.PostOptions(
-                            hidden = options.hidden,
+                            // 新主题没有既有隐藏态：勾选 → hidden=1，未勾选 → 不下发
+                            hidden = hiddenParamOf(initiallyHidden = false, checked = options.hidden),
                             anonymous = options.anonymous,
                             replyOnce = options.replyOnce,
                             followPush = options.followPush,

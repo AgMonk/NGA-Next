@@ -1,5 +1,7 @@
 package com.nga.next.ui.post
 
+import com.nga.webapi.api.PostApi
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -74,5 +76,15 @@ class PostOptionsTest {
         assertTrue(out.anonymous)
         assertTrue(out.replyOnce)
         assertFalse(out.followPush)
+    }
+
+    @Test
+    fun `hiddenParamOf 按初始隐藏态折算三态`() {
+        // 原本未隐藏：不勾选 → 不改变；勾选 → 隐藏(1)
+        assertEquals(PostApi.PostHidden.NOT_CHANGE, hiddenParamOf(initiallyHidden = false, checked = false))
+        assertEquals(PostApi.PostHidden.HIDDEN, hiddenParamOf(initiallyHidden = false, checked = true))
+        // 原本隐藏：保持勾选 → 不改变；取消勾选 → 取消隐藏(2)
+        assertEquals(PostApi.PostHidden.NOT_CHANGE, hiddenParamOf(initiallyHidden = true, checked = true))
+        assertEquals(PostApi.PostHidden.CANCEL, hiddenParamOf(initiallyHidden = true, checked = false))
     }
 }

@@ -334,10 +334,50 @@ class EditViewModelTest {
 
         val opt = repo.sendCalls.single().options
         requireNotNull(opt)
-        assertTrue(opt.hidden)
+        // 原帖未隐藏，勾选隐藏 → hidden=1（HIDDEN）
+        assertEquals(PostApi.PostHidden.HIDDEN, opt.hidden)
         assertFalse(opt.anonymous)
         assertFalse(opt.replyOnce)
         assertFalse(opt.followPush)
+    }
+
+    @Test
+    fun `hidden option echoes prepare state and submits tri state`() = runTest {
+        val repo = FakePostRepository()
+        repo.nextPrepared = repo.nextPrepared.copy(hidden = true)
+        val vm = EditViewModel(repo, tid = 44276715, pid = 835170143)
+        advanceUntilIdle()
+
+        // prepare 回显：初始隐藏、选项默认勾选
+        assertTrue(vm.initiallyHidden)
+        assertTrue(vm.options.hidden)
+
+        // 不改选项直接保存 → NOT_CHANGE（不下发）
+        vm.updateContent("改后正文")
+        vm.submit()
+        advanceUntilIdle()
+        assertEquals(PostApi.PostHidden.NOT_CHANGE, repo.sendCalls.last().options!!.hidden)
+
+        // 取消勾选保存 → CANCEL（hidden=2）
+        vm.setOptions(AppPostOptions(hidden = false))
+        vm.submit()
+        advanceUntilIdle()
+        assertEquals(PostApi.PostHidden.CANCEL, repo.sendCalls.last().options!!.hidden)
+    }
+
+    @Test
+    fun `visible post stays not change unless hidden is checked`() = runTest {
+        val repo = FakePostRepository()
+        val vm = EditViewModel(repo, tid = 44276715, pid = 835170143)
+        advanceUntilIdle()
+
+        assertFalse(vm.initiallyHidden)
+        assertFalse(vm.options.hidden)
+
+        vm.updateContent("改后正文")
+        vm.submit()
+        advanceUntilIdle()
+        assertEquals(PostApi.PostHidden.NOT_CHANGE, repo.sendCalls.last().options!!.hidden)
     }
 
     // ---------- 最近附件（12.6） ----------

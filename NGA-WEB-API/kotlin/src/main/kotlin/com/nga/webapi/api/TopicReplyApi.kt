@@ -149,9 +149,12 @@ class TopicReplyApi(private val client: NgaClient) {
             put("lite", "htmljs")
             attachmentsRaw?.let { put("attachments", it) }
             checkRaw?.let { put("attachments_check", it) }
-            // 回复作用域：匿名可下发；同步动态并入 post_opt 位；隐藏 / 单贴回复仅新主题，回复丢弃
+            // 回复作用域：匿名可下发；同步动态并入 post_opt 位；隐藏三态回复/引用可下发（贴条不带）；单贴回复仅新主题
             options?.let { opt ->
                 if (opt.anonymous) put("anony", "1")
+                if (!comment && opt.hidden != PostApi.PostHidden.NOT_CHANGE) {
+                    put("hidden", opt.hidden.value.toString())
+                }
                 if (!comment && opt.followPush) put("post_opt", OPT_REPLY_FOLLOW_PUSH.toString())
             }
             put("__inchst", "UTF8")
