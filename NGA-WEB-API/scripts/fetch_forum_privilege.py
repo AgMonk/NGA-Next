@@ -2,12 +2,18 @@
 # -*- coding: utf-8 -*-
 """扫描全部版面的 view_privilege 权限页，提取“可以发布主题”的声望种类与门槛。
 
+流程：get_all_forums 取版面索引 → 对每个版面请求 thread.php 取 `__F.sub_forums`
+（排除合集：key 前缀 `t` 或 `bit & 16`）BFS 展开补齐索引（get_all_forums 漏掉的
+子版面，如 fid=-61285727 的子版面 428）→ 对全部目标版面逐个请求 view_privilege。
+thread.php 匿名返回 403「未登录」时用 `--cookie` / 环境变量 NGA_COOKIE 带 Cookie
+重试一次，仍失败则放弃（仅计入 subforum_unauth，不算失败）。
+
 产出（默认写入 NGA-WEB-API/data/）：
   - forum-privilege.json     结构化基线：kinds(种类ID→名称，uid 派生名不入库) + forums(fid→[[种类ID, 最低门槛], ...])
                              + forumNames(fid→版面名，仅收录 forums 中的版面)
   - forum-privilege-raw.csv  原始文本留档：fid,forum_name,topic_section（“满足以下条件可以发布主题”段原始 HTML）
 
-仅依赖 Python 标准库；匿名访问即可，无需 Cookie。
+仅依赖 Python 标准库；匿名访问即可（thread.php 的 403 版面可配 Cookie 兜底）。
 """
 
 import argparse
@@ -29,6 +35,8 @@ DEFAULT_DELAY = 1.5
 DEFAULT_JITTER = 0.3
 BACKOFF_SECONDS = [10, 30, 60]
 REQUEST_TIMEOUT = 20
+COOKIE_ENV = "NGA_COOKIE"
+DEFAULT_MAX_DEPTH = 6
 
 # 已人工确认的种类名称（扫描不到时也保留在 baseline 中）
 KNOWN_KINDS = {
@@ -118,6 +126,164 @@ def parse_topic_requirements(raw_html):
     return {"has_section": True, "raw_section": raw_section, "requirements": requirements, "suspicious": suspicious}
 
 
+def thread_base_from(api_base):
+    """由 --base 推出同源 thread.php 地址（`.../nuke.php` → `.../thread.php`）。"""
+    if api_base.endswith("/nuke.php"):
+        return api_base[: -len("nuke.php")] + "thread.php"
+    if "/" in api_base:
+        return api_base.rsplit("/", 1)[0] + "/thread.php"
+    return api_base.rstrip("/") + "/thread.php"
+
+
+def build_cookie_headers(cookie, mode):
+    """把 Cookie 字符串转成请求头。
+
+    mode=cookie：直接发 `Cookie`（直连 bbs.nga.cn，GitHub Actions 用）；
+    mode=x-nga-account：解析 uid/cid 发 `X-Nga-Account`（本地 nginx 反代会按它注入 Cookie）。
+    """
+    cookie = (cookie or "").strip()
+    if not cookie:
+        return {}
+    if mode == "x-nga-account":
+        pairs = {}
+        for part in cookie.split(";"):
+            if "=" in part:
+                key, value = part.strip().split("=", 1)
+                pairs[key.strip()] = value.strip()
+        return {
+            "X-Nga-Account": json.dumps(
+                {"uid": pairs.get("ngaPassportUid", ""), "cid": pairs.get("ngaPassportCid", "")}
+            )
+        }
+    return {"Cookie": cookie}
+
+
+def parse_sub_forums(raw):
+    """解析 __F.sub_forums，返回 [(fid, 版面名)]（仅版面条目，已排除合集）。
+
+    形态：dict，key 为 `t<stid>`（合集）或 `<fid>`（版面），value 为
+    `[id, name, desc, mirrorId, bit]`（数字键对象形态按 "0".."4" 取值）。
+    合集判据：key 以 `t` 开头 或 `bit & 16`（全量实测两者完全一致）。
+    """
+    out = []
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        if isinstance(value, list) and len(value) >= 5:
+            fid_raw, name_raw, bit_raw = value[0], value[1], value[4]
+        elif isinstance(value, dict):
+            fid_raw, name_raw, bit_raw = value.get("0"), value.get("1"), value.get("4")
+        else:
+            continue
+        try:
+            fid = int(fid_raw)
+            bit = int(bit_raw or 0)
+        except (TypeError, ValueError):
+            continue
+        if str(key).startswith("t") or (bit & 16):
+            continue
+        name = str(name_raw or "").strip()
+        if not name:
+            continue
+        out.append((fid, name))
+    return out
+
+
+def fetch_subforums(thread_base, fid, cookie_headers, stats, failures):
+    """请求单个版面的 thread.php 取子版面。
+
+    403 未登录时带 Cookie 重试一次，仍 403 则放弃（不计入失败）；
+    410/服务器忙/5xx/网络错误按 BACKOFF_SECONDS 退避重试，重试耗尽才计入失败。
+    返回 (http_code, items|None, used_cookie)。
+    """
+    url = f"{thread_base}?fid={fid}&__output=11&__inchst=UTF8"
+    attempt = 0
+    used_cookie = False
+    while True:
+        code, body, elapsed_ms, err = http_get(url, REQUEST_TIMEOUT, cookie_headers if used_cookie else None)
+        text = body.decode("utf-8", "replace") if body else ""
+        busy = code == 410 or "服务器忙" in text
+        stats["subforum_requests"] += 1
+        if used_cookie:
+            stats["subforum_cookie_requests"] += 1
+        if busy:
+            stats["busy_events"] += 1
+        if is_retryable(code, text) and attempt < len(BACKOFF_SECONDS):
+            wait = BACKOFF_SECONDS[attempt]
+            attempt += 1
+            stats["retries"] += 1
+            print(f"[sub fid={fid}] 触发重试，等待 {wait}s", flush=True)
+            time.sleep(wait)
+            continue
+        if code == 403 and not used_cookie and cookie_headers:
+            used_cookie = True
+            attempt = 0
+            continue
+        if code == 403:
+            stats["subforum_unauth"] += 1
+            print(f"[sub fid={fid}] 403 未登录，放弃（{'带 Cookie 仍失败' if used_cookie else '无 Cookie'}）", flush=True)
+            return code, None, used_cookie
+        if code == 404:
+            stats["subforum_notfound"] += 1
+            return code, None, used_cookie
+        if code != 200:
+            print(f"[sub fid={fid}] http={code} err={err}", flush=True)
+            failures.append((fid, f"subforum {f'HTTP {code}' if code else f'network error (attempt {attempt})'}"))
+            stats["subforum_failed"] += 1
+            return code, None, used_cookie
+        try:
+            payload = json.loads(text)
+            raw = ((payload.get("data") or {}).get("__F") or {}).get("sub_forums")
+        except Exception as exc:
+            print(f"[sub fid={fid}] 解析失败: {exc}", flush=True)
+            failures.append((fid, f"subforum parse: {exc}"))
+            stats["subforum_failed"] += 1
+            return code, None, used_cookie
+        stats["subforum_ok"] += 1
+        if used_cookie:
+            stats["subforum_cookie_ok"] += 1
+        return code, parse_sub_forums(raw), used_cookie
+
+
+def expand_index(thread_base, index_forums, cookie_headers, stats, failures, args):
+    """以 get_all_forums 为种子 BFS 展开 __F.sub_forums 子版面（排除合集）。
+
+    返回 (names_by_fid, added_fids)；names_by_fid 中索引原有名称优先。
+    """
+    names = dict(index_forums)
+    added = []
+    queue = [(fid, 0) for fid, _ in index_forums]
+    expanded = set()
+    t0 = time.time()
+    done = 0
+    total_planned = len(queue)
+    while queue:
+        fid, depth = queue.pop(0)
+        if fid in expanded:
+            continue
+        expanded.add(fid)
+        code, items, _used_cookie = fetch_subforums(thread_base, fid, cookie_headers, stats, failures)
+        if code == 200 and items is not None:
+            for sid, sname in items:
+                if sid in names:
+                    continue
+                names[sid] = sname
+                added.append(sid)
+                if depth + 1 < args.max_depth:
+                    queue.append((sid, depth + 1))
+                    total_planned += 1
+        done += 1
+        if done % 20 == 0 or not queue:
+            print(
+                f"[sub {done}/{total_planned}] elapsed={round(time.time() - t0)}s "
+                f"added={len(added)} unauth={stats['subforum_unauth']} failed={stats['subforum_failed']}",
+                flush=True,
+            )
+        if queue:
+            time.sleep(max(0.0, args.delay + random.uniform(0, max(0.0, args.jitter))))
+    return names, added
+
+
 def fetch_index(api_base, timeout=REQUEST_TIMEOUT):
     """获取 get_all_forums，返回 [(fid, 版面名)]（已剔除合集、按 fid 去重升序）。"""
     url = f"{api_base}?__lib=nga_index&__act=get_all_forums&__output=11&__inchst=UTF8"
@@ -148,9 +314,12 @@ def fetch_index(api_base, timeout=REQUEST_TIMEOUT):
     return sorted(forums.items())
 
 
-def http_get(url, timeout):
+def http_get(url, timeout, headers=None):
     """带 UA 的单次 GET，返回 (status, body_bytes, elapsed_ms, err)。"""
-    req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT})
+    req_headers = {"User-Agent": DEFAULT_USER_AGENT}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, headers=req_headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     start = time.time()
     try:
@@ -251,7 +420,20 @@ def main():
     parser.add_argument("--jitter", type=float, default=DEFAULT_JITTER)
     parser.add_argument("--start", type=int, default=0, help="跳过前 N 个版面（调试用）")
     parser.add_argument("--limit", type=int, default=0, help="只扫描前 N 个版面（0=全部，调试用）")
-    parser.add_argument("--fid", type=int, action="append", default=None, help="只扫描指定 fid（可多次）")
+    parser.add_argument("--fid", type=int, action="append", default=None, help="只扫描指定 fid（可多次，不展开子版面）")
+    parser.add_argument("--no-subforums", action="store_true", help="不通过 thread.php 展开子版面（仅用 get_all_forums 索引）")
+    parser.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH, help="子版面 BFS 展开的最大深度（默认 6）")
+    parser.add_argument(
+        "--cookie",
+        default=os.environ.get(COOKIE_ENV, ""),
+        help=f"thread.php 返回 403 未登录时用于重试的 Cookie 串（默认取环境变量 {COOKIE_ENV}）",
+    )
+    parser.add_argument(
+        "--cookie-mode",
+        choices=("cookie", "x-nga-account"),
+        default="cookie",
+        help="Cookie 发送方式：cookie=直接发 Cookie 头（直连 bbs）；x-nga-account=发 X-Nga-Account（本地 nginx 反代）",
+    )
     parser.add_argument("--out", default=DEFAULT_OUT_JSON)
     parser.add_argument("--raw-csv", default=DEFAULT_OUT_CSV)
     parser.add_argument("--dry-run", action="store_true", help="不写文件，只输出统计")
@@ -259,14 +441,6 @@ def main():
 
     t0 = time.time()
     all_forums = fetch_index(args.base)
-    if args.fid:
-        targets = [(fid, dict(all_forums).get(fid, "")) for fid in args.fid]
-    else:
-        targets = all_forums[args.start :]
-        if args.limit:
-            targets = targets[: args.limit]
-    print(f"索引版面 {len(all_forums)} 个，本次扫描 {len(targets)} 个，间隔 {args.delay}s（+随机 {args.jitter}s）", flush=True)
-
     stats = {
         "requests": 0,
         "busy_events": 0,
@@ -279,11 +453,45 @@ def main():
         "requirement_entries": 0,
         "derived_entries": 0,
         "suspicious": 0,
+        "subforum_requests": 0,
+        "subforum_ok": 0,
+        "subforum_cookie_requests": 0,
+        "subforum_cookie_ok": 0,
+        "subforum_unauth": 0,
+        "subforum_notfound": 0,
+        "subforum_failed": 0,
     }
     kinds = {}
     forum_reqs = {}
     csv_rows = []
     failures = []
+
+    index_by_fid = dict(all_forums)
+    names_by_fid = dict(index_by_fid)
+    subforum_added = []
+    if args.fid:
+        targets = [(fid, index_by_fid.get(fid, "")) for fid in args.fid]
+    else:
+        if not args.no_subforums:
+            cookie_headers = build_cookie_headers(args.cookie, args.cookie_mode)
+            thread_base = thread_base_from(args.base)
+            print(
+                f"展开子版面索引：种子 {len(all_forums)} 个，thread.php={thread_base}，"
+                f"Cookie={'有' if cookie_headers else '无'}（mode={args.cookie_mode}），最大深度 {args.max_depth}",
+                flush=True,
+            )
+            names_by_fid, subforum_added = expand_index(
+                thread_base, all_forums, cookie_headers, stats, failures, args
+            )
+            print(f"子版面展开完成：新增 {len(subforum_added)} 个版面，总版面 {len(names_by_fid)} 个", flush=True)
+        targets = sorted(names_by_fid.items())[args.start :]
+        if args.limit:
+            targets = targets[: args.limit]
+    print(
+        f"索引版面 {len(all_forums)} 个（子版面补充 {len(names_by_fid) - len(all_forums)} 个），"
+        f"本次扫描 {len(targets)} 个，间隔 {args.delay}s（+随机 {args.jitter}s）",
+        flush=True,
+    )
 
     for i, (fid, name) in enumerate(targets):
         code, text, attempts, busy = fetch_privilege(args.base, fid, stats, args)
@@ -347,13 +555,13 @@ def main():
         kinds.setdefault(kind, name)
     kinds_sorted = {str(k): kinds[k] for k in sorted(kinds)}
     forums_sorted = {str(fid): forum_reqs[fid] for fid in sorted(forum_reqs)}
-    names_by_fid = dict(all_forums)
     forum_names_sorted = {str(fid): names_by_fid.get(fid, "") for fid in sorted(forum_reqs)}
 
     elapsed = round(time.time() - t0)
     summary = {
         **stats,
         "targets": len(targets),
+        "subforum_added": len(subforum_added),
         "kinds": len(kinds_sorted),
         "forums_with_requirement": len(forums_sorted),
         "elapsed_s": elapsed,
@@ -368,6 +576,7 @@ def main():
         "forums": len(targets),
         "withRequirement": len(forums_sorted),
         "kinds": len(kinds_sorted),
+        "subForums": len(subforum_added),
     }
     write_outputs(args.out, args.raw_csv, kinds_sorted, forums_sorted, forum_names_sorted, counts)
     write_raw_csv(args.raw_csv, sorted(csv_rows, key=lambda r: r[0]))

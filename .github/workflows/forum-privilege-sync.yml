@@ -13,7 +13,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     # 需要推送 commit：GITHUB_TOKEN 默认只读，必须显式申请写权限
     permissions:
       contents: write
@@ -29,6 +29,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Run fetch_forum_privilege.py
+        env:
+          # thread.php 匿名返回 403「未登录」的版面用该 Cookie 重试一次（保密串，仓库 Secrets 配置）
+          NGA_COOKIE: ${{ secrets.NGA_COOKIE }}
         run: |
           python3 --version
           python3 NGA-WEB-API/scripts/fetch_forum_privilege.py
