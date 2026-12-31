@@ -41,7 +41,7 @@
 
 ## 分支模型（main + 按模块拆分的 dev-{模块}-{目标版本号} 临时分支）
 
-- **`main`：正式发布分支**。只接收从临时开发分支合并过来的发布提交；以下仓库级内容不属于某个客户端版本，可直接在 `main` 提交（不触发正式版发布）：根 `AGENTS.md`、`SKILLS/**`、`.github/workflows/**`；自动化同步工作流（`NGA-OFFICIAL-JS - 官方脚本同步`、`NGA-BBSCODE-SMILES - 表情数据同步`）直接向 `main` 提交同步数据也属例外。其他代码与模块内文档不要直接提交到 `main`。
+- **`main`：正式发布分支**。只接收从临时开发分支合并过来的发布提交；以下仓库级内容不属于某个客户端版本，可直接在 `main` 提交（不触发正式版发布）：根 `AGENTS.md`、`SKILLS/**`、`.github/workflows/**`；自动化同步工作流（`NGA-OFFICIAL-JS - 官方脚本同步`、`NGA-BBSCODE-SMILES - 表情数据同步`、`NGA-WEB-API - 版面声望门槛同步`）直接向 `main` 提交同步数据也属例外。其他代码与模块内文档不要直接提交到 `main`。
 - **不常驻 `dev` 分支**。Android 与 Web 各自使用独立的临时分支，**一个开发分支里不得混杂 Android 与 Web 两端的提交**：
   - Android：`dev-android-{目标版本号}`（如 `dev-android-0.1.6`），只放 `NGA-ANDROID-JPC` 及其依赖（`NGA-WEB-API/kotlin`、`NGA-BBSCODE-TO-JSON`、`NGA-WEB-API/documents` 契约回灌等）的改动；
   - Web：`dev-web-{目标版本号}`（如 `dev-web-0.1.5`），只放 `NGA-WEB-VITE` 及其依赖（`NGA-WEB-API/documents` 契约回灌等）的改动；

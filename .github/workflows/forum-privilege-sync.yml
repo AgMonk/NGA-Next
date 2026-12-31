@@ -1,0 +1,45 @@
+name: NGA-WEB-API - 版面声望门槛同步
+
+on:
+  schedule:
+    # 每周日 UTC 14:00 = 北京时间周日 22:00
+    - cron: '0 14 * * 0'
+  workflow_dispatch:          # 允许手动触发
+
+concurrency:
+  group: forum-privilege-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # 需要推送 commit：GITHUB_TOKEN 默认只读，必须显式申请写权限
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup git
+        run: |
+          git config user.name "forum-privilege-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run fetch_forum_privilege.py
+        run: |
+          python3 --version
+          python3 NGA-WEB-API/scripts/fetch_forum_privilege.py
+
+      - name: Commit & push
+        run: |
+          git add NGA-WEB-API/data/forum-privilege.json NGA-WEB-API/data/forum-privilege-raw.csv
+          if git diff --cached --quiet; then
+            echo "版面声望门槛数据无变化，跳过 commit"
+            exit 0
+          fi
+          DATE=$(date -u +%Y-%m-%d)
+          git commit -m "web-api: 同步版面声望门槛数据 $DATE"
+          git push origin HEAD
