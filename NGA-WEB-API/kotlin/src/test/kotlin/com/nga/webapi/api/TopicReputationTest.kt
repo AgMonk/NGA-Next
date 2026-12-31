@@ -63,7 +63,7 @@ class TopicReputationTest {
         assertEquals(61, table.kind)
         assertEquals("   ", table.name)
         assertEquals(
-            mapOf(91 to "脱非入欧", -61285727 to "用户笨猫汤(61285727)的声望"),
+            mapOf(91 to "脱非入欧"),
             table.names,
         )
         assertEquals(table.names, TopicUserTables.reputationNames(obj))

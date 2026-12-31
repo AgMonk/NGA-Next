@@ -400,6 +400,15 @@ curl -sS \
 - 文本归一：去标签、`<br>` 换行、HTML 实体**两遍**解码（先解成数字实体再解成字符）。
 - **`fid` 可以是负数**（游戏版：`少前2：追放` `-195362`、`汽车俱乐部` `-343809`），判「无效 fid」只能写 `fid == 0`；`56:` 这类 2 位业务码在 App 侧 `ErrorText.stripServerCode()` 也要能剥掉（正则 `\d{1,4}`）。
 
+### 7.1 发布主题声望条件、uid 派生名与基线数据（`[实测 + 设计]` 2026-12-31）
+
+1. **条件语法（`[实测]` 全量 376 个有效版面）**：`view_privilege` 权限页「满足以下条件可以发布主题」段（标题含「可以发布主题」即可）里的声望要求形如 ``声望`名称(kind)`不少于门槛``；同一段可有多条（AND 关系，实测 5 个版面存在多个声望条件或组合门槛，如 `fid=-61285727` 为 `[[91,-500],[-61285727,0]]`）；门槛可为负数（实测分布以 `-500`、`0`、`1` 为主，最低 `-2000`）。操作符「大于 / 超过 N」按 `门槛 = N + 1` 归一到「不少于」。不同版面可共用同一声望种类 ID。
+2. **uid 派生个人声望名**：`kind < 0` 且名称匹配 `^用户.*\((\d+)\)的声望$`、数字部分等于 `-kind`（如 `用户笨猫汤(61285727)的声望(-61285727)`）属于按 uid 派生的个人版面声望名：**不写入种类名缓存、不持久化**，展示时按 `uid = -kind` 查用户名并拼回 `用户{username}({uid})的声望（{kind}）`；`__U.__REPUTATIONS` 同步过滤此类名称。人工确认内置 `61 = N币`。
+3. **扫描脚本与仓库兜底数据**：`NGA-WEB-API/scripts/fetch_forum_privilege.py` 先 `get_all_forums`（`__output=11&__inchst=UTF8`）取全部版面，再带 1.5s + jitter 单线程限流遍历 `view_privilege`；实测 376/376 HTTP 200、410=0、重试=0、总耗时约 709s（单请求 avg 215ms / p95 541ms / max 3.4s），全部版面都有「可以发布主题」段，335 版有要求（340 条，其中 5 版为多条件）、仓库保存 242 个非派生种类 ID（要求中出现 265 个种类 ID，含 24 个 uid 派生个人声望种类，派生名不入库）。GitHub Actions `.github/workflows/forum-privilege-sync.yml` 每周同步：
+   - `NGA-WEB-API/data/forum-privilege.json`：`{version:1, generatedAt, counts:{forums,withRequirement,kinds}, kinds:{kind:name}, forums:{fid:[[kind,threshold],...]}}`（无要求版面不入 `forums`）；内容不变时保留旧 `generatedAt`；
+   - `NGA-WEB-API/data/forum-privilege-raw.csv`：`fid,forum_name,topic_section`（原始文本仅保留用于解析的「满足以下条件可以发布主题」段，留档备查）。
+4. **客户端契约**：两端解析口径一致（Kotlin `PrivilegePage.forumReputationInfo()` / TS `parseForumReputationFromHtml`）：只把标题含「可以发布主题」段的条件作为发布主题门槛，种类名从整页条件收集并跳过 uid 派生名。读取采用「基线 + 本地观察覆盖」：覆盖层同 fid 新观察值覆盖旧值（空列表也覆盖，表示门槛取消），读取时覆盖层优先、基线兜底；权限弹窗加载成功即顺手写入。Web 基线在构建时导入 JSON，覆盖层写 localStorage `nga-next:forum-reputation-cache`（JSON 经 gzip + base64 压缩，不支持 `CompressionStream` 时退化 `raw:` 原文）；Android 基线经 Gradle `syncForumPrivilegeAsset` 复制进 assets（`forum-privilege.json`），覆盖层写独立 MMKV `forum_reputation`，并在 `NgaApp` 启动时注入种类名基线（`ReputationKindStore.setBaseline` + 内置 61）。
+
 ## 8. 搜索用户发布的主题 `[权威]`（Kotlin 无对应方法）
 
 - 官方 JS：搜索分支 `au` 生成 `/thread.php?__inchst=UTF8&author=<encodeURIComponent(k.value)>`；`commonSpec.js:1205-1211`。

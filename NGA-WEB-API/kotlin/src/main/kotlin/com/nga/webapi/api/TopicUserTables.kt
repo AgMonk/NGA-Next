@@ -3,6 +3,7 @@ package com.nga.webapi.api
 import com.nga.webapi.core.LooseJson
 import com.nga.webapi.model.CustomLevel
 import com.nga.webapi.model.MedalInfo
+import com.nga.webapi.model.isUidDerivedReputationName
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -100,6 +101,8 @@ internal object TopicUserTables {
                 val kind = rawKind.toIntOrNull() ?: return@forEach
                 val rec = entry as? JsonObject ?: return@forEach
                 val name = rec.get("0")?.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
+                // 「用户xxx(uid)的声望」按 uid 派生，不入缓存；展示时按 uid 查用户名拼回。
+                if (isUidDerivedReputationName(kind, name)) return@forEach
                 put(kind, name)
             }
         }
