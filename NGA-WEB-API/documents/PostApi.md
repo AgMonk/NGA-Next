@@ -106,7 +106,7 @@ curl -sS -X POST \
 | `post_content` | string | 是 | body | 服务端按 **GBK 字节**校验 `6~65530 byte`（文案 `2048:内容过短或过长(6~65530 byte)`）；web-vite 新主题/编辑至少 3 字符，回复/引用不拦最短长度、少于 6 字自动补 `[b][/b]`，贴条上限 420 字符 | 字符 | JS 前端校验；Kotlin 会补 `[b][/b]` 并对非 GBK 字符转 `&#码点;` 实体（`encodeNotGbk`）；web-vite 也对非 GBK 字符转实体（`utils/gbkSafe.ts`）。**含 GBK 外字符（emoji 等）服务端 GBK 转码失败会误报 2048**，见下方实测补充（2026-12-12） | `[权威]` `post.js:3340-3344,3637`；`[次要]` `PostParamBuilder.kt:45-51`；`[实测]` 2026-12-12 | GBK 外字符触发 2048 已实测 |
 | `attachments` / `attachments_check` | string | 否 | body | `tab` 分隔的附件串 | — | 来自上传响应 | `[权威]` `common.js:426-427`、`post.js:3641-3642`；`[次要]` `PostParamBuilder.kt:70-73` | 静态推导 |
 | `mention` | string | 否 | body | `tab` 分隔用户名 | — | JS/Kotlin 从 `[@xxx]` 提取（官方 `post.js:3564-3579`：`[@` + 2~30 字符 + `]` → trim → 去重保序 → 最多 5 个 → `\t` 拼接），无匹配不下发；对 new/reply/quote/modify/贴条均生效。客户端正则用 `[^\]\r\n]{2,30}?` 替代官方 `.{2,30}?`：官方 `.` 会跨过 `]` 把多个提及并成一段，单条结果不变。**正文渲染**：`[@xxx]` 渲染为用户中心入口（官方 `bbscode.js:840`），点击解析规则为「纯数字优先按用户名反查，查不到再按 uid」（`SearchApi.resolveUserByNameOrUid` / web `resolveUserByNameOrUid`，2026-12-21） | `[权威]` `post.js:3564-3579,3638`、`bbscode.js:840`；`[次要]` `PostApi.mentionOf`、`SearchApi.resolveUserByNameOrUid`；web-vite `extractMention` / `resolveUserByNameOrUid`；Android `BbCodeMentions` | 静态推导 + 单测 |
-| `hidden` | int | 否 | body | 仅版主可见 | — | 隐藏帖子 | `[权威]` `common.js:424`、`post.js:3639` | 静态推导 |
+| `hidden` | int | 否 | body | 三态：`0`=不改变（不下发）/ `1`=隐藏（仅版主可见）/ `2`=取消隐藏；new/reply/quote/modify 均适用，贴条（`comment=1`）不透传。`[实测]` 2026-12-31 `pid=892203652`：`hidden=1` 置 `post_type & 2` 且 prepare 回 `if_hidden="1"`；不传保持原态；`hidden=2` 清隐藏位 | — | 隐藏帖子；编辑回显见下方「发帖选项核准」 | `[权威]` `common.js:424`、`post.js:1693,1909,3639`；`[实测]` 2026-12-31 | 编辑三态已实测，回复已按用户口径放开 |
 | `self_reply` | int | 否 | body | 仅作者/版主可回复 | — | — | `[权威]` `common.js:425`、`post.js:3640` | 静态推导 |
 | `modify_append` | int | 否 | body | `1` | — | 编辑超时时追加到末尾 | `[权威]` `post.js:3294,3658`；`[次要]` `PostParamBuilder.kt:53` | 静态推导 |
 | `content_not_modify` / `subject_not_modify` | int | 否 | body | `1` | — | 编辑时未修改标记 | `[权威]` `post.js:3610-3614,3647-3648` | 静态推导 |
@@ -618,7 +618,7 @@ HTTP 200 + 纯 `error.0`（无 `data`）。客户端要求：
 
 | 选项（语义） | body 字段 | 取值 | 作用域 | 来源 |
 | --- | --- | --- | --- | --- |
-| 隐藏 | `hidden` | 纯整数 `0`=不改变 / `1`=仅版主可见 / `2`=取消隐藏；客户端「开→`1`、关→不带」 | 新主题、编辑；**回复不发** | `[权威]` `post.js:1693,1909,3639`；`[次要]` `post.ts:437` |
+| 隐藏 | `hidden` | 纯整数三态：`0`=不改变 / `1`=隐藏（仅版主可见）/ `2`=取消隐藏；**未改动不下发**（等同 `0`）。客户端按「初始隐藏态 + 当前勾选」折算：未变→不发、未隐藏→勾选=`1`、原隐藏→取消=`2`（2026-12-31 更正旧口径「开→`1`、关→不带；回复不发」） | 新主题 / 回复 / 引用 / 编辑（官方 `post.js` 表单行 `o_hidden` 对四种动作都渲染，普通账号可见可勾选）；贴条 `comment=1` 不透传 | `[权威]` `post.js:1693,1909,3639`；`[实测]` 2026-12-31 `pid=892203652` |
 | 匿名 | `anony` | 真值归一 `1`；关→不发 | 新主题 / 回复 / 引用；**编辑（modify）禁用且丢弃** | `[权威]` `post.js:1706,1923,3296,3660`；`[次要]` `post.ts:442`、`PostActivity.kt:243` |
 | 回复仅一次 | `tpic_misc_bit1` 位 `1073741824`（官方 JS + 旧 App + web-vite 口径） | 把 `2^30` 位或进 `tpic_misc_bit1`；`reply_once` 旧字段已废弃不发送 | **仅新主题**；回复 / 引用 / 编辑丢弃 | `[权威]` `post.js:50,1666,1927,3664`、`TopicStatus.kt:38`；`[次要]` `post.ts` |
 | 同步动态 | `post_opt` 位 `8192`（`_OPT_REPLY_FOLLOW_PUSH`） | 无位时**整个字段不发** | **仅回复 / 引用**；新主题丢弃；官方还需 `userBit & 512` 权限位才显示勾选 | `[权威]` `post.js:56,1677,1936,3667`；`[次要]` `PostOption.kt:23`、`PostParamBuilder.kt:57` |
@@ -627,7 +627,24 @@ HTTP 200 + 纯 `error.0`（无 `data`）。客户端要求：
 
 **范围外未纳入选项模型**：`self_reply`（仅自己/版主可回复，位 `256`，官方仅 NEW 建勾选）、`reply_anony`（回复匿名，仅 NEW + 版主权限）、投票可见性位 `2048/4096`（属投票创建，见「投票创建」节）。
 
-**客户端实现**：接口层 `PostApi.PostOptions(hidden, anonymous, replyOnce, followPush)` + 纯函数 `postOptValue(options, isNewTopic): Int?`（折算 `post_opt`，无位返回 `null` 表示不发该字段）；`sendNew` / `sendReply` / `sendModify` 均加尾随 `options: PostOptions? = null`，编辑态强制丢弃匿名 / 单贴回复 / 同步动态。
+**客户端实现**：接口层 `PostApi.PostOptions(hidden, anonymous, replyOnce, followPush)` + 纯函数 `postOptValue(options, isNewTopic): Int?`（折算 `post_opt`，无位返回 `null` 表示不发该字段）；`sendNew` / `sendReply` / `sendModify` 均加尾随 `options: PostOptions? = null`，编辑态强制丢弃匿名 / 单贴回复 / 同步动态。`hidden` 自 2026-12-31 起为三态枚举 `PostApi.PostHidden`（`NOT_CHANGE(0)/HIDDEN(1)/CANCEL(2)`）；`PreparedModify.hidden` 回显当前隐藏态；Web `post.ts` 用 `hiddenParamOf(initiallyHidden, checked)`，Android 用同名纯函数折算后传给 `PostOptions`。
+
+### 实测补充（2026-12-31，编辑 `hidden` 三态与回显字段，`pid=892203652`）
+
+测试对象：`tid=48157607`、`fid=-993945` 下回复 `pid=892203652`（uid 39841854，本地 nginx 反代 `/api/post.php?__output=8&__inchst=UTF8`）。
+
+| 步骤 | 提交 | prepare 回读 |
+| --- | --- | --- |
+| 初始 | — | `post_type=0`、`type=0`、`if_hidden` 字段**缺失** |
+| 隐藏 | `action=modify&fid=-993945&tid=48157607&pid=892203652&post_subject=&post_content=<prepare 原文>&nojump=1&lite=htmljs&step=2&hidden=1` | 成功；`post_type=514`（512+2）、**`if_hidden="1"`**，`content` 与原文逐字节一致 |
+| 不传 `hidden` | 同上但去掉 `hidden` | 成功；`post_type=514`、`if_hidden="1"`——**不传保持原隐藏态** |
+| 取消隐藏 | 同上，`hidden=2` | 成功；`post_type=512`、`if_hidden` 缺失——隐藏位清除 |
+
+1. **回显口径**：`if_hidden == "1"` 或 `(post_type & 2) != 0` 即隐藏；未隐藏时 `if_hidden` 缺失。编辑隐藏态建议以 `if_hidden` 为主、`post_type & 2` 兜底。
+2. **`post_type` 含其它状态位**：本次编辑后 `post_type`/阅读页 `type` 停在 `512`（bit9 审核标记），与隐藏无关；**不能按 `post_type == 0` 判断「未隐藏」**。
+3. **回复 / 引用**：官方 `genForm` 对 reply/quote 同样渲染隐藏勾选；2026-12-31 用户确认「允许回复勾选隐藏」，契约层对 reply/quote 透传 `hidden`（贴条 `comment=1` 仍不透传）。新主题与新建回复带 `hidden=1` 的服务端回读待补实测。
+4. **限流**：`prepare` 与提交共用发言间隔（`39:你在N秒后方可发言`），逐次请求间隔需大于限流窗口。
+5. **客户端落点**：Kotlin `PostApi.PostHidden` / `PostOptions.hidden` / `PreparedModify.hidden` / `putOptions`；Web `api/post.ts` `hiddenParamOf` + `PrepareInfo.hidden` + `sendPost` 透传 `hidden`（不再固定发 `2`），`PostForm.vue` 四种表单均显示「隐藏内容，仅版主可见」并回显；Android `ui/post/PostOptionsDialog.kt` `hiddenParamOf`、`EditViewModel.initiallyHidden` / 选项默认勾选、`PostViewModel` / `QuickReplyViewModel` 提交折算、贴条不展示选项。
 
 ## 最近附件（`get_recent_attach`）客户端差异（2026-12-15，Android 接线）
 
