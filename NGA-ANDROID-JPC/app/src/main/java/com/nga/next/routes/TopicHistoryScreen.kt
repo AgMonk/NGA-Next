@@ -1,10 +1,7 @@
 package com.nga.next.routes
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -45,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nga.next.data.TopicHistoryEntry
 import com.nga.next.data.browseAtSeconds
+import com.nga.next.data.canOpenAuthor
 import com.nga.next.data.historyLocationLabel
 import com.nga.next.data.toTopicSummary
 import com.nga.next.ui.common.NgaSectionTopBar
@@ -60,10 +58,11 @@ import com.nga.next.viewmodel.TopicHistoryUiState
  *
  * 行内展示**直接复用主题列表页的行组件** [TopicRow]（2026-12-31 用户口径）：标题 / 版面名 /
  * 作者 / 最后回复者(回复数) / 发帖时间与主题列表一致，第四行右侧改为「浏览 · <我浏览该帖的时间>」；
- * 行尾小字补「上次读到第几页 / 第几楼」，行末保留单条删除入口。
+ * 行尾小字补「上次读到第几页 / 第几楼」。行尾不再有删除按钮（2026-12-31 用户口径移除），
+ * 作者名可点，进该主题作者的用户中心。
  *
  * @param onOpen 点列表行：交给主控按 [TopicHistoryEntry.lastPage] / [TopicHistoryEntry.lastFloor] 打开正文
- * @param onRemove 单条删除（行尾删除图标触发）
+ * @param onOpenUser 点作者名：进用户中心（作者 uid ≤ 0 的旧记录不跳）
  * @param onClearAll 清空全部历史（顶栏「清空」二次确认后触发）
  * @param onKeywordChange 关键字变化（顶栏放大镜展开的输入框）；空串 = 清除过滤
  */
@@ -73,7 +72,7 @@ fun TopicHistoryScreen(
     state: TopicHistoryUiState,
     onBack: () -> Unit,
     onOpen: (TopicHistoryEntry) -> Unit,
-    onRemove: (Long) -> Unit,
+    onOpenUser: (Long) -> Unit,
     onClearAll: () -> Unit,
     onKeywordChange: (String) -> Unit,
 ) {
@@ -160,7 +159,7 @@ fun TopicHistoryScreen(
                             entry = entry,
                             zebra = index % 2 == 1,
                             onClick = { onOpen(entry) },
-                            onRemove = { onRemove(entry.tid) },
+                            onOpenAuthor = { onOpenUser(entry.authorUid) },
                         )
                         HorizontalDivider()
                     }
@@ -188,52 +187,34 @@ fun TopicHistoryScreen(
 }
 
 /**
- * 一行历史记录：外层负责斑马底色与行尾删除，行主体沿用主题列表页的 [TopicRow]。
+ * 一行历史记录：直接交给主题列表页的 [TopicRow]，斑马底色也由它自己画（`zebra` 直接透传）。
  *
- * `TopicRow` 自带 `fillMaxWidth` 与点击态，斑马色不能由它画（它按自身宽度铺，
- * 右侧删除按钮那一截会留白），所以这里 `zebra = false`，底色画在整行 [Row] 上。
+ * 行尾没有删除按钮（2026-12-31 用户口径移除单条删除入口），整行宽度都归 [TopicRow]，
+ * 所以不需要再套一层 Row/Box 去腾位置。
  */
 @Composable
 private fun HistoryTopicRow(
     entry: TopicHistoryEntry,
     zebra: Boolean,
     onClick: () -> Unit,
-    onRemove: () -> Unit,
+    onOpenAuthor: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                if (zebra) {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
-                } else {
-                    Color.Transparent
-                },
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(modifier = Modifier.weight(1f)) {
-            TopicRow(
-                topic = entry.toTopicSummary(),
-                zebra = false,
-                onClick = onClick,
-                // 第四行右侧改显「浏览 · <我浏览该帖的时间>」（需求口径）
-                browseAtSeconds = entry.browseAtSeconds(),
-                footer = {
-                    Text(
-                        text = historyLocationLabel(entry),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
+    TopicRow(
+        topic = entry.toTopicSummary(),
+        zebra = zebra,
+        onClick = onClick,
+        // 第四行右侧改显「浏览 · <我浏览该帖的时间>」（需求口径）
+        browseAtSeconds = entry.browseAtSeconds(),
+        // 作者名可点：进主题作者的用户中心；旧记录没记到 uid（≤0）时不挂点击，避免跳到空用户页
+        onAuthorClick = onOpenAuthor.takeIf { entry.canOpenAuthor },
+        footer = {
+            Text(
+                text = historyLocationLabel(entry),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        // 单条删除：不二次确认（只有「清空整份」走确认弹窗）；
-        // 误删后再次浏览该主题即可重新记录，代价可控。
-        IconButton(onClick = onRemove) {
-            Icon(HistoryDeleteIcon, contentDescription = "删除该记录")
-        }
-    }
+        },
+    )
 }
 
 /**
@@ -319,44 +300,6 @@ private fun NoMatchBlock(keyword: String) {
         )
     }
 }
-
-/**
- * 行尾删除图标（Outlined.Delete，material-icons 1.7.8 矢量路径）。
- * 项目未引 `material-icons-extended`，缺的图标按 `NgaIcons` 的方式就地落一份；
- * 这里只在历史页用，故挂在本文件私有作用域内。
- */
-private val HistoryDeleteIcon: ImageVector = ImageVector.Builder(
-    name = "TopicHistoryDelete",
-    defaultWidth = 24.dp,
-    defaultHeight = 24.dp,
-    viewportWidth = 24f,
-    viewportHeight = 24f,
-).apply {
-    addPath(
-        pathData = PathData {
-            moveTo(6.0f, 19.0f)
-            lineTo(19.0f, 19.0f)
-            verticalLineTo(9.0f)
-            horizontalLineTo(17.0f)
-            verticalLineTo(19.0f)
-            horizontalLineTo(8.0f)
-            verticalLineTo(9.0f)
-            horizontalLineTo(6.0f)
-            close()
-            moveTo(9.0f, 4.0f)
-            lineTo(8.0f, 6.0f)
-            horizontalLineTo(5.0f)
-            verticalLineTo(8.0f)
-            horizontalLineTo(19.0f)
-            verticalLineTo(6.0f)
-            horizontalLineTo(16.0f)
-            lineTo(15.0f, 4.0f)
-            close()
-        },
-        pathFillType = PathFillType.NonZero,
-        fill = SolidColor(Color.Black),
-    )
-}.build()
 
 /** 输入框内的「清除关键字」图标（Outlined.Close 矢量路径，同 `NgaIcons` 的就地落法）。 */
 private val HistoryClearIcon: ImageVector = ImageVector.Builder(

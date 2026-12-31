@@ -210,8 +210,14 @@ fun TopicHistoryEntry.matchesKeyword(keyword: String): Boolean {
     return title.contains(kw, ignoreCase = true) || authorName.contains(kw, ignoreCase = true)
 }
 
-/** 行尾提示：上次读到的位置（`上次读到 第 N 页` / 再加 `· 第 M 楼`）。 */
-fun historyLocationLabel(entry: TopicHistoryEntry): String = buildString {
+/**
+ * 行内作者名能不能点：历史行点作者名进用户中心，只有记到了作者 uid 的记录才有目标页。
+ *
+ * 迁移前的老记录（`author_uid` 默认 0）和没拿到 `__T` 的帖子一律不可点，避免跳进空用户页。
+ */
+val TopicHistoryEntry.canOpenAuthor: Boolean get() = authorUid > 0L
+
+/** 行尾提示：上次读到的位置（`上次读到 第 N 页` / 再加 `· 第 M 楼`）。 */fun historyLocationLabel(entry: TopicHistoryEntry): String = buildString {
     append("上次读到 第 ").append(entry.lastPage.coerceAtLeast(1)).append(" 页")
     if (entry.lastFloor > 0) {
         append(" · 第 ").append(entry.lastFloor).append(" 楼")

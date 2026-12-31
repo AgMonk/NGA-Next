@@ -62,6 +62,13 @@ internal fun TopicRow(
     dimmed: Boolean = false,
     footer: (@Composable () -> Unit)? = null,
     browseAtSeconds: Long? = null,
+    /**
+     * 点作者名进用户中心（2026-12-31 用户口径，主题历史页先用）。
+     *
+     * 非空时第三行左侧作者名变成可点区域（外观不变，不加下划线/换色）；宿主自己判断
+     * 作者 uid 是否可跳（≤0 就不传），主题列表 / 收藏 / 搜索等页不传，点击仍落在整行上。
+     */
+    onAuthorClick: (() -> Unit)? = null,
 ) {
     // 标题自定义样式（`topic_misc` 的 `_BIT1`：红/蓝/绿/橙/银 + B/I/U→加粗），
     // 口径同 web-vite `titleStyleFromBit1`；解不出时返回无样式，标题走默认色
@@ -146,12 +153,20 @@ internal fun TopicRow(
                 modifier = Modifier.size(14.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = topic.displayAuthor.ifBlank { "未知" },
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // 作者名：外层 Box 占满剩余宽度（把最后回复者顶到行尾右对齐），
+            // 点击只挂在名字本身的 Text 上，避免点中间空白处也跳用户中心（2026-12-31 验收）。
+            Box(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = topic.displayAuthor.ifBlank { "未知" },
+                    modifier = if (onAuthorClick != null) {
+                        Modifier.clickable(onClick = onAuthorClick)
+                    } else {
+                        Modifier
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             val lastPoster = topic.lastposter
             Text(
                 text = if (lastPoster.isBlank()) "(${topic.replies})" else "$lastPoster(${topic.replies})",

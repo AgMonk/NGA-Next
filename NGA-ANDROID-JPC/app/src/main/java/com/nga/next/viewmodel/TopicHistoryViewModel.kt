@@ -88,7 +88,12 @@ class TopicHistoryViewModel(private val repo: TopicHistoryRepository) : ViewMode
         _uiState.value = _uiState.value.copy(keyword = keyword)
     }
 
-    /** 单条删除；成功后刷新列表。 */
+    /**
+     * 单条删除；成功后刷新列表。
+     *
+     * 2026-12-31 用户口径：历史页行尾的删除按钮已移除，界面暂时没有入口调用这里，
+     * 保留能力（有单测覆盖），后续改成长按 / 侧滑删除时直接用。
+     */
     fun remove(tid: Long) {
         viewModelScope.launch {
             runCatching { repo.remove(tid) }

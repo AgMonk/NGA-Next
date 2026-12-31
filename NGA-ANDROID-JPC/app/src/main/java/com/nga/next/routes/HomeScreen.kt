@@ -767,7 +767,7 @@ is Screen.TopicRead -> TopicReadScreen(
                                 floor = entry.lastFloor.takeIf { it > 0 },
                             )
                         },
-                        onRemove = historyVm::remove,
+                        onOpenUser = { uid -> screen = Screen.User(uid, s) },
                         onClearAll = historyVm::clearAll,
                         onKeywordChange = historyVm::setKeyword,
                     )

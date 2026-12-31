@@ -296,4 +296,17 @@ class TopicHistoryRepositoryTest {
         assertTrue(legacy.matchesKeyword("旧记录"))
         assertFalse(legacy.matchesKeyword("某作者"))
     }
+
+    // ---------------------------------------------------------------- 作者名可点
+
+    @Test
+    fun `记到作者 uid 的行作者名可点`() {
+        assertTrue(entry(at = 0).copy(authorUid = 9527).canOpenAuthor)
+    }
+
+    @Test
+    fun `作者 uid 缺失或为 0 的行作者名不可点`() {
+        assertFalse(entry(at = 0).copy(authorUid = 0).canOpenAuthor)
+        assertFalse(entry(at = 0).copy(authorUid = -1).canOpenAuthor)
+    }
 }
