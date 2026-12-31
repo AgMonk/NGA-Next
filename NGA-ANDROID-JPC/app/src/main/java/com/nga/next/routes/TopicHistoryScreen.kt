@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +62,11 @@ fun TopicHistoryScreen(
 ) {
     // 清空整份历史的二次确认弹窗状态；null = 未弹出
     var pendingClear by remember { mutableStateOf(false) }
+    // 滚动状态提到 `when` 外层：loading / error / 空态 任何一次替换分支都会把 LazyColumn
+    // 连同它内部 remember 的 LazyListState 一起移出组合，再挂回来就回顶了。
+    // 放在这里，配合路由层 SaveableStateHolder（routeKey "topic-history"），
+    // 「点一条主题 → 返回」能停在原来的滚动位置。
+    val listState = rememberLazyListState()
 
     Scaffold(
         topBar = {
@@ -92,7 +98,10 @@ fun TopicHistoryScreen(
 
                 state.empty -> EmptyHistoryBlock()
 
-                else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                else -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     items(state.entries, key = { it.tid }) { entry ->
                         HistoryRow(
                             entry = entry,

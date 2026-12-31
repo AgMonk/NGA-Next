@@ -40,19 +40,33 @@ class TopicHistoryViewModel(private val repo: TopicHistoryRepository) : ViewMode
         refresh()
     }
 
-    /** 重新拉取历史列表。 */
+    /**
+     * 重新拉取历史列表。
+     *
+     * 已经有列表时走**静默刷新**（不置 `loading`）：本页每次回到前台都会 refresh 一次更新
+     * 「上次读到第几页」，若置 `loading = true`，页面会先被「加载中」占一帧，`LazyColumn`
+     * 随之短暂移出组合，滚动位置就回顶了（点一条主题再返回必然命中）。
+     */
     fun refresh() {
-        _uiState.value = _uiState.value.copy(loading = true, error = null)
+        val current = _uiState.value
+        val silent = current.entries.isNotEmpty()
+        _uiState.value = current.copy(loading = !silent, error = null)
         viewModelScope.launch {
             runCatching { repo.list() }
                 .onSuccess { entries ->
                     _uiState.value = TopicHistoryUiState(loading = false, entries = entries)
                 }
                 .onFailure {
-                    _uiState.value = TopicHistoryUiState(
-                        loading = false,
-                        error = it.userMessage("加载浏览记录失败"),
-                    )
+                    val keep = _uiState.value.entries
+                    _uiState.value = if (keep.isEmpty()) {
+                        TopicHistoryUiState(
+                            loading = false,
+                            error = it.userMessage("加载浏览记录失败"),
+                        )
+                    } else {
+                        // 静默刷新失败：保留现有列表，不把整页换成错误文案
+                        TopicHistoryUiState(loading = false, entries = keep)
+                    }
                 }
         }
     }

@@ -2,6 +2,7 @@ package com.nga.next.viewmodel
 
 import com.nga.next.data.TopicHistoryEntry
 import com.nga.next.data.TopicHistoryRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -42,6 +43,9 @@ class TopicHistoryViewModelTest {
         val removeCalls = mutableListOf<Long>()
         val clearCalls = mutableListOf<Int>()
 
+        /** 非空时 `list()` 挂起，用于观察「请求还没回来」时的中间状态。 */
+        var gate: CompletableDeferred<Unit>? = null
+
         override suspend fun record(
             tid: Long,
             fid: Long,
@@ -57,6 +61,7 @@ class TopicHistoryViewModelTest {
 
         override suspend fun list(): List<TopicHistoryEntry> {
             listCalls.add(Unit)
+            gate?.await()
             listError?.let { throw it }
             return entries
         }
@@ -132,5 +137,60 @@ class TopicHistoryViewModelTest {
 
         assertEquals(listOf(1), repo.clearCalls)
         assertTrue(vm.uiState.value.entries.isEmpty())
+    }
+
+    @Test
+    fun `已经列表后再 refresh 静默刷新不置 loading`() = runTest(main.dispatcher) {
+        val repo = FakeHistoryRepo(entries = listOf(entry(11), entry(22)))
+        val vm = TopicHistoryViewModel(repo)
+        advanceUntilIdle()
+
+        // 请求挂住：观察「刷新的中间态」是否把列表切成加载中
+        val gate = CompletableDeferred<Unit>()
+        repo.gate = gate
+        repo.entries = listOf(entry(22), entry(11))
+        vm.refresh()
+
+        val pending = vm.uiState.value
+        assertFalse("已有列表时 refresh 不应置 loading（会顶掉列表与滚动位置）", pending.loading)
+        assertEquals(listOf(11L, 22L), pending.entries.map { it.tid })
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        // 静默刷新仍然把最新顺序落地
+        assertEquals(listOf(22L, 11L), vm.uiState.value.entries.map { it.tid })
+        assertEquals(2, repo.listCalls.size)
+    }
+
+    @Test
+    fun `首次刷新（列表为空）仍置 loading`() = runTest(main.dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repo = FakeHistoryRepo(entries = listOf(entry(11)))
+        repo.gate = gate
+        val vm = TopicHistoryViewModel(repo)
+
+        // init 里同步置位，首屏该看到加载态
+        assertTrue(vm.uiState.value.loading)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.loading)
+        assertEquals(listOf(11L), vm.uiState.value.entries.map { it.tid })
+    }
+
+    @Test
+    fun `静默刷新失败保留现有列表且不弹错误页`() = runTest(main.dispatcher) {
+        val repo = FakeHistoryRepo(entries = listOf(entry(11), entry(22)))
+        val vm = TopicHistoryViewModel(repo)
+        advanceUntilIdle()
+
+        repo.listError = IllegalStateException("本地库不可用")
+        vm.refresh()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertFalse(state.loading)
+        assertNull("已有列表的静默刷新失败不应把整页换成错误文案", state.error)
+        assertEquals(listOf(11L, 22L), state.entries.map { it.tid })
     }
 }
