@@ -123,6 +123,7 @@ import com.nga.next.ui.floor.penaltyHighlight
 import com.nga.next.ui.floor.registerDurationText
 import com.nga.next.ui.floor.ReputationDetailDialog
 import com.nga.next.ui.floor.ReportDialog
+import com.nga.next.mmkv.ForumReputationStore
 import com.nga.next.mmkv.ReputationKindStore
 import com.nga.next.ui.notice.NoticeActionButton
 import com.nga.next.ui.common.ShareLinks
@@ -1197,6 +1198,14 @@ HorizontalPager(
                                                 )
                                             },
                                             onOpenUser = onOpenUser,
+                                            // 声望弹窗里的相关版面入口：复用正文版面跳转
+                                            onOpenForum = onOpenForum,
+                                            // 声望弹窗里 uid 派生个人声望名：按 uid 查用户名拼回
+                                            resolveUsername = { uid ->
+                                                runCatching {
+                                                    container.userRepository.infoSnapshot(uid).detail.username
+                                                }.getOrNull()
+                                            },
                                             // 12.3 编辑：只给自己的楼层挂入口（别人的楼服务端必回权限不足）
                                             selfUid = selfUid,
                                             onEditPost = { post ->
@@ -1449,6 +1458,10 @@ private fun FloorCard(
     /** A20 匿名识破：仅匿名楼菜单出现（宿主路由到匿名识破页）。 */
     onRevealAnonymous: (TopicPost) -> Unit = {},
     onOpenUser: (Long) -> Unit,
+    /** 声望明细弹窗里的关联版面入口：跳到对应版面主题列表。 */
+    onOpenForum: (Long) -> Unit = {},
+    /** 按 uid 查询用户名（声望弹窗拼 uid 派生个人声望名用）。 */
+    resolveUsername: suspend (Long) -> String? = { null },
     /** 8.9 / 8.17 楼层用户菜单里的「TA 的主题 / TA 的回复」：跳专门列表页。 */
     onOpenUserTopics: (Long) -> Unit = {},
     onOpenUserReplies: (Long) -> Unit = {},
@@ -2036,6 +2049,11 @@ FloorActionRow(
             reputation = rawReputation,
             names = reputationKindNames,
             onDismiss = { showReputationDialog = false },
+            resolveUsername = resolveUsername,
+            forumsByKind = { kind ->
+                runCatching { ForumReputationStore.forumsOfKind(kind) }.getOrDefault(emptyList())
+            },
+            onOpenForum = onOpenForum,
         )
     }
 }

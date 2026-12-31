@@ -13,6 +13,7 @@ import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.PrivilegePage
 import com.nga.webapi.model.SubForum
 import com.nga.webapi.model.TopicSummary
+import com.nga.webapi.model.forumReputationInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -262,6 +263,12 @@ class TopicListViewModel(
         viewModelScope.launch {
             try {
                 val page = repo.privileges(fid)
+                // 顺手记录发布主题声望门槛与种类名（覆盖层写 MMKV，失败不影响权限页展示）
+                try {
+                    com.nga.next.mmkv.ForumReputationStore.remember(fid, page.forumReputationInfo())
+                } catch (_: Exception) {
+                    // 忽略缓存持久化异常
+                }
                 _privileges.value = PrivilegeUiState(
                     loading = false,
                     page = page,

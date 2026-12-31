@@ -53,6 +53,17 @@ fun versionCodeOf(versionName: String): Int {
 val appVersionName = resolveVersionName()
 val appVersionCode = versionCodeOf(appVersionName)
 
+// 版面声望门槛基线数据由 `NGA-WEB-API/data/forum-privilege.json` 单一来源维护（每周 GitHub Actions 同步）。
+// 构建时复制进生成 assets；文件缺失时跳过复制（App 运行时退化到空基线，不影响构建）。
+val forumPrivilegeAssetsFile = layout.buildDirectory.dir("generated/forumPrivilegeAssets").get().asFile
+val syncForumPrivilegeAsset = tasks.register<Copy>("syncForumPrivilegeAsset") {
+    val source = rootProject.file("../NGA-WEB-API/data/forum-privilege.json")
+    onlyIf { source.exists() }
+    from(source)
+    into(forumPrivilegeAssetsFile)
+}
+tasks.named("preBuild") { dependsOn(syncForumPrivilegeAsset) }
+
 fun buildTime(): String = SimpleDateFormat("yyyyMMdd-HHmm").format(Date())
 
 android {
@@ -118,6 +129,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(forumPrivilegeAssetsFile)
+        }
     }
 
     androidComponents {

@@ -53,6 +53,7 @@ import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.database.NgaDatabase
 import com.nga.next.mmkv.BlockPrefs
 import com.nga.next.mmkv.ExtraBlockPrefs
+import com.nga.next.mmkv.ForumReputationStore
 import com.nga.next.mmkv.OfficialBlockPrefs
 import com.nga.next.mmkv.SettingsStore
 import com.nga.next.network.NgaClients
@@ -342,6 +343,8 @@ class NgaApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // MMKV 必须先于任何 SettingsStore 读取（开屏首帧就读引擎设置）
         MMKV.initialize(this)
+        // 声望种类名 / 版面发布主题声望门槛：读取随包基线（assets/forum-privilege.json）
+        runCatching { ForumReputationStore.init(this) }
         container = AppContainer(this)
         CacheCleanupWorker.enqueue(this)
         // 14.2 自动签到：改成**后台**执行，不再依赖用户打开「我的 → 签到」页。

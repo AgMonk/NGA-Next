@@ -1,5 +1,6 @@
 package com.nga.next.ui.floor
 
+import com.nga.next.mmkv.ForumReputationRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +20,51 @@ class ReputationDetailTest {
             ),
             rows,
         )
+    }
+
+    @Test
+    fun `uid 派生个人声望名由查询到的用户名拼回并显示`() {
+        assertEquals(
+            "用户笨猫汤(61285727)的声望（-61285727）",
+            reputationKindLabel(-61285727, null, "用户笨猫汤(61285727)的声望"),
+        )
+        assertEquals(
+            "声望种类 #-61285727",
+            reputationKindLabel(-61285727, null, null),
+        )
+        assertEquals(
+            listOf(
+                ReputationDetailRow(-61285727, "用户笨猫汤(61285727)的声望（-61285727）", "7"),
+            ),
+            reputationDetailRows(
+                "-61285727_7",
+                emptyMap(),
+                mapOf(-61285727 to "用户笨猫汤(61285727)的声望"),
+            ),
+        )
+    }
+
+    @Test
+    fun `明细行附加该声望种类关联版面且无关联时为空`() {
+        val refs = mapOf(
+            91 to listOf(
+                ForumReputationRef(-61285727L, "手游瓜事件"),
+                ForumReputationRef(428L, "原神"),
+            ),
+        )
+        val rows = reputationDetailRows(
+            "91_-500,61_284",
+            mapOf(61 to "N币"),
+            forumsByKind = { refs[it].orEmpty() },
+        )
+        assertEquals(
+            listOf(
+                ForumReputationRef(-61285727L, "手游瓜事件"),
+                ForumReputationRef(428L, "原神"),
+            ),
+            rows.first { it.kind == 91 }.forums,
+        )
+        assertTrue(rows.first { it.kind == 61 }.forums.isEmpty())
     }
 
     @Test
