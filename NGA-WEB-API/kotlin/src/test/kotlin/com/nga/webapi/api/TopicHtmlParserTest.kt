@@ -43,6 +43,20 @@ class TopicHtmlParserTest {
     }
 
     @Test
+    fun `只看作者 HTML 降级 解析行尾无分号的 __CUSTOM_LEVEL 自定义声望等级`() {
+        val html = resource("read-37938704-author-60871278-p1.html")
+        val page = TopicHtmlParser.parse(html, tid = 37938704L, pageHint = "1", filterAuthorId = 60871278L)
+        val meta = page.userMeta
+        assertEquals(21, meta.customLevels.size)
+        assertEquals(3000, meta.customLevels.first().rank)
+        assertEquals("智能AI(过去式)", meta.customLevels.first().name)
+        assertEquals(-21000, meta.customLevels.last().rank)
+        assertEquals("妹妹酱", meta.customLevels.last().name)
+        assertEquals("16LAB研究员", meta.levelNameOf(1000))
+        assertEquals("妹妹酱", meta.levelNameOf(-1000))
+    }
+
+    @Test
     fun `只看作者 单页 HTML 降级 个人版面声望取字符串值兜底表`() {
         val html = resource("read-47523310-author-39841854-p1.html")
         val page = TopicHtmlParser.parse(html, tid = 47523310L, pageHint = "1", filterAuthorId = 39841854L)

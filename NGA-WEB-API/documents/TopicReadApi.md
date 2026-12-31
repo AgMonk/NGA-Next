@@ -319,7 +319,7 @@ curl -sS \
 - `__PAGE = {0:'/read.php?tid=48101003',1:3,2:1,3:20}`：**键 0 的值是单引号字符串**，`quoteBareKeys` 只补键引号、不动单引号值，`JSON.parse` 必失败 → 按「键 → 数字」正则直接取值（`1=总页数 3、2=当前页、3=每页 20`）。
 - 楼层 `postArg.proc` 过滤 `$('…')` 后的实测序（与上文一致，补一条真实值链）：`1, null, null, 890823507(pid), 0(type), null, '38855446'(authorid，**带引号**), 1797215936(postTime), '0,0,0'(recommend,score,score_2), '64'(cLength), '', '', '0 /'(from_client), '', null, 0(atItem)`。**作者 uid / pid 等数字位可能是字符串字面量**，取值前先剥引号。
 - `userInfo.setAll({…})` 顶层是 `{"<uid>":{…}, "__GROUPS":…, "__MEDALS":…, "__REPUTATIONS":…}`，与 `__U` 同构；**签名/正文里含 `);` 序列，必须按括号深度 + 字符串状态提取**（朴素正则会被截断，导致用户表全空、全部显示 `UID:<uid>`）。
-- 标题/版面名在 `#currentTopicName` / `#currentForumName`；`__CUSTOM_LEVEL=[{r:100,n:"临时盒饭"},…]` 与 `__F.custom_level` 同格式。
+- 标题/版面名在 `#currentTopicName` / `#currentForumName`；`__CUSTOM_LEVEL=[{r:100,n:"临时盒饭"},…]` 与 `__F.custom_level` 同格式。**（2026-12-31 更正）该行末尾没有分号**，写完后直接换行接 `__AUTO_TRANS_FID`，正则匹配须按行结束并允许无 `;`（详见 `00-conventions.md` §9.71）。
 
 ---
 

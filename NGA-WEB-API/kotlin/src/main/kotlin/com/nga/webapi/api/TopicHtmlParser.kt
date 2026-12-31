@@ -55,7 +55,9 @@ internal object TopicHtmlParser {
      */
     private val PAGE_RE = Regex("""__PAGE\s*=\s*\{([^}]*)\}""")
     private val PAGE_NUM_RE = Regex("""(?:^|[,{\s])['"]?(\d)['"]?\s*:\s*(-?\d+)""")
-    private val CUSTOM_LEVEL_RE = Regex("""__CUSTOM_LEVEL\s*=\s*(\[.*?])\s*;""", RegexOption.DOT_MATCHES_ALL)
+    // HTML 页的 `__CUSTOM_LEVEL=[…]` 行尾没有分号（直接换行接 `__AUTO_TRANS_FID`），
+    // 不能强制要求 `;`；按行匹配并兼容分号可选，避免贪婪跨行吞掉后续脚本。
+    private val CUSTOM_LEVEL_RE = Regex("""__CUSTOM_LEVEL\s*=\s*(\[.*])[ \t]*;?[ \t]*$""", RegexOption.MULTILINE)
     private val ATTACH_BASE_RE = Regex("""__ATTACH_BASE_VIEW\s*=\s*['"]([^'"]+)['"]""")
 
     /** `commonui.postArg.proc( … )` / `commonui.postArg.setDefault( … )` 的参数串。 */
