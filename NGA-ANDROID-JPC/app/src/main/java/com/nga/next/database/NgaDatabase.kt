@@ -149,7 +149,7 @@ interface TopicReadCacheDao {
         // 更新页 GitHub 代理地址配置（独立表 github_proxy）
         GithubProxyEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class NgaDatabase : RoomDatabase() {
@@ -508,8 +508,25 @@ abstract class NgaDatabase : RoomDatabase() {
             }
         }
 
-        /** 写入初始代理列表；升级迁移与全新安装（onCreate 回调）共用，均带 OR IGNORE 保证幂等。 */
-        internal fun seedGithubProxyDefaults(db: SupportSQLiteDatabase) {
+        /**
+         * v13 → v14：`topic_history` 追加作者 / 最后回复者 / 发帖时间四列。
+         *
+         * 主题历史页改用主题列表行组件（`ui/forum/TopicRow`）展示，行内需要作者、
+         * 最后回复者与发帖时间，故随 `__T` 一并落库：
+         * `author_uid` / `author_name` / `last_poster` / `post_date`。
+         * 全部带默认值，旧记录原样保留（作者未知、发帖时间留空），重读该主题后补齐。
+         * 只加列，不重建表，账号与其它表一律不动。
+         */
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `topic_history` ADD COLUMN `author_uid` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `topic_history` ADD COLUMN `author_name` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `topic_history` ADD COLUMN `last_poster` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `topic_history` ADD COLUMN `post_date` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** 写入初始代理列表；升级迁移与全新安装（onCreate 回调）共用，均带 OR IGNORE 保证幂等。 */        internal fun seedGithubProxyDefaults(db: SupportSQLiteDatabase) {
             DEFAULT_GITHUB_PROXY_SEEDS.forEach { (label, prefix) ->
                 db.execSQL(
                     "INSERT OR IGNORE INTO `github_proxy` (`label`, `prefix`, `created_at`) VALUES (?, ?, 0)",
@@ -533,6 +550,7 @@ abstract class NgaDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
+                    MIGRATION_13_14,
                 )
                 .addCallback(
                     object : RoomDatabase.Callback() {

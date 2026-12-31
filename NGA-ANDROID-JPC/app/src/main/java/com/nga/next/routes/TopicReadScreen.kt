@@ -624,15 +624,23 @@ var showFloorJump by remember { mutableStateOf(false) }
                 filter = initialFilter,
                 filterAuthorId = initialFilterAuthorId,
                 filterAnonPid = initialFilterAnonPid,
+                titleHint = titlePlaceholder,
             )
             return@LaunchedEffect
         }
         // 5.7：链接带 pid 时走定位通道（`pid + to=1`），优先级高于历史恢复的 page/floor
         when {
-            initialPid != null && initialPid > 0 -> vm.openAtPid(tid, initialPid, entryId = entryId)
+            initialPid != null && initialPid > 0 ->
+                vm.openAtPid(tid, initialPid, entryId = entryId, titleHint = titlePlaceholder)
             initialPage != null -> {
                 // 从主题历史页显式进入：恢复参数原样使用，不受「打开模式」设置影响
-                vm.open(tid, startPage = initialPage, startFloor = initialFloor ?: 0, entryId = entryId)
+                vm.open(
+                    tid,
+                    startPage = initialPage,
+                    startFloor = initialFloor ?: 0,
+                    entryId = entryId,
+                    titleHint = titlePlaceholder,
+                )
             }
             SettingsStore.topicClickPageMode == SettingsStore.TOPIC_CLICK_LAST_READ -> {
                 // 行为设置「上次看到的页数」：读浏览历史恢复 lastPage/lastFloor；
@@ -645,10 +653,17 @@ var showFloorJump by remember { mutableStateOf(false) }
                     startPage = history?.lastPage?.coerceAtLeast(1) ?: 1,
                     startFloor = history?.lastFloor ?: 0,
                     entryId = entryId,
+                    titleHint = titlePlaceholder,
                 )
             }
             // 「总是打开第一页」及其它模式：从第 1 页开始
-            else -> vm.open(tid, startPage = 1, startFloor = 0, entryId = entryId)
+            else -> vm.open(
+                tid,
+                startPage = 1,
+                startFloor = 0,
+                entryId = entryId,
+                titleHint = titlePlaceholder,
+            )
         }
     }
 

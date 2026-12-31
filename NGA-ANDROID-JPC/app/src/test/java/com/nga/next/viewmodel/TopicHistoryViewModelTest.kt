@@ -23,15 +23,22 @@ class TopicHistoryViewModelTest {
     @get:Rule
     val main = MainDispatcherRule()
 
-    private fun entry(tid: Long, page: Int = 1, floor: Int = 0) = TopicHistoryEntry(
+    private fun entry(
+        tid: Long,
+        page: Int = 1,
+        floor: Int = 0,
+        title: String = "主题$tid",
+        authorName: String = "",
+    ) = TopicHistoryEntry(
         tid = tid,
         fid = 7,
-        title = "主题$tid",
+        title = title,
         forumName = "网事杂谈",
         lastPage = page,
         lastFloor = floor,
         replyCount = 3,
         lastReadAt = System.currentTimeMillis(),
+        authorName = authorName,
     )
 
     private class FakeHistoryRepo(
@@ -54,6 +61,10 @@ class TopicHistoryViewModelTest {
             page: Int,
             floor: Int,
             replyCount: Int,
+            authorUid: Long,
+            authorName: String,
+            lastPoster: String,
+            postDate: Long,
         ) = Unit
 
         override suspend fun resume(tid: Long): TopicHistoryEntry? =
@@ -192,5 +203,104 @@ class TopicHistoryViewModelTest {
         assertFalse(state.loading)
         assertNull("已有列表的静默刷新失败不应把整页换成错误文案", state.error)
         assertEquals(listOf(11L, 22L), state.entries.map { it.tid })
+    }
+
+    // ---------------------------------------------------------------- 关键字搜索
+
+    @Test
+    fun `setKeyword 按标题过滤且不动原始列表`() = runTest(main.dispatcher) {
+        val repo = FakeHistoryRepo(
+            entries = listOf(
+                entry(11, title = "原神 7.3 前瞻"),
+                entry(22, title = "Steam Deck 体验"),
+            ),
+        )
+        val vm = TopicHistoryViewModel(repo)
+        advanceUntilIdle()
+
+        vm.setKeyword("原神")
+
+        val state = vm.uiState.value
+        assertEquals("原神", state.keyword)
+        assertEquals(listOf(11L), state.visibleEntries.map { it.tid })
+        assertEquals("原始列表不被过滤结果覆盖", listOf(11L, 22L), state.entries.map { it.tid })
+        assertFalse(state.empty)
+        assertFalse(state.noMatch)
+    }
+
+    @Test
+    fun `setKeyword 也匹配作者用户名`() = runTest(main.dispatcher) {
+        val repo = FakeHistoryRepo(
+            entries = listOf(
+                entry(11, title = "无关标题", authorName = "张三丰"),
+                entry(22, title = "另一条", authorName = "李四"),
+            ),
+        )
+        val vm = TopicHistoryViewModel(repo)
+        advanceUntilIdle()
+
+        vm.setKeyword("三丰")
+
+        assertEquals(listOf(11L), vm.uiState.value.visibleEntries.map { it.tid })
+    }
+
+    @Test
+    fun `关键字无命中标记 noMatch 而不是 empty`() = runTest(main.dispatcher) {
+        val repo = FakeHistoryRepo(entries = listOf(entry(11, title = "甲"), entry(22, title = "乙")))
+        val vm = TopicHistoryViewModel(repo)
+        advanceUntilIdle()
+
+        vm.setKeyword("丙")
+
+        val state = vm.uiState.value
+        assertTrue(state.visibleEntries.isEmpty())
+        assertTrue("有记录只是没命中，要跟「一条都没有」分开", state.noMatch)
+        assertFalse(state.empty)
+    }
+
+    @Test
+    fun `清空关键字恢复全量列表`() = runTest(main.dispatcher) {
+        val repo = FakeHistoryRepo(entries = listOf(entry(11, title = "甲"), entry(22, title = "乙")))
+        val vm = TopicHistoryViewModel(repo)
+        advanceUntilIdle()
+
+        vm.setKeyword("甲")
+        vm.setKeyword("")
+
+        val state = vm.uiState.value
+        assertEquals(2, state.visibleEntries.size)
+        assertFalse(state.noMatch)
+    }
+
+    @Test
+    fun `刷新时保留关键字`() = runTest(main.dispatcher) {
+        val repo = FakeHistoryRepo(entries = listOf(entry(11, title = "甲"), entry(22, title = "乙")))
+        val vm = TopicHistoryViewModel(repo)
+        advanceUntilIdle()
+
+        vm.setKeyword("甲")
+        vm.refresh()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals("返回本页时搜索态要留着", "甲", state.keyword)
+        assertEquals(listOf(11L), state.visibleEntries.map { it.tid })
+        assertEquals(listOf(11L, 22L), state.entries.map { it.tid })
+    }
+
+    @Test
+    fun `clearAll 清空后重置关键字回到真正的空态`() = runTest(main.dispatcher) {
+        val repo = FakeHistoryRepo(entries = listOf(entry(11, title = "甲")))
+        val vm = TopicHistoryViewModel(repo)
+        advanceUntilIdle()
+
+        vm.setKeyword("甲")
+        vm.clearAll()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals("", state.keyword)
+        assertTrue(state.empty)
+        assertFalse(state.noMatch)
     }
 }

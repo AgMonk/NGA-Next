@@ -769,6 +769,7 @@ is Screen.TopicRead -> TopicReadScreen(
                         },
                         onRemove = historyVm::remove,
                         onClearAll = historyVm::clearAll,
+                        onKeywordChange = historyVm::setKeyword,
                     )
                 }
                 // 7.18 回复 / 引用 / 评论编辑页：提交成功回正文页（缓存已由 VM 失效，正文自行重拉）
