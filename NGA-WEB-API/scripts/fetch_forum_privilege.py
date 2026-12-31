@@ -4,6 +4,7 @@
 
 产出（默认写入 NGA-WEB-API/data/）：
   - forum-privilege.json     结构化基线：kinds(种类ID→名称，uid 派生名不入库) + forums(fid→[[种类ID, 最低门槛], ...])
+                             + forumNames(fid→版面名，仅收录 forums 中的版面)
   - forum-privilege-raw.csv  原始文本留档：fid,forum_name,topic_section（“满足以下条件可以发布主题”段原始 HTML）
 
 仅依赖 Python 标准库；匿名访问即可，无需 Cookie。
@@ -210,12 +211,13 @@ def load_existing(out_json):
         return None
 
 
-def write_outputs(out_json, out_csv, kinds, forums, counts):
+def write_outputs(out_json, out_csv, kinds, forums, forum_names, counts):
     existing = load_existing(out_json)
     same = bool(
         existing
         and existing.get("kinds") == kinds
         and existing.get("forums") == forums
+        and existing.get("forumNames") == forum_names
     )
     now = datetime.now(timezone(timedelta(hours=8))).replace(microsecond=0).isoformat()
     generated_at = existing.get("generatedAt") if same and existing.get("generatedAt") else now
@@ -223,6 +225,7 @@ def write_outputs(out_json, out_csv, kinds, forums, counts):
         "version": 1,
         "generatedAt": generated_at,
         "counts": counts,
+        "forumNames": forum_names,
         "kinds": kinds,
         "forums": forums,
     }
@@ -344,6 +347,8 @@ def main():
         kinds.setdefault(kind, name)
     kinds_sorted = {str(k): kinds[k] for k in sorted(kinds)}
     forums_sorted = {str(fid): forum_reqs[fid] for fid in sorted(forum_reqs)}
+    names_by_fid = dict(all_forums)
+    forum_names_sorted = {str(fid): names_by_fid.get(fid, "") for fid in sorted(forum_reqs)}
 
     elapsed = round(time.time() - t0)
     summary = {
@@ -364,7 +369,7 @@ def main():
         "withRequirement": len(forums_sorted),
         "kinds": len(kinds_sorted),
     }
-    write_outputs(args.out, args.raw_csv, kinds_sorted, forums_sorted, counts)
+    write_outputs(args.out, args.raw_csv, kinds_sorted, forums_sorted, forum_names_sorted, counts)
     write_raw_csv(args.raw_csv, sorted(csv_rows, key=lambda r: r[0]))
     print(f"已写入 {args.out} 与 {args.raw_csv}", flush=True)
     return 1 if failures else 0
