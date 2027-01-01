@@ -41,6 +41,9 @@ import com.nga.webapi.model.TopicSummary
  * @param zebra 奇数行铺 `surfaceVariant` 淡底（斑马色，2026-12-15 验收口径）；偶数行保持透明，
  *   底色画在整行上（`background` 在 `padding` 之前），左右不留白边。
  * @param footer 行尾附加内容（搜索页的命中回复块等）；主题列表不传。
+ * @param browseAtSeconds 主题历史页口径：非空时第四行右侧时间不再显示「最后回复时间」，
+ *   改为「浏览 · <该时间>」（秒），即**我浏览该帖的时间**；`stale` 高亮也按该时间判断。
+ *   主题列表 / 收藏 / 搜索等页不传，行为不变。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -58,6 +61,14 @@ internal fun TopicRow(
     /** B2.7 折叠灰显：命中 `COLLAPSE` 屏蔽方式的主题行不可点、标题降为次级色。 */
     dimmed: Boolean = false,
     footer: (@Composable () -> Unit)? = null,
+    browseAtSeconds: Long? = null,
+    /**
+     * 点作者名进用户中心（2026-12-31 用户口径，主题历史页先用）。
+     *
+     * 非空时第三行左侧作者名变成可点区域（外观不变，不加下划线/换色）；宿主自己判断
+     * 作者 uid 是否可跳（≤0 就不传），主题列表 / 收藏 / 搜索等页不传，点击仍落在整行上。
+     */
+    onAuthorClick: (() -> Unit)? = null,
 ) {
     // 标题自定义样式（`topic_misc` 的 `_BIT1`：红/蓝/绿/橙/银 + B/I/U→加粗），
     // 口径同 web-vite `titleStyleFromBit1`；解不出时返回无样式，标题走默认色
@@ -142,12 +153,20 @@ internal fun TopicRow(
                 modifier = Modifier.size(14.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = topic.displayAuthor.ifBlank { "未知" },
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // 作者名：外层 Box 占满剩余宽度（把最后回复者顶到行尾右对齐），
+            // 点击只挂在名字本身的 Text 上，避免点中间空白处也跳用户中心（2026-12-31 验收）。
+            Box(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = topic.displayAuthor.ifBlank { "未知" },
+                    modifier = if (onAuthorClick != null) {
+                        Modifier.clickable(onClick = onAuthorClick)
+                    } else {
+                        Modifier
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             val lastPoster = topic.lastposter
             Text(
                 text = if (lastPoster.isBlank()) "(${topic.replies})" else "$lastPoster(${topic.replies})",
@@ -156,11 +175,23 @@ internal fun TopicRow(
             )
         }
         // 第四行：发帖时间 ｜ 最后回复时间（行尾不再挂任何收藏按钮/占位）
+        // 主题历史页（browseAtSeconds 非空）右侧改显「浏览 · <我浏览该帖的时间>」。
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.weight(1f)) {
-                TopicTimeLabel(text = topicTimeLabel(topic.postdate), stale = isStaleTopicTime(topic.postdate))
+                // 旧历史记录没有发帖时间（迁移后为 0），不渲染成 1970 日期
+                if (topic.postdate > 0L) {
+                    TopicTimeLabel(text = topicTimeLabel(topic.postdate), stale = isStaleTopicTime(topic.postdate))
+                }
             }
-            TopicTimeLabel(text = topicTimeLabel(topic.lastpost), stale = isStaleTopicTime(topic.lastpost))
+            val browseAt = browseAtSeconds
+            if (browseAt != null && browseAt > 0L) {
+                TopicTimeLabel(
+                    text = "浏览 · ${topicTimeLabel(browseAt)}",
+                    stale = isStaleTopicTime(browseAt),
+                )
+            } else {
+                TopicTimeLabel(text = topicTimeLabel(topic.lastpost), stale = isStaleTopicTime(topic.lastpost))
+            }
         }
         footer?.invoke()
     }

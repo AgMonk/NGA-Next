@@ -33,9 +33,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1805,6 +1809,78 @@ internal fun randomBlockImageUrls(
     }.distinct()
 }
 
+/**
+ * 折叠框（`[collapse]`）展开状态的宿主。
+ *
+ * 楼层/评论这类「一条正文可能被滚出视口、也可能被跳转出去再返回」的宿主自己提供一份
+ * 可保存的表（[rememberCollapseExpandedStates]），折叠框只按内容键读写它；弹窗、预览等
+ * 一次性场景不提供，退化为块内 `rememberSaveable`。
+ *
+ * 2027-01-01 修：之前是块内 `remember(tag)`，跳转其他页再返回（整棵子树移出组合）后
+ * 展开状态被复位。
+ */
+val LocalBbCodeCollapseStates = compositionLocalOf<MutableMap<String, Boolean>?> { null }
+
+/**
+ * 折叠框状态键：标题 + 该块 AST 的内容签名。
+ *
+ * 不用「第几个 collapse」这种位置序号：正文里的折叠块一旦被增删、或懒加载补进新楼层，
+ * 位置就会漂移，状态会错配到别的块上。内容相同才共用状态（同一楼里两块标题与内容完全
+ * 一样的折叠框，展开一个另一个跟着展开，视觉上也说得过去）。
+ */
+internal fun collapseStateKey(tag: TagNode, label: String): String {
+    val signature = tag.toString()
+    return "${signature.length}-${signature.hashCode()}-$label"
+}
+
+/**
+ * 宿主侧持有折叠展开状态：snapshot map + 可保存（回退到本页、进程重建都能恢复）。
+ *
+ * @param scope 区分不同正文的稳定前缀（例如楼层 pid），避免同页多条正文用同一键。
+ */
+@Composable
+fun rememberCollapseExpandedStates(scope: String): MutableMap<String, Boolean> {
+    val suffix = rememberSaveable(scope, saver = CollapseStatesSaver) {
+        mutableStateMapOf<String, Boolean>()
+    }
+    // 键上再拼正文作用域：map 本身按 host 独立保存，这里只是给 key 加上可读前缀，
+    // 便于调试时看出状态属于哪一楼。
+    return remember(scope, suffix) { PrefixedCollapseStates(scope, suffix) }
+}
+
+/**
+ * 把「正文作用域前缀」透明地加到 key 上的 Map 视图。
+ *
+ * 只做前缀拼接，读写仍落到 [delegate]（snapshot map），所以重组、保存都由它负责。
+ */
+private class PrefixedCollapseStates(
+    private val prefix: String,
+    private val delegate: MutableMap<String, Boolean>,
+) : MutableMap<String, Boolean> by delegate {
+    private fun k(key: String) = "$prefix/$key"
+
+    override fun get(key: String): Boolean? = delegate[k(key)]
+
+    override fun put(key: String, value: Boolean): Boolean? = delegate.put(k(key), value)
+
+    override fun containsKey(key: String): Boolean = delegate.containsKey(k(key))
+
+    override fun remove(key: String): Boolean? = delegate.remove(k(key))
+}
+
+/** 折叠状态表的保存器：扁平成 `key, 0/1` 列表，Bundle 里只放字符串。 */
+val CollapseStatesSaver = listSaver<MutableMap<String, Boolean>, String>(
+    save = { map -> map.entries.flatMap { (key, value) -> listOf(key, if (value) "1" else "0") } },
+    restore = { flat ->
+        mutableStateMapOf<String, Boolean>().apply {
+            for (i in flat.indices step 2) {
+                val key = flat.getOrNull(i) ?: continue
+                put(key, flat.getOrNull(i + 1) == "1")
+            }
+        }
+    },
+)
+
 @Composable
 private fun CollapseBlock(
     tag: TagNode,
@@ -1812,14 +1888,34 @@ private fun CollapseBlock(
     textAlign: TextAlign? = null,
     title: String? = null,
 ) {
-    var expanded by remember(tag) { mutableStateOf(false) }
     val label = title ?: tag.params["value"] ?: "折叠内容"
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val shared = LocalBbCodeCollapseStates.current
+    val fallbackKey = remember(tag, label) { collapseStateKey(tag, label) }
+    // 没有宿主时退化为块内可保存状态：仍用内容键，重建后同内容的块能拿回自己的状态。
+    var localExpanded by rememberSaveable(fallbackKey) { mutableStateOf(false) }
+    val expanded = shared?.get(fallbackKey) ?: localExpanded
+    val toggleExpanded = {
+        if (shared != null) {
+            shared[fallbackKey] = !expanded
+        } else {
+            localExpanded = !expanded
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 折叠框整体套一层描边（标题 + 展开内容同一个框），跟正文段落区分开
+            // （2027-01-01 用户口径：增加边框，覆盖折叠框标题和内容）。
+            .clip(RoundedCornerShape(6.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         // 三角与标题同一行（对齐 WebView 引擎 `details/summary` 的 marker 排布），整行可点切换。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .clickable { toggleExpanded() },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

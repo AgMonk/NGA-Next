@@ -12,18 +12,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /**
- * 浏览历史仓库（B1.5 / A11）：内存假 DAO 覆盖写入覆盖、倒序、容量裁剪、单条删除、清空；
- * 纯函数 [historySubtitleOf] / [historyTitleOf] 的时间档与兜底文案在这里一并回归。
- * 不引 Robolectric、不建 inMemory Room。
+ * 浏览历史仓库（B1.5 / A11）：内存假 DAO 覆盖写入覆盖、倒序、容量裁剪、单条删除、清空、
+ * 作者/最后回复者落库与沿用；纯函数 [toTopicSummary] / [matchesKeyword] /
+ * [historyLocationLabel] 的口径在这里一并回归。不引 Robolectric、不建 inMemory Room。
  */
 class TopicHistoryRepositoryTest {
 
     private val zone: ZoneId = ZoneId.systemDefault()
     private val today: LocalDate = LocalDate.now(zone)
-    private val dateFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
     private fun epochMillis(date: LocalDate, hour: Int = 12): Long =
         date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
@@ -33,6 +31,9 @@ class TopicHistoryRepositoryTest {
         page: Int = 2,
         floor: Int = 0,
         title: String = "测试主题",
+        authorUid: Long = 9527,
+        authorName: String = "某作者",
+        lastPoster: String = "某回复者",
     ) = TopicHistoryEntry(
         tid = 1,
         fid = 7,
@@ -42,6 +43,10 @@ class TopicHistoryRepositoryTest {
         lastFloor = floor,
         replyCount = 12,
         lastReadAt = at,
+        authorUid = authorUid,
+        authorName = authorName,
+        lastPoster = lastPoster,
+        postDate = 1_700_000_000L,
     )
 
     private class FakeHistoryDao : TopicHistoryDao {
@@ -159,80 +164,149 @@ class TopicHistoryRepositoryTest {
         assertEquals(0, dao.count())
     }
 
-    // ---------------------------------------------------------------- 副标题时间档
+    // ---------------------------------------------------------------- 作者 / 最后回复者
 
     @Test
-    fun `副标题 一分钟内显示刚刚`() {
+    fun `record 落库作者、最后回复者与发帖时间`() = runTest {
+        val dao = FakeHistoryDao()
+        val repo = DefaultTopicHistoryRepository(dao)
         val now = epochMillis(today)
-        val subtitle = historySubtitleOf(entry(at = now - 30_000L), now)
-        assertTrue(subtitle.startsWith("刚刚"))
-        assertTrue(subtitle.endsWith("第 2 页"))
+
+        repo.recordWithTime(
+            tid = 1, fid = 7, title = "主题", forumName = "网事杂谈",
+            page = 2, floor = 5, replyCount = 30, now = now,
+            authorUid = 9527, authorName = "楼主甲", lastPoster = "回复者乙", postDate = 1_700_000_000,
+        )
+
+        val saved = repo.resume(1)
+        assertEquals(9527L, saved?.authorUid)
+        assertEquals("楼主甲", saved?.authorName)
+        assertEquals("回复者乙", saved?.lastPoster)
+        assertEquals(1_700_000_000L, saved?.postDate)
     }
 
     @Test
-    fun `副标题 分钟档显示 N 分钟前`() {
+    fun `record 缺作者信息时沿用旧记录不清空`() = runTest {
+        val dao = FakeHistoryDao()
+        val repo = DefaultTopicHistoryRepository(dao)
         val now = epochMillis(today)
-        val subtitle = historySubtitleOf(entry(at = now - 30 * 60_000L), now)
-        assertTrue(subtitle.startsWith("30 分钟前"))
+
+        repo.recordWithTime(
+            tid = 1, fid = 7, title = "主题", forumName = "网事杂谈",
+            page = 2, floor = 0, replyCount = 30, now = now,
+            authorUid = 9527, authorName = "楼主甲", lastPoster = "回复者乙", postDate = 1_700_000_000,
+        )
+        // 第二次回包没带 __T（缓存命中 / 错误页）：不能把已记好的作者抹成空
+        repo.recordWithTime(
+            tid = 1, fid = 7, title = "主题", forumName = "网事杂谈",
+            page = 3, floor = 0, replyCount = 31, now = now + 1_000,
+        )
+
+        val saved = repo.resume(1)
+        assertEquals(3, saved?.lastPage)
+        assertEquals(9527L, saved?.authorUid)
+        assertEquals("楼主甲", saved?.authorName)
+        assertEquals("回复者乙", saved?.lastPoster)
+        assertEquals(1_700_000_000L, saved?.postDate)
     }
 
     @Test
-    fun `副标题 小时档显示 N 小时前`() {
-        val now = epochMillis(today)
-        val subtitle = historySubtitleOf(entry(at = now - 5 * 3_600_000L), now)
-        assertTrue(subtitle.startsWith("5 小时前"))
+    fun `toTopicSummary 落位主题列表行的字段`() {
+        val entry = entry(at = epochMillis(today), page = 3, floor = 18)
+
+        val topic = entry.toTopicSummary()
+
+        assertEquals(1L, topic.tid)
+        assertEquals(7L, topic.fid)
+        assertEquals("测试主题", topic.subject)
+        assertEquals("某作者", topic.author)
+        assertEquals("9527", topic.authorid)
+        assertEquals("某回复者", topic.lastposter)
+        assertEquals(12, topic.replies)
+        assertEquals(1_700_000_000L, topic.postdate)
+        // 标题右侧显示版面名（主题列表里这一位是合集名）
+        assertEquals("网事杂谈", topic.parentName)
     }
 
     @Test
-    fun `副标题 昨天显示昨天`() {
-        val now = epochMillis(today)
-        val yesterday = epochMillis(today.minusDays(1))
-        val subtitle = historySubtitleOf(entry(at = yesterday), now)
-        assertTrue(subtitle.startsWith("昨天"))
+    fun `toTopicSummary 的 lastpost 是我浏览该帖的时间`() {
+        val readAt = 1_766_000_000_000L // 毫秒
+        val topic = entry(at = readAt).toTopicSummary()
+
+        assertEquals("毫秒换成秒", readAt / 1000, topic.lastpost)
+        assertEquals(readAt / 1000, entry(at = readAt).browseAtSeconds())
     }
 
     @Test
-    fun `副标题 几天前显示 N 天前`() {
-        val now = epochMillis(today)
-        val threeDaysAgo = epochMillis(today.minusDays(3))
-        val subtitle = historySubtitleOf(entry(at = threeDaysAgo), now)
-        assertTrue(subtitle.startsWith("3 天前"))
+    fun `toTopicSummary 无版面名时不带 parent`() {
+        val topic = entry(at = epochMillis(today)).copy(forumName = null).toTopicSummary()
+        assertNull(topic.parent)
+        assertNull(topic.parentName)
     }
 
     @Test
-    fun `副标题 一周以上显示日期 yyyy-MM-dd`() {
-        val now = epochMillis(today)
-        val old = today.minusDays(40)
-        val subtitle = historySubtitleOf(entry(at = epochMillis(old)), now)
-        assertTrue(subtitle.startsWith(old.format(dateFmt)))
+    fun `toTopicSummary 旧记录无发帖时间时 postdate 为 0`() {
+        val topic = entry(at = epochMillis(today)).copy(postDate = 0).toTopicSummary()
+        assertEquals(0L, topic.postdate)
+    }
+
+    // ---------------------------------------------------------------- 位置提示
+
+    @Test
+    fun `位置提示 只到页码`() {
+        assertEquals("上次读到 第 2 页", historyLocationLabel(entry(at = 0, page = 2, floor = 0)))
     }
 
     @Test
-    fun `副标题 定位到楼层时拼第 M 楼`() {
-        val now = epochMillis(today)
-        // 59s 才算「刚刚」；整 60s 归「1 分钟前」（见下一条分钟档用例）
-        val subtitle = historySubtitleOf(entry(at = now - 59_000L, page = 3, floor = 18), now)
-        assertEquals("刚刚 · 第 3 页 · 第 18 楼", subtitle)
+    fun `位置提示 定位到楼层再拼第 M 楼`() {
+        assertEquals("上次读到 第 3 页 · 第 18 楼", historyLocationLabel(entry(at = 0, page = 3, floor = 18)))
+    }
+
+    // ---------------------------------------------------------------- 关键字匹配
+
+    @Test
+    fun `关键字命中标题`() {
+        assertTrue(entry(at = 0, title = "原神 7.3 版本前瞻").matchesKeyword("原神"))
     }
 
     @Test
-    fun `副标题 未定位楼层只显示页码不带楼`() {
-        val now = epochMillis(today)
-        val subtitle = historySubtitleOf(entry(at = now - 59_000L, page = 2, floor = 0), now)
-        assertEquals("刚刚 · 第 2 页", subtitle)
-        assertFalse(subtitle.contains("楼"))
-    }
-
-    // ---------------------------------------------------------------- 标题兜底
-
-    @Test
-    fun `historyTitleOf 空白标题回退占位文案`() {
-        assertEquals("（无标题主题）", historyTitleOf(""))
-        assertEquals("（无标题主题）", historyTitleOf("   \t\n  "))
+    fun `关键字命中作者用户名`() {
+        assertTrue(entry(at = 0, title = "无关标题", authorName = "张三丰").matchesKeyword("三丰"))
     }
 
     @Test
-    fun `historyTitleOf 去掉首尾空白`() {
-        assertEquals("标题", historyTitleOf("  标题  "))
+    fun `关键字忽略大小写且去首尾空白`() {
+        assertTrue(entry(at = 0, title = "Steam Deck 体验").matchesKeyword("  steam "))
+    }
+
+    @Test
+    fun `空关键字视为全部匹配`() {
+        assertTrue(entry(at = 0).matchesKeyword(""))
+        assertTrue(entry(at = 0).matchesKeyword("   "))
+    }
+
+    @Test
+    fun `都不命中时返回 false`() {
+        assertFalse(entry(at = 0, title = "甲", authorName = "乙").matchesKeyword("丙"))
+    }
+
+    @Test
+    fun `旧记录没有作者仍可按标题搜到`() {
+        val legacy = entry(at = 0, title = "旧记录标题").copy(authorName = "")
+        assertTrue(legacy.matchesKeyword("旧记录"))
+        assertFalse(legacy.matchesKeyword("某作者"))
+    }
+
+    // ---------------------------------------------------------------- 作者名可点
+
+    @Test
+    fun `记到作者 uid 的行作者名可点`() {
+        assertTrue(entry(at = 0).copy(authorUid = 9527).canOpenAuthor)
+    }
+
+    @Test
+    fun `作者 uid 缺失或为 0 的行作者名不可点`() {
+        assertFalse(entry(at = 0).copy(authorUid = 0).canOpenAuthor)
+        assertFalse(entry(at = 0).copy(authorUid = -1).canOpenAuthor)
     }
 }

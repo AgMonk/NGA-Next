@@ -29,6 +29,20 @@ data class TopicHistoryEntity(
     @ColumnInfo(name = "last_floor") val lastFloor: Int,
     @ColumnInfo(name = "reply_count") val replyCount: Int,
     @ColumnInfo(name = "last_read_at") val lastReadAt: Long,
+    /**
+     * 主题作者 uid（`__T.authorid`）；匿名主题为 0。
+     *
+     * v14 新增：历史页要复用主题列表行（`TopicRow`），行内要显示作者 / 最后回复者，
+     * 所以把 `__T` 里的这几项一并落库。旧记录迁移后为 0 / 空串，页面按「未知」渲染，
+     * 重新打开该主题即被补齐。
+     */
+    @ColumnInfo(name = "author_uid", defaultValue = "0") val authorUid: Long = 0,
+    /** 主题作者用户名（`__T.author`）；空串 = 未知（旧记录或回包缺 `__T`）。 */
+    @ColumnInfo(name = "author_name", defaultValue = "") val authorName: String = "",
+    /** 最后回复者用户名（`__T.lastposter`）；未记录 = 空串。 */
+    @ColumnInfo(name = "last_poster", defaultValue = "") val lastPoster: String = "",
+    /** 主题发帖时间（秒，`__T.postdate`）；`0` = 未记录（旧记录）。 */
+    @ColumnInfo(name = "post_date", defaultValue = "0") val postDate: Long = 0,
 )
 
 @Dao

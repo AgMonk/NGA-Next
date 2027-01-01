@@ -19,6 +19,7 @@ import com.nga.webapi.core.NgaApiException
 import com.nga.webapi.model.EditHistoryItem
 import com.nga.webapi.model.MedalInfo
 import com.nga.webapi.model.NgaUser
+import com.nga.webapi.model.TopicHeader
 import com.nga.webapi.model.TopicPage
 import com.nga.webapi.model.TopicPost
 import com.nga.webapi.model.TopicUserMeta
@@ -135,6 +136,14 @@ data class TopicReadUiState(
      * 键不存在表示还没查（或设置没开）。数据源见 [com.nga.next.data.IpLocationLookup]。
      */
     val ipLocations: Map<Long, String?> = emptyMap(),
+    /**
+     * 主题头 `__T`（作者 / 最后回复者 / 发帖时间 / 回复数）。
+     *
+     * 主题历史表要记作者 uid、作者用户名、最后回复者与发帖时间（历史页复用主题列表行），
+     * 这些字段只在 `__T` 里有，所以把整份 header 挂在状态上，写历史时直接取；
+     * 分页回包缺 `__T` 时沿用上一次的（同 `vote` 口径）。
+     */
+    val header: TopicHeader? = null,
 ) {
     /** 指定页状态；尚未加载/预取的页返回加载中占位，避免相邻页先闪空态。 */
     fun pageOf(target: Int): TopicReadPageState =
@@ -813,6 +822,13 @@ class TopicReadViewModel(
         filter: TopicReadFilter = TopicReadFilter.ALL,
         filterAuthorId: Long = 0L,
         filterAnonPid: Long = 0L,
+        /**
+         * 列表带入的主题标题占位（同 [open] 的入口参数 `title`）。
+         *
+         * 只用于首帧顶栏与浏览历史的标题兜底：公告/置顶这类 `read.php` 回包不带 `__T` 的主题
+         * 拿不到 `state.title`，历史记录若只认回包标题会留空，历史页行就没有标题可显示。
+         */
+        titleHint: String? = null,
     ) {
         val targetPage = startPage.coerceAtLeast(1)
         val s = _uiState.value
@@ -833,6 +849,7 @@ class TopicReadViewModel(
         )
         _uiState.value = TopicReadUiState(
             tid = tid,
+            title = titleHint.orEmpty(),
             page = targetPage,
             totalPages = targetPage,
             pages = mapOf(targetPage to initial),
@@ -856,9 +873,9 @@ class TopicReadViewModel(
      * （见 [loadPage] 的 `pidAnchor`），拿到 302 的 page 后再按正常口径读那一页。
      * [entryId] 口径同 [open]：只有同一次进入的返回重挂才走页内定位，重新点进来要重新定位。
      */
-    fun openAtPid(tid: Long, pid: Long, entryId: Long = 0L) {
+    fun openAtPid(tid: Long, pid: Long, entryId: Long = 0L, titleHint: String? = null) {
         if (pid <= 0L) {
-            open(tid, entryId = entryId)
+            open(tid, entryId = entryId, titleHint = titleHint)
             return
         }
         val s = _uiState.value
@@ -880,6 +897,7 @@ class TopicReadViewModel(
         )
         _uiState.value = TopicReadUiState(
             tid = tid,
+            title = titleHint.orEmpty(),
             page = 1,
             totalPages = 1,
             pages = mapOf(1 to initial),
@@ -965,11 +983,15 @@ class TopicReadViewModel(
      *
      * 楼层取当前页 [TopicReadPageState.pendingFloor]（跳转进来的目标楼），没有就记 0 = 只记到页；
      * 同 tid 覆盖更新，条数上限由仓库裁剪。
+     *
+     * v14 起一并记主题作者 / 最后回复者 / 发帖时间（历史页复用主题列表行需要）：取 `__T`，
+     * 缺 `__T` 时用「只看楼主」的 `topicAuthorId` 与本页用户表兜底作者名，其余留空由仓库沿用旧值。
      */
     private fun recordHistory(state: TopicReadUiState) {
         if (state.tid <= 0L || state.page <= 0) return
         if (state.filter != TopicReadFilter.ALL) return
         if (history == null && replyHistory == null) return
+        val header = state.header
         viewModelScope.launch {
             runCatching {
                 history?.record(
@@ -979,7 +1001,12 @@ class TopicReadViewModel(
                     forumName = state.forumName,
                     page = state.page,
                     floor = state.pendingFloor ?: 0,
-                    replyCount = state.totalRows,
+                    replyCount = header?.replies ?: state.totalRows,
+                    authorUid = header?.authorid ?: state.topicAuthorId,
+                    authorName = header?.author
+                        ?: state.users[state.topicAuthorId]?.username.orEmpty(),
+                    lastPoster = header?.lastposter.orEmpty(),
+                    postDate = header?.postdate ?: 0,
                 )
             }
             // A09 / B1.6 回复历史：仅当主题在观察列表，或本页楼层作者在观察用户列表时按过滤口径存入本地表
@@ -1506,6 +1533,7 @@ class TopicReadViewModel(
             userMeta = current.userMeta.merge(result.userMeta),
             topicAuthorId = result.header?.authorid?.takeIf { it > 0 } ?: current.topicAuthorId,
             vote = result.vote ?: current.vote,
+            header = result.header ?: current.header,
             pages = cleanedPages,
             totalPages = totalPages,
         )

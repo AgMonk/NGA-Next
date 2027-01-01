@@ -129,6 +129,8 @@ import com.nga.next.ui.notice.NoticeActionButton
 import com.nga.next.ui.common.ShareLinks
 import com.nga.next.viewmodel.QuickReplyKind
 import com.nga.next.ui.bbcode.BbCodeContent
+import com.nga.next.ui.bbcode.LocalBbCodeCollapseStates
+import com.nga.next.ui.bbcode.rememberCollapseExpandedStates
 import com.nga.next.ui.bbcode.SelectedQuote
 import com.nga.next.ui.bbcode.decodeBase64Strict
 import com.nga.next.ui.bbcode.escapeSelectedForQuote
@@ -624,15 +626,23 @@ var showFloorJump by remember { mutableStateOf(false) }
                 filter = initialFilter,
                 filterAuthorId = initialFilterAuthorId,
                 filterAnonPid = initialFilterAnonPid,
+                titleHint = titlePlaceholder,
             )
             return@LaunchedEffect
         }
         // 5.7：链接带 pid 时走定位通道（`pid + to=1`），优先级高于历史恢复的 page/floor
         when {
-            initialPid != null && initialPid > 0 -> vm.openAtPid(tid, initialPid, entryId = entryId)
+            initialPid != null && initialPid > 0 ->
+                vm.openAtPid(tid, initialPid, entryId = entryId, titleHint = titlePlaceholder)
             initialPage != null -> {
                 // 从主题历史页显式进入：恢复参数原样使用，不受「打开模式」设置影响
-                vm.open(tid, startPage = initialPage, startFloor = initialFloor ?: 0, entryId = entryId)
+                vm.open(
+                    tid,
+                    startPage = initialPage,
+                    startFloor = initialFloor ?: 0,
+                    entryId = entryId,
+                    titleHint = titlePlaceholder,
+                )
             }
             SettingsStore.topicClickPageMode == SettingsStore.TOPIC_CLICK_LAST_READ -> {
                 // 行为设置「上次看到的页数」：读浏览历史恢复 lastPage/lastFloor；
@@ -645,10 +655,17 @@ var showFloorJump by remember { mutableStateOf(false) }
                     startPage = history?.lastPage?.coerceAtLeast(1) ?: 1,
                     startFloor = history?.lastFloor ?: 0,
                     entryId = entryId,
+                    titleHint = titlePlaceholder,
                 )
             }
             // 「总是打开第一页」及其它模式：从第 1 页开始
-            else -> vm.open(tid, startPage = 1, startFloor = 0, entryId = entryId)
+            else -> vm.open(
+                tid,
+                startPage = 1,
+                startFloor = 0,
+                entryId = entryId,
+                titleHint = titlePlaceholder,
+            )
         }
     }
 
@@ -1833,6 +1850,8 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         // 附件表是本楼私有的，copy 一份带进 context（6.13）
         val engineSetting = remember { BbCodeEngineSetting.of(SettingsStore.bbcodeEngine) }
         val engine = remember(ast, engineSetting) { BbCodeEngine.choose(ast, engineSetting) }
+        // 本楼折叠框展开状态：随楼层（Lazy item，key = pid）保存，返回/滚回都不复位。
+        val floorCollapseStates = rememberCollapseExpandedStates("floor-${post.pid}-${post.lou}")
         val floorContext = bbContext.copy(
             attaches = post.attachs,
             // 骰子 seed 上下文（跨文件契约：BbCodeContext 新增 authorId/topicId/postId）：
@@ -1901,7 +1920,13 @@ Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     state = selectionState,
                     modifier = Modifier.fillMaxWidth().then(selectionMenuModifier),
                 ) {
-                    BbCodeContent(nodes = ast, context = floorContext)
+                    // 折叠框展开状态交给本楼层持有（可保存）：滚出视口、跳转到其他页再返回都保持
+                    // （2027-01-01 用户口径：返回后折叠框被复位）。
+                    CompositionLocalProvider(
+                        LocalBbCodeCollapseStates provides floorCollapseStates,
+                    ) {
+                        BbCodeContent(nodes = ast, context = floorContext)
+                    }
                 }
             }
             BbCodeRenderEngine.WEBVIEW -> BbsCodeWebViewBlock(
@@ -2588,7 +2613,12 @@ private fun CommentRow(
                 markdownCompat,
             ).children
         }
-        BbCodeContent(nodes = ast, context = commentContext)
+        // 评论里的折叠框同样按评论持有状态（跳转返回不复位）
+        CompositionLocalProvider(
+            LocalBbCodeCollapseStates provides rememberCollapseExpandedStates("comment-${comment.pid}"),
+        ) {
+            BbCodeContent(nodes = ast, context = commentContext)
+        }
         FloorActionRow(
             post = comment,
             username = name,

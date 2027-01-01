@@ -138,7 +138,7 @@ fun bookmarkTitleOf(title: String): String {
 
 /**
  * 副标题：相对时间 + `第 N 页`；定位到具体楼层（`lou > 0`）再拼 `· 第 M 楼`，
- * 口径照 [historySubtitleOf]。
+ * 口径与主题历史页的位置提示（[historyLocationLabel]）一致。
  *
  * 时间档：刚刚 / N 分钟前 / N 小时前 / 昨天 / N 天前 / yyyy-MM-dd。
  */
