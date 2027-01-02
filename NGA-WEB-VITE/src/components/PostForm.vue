@@ -48,7 +48,16 @@ import {
 } from '@/api/post'
 import BbsCodeRender from '@/components/BbsCodeRender.vue'
 import BbsCodeToolDialogs from '@/components/BbsCodeToolDialogs.vue'
+import LongImageCropDialog from '@/components/LongImageCropDialog.vue'
 import PostTextArea from '@/components/PostTextArea.vue'
+import {
+  LONG_IMAGE_MAX_HEIGHT,
+  isCroppableImage,
+  loadImageSize,
+  sliceImageFile,
+  type ImageSize,
+  type LongImageCropDecision,
+} from '@/utils/longImage'
 import {
   officialSmileCompletion,
   thirdPartyEmoteCompletion,
@@ -573,7 +582,36 @@ const attachList = ref<AttachEntry[]>([])
 const existingAttachList = ref<ExistingAttachment[]>([])
 const deletingAttach = ref('')
 const uploading = ref(false)
+/** 上传 / 裁剪进度文案（批量或长图时显示在附件区说明位置） */
+const uploadProgress = ref('')
 const attachInput = ref<HTMLInputElement>()
+
+/* ── 长图裁剪弹窗请求（同一时刻只弹一张，Promise 等待用户决定）── */
+interface CropPrompt {
+  file: File
+  size: ImageSize
+  queueIndex: number
+  queueTotal: number
+  resolve: (d: LongImageCropDecision) => void
+}
+const cropPrompt = ref<CropPrompt | null>(null)
+
+function askCropDecision(
+  file: File,
+  size: ImageSize,
+  queueIndex: number,
+  queueTotal: number,
+): Promise<LongImageCropDecision> {
+  return new Promise((resolve) => {
+    cropPrompt.value = { file, size, queueIndex, queueTotal, resolve }
+  })
+}
+
+function onCropDecided(d: LongImageCropDecision) {
+  const p = cropPrompt.value
+  cropPrompt.value = null
+  p?.resolve(d)
+}
 
 const attachmentsRaw = computed(() =>
   attachList.value.length ? attachList.value.map((a) => a.raw).join('\t') : undefined,
@@ -592,7 +630,23 @@ function pickAttach() {
   attachInput.value?.click()
 }
 
-/** 上传一批文件为附件（「选择附件」与「粘贴图片」共用同一条链路） */
+/** 一轮上传中的单个文件（长图切出的多段共用一个 `autoInsertGroup`，上传完成后连排插入正文） */
+interface UploadPlanItem {
+  file: File
+  autoInsertGroup: number | null
+}
+
+/**
+ * 上传一批文件为附件（「选择附件」与「粘贴图片」共用同一条链路）。
+ *
+ * 长图裁剪（2027-01，与 Android 端同口径）：
+ * 1. 静态位图高度 > 2000px 时，先逐个弹窗让用户决定：裁剪并上传（按切点切成多段，每段 ≤ 2000px）/
+ *    原图上传 / 取消（这张不传）；
+ * 2. 全部决定后按原选择顺序统一走既有 `uploadAttachment` 串行上传；
+ * 3. 勾选「裁剪上传后自动插入正文」的段全部上传成功后，按顺序一次性连排插入 `[img]`（每段一行、不空行），
+ *    并在外面套一层 `[quote][collapse=长图折叠]…[/collapse][/quote]` 折叠块（每张长图一组）；
+ * 4. 中途某段上传失败：停止后续上传，已成功的保留在附件列表，残缺的长图组不自动插入正文。
+ */
 async function uploadFiles(files: File[]) {
   if (!files.length) return
   const info = prepare.value
@@ -601,21 +655,130 @@ async function uploadFiles(files: File[]) {
     return
   }
   uploading.value = true
+  uploadProgress.value = ''
   try {
+    /* 1. 识别长图（保持选择顺序；读尺寸失败按普通文件走原流程） */
+    const tall: { file: File; size: ImageSize }[] = []
     for (const file of files) {
-      const r = await uploadAttachment({
-        attachUrl: info.attachUrl,
-        auth: info.auth,
-        fid: info.fid || props.fid,
-        file,
-      })
-      attachList.value.push({ att: r.attachment, raw: r.attachments, check: r.attachmentsCheck, file })
+      if (!isCroppableImage(file)) continue
+      let size: ImageSize | null = null
+      try {
+        size = await loadImageSize(file)
+      } catch {
+        size = null
+      }
+      if (size && size.height > LONG_IMAGE_MAX_HEIGHT) tall.push({ file, size })
     }
-    ElMessage.success('附件已上传（发布后才会挂到帖子里）')
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : String(err))
+
+    /* 2. 长图逐个弹窗询问（`original` / `cancel` / `slices` 切点） */
+    const decisions = new Map<File, LongImageCropDecision>()
+    for (let i = 0; i < tall.length; i += 1) {
+      const t = tall[i]
+      decisions.set(t.file, await askCropDecision(t.file, t.size, i + 1, tall.length))
+    }
+
+    /* 3. 按原始顺序生成上传计划（长图在此时才真正切图） */
+    const plan: UploadPlanItem[] = []
+    let groupSeq = 0
+    let cropFailures = 0
+    for (const file of files) {
+      const d = decisions.get(file)
+      if (!d || d.kind === 'original') {
+        plan.push({ file, autoInsertGroup: null })
+        continue
+      }
+      if (d.kind === 'cancel') continue
+      uploadProgress.value = `正在裁剪长图：${file.name}`
+      let pieces: File[]
+      try {
+        pieces = await sliceImageFile(file, d.cuts)
+      } catch (err) {
+        cropFailures += 1
+        ElMessage.error(`长图裁剪失败（${file.name}）：${err instanceof Error ? err.message : String(err)}`)
+        continue
+      }
+      const group = d.autoInsert ? ++groupSeq : null
+      for (const piece of pieces) plan.push({ file: piece, autoInsertGroup: group })
+    }
+    if (!plan.length) {
+      if (cropFailures === 0) ElMessage.info('已取消上传')
+      return
+    }
+
+    /* 4. 串行上传（中途失败停止后续，已成功的留在附件列表） */
+    const uploaded: { entry: AttachEntry; group: number | null }[] = []
+    let aborted = false
+    try {
+      for (let i = 0; i < plan.length; i += 1) {
+        const item = plan[i]
+        uploadProgress.value =
+          plan.length > 1 ? `正在上传 ${i + 1}/${plan.length}…` : `正在上传：${item.file.name}`
+        const r = await uploadAttachment({
+          attachUrl: info.attachUrl,
+          auth: info.auth,
+          fid: info.fid || props.fid,
+          file: item.file,
+        })
+        const entry: AttachEntry = {
+          att: r.attachment,
+          raw: r.attachments,
+          check: r.attachmentsCheck,
+          file: item.file,
+        }
+        attachList.value.push(entry)
+        uploaded.push({ entry, group: item.autoInsertGroup })
+      }
+    } catch (err) {
+      aborted = true
+      const msg = err instanceof Error ? err.message : String(err)
+      const done = uploaded.length
+      if (plan.length > 1) {
+        ElMessage.error(
+          `第 ${done + 1}/${plan.length} 个附件上传失败：${msg}（已上传的 ${done} 个保留在附件列表）`,
+        )
+      } else {
+        ElMessage.error(msg)
+      }
+    }
+
+    /* 5. 完整的自动插入组：按组顺序一次性连排插入正文（外包 [quote][collapse=长图折叠]） */
+    let insertedGroups = 0
+    if (groupSeq > 0) {
+      const groups = new Map<number, { total: number; entries: AttachEntry[] }>()
+      for (const item of plan) {
+        if (item.autoInsertGroup == null) continue
+        const g = groups.get(item.autoInsertGroup) ?? { total: 0, entries: [] }
+        g.total += 1
+        groups.set(item.autoInsertGroup, g)
+      }
+      for (const u of uploaded) {
+        if (u.group == null) continue
+        groups.get(u.group)?.entries.push(u.entry)
+      }
+      const ordered = [...groups.entries()].sort((a, b) => a[0] - b[0])
+      for (const [, g] of ordered) {
+        if (!g.entries.length) continue
+        // 中途失败导致残缺的长图组不自动插入，避免正文出现缺段的图
+        if (aborted && g.entries.length < g.total) continue
+        const lines = g.entries.map((entry) => `[img]${newAttachTarget(entry).url}[/img]`)
+        const block = `[quote][collapse=长图折叠]\n${lines.join('\n')}\n[/collapse][/quote]`
+        await insertBbCodeText(`\n${block}\n`)
+        insertedGroups += 1
+      }
+    }
+
+    if (!aborted) {
+      if (insertedGroups > 0) {
+        ElMessage.success(`附件已上传，长图已按顺序插入正文（发布后才会挂到帖子里）`)
+      } else if (plan.length > 1) {
+        ElMessage.success(`已上传 ${plan.length} 个附件（发布后才会挂到帖子里）`)
+      } else {
+        ElMessage.success('附件已上传（发布后才会挂到帖子里）')
+      }
+    }
   } finally {
     uploading.value = false
+    uploadProgress.value = ''
   }
 }
 
@@ -704,19 +867,10 @@ function newAttachTarget(a: AttachEntry): InsertAttachTarget {
 }
 
 /**
- * 把附件插入正文光标处。
- *
- * - 图片：`[img]原图地址+尺寸后缀[/img]`；`suffix` 为空表示完整大小；
- * - 非图片：`[attach]原图地址[/attach]`。
- *
+ * 把一段原始 BBCode 插到正文光标处（图片插入与长图切片连排插入共用）。
  * 预览态先切回编辑器，再在下一帧插入。
  */
-async function insertAttachment(target: InsertAttachTarget, suffix = '') {
-  if (suffix === 'full') suffix = ''
-  const bb = target.isImg
-    ? `[img]${target.url}${suffix}[/img]`
-    : `[attach]${target.url}[/attach]`
-  const snippet = `\n${bb}\n`
+async function insertBbCodeText(snippet: string) {
   if (showPreview.value) showPreview.value = false
   await nextTick()
   if (taRef.value) {
@@ -725,6 +879,20 @@ async function insertAttachment(target: InsertAttachTarget, suffix = '') {
   } else {
     content.value += snippet
   }
+}
+
+/**
+ * 把附件插入正文光标处。
+ *
+ * - 图片：`[img]原图地址+尺寸后缀[/img]`；`suffix` 为空表示完整大小；
+ * - 非图片：`[attach]原图地址[/attach]`。
+ */
+async function insertAttachment(target: InsertAttachTarget, suffix = '') {
+  if (suffix === 'full') suffix = ''
+  const bb = target.isImg
+    ? `[img]${target.url}${suffix}[/img]`
+    : `[attach]${target.url}[/attach]`
+  await insertBbCodeText(bb)
 }
 
 /* ── 最近附件（12.6）──────────────────────────────────────
@@ -1181,11 +1349,14 @@ attachments: attachmentsRaw.value,
             上传附件
           </el-button>
           <span class="muted">
-            {{
-              isModify
-                ? '新附件会追加到本帖，已有附件在下方单独管理（不影响原附件）。'
-                : '图片会被服务端重新压缩（可能转成 jpg）；未发布的附件不会保留。'
-            }}
+            <template v-if="uploading && uploadProgress">{{ uploadProgress }}</template>
+            <template v-else>
+              {{
+                isModify
+                  ? '新附件会追加到本帖，已有附件在下方单独管理（不影响原附件）。'
+                  : '图片会被服务端重新压缩（可能转成 jpg）；未发布的附件不会保留。高度超过 2000px 的长图可选择裁剪后分段上传。'
+              }}
+            </template>
           </span>
         </div>
         <input ref="attachInput" type="file" multiple hidden @change="onAttachFiles" />
@@ -1433,6 +1604,17 @@ attachments: attachmentsRaw.value,
         </el-button>
       </div>
     </template>
+
+    <!-- 长图裁剪弹窗：选择 / 粘贴高度 > 2000px 的静态图片时逐个弹出 -->
+    <LongImageCropDialog
+      v-if="cropPrompt"
+      :key="`${cropPrompt.queueIndex}-${cropPrompt.file.name}`"
+      :file="cropPrompt.file"
+      :size="cropPrompt.size"
+      :queue-index="cropPrompt.queueIndex"
+      :queue-total="cropPrompt.queueTotal"
+      @decide="onCropDecided"
+    />
 
     <!-- 工具栏插入类弹窗（折叠 / 列表 / 表格 / 骰子） -->
     <BbsCodeToolDialogs ref="toolDialogs" @insert="insertFromDialog" />
