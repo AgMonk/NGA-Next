@@ -375,6 +375,8 @@ fun ReplyScreen(
                         onInsertRecent = { item, size ->
                             pendingInsert = recentAttachBbCode(item, size)
                         },
+                        onPickWithOutcome = vm::addAttachmentsWithOutcome,
+                        onAutoInsertLongImage = { pendingInsert = it },
                     )
                 },
                 draftApplied = draftApplied,

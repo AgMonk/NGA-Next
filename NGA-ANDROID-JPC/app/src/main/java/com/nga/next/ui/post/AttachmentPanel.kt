@@ -24,7 +24,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import android.widget.Toast
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,6 +66,22 @@ private sealed interface DialogTarget {
     data class RecentItem(val item: AttachItem) : DialogTarget
 }
 
+/** 长图裁剪弹窗排队态（一次只弹一张，确认/取消后继续下一张） */
+private data class CropPromptState(
+    val pick: AttachmentPick,
+    val size: LongImageSize,
+    val preview: ImageBitmap?,
+    val queueIndex: Int,
+    val queueTotal: Int,
+    val decision: CompletableDeferred<LongImageCropDecision>,
+)
+
+/** 一次待上传计划项：group 不为 null 表示属于某张长图的自动插入组（同一组必须全部上传成功才插） */
+private data class PlannedUpload(
+    val pick: AttachmentPick,
+    val group: Int?,
+)
+
 /**
  * 附件面板（复刻旧 App 底部「附件」一级页内的二级 Tab：本次上传 / 已有附件 / 最近附件）。
  *
@@ -91,6 +112,10 @@ fun AttachmentPanel(
     recentAttachError: String?,
     onRecentAttachLoad: (() -> Unit)?,
     onInsertRecent: ((item: AttachItem, size: AttachSize) -> Unit)?,
+    /** 长图裁剪流用：需要「中途失败即停 + 返回成功前缀」的串行上传；为 null 时退回 [onPick]（不自动插入正文） */
+    onPickWithOutcome: ((files: List<AttachmentPick>, onFinished: (AttachmentUploadOutcome) -> Unit) -> Unit)? = null,
+    /** 长图裁剪上传完成后自动插入正文的 BBCode 片段（宿主走既有 pendingInsert 通道在光标处插入） */
+    onAutoInsertLongImage: ((bbcode: String) -> Unit)? = null,
 ) {
     val visibleTabs = buildList {
         if (uploadEnabled) add(AttachTab.Upload)
@@ -140,6 +165,8 @@ fun AttachmentPanel(
                 pending = pending,
                 busy = busy,
                 onPick = onPick,
+                onPickWithOutcome = onPickWithOutcome,
+                onAutoInsertLongImage = onAutoInsertLongImage,
                 onRemovePending = onRemovePending,
                 onInsert = { url, isImg ->
                     if (isImg) dialogTarget = DialogTarget.PendingUrl(url)
@@ -198,11 +225,19 @@ private fun UploadTab(
     pending: List<PostApi.UploadedAttachment>,
     busy: Boolean,
     onPick: (files: List<AttachmentPick>) -> Unit,
+    onPickWithOutcome: ((List<AttachmentPick>, (AttachmentUploadOutcome) -> Unit) -> Unit)?,
+    onAutoInsertLongImage: ((String) -> Unit)?,
     onRemovePending: (PostApi.UploadedAttachment) -> Unit,
     onInsert: (url: String, isImg: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val currentOnPick by rememberUpdatedState(onPick)
+    val currentOnPickWithOutcome by rememberUpdatedState(onPickWithOutcome)
+    val currentOnAutoInsert by rememberUpdatedState(onAutoInsertLongImage)
+    var cropPrompt by remember { mutableStateOf<CropPromptState?>(null) }
+    var localProgress by remember { mutableStateOf<String?>(null) }
+
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
@@ -220,7 +255,106 @@ private fun UploadTab(
                     }.getOrNull()
                 }
             }
-            if (picks.isNotEmpty()) onPick(picks)
+            if (picks.isEmpty()) return@launch
+
+            // 只对白名单内静态图（jpg/jpeg/png）读尺寸；高度超过 2000px 的逐张弹窗，读尺寸失败按普通文件
+            val tall = withContext(Dispatchers.Default) {
+                picks.mapIndexedNotNull { idx, pick ->
+                    if (!isCroppableAttachment(pick.fileName, pick.contentType)) return@mapIndexedNotNull null
+                    val sz = runCatching { LongImageSlicer.readSize(pick.bytes) }.getOrNull()
+                        ?: return@mapIndexedNotNull null
+                    if (sz.height > LONG_IMAGE_MAX_HEIGHT) Triple(idx, sz, pick) else null
+                }
+            }
+            val uploader = currentOnPickWithOutcome
+            if (tall.isEmpty() || uploader == null) {
+                currentOnPick(picks)
+                return@launch
+            }
+
+            // 逐张弹窗询问：取消 / 原图上传 / 裁剪并上传
+            val decisions = mutableMapOf<Int, LongImageCropDecision>()
+            for ((n, item) in tall.withIndex()) {
+                val (idx, sz, pick) = item
+                localProgress = "正在准备长图预览：${pick.fileName}"
+                val preview = withContext(Dispatchers.Default) {
+                    runCatching { LongImageSlicer.decodePreview(pick.bytes)?.asImageBitmap() }.getOrNull()
+                }
+                localProgress = null
+                val deferred = CompletableDeferred<LongImageCropDecision>()
+                cropPrompt = CropPromptState(
+                    pick = pick,
+                    size = sz,
+                    preview = preview,
+                    queueIndex = n + 1,
+                    queueTotal = tall.size,
+                    decision = deferred,
+                )
+                val decision = try {
+                    deferred.await()
+                } finally {
+                    cropPrompt = null
+                }
+                decisions[idx] = decision
+            }
+
+            // 按原选择顺序拼上传计划：普通文件原样，裁剪图替换为多段切片；仅勾选自动插入的组打组号
+            val plan = mutableListOf<PlannedUpload>()
+            var groupSeq = 0
+            var cropFailed = 0
+            for ((idx, pick) in picks.withIndex()) {
+                when (val decision = decisions[idx]) {
+                    null, is LongImageCropDecision.Original -> plan += PlannedUpload(pick, null)
+                    is LongImageCropDecision.Cancel -> Unit
+                    is LongImageCropDecision.Slices -> {
+                        localProgress = "正在裁剪长图：${pick.fileName}"
+                        val pieces = withContext(Dispatchers.Default) {
+                            runCatching { LongImageSlicer.slice(pick.bytes, pick.fileName, decision.cuts) }
+                        }
+                        localProgress = null
+                        val sliced = pieces.getOrNull()
+                        if (sliced.isNullOrEmpty()) {
+                            cropFailed += 1
+                            val err = pieces.exceptionOrNull()
+                            Toast.makeText(
+                                context,
+                                "长图裁剪失败（${pick.fileName}）：${err?.message ?: "未知错误"}",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            continue
+                        }
+                        val group = if (decision.autoInsert) ++groupSeq else null
+                        sliced.forEach { plan += PlannedUpload(it, group) }
+                    }
+                }
+            }
+            if (plan.isEmpty()) {
+                localProgress = null
+                if (cropFailed == 0) Toast.makeText(context, "已取消上传", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            // 按组记录计划下标：上传结果按顺序返回成功前缀，一组全部落在前缀里才自动插入
+            val groups = LinkedHashMap<Int, MutableList<Int>>()
+            plan.forEachIndexed { index, item ->
+                val g = item.group
+                if (g != null) groups.getOrPut(g) { mutableListOf() }.add(index)
+            }
+            localProgress = "正在上传附件…"
+            uploader(plan.map { it.pick }) { outcome ->
+                localProgress = null
+                val blocks = mutableListOf<String>()
+                for ((_, indices) in groups) {
+                    if (indices.all { it < outcome.uploaded.size }) {
+                        val block = longImageAutoInsertBbCode(indices.map { outcome.uploaded[it].url })
+                        if (block.isNotEmpty()) blocks += block
+                    }
+                }
+                if (blocks.isNotEmpty()) {
+                    currentOnAutoInsert?.invoke(longImageAutoInsertSnippet(blocks))
+                    Toast.makeText(context, "附件已上传，长图已按顺序插入正文", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -235,10 +369,13 @@ private fun UploadTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedButton(onClick = { launcher.launch("*/*") }, enabled = !busy) { Text("添加附件") }
-            if (busy) CircularProgressIndicator(modifier = Modifier.padding(4.dp))
+            OutlinedButton(
+                onClick = { launcher.launch("*/*") },
+                enabled = !busy && localProgress == null && cropPrompt == null,
+            ) { Text("添加附件") }
+            if (busy || localProgress != null) CircularProgressIndicator(modifier = Modifier.padding(4.dp))
             Text(
-                text = "未随帖发布的附件数分钟后会被系统清理",
+                text = localProgress ?: "未随帖发布的附件数分钟后会被系统清理",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -260,6 +397,17 @@ private fun UploadTab(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+
+    cropPrompt?.let { prompt ->
+        LongImageCropDialog(
+            fileName = prompt.pick.fileName,
+            imageSize = prompt.size,
+            preview = prompt.preview,
+            queueIndex = prompt.queueIndex,
+            queueTotal = prompt.queueTotal,
+            onDecide = { decision -> prompt.decision.complete(decision) },
+        )
     }
 }
 

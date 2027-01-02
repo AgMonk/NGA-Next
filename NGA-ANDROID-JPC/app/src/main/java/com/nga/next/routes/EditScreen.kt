@@ -309,6 +309,8 @@ fun EditScreen(
                                     // BBCode 走接口层 AttachSnippet.bbCode（12.6），不自己拼字符串
                                     pendingInsert = recentAttachBbCode(item, size)
                                 },
+                                onPickWithOutcome = vm::addAttachmentsWithOutcome,
+                                onAutoInsertLongImage = { pendingInsert = it },
                             )
                         },
                         preview = preview,
