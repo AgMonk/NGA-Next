@@ -57,6 +57,12 @@
   - Android：`NGA-ANDROID-JPC/version.properties` 的 `versionName=X.Y.Z`，changelog 为 `NGA-ANDROID-JPC/changelog/<versionName>.md`；
   - Web：`NGA-WEB-VITE/package.json` 的 `version`，changelog 为 `NGA-WEB-VITE/changelog/<version>.md`。
   - 版本号只能升不能降；Android 的 `versionCode` 由 `versionName` 推导。
+- **changelog 写作要求（强制，Release notes 直接取原文）**：
+  - **读者是非开发者的普通用户**：只写用户在界面上看得到、用得上的变化，一句话一条，简洁直白，不铺垫背景、不解释实现。
+  - **不写技术细节**：类名/函数名、接口与字段名、数据库版本与迁移、状态保存方式、依赖与构建配置、提交号、文件路径等一律不出现；用户感知不到的内部重构不写。
+  - **「新增」只写本版本新出现的功能**，按该功能最终的形态描述；开发过程中对它的反复微调、改文案、改交互都并入这一条，不单独另起条目。
+  - **「优化」只写此前版本已有功能的改进**，不写本版本新增功能在开发期间的微调。
+  - **「修正」只写用户遇到过的错误现象已修好**；同一件事只出现在一个分节里，不跨节重复。
 - **进 `main` 的每次 Android / Web 更新，必须在同一次推送里提升对应版本号并提供对应的 `changelog/<版本号>.md`**（否则正式版工作流会校验失败，不会重复发布同名版本）。
 - 正式版打包由 **`main` 上对应目录的推送**触发：`android-jpc-release.yml`（`NGA-ANDROID-JPC/**`、`NGA-WEB-API/kotlin/**`、`NGA-BBSCODE-TO-JSON/kotlin/**`）与 `web-vite-release.yml`（`NGA-WEB-VITE/**`），Release 更新说明直接取对应模块的 `changelog/<版本号>.md`（缺失或为空会让工作流失败）。
 - Android 开发版（Debug）由 **`dev-android-*` 临时分支的推送**触发打包（`android-jpc-dev.yml`）。

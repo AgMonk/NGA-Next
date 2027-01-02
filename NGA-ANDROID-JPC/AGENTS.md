@@ -149,7 +149,7 @@ pwsh NGA-ANDROID-JPC/tools/publish-dev.ps1
 **机制**（与 Web 的 `web-vite-release.yml` 对齐：`main` 目录推送触发 + 版本号单一来源 + changelog 作为更新说明）：
 
 - 版本号唯一来源：`NGA-ANDROID-JPC/version.properties` 的 `versionName=X.Y.Z`；`app/build.gradle.kts` 读取它并推导 `versionCode = major*10000 + minor*100 + patch`（如 `0.1.2` → `102`），也可用 `-PngaVersionName` 临时覆盖。
-- 每个版本的更新说明：`NGA-ANDROID-JPC/changelog/<versionName>.md`（与 `versionName` 一致，如 `0.1.6.md`），在当前版本 worktree 的临时分支上创建，固定按「新增」「优化」「修正」三个维度分节（`## 新增` / `## 优化` / `## 修正`）总结本版本变化；正式版 Release notes 直接取该文件原文；缺失或为空会被 workflow 的 `check` 直接判失败。
+- 每个版本的更新说明：`NGA-ANDROID-JPC/changelog/<versionName>.md`（与 `versionName` 一致，如 `0.1.6.md`），在当前版本 worktree 的临时分支上创建，固定按「新增」「优化」「修正」三个维度分节（`## 新增` / `## 优化` / `## 修正`）总结本版本变化；**面向非开发者的普通用户、写得简洁、不带技术细节**，写作细则见仓库根 `AGENTS.md` 的「changelog 写作要求」（要点：本版本新增功能的开发期微调并入「新增」，不写进「优化」；「优化」只写此前已有功能的改进）；正式版 Release notes 直接取该文件原文；缺失或为空会被 workflow 的 `check` 直接判失败。
 - tag 规则：`android-jpc-v<versionName>`（如 `android-jpc-v0.1.2`），由 workflow 发布 Release 时自动创建，同时作为幂等标记（tag 已存在 = 该版本已发布过）。
 - workflow：`.github/workflows/android-jpc-release.yml`
   - 触发：`main` 分支上命中 `NGA-ANDROID-JPC/**`（纯 `*.md` 文档除外）、`NGA-WEB-API/kotlin/**`、`NGA-BBSCODE-TO-JSON/kotlin/**` 的 push（由 `dev-android-{目标版本号}` 临时分支合并而来）；另保留 `workflow_dispatch` 手动兜底（输入 `force=true` 可覆盖同名 Release）。**没有定时巡检**。
