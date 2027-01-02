@@ -267,6 +267,8 @@ fun PostScreen(
                                 onInsertRecent = { item, size ->
                                     pendingInsert = recentAttachBbCode(item, size)
                                 },
+                                onPickWithOutcome = vm::addAttachmentsWithOutcome,
+                                onAutoInsertLongImage = { pendingInsert = it },
                             )
                         },
                         chargeHint = s.costInfo.takeIf { it.isNotBlank() },

@@ -8,6 +8,7 @@ import com.nga.next.data.TopicReadCacheRepository
 import com.nga.next.ui.bbcode.SelectedQuote
 import com.nga.next.ui.bbcode.applySelectedQuote
 import com.nga.next.ui.post.AttachmentPick
+import com.nga.next.ui.post.AttachmentUploadOutcome
 import com.nga.next.ui.post.attachmentExtAllowed
 import com.nga.next.ui.post.hiddenParamOf
 import com.nga.next.ui.post.PostOptions as AppPostOptions
@@ -211,6 +212,65 @@ class QuickReplyViewModel(
                 _state.value = _state.value.copy(message = "已上传 ${files.size} 个附件")
             }
             attachmentBusy.value = false
+        }
+    }
+
+    /**
+     * 长图裁剪上传用（2027-01）：按顺序串行上传，**任一项失败立即停止**，已成功的保留在附件列表；
+     * 通过 [onFinished] 回传成功前缀（顺序与入参一致）、是否中止与失败文案。
+     */
+    fun addAttachmentsWithOutcome(
+        files: List<AttachmentPick>,
+        onFinished: (AttachmentUploadOutcome) -> Unit,
+    ) {
+        if (files.isEmpty()) {
+            onFinished(AttachmentUploadOutcome(emptyList(), false, null))
+            return
+        }
+        if (attachmentBusy.value) {
+            onFinished(AttachmentUploadOutcome(emptyList(), true, "正在上传其他附件，请稍后再试"))
+            return
+        }
+        val repo = postRepo
+        if (repo == null) {
+            onFinished(AttachmentUploadOutcome(emptyList(), true, "当前场景不支持附件上传"))
+            return
+        }
+        attachmentBusy.value = true
+        viewModelScope.launch {
+            val uploaded = mutableListOf<PostApi.UploadedAttachment>()
+            var error: String? = null
+            for ((i, file) in files.withIndex()) {
+                if (!attachmentExtAllowed(file.fileName)) {
+                    error = "不支持的附件格式：${file.fileName}（仅支持 jpg/jpeg/png/gif/mp3/mp4/zip）"
+                    _state.value = _state.value.copy(error = error)
+                    break
+                }
+                val result = runCatching {
+                    val attachUrl = preparedAttachUrl
+                        ?: throw NgaApiException.ApiError(null, null, "缺少附件上传地址")
+                    repo.uploadAttachment(attachUrl, preparedAuth, resolvedFid, file.fileName, file.bytes, file.contentType)
+                }
+                val up = result.getOrNull()
+                if (up == null) {
+                    val why = result.exceptionOrNull()?.userMessage() ?: "未知错误"
+                    error = if (files.size > 1) {
+                        "第 ${i + 1}/${files.size} 个附件上传失败：$why（已上传的 ${uploaded.size} 个保留在附件列表）"
+                    } else {
+                        why
+                    }
+                    _state.value = _state.value.copy(error = error)
+                    break
+                }
+                _pendingAttachments.value = _pendingAttachments.value + up
+                uploaded += up
+                _state.value = _state.value.copy(error = null, message = "已上传：${up.name}")
+            }
+            if (error == null && files.size > 1) {
+                _state.value = _state.value.copy(message = "已上传 ${files.size} 个附件")
+            }
+            attachmentBusy.value = false
+            onFinished(AttachmentUploadOutcome(uploaded, error != null, error))
         }
     }
 
